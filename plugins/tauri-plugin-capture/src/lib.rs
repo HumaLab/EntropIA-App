@@ -1,0 +1,61 @@
+//! Field capture for EntropIA App: long interview recording on Android.
+//!
+//! On Android the commands forward to the Kotlin foreground service
+//! (`RecordingService`, AAC-LC in ADTS). On any other target they return an
+//! "unsupported on this platform" error so the desktop build keeps compiling.
+
+use tauri::{
+    Manager, Runtime,
+    plugin::{Builder as PluginBuilder, TauriPlugin},
+};
+
+mod commands;
+#[cfg(not(target_os = "android"))]
+mod desktop;
+mod error;
+#[cfg(target_os = "android")]
+mod mobile;
+mod models;
+
+pub use error::{Error, Result};
+pub use models::{RecordingInfo, RecordingList, RecordingState, RecordingStatus, StartResult, StopResult};
+
+#[cfg(not(target_os = "android"))]
+pub use desktop::Capture;
+#[cfg(target_os = "android")]
+pub use mobile::Capture;
+
+/// Extensions to [`tauri::App`], [`tauri::AppHandle`], [`tauri::WebviewWindow`],
+/// [`tauri::Webview`] and [`tauri::Window`] to access the capture APIs.
+pub trait CaptureExt<R: Runtime> {
+    /// Returns the [`Capture`] instance associated with this app/window.
+    fn capture(&self) -> &Capture<R>;
+}
+
+impl<R: Runtime, T: Manager<R>> CaptureExt<R> for T {
+    fn capture(&self) -> &Capture<R> {
+        self.state::<Capture<R>>().inner()
+    }
+}
+
+/// Initializes the plugin.
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    PluginBuilder::new("capture")
+        .invoke_handler(tauri::generate_handler![
+            commands::start_recording,
+            commands::pause_recording,
+            commands::resume_recording,
+            commands::stop_recording,
+            commands::recording_status,
+            commands::list_recordings,
+        ])
+        .setup(|app, api| {
+            #[cfg(target_os = "android")]
+            let capture = mobile::init(app, api)?;
+            #[cfg(not(target_os = "android"))]
+            let capture = desktop::init(app, api)?;
+            app.manage(capture);
+            Ok(())
+        })
+        .build()
+}

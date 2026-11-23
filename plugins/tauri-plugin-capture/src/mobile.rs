@@ -1,0 +1,72 @@
+use serde::de::DeserializeOwned;
+use tauri::{AppHandle, Runtime, plugin::PluginApi};
+
+use crate::{RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult};
+
+#[cfg(target_os = "android")]
+const PLUGIN_IDENTIFIER: &str = "app.tauri.capture";
+
+/// Initializes the Android plugin classes.
+pub fn init<R: Runtime, C: DeserializeOwned>(
+    _app: &AppHandle<R>,
+    api: PluginApi<R, C>,
+) -> Result<Capture<R>> {
+    #[cfg(target_os = "android")]
+    let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, "CapturePlugin")?;
+    Ok(Capture(handle))
+}
+
+/// Access to the field-recording APIs on Android.
+pub struct Capture<R: Runtime>(tauri::plugin::PluginHandle<R>);
+
+impl<R: Runtime> Clone for Capture<R> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<R: Runtime> Capture<R> {
+    async fn invoke<T: DeserializeOwned>(
+        &self,
+        command: &str,
+        payload: serde_json::Value,
+    ) -> Result<T> {
+        self.0
+            .run_mobile_plugin_async(command, payload)
+            .await
+            .map_err(crate::Error::from)
+    }
+
+    /// Starts a new recording in the foreground service. Idempotent while recording.
+    pub async fn start_recording(&self) -> Result<StartResult> {
+        self.invoke("startRecording", serde_json::json!({})).await
+    }
+
+    /// Pauses the ongoing recording. Idempotent.
+    pub async fn pause_recording(&self) -> Result<()> {
+        let _: serde_json::Value = self.invoke("pauseRecording", serde_json::json!({})).await?;
+        Ok(())
+    }
+
+    /// Resumes a paused recording. Idempotent.
+    pub async fn resume_recording(&self) -> Result<()> {
+        let _: serde_json::Value = self.invoke("resumeRecording", serde_json::json!({})).await?;
+        Ok(())
+    }
+
+    /// Stops the recording and returns the finished file.
+    pub async fn stop_recording(&self) -> Result<StopResult> {
+        self.invoke("stopRecording", serde_json::json!({})).await
+    }
+
+    /// Returns the current recording status.
+    pub async fn recording_status(&self) -> Result<RecordingStatus> {
+        self.invoke("getStatus", serde_json::json!({})).await
+    }
+
+    /// Lists the finished recordings on disk, newest first.
+    pub async fn list_recordings(&self) -> Result<Vec<RecordingInfo>> {
+        let list: RecordingList = self.invoke("listRecordings", serde_json::json!({})).await?;
+        Ok(list.recordings)
+    }
+}
