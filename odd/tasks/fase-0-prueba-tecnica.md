@@ -36,7 +36,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Entorno Android: herramientas de línea de comandos en `~/Android/Sdk`, licencias aceptadas por el usuario, platform-tools, plataforma, build-tools, NDK, targets de Rust para Android y `scripts/android-env.sh` | S5 | inline + usuario (licencias) | bloqueada: falta que el usuario instale los paquetes y acepte las licencias | — |
+| T1 | Entorno Android: herramientas de línea de comandos en `~/Android/Sdk`, licencias aceptadas por el usuario, platform-tools, plataforma, build-tools, NDK, targets de Rust para Android y `scripts/android-env.sh` | S5 | inline + usuario (licencias) | hecha (SDK, NDK, licencias, targets y script verificados) | ver L11 |
 | T2 | Esqueleto: workspace pnpm y app Tauri 2 + Svelte 5 en `apps/mobile`, que compila en escritorio | S1, S7, S8a | worker | hecha (build, svelte-check, cargo check y clippy pasan; revisión nativa aprobada) | fc80833, 501ea13 |
 | T3 | Android: `tauri android init`, build e instalación en el teléfono por USB | S1, S6, S8a | inline + usuario (teléfono) | pendiente | — |
 | T4 | Grabación larga en un servicio en primer plano, AAC-LC; medir batería y tamaño | S4, S8b | por definir | pendiente | — |
@@ -59,3 +59,4 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 - L8: La revisión nativa del primer commit del esqueleto (f08ed37) se cortó con `lens_context_budget_exceeded`: 5775 líneas, de las que 5477 eran lockfiles. No se creó autoridad de revisión.
 - L9 (textual): «Partir el commit y revisar solo el código». Se rehizo el commit local en dos: fc80833 (lockfiles; assess: no requiere revisión, bajo presupuesto) y 501ea13 (código; revisión nativa con la lente de riesgo aprobada y reconocida, linaje `review-9234e66bf11627d8`).
 - L10: Tramo de commits: 37693e4 (plan y tareas), fc80833 y 501ea13. Pasa las ~400 líneas por el plan (documento) y el esqueleto.
+- L11 (textual): «ya Instalar los paquetes del SDK y aceptar las licencias». Verificado: `platform-tools` (adb 37.0.3), `platforms/android-36`, `ndk/29.0.14206865` y la licencia `android-sdk-license`. Faltaba `build-tools` (el paquete sin versión no se instaló): se instaló `build-tools/36.1.0` bajo la licencia ya aceptada. `scripts/android-env.sh` define `ANDROID_HOME`, `NDK_HOME`, `JAVA_HOME` (JDK 17) y el `PATH`; probado con valores por defecto y con `ANDROID_HOME` propio.
