@@ -3,13 +3,14 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke } from "@tauri-apps/api/core";
 
-  type RecordingState = "idle" | "recording" | "paused";
+  type RecordingState = "idle" | "recording" | "paused" | "error";
 
   interface RecordingStatus {
     state: RecordingState;
     path?: string;
     elapsedMs: number;
     sizeBytes: number;
+    error?: string;
   }
 
   interface StopResult {
@@ -28,6 +29,7 @@
     idle: "Detenida",
     recording: "Grabando",
     paused: "En pausa",
+    error: "Error",
   };
 
   // Displayed under the title. Falls back to a placeholder until the
@@ -37,6 +39,12 @@
   let recordings = $state<RecordingEntry[]>([]);
   let errorMessage = $state<string | null>(null);
   let busy = $state(false);
+  // Set from tap on «Grabar» until the service reports back (recording,
+  // paused or error) or 10 s pass. While set, the UI shows «Iniciando…»
+  // instead of «Detenida» and keeps polling even though the state is idle.
+  let starting = $state(false);
+  let startingSince = 0;
+  const START_TIMEOUT_MS = 10_000;
   let pollTimer: number | null = null;
 
   function formatElapsed(totalMs: number): string {
@@ -79,7 +87,7 @@
   function startPolling(): void {
     stopPolling();
     pollTimer = window.setInterval(() => {
-      void refreshStatus();
+      void tick();
     }, 1000);
   }
 
@@ -90,8 +98,21 @@
     }
   }
 
+  async function tick(): Promise<void> {
+    await refreshStatus();
+    if (starting) {
+      if (status.state !== "idle") {
+        starting = false;
+      } else if (Date.now() - startingSince > START_TIMEOUT_MS) {
+        starting = false;
+        errorMessage = "No se pudo iniciar la grabación: el servicio no respondió a tiempo";
+      }
+    }
+    syncPolling();
+  }
+
   function syncPolling(): void {
-    if (status.state === "idle") {
+    if (status.state === "idle" && !starting) {
       stopPolling();
     } else if (pollTimer === null) {
       startPolling();
@@ -104,19 +125,28 @@
     errorMessage = null;
     try {
       await action();
-      await refreshStatus();
-      syncPolling();
-      if (status.state === "idle") {
-        await refreshRecordings();
-      }
     } catch (error) {
       errorMessage = errorText(error);
     } finally {
+      // Always re-read the status, even after a failure: the service may
+      // still be recording behind a rejected promise, and the UI must
+      // never show «Detenida» while the microphone is recording.
+      await refreshStatus();
+      if (starting && status.state !== "idle") {
+        starting = false;
+      }
+      syncPolling();
+      if (status.state === "idle" && !starting) {
+        await refreshRecordings();
+      }
       busy = false;
     }
   }
 
   function startRecording(): Promise<void> {
+    if (busy || starting) return Promise.resolve();
+    starting = true;
+    startingSince = Date.now();
     return runAction(() => invoke("plugin:capture|start_recording"));
   }
 
@@ -157,17 +187,20 @@
 
   <section aria-label="Grabación">
     <h2>Grabación</h2>
-    <p>Estado: {STATE_LABEL[status.state]} · {formatElapsed(status.elapsedMs)}</p>
+    <p>Estado: {starting && status.state === "idle" ? "Iniciando…" : STATE_LABEL[status.state]} · {formatElapsed(status.elapsedMs)}</p>
     <p>Tamaño: {formatMegabytes(status.sizeBytes)}</p>
     {#if status.path}
       <p class="path">{status.path}</p>
     {/if}
     <div class="buttons">
-      <button onclick={startRecording} disabled={busy || status.state !== "idle"}>Grabar</button>
+      <button onclick={startRecording} disabled={busy || starting || status.state !== "idle"}>Grabar</button>
       <button onclick={pauseRecording} disabled={busy || status.state !== "recording"}>Pausar</button>
       <button onclick={resumeRecording} disabled={busy || status.state !== "paused"}>Reanudar</button>
-      <button onclick={stopRecording} disabled={busy || status.state === "idle"}>Detener</button>
+      <button onclick={stopRecording} disabled={busy || (status.state !== "recording" && status.state !== "paused")}>Detener</button>
     </div>
+    {#if status.state === "error" && status.error}
+      <p class="error" role="alert">{status.error}</p>
+    {/if}
     {#if errorMessage}
       <p class="error" role="alert">{errorMessage}</p>
     {/if}
@@ -192,7 +225,10 @@
     min-height: 100vh;
     gap: 0.5rem;
     font-family: system-ui, sans-serif;
-    padding: 1rem;
+    padding-top: calc(1rem + env(safe-area-inset-top));
+    padding-right: 1rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    padding-left: 1rem;
   }
 
   h1 {

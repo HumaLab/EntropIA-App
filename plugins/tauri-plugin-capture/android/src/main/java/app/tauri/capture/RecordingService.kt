@@ -29,7 +29,8 @@ internal data class StatusSnapshot(
   val state: String,
   val path: String?,
   val elapsedMs: Long,
-  val sizeBytes: Long
+  val sizeBytes: Long,
+  val error: String?
 )
 
 /**
@@ -101,6 +102,31 @@ internal object RecordingController {
     resetLocked()
     val context = service.applicationContext
     appContext = context
+    path = outputPath
+    startRealtimeMs = SystemClock.elapsedRealtime()
+    pausedAccumMs = 0L
+    pauseStartMs = 0L
+    // Claim the foreground state before the blocking MediaRecorder setup:
+    // the system kills the app when a startForegroundService() call is not
+    // followed by startForeground() in time.
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        service.startForeground(
+          NOTIFICATION_ID,
+          buildNotification(context),
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        service.startForeground(NOTIFICATION_ID, buildNotification(context))
+      }
+    } catch (e: Exception) {
+      Logger.error("startForeground failed: ${e.message}")
+      stopLocked(context, service)
+      state = STATE_ERROR
+      error = "No se pudo mostrar la notificación de grabación"
+      return error
+    }
     val parent = File(outputPath).parentFile
     try {
       parent?.mkdirs()
@@ -122,9 +148,10 @@ internal object RecordingController {
       recorder = mr
     } catch (e: Exception) {
       Logger.error("Recording start failed: ${e.message}")
-      releaseRecorderLocked()
+      stopLocked(context, service)
       state = STATE_ERROR
       error = "No se pudo iniciar la grabación"
+      deleteEmptyOutput(outputPath)
       return error
     }
     try {
@@ -136,30 +163,8 @@ internal object RecordingController {
     } catch (e: Exception) {
       Logger.error("Wake lock acquire failed: ${e.message}")
     }
-    path = outputPath
-    startRealtimeMs = SystemClock.elapsedRealtime()
-    pausedAccumMs = 0L
-    pauseStartMs = 0L
     state = STATE_RECORDING
-    val notification = buildNotification(context)
-    try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        service.startForeground(
-          NOTIFICATION_ID,
-          notification,
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        )
-      } else {
-        @Suppress("DEPRECATION")
-        service.startForeground(NOTIFICATION_ID, notification)
-      }
-    } catch (e: Exception) {
-      Logger.error("startForeground failed: ${e.message}")
-      stopLocked(context, service)
-      state = STATE_ERROR
-      error = "No se pudo mostrar la notificación de grabación"
-      return error
-    }
+    appContext?.let { notify(it, buildNotification(it)) }
     tickHandler.removeCallbacks(tick)
     tickHandler.postDelayed(tick, 1000)
     return null
@@ -209,13 +214,13 @@ internal object RecordingController {
   }
 
   /**
-   * Stops the recording. Returns the finished file, the last finished file
-   * when called twice, or null when there is nothing to stop.
+   * Stops the recording. Returns the finished file, or null when there is
+   * nothing to stop (a repeated stop never replays the previous file).
    */
   @Synchronized
   fun stop(context: Context, service: Service?): FinishedRecording? {
     if (state != STATE_RECORDING && state != STATE_PAUSED) {
-      return lastFinished
+      return null
     }
     // Elapsed before tearing down: stop() freezes the clock.
     val elapsed = elapsedMs()
@@ -228,6 +233,16 @@ internal object RecordingController {
       Logger.error("Recording stop failed: ${e.message}")
     }
     stopLocked(context, service)
+    if (service == null) {
+      // Called without a service instance (e.g. from the plugin command):
+      // the recorder is already stopped above, so tear down the service
+      // instead of only cancelling the notification.
+      try {
+        context.stopService(Intent(context, RecordingService::class.java))
+      } catch (e: Exception) {
+        Logger.error("stopService failed: ${e.message}")
+      }
+    }
     val size = if (currentPath != null) {
       try {
         File(currentPath).length().coerceAtLeast(0L)
@@ -246,19 +261,16 @@ internal object RecordingController {
     return finished
   }
 
-  /**
-   * Releases everything without producing a finished file. Used when the
-   * service is destroyed unexpectedly; the partial file stays on disk for a
-   * later recovery pass.
-   */
-  @Synchronized
-  fun abandon(context: Context) {
-    if (state != STATE_RECORDING && state != STATE_PAUSED) return
+  private fun deleteEmptyOutput(outputPath: String) {
+    // A failed start leaves no recoverable audio when nothing was written.
     try {
-      recorder?.stop()
-    } catch (_: Exception) {
+      val file = File(outputPath)
+      if (file.exists() && file.length() == 0L) {
+        file.delete()
+      }
+    } catch (e: Exception) {
+      Logger.error("Could not delete empty output file: ${e.message}")
     }
-    stopLocked(context, null)
   }
 
   @Synchronized
@@ -267,7 +279,8 @@ internal object RecordingController {
       state = state,
       path = path,
       elapsedMs = elapsedMs(),
-      sizeBytes = sizeBytes()
+      sizeBytes = sizeBytes(),
+      error = error
     )
   }
 
@@ -448,13 +461,13 @@ class RecordingService : Service() {
   }
 
   override fun onDestroy() {
-    // Unexpected death (e.g. task removed): keep the partial file on disk so
-    // a later recovery pass can truncate it at the last complete frame.
+    // The system kills the service (task removed, resources): stop the
+    // recorder cleanly and keep the file, so a later recovery pass can
+    // truncate it at the last complete frame.
     try {
-      RecordingController.abandon(this)
+      RecordingController.stop(this, this)
     } finally {
-      stopSelf()
+      super.onDestroy()
     }
-    super.onDestroy()
   }
 }

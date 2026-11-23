@@ -118,39 +118,15 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("No se pudo iniciar la grabación")
       return
     }
-    // The service reports back through the shared controller; wait for it so
-    // a microphone failure surfaces here instead of a silent dead service.
-    // Plugin commands run off the main thread, so blocking briefly is safe.
-    val deadline = System.currentTimeMillis() + 3000
-    while (System.currentTimeMillis() < deadline) {
-      val snap = RecordingController.status()
-      if (snap.state == RecordingController.STATE_RECORDING) {
-        val ret = JSObject()
-        ret.put("path", snap.path)
-        invoke.resolve(ret)
-        return
-      }
-      if (snap.state == RecordingController.STATE_ERROR) {
-        val message = RecordingController.error ?: "No se pudo iniciar la grabación"
-        RecordingController.resetError()
-        invoke.reject(message)
-        return
-      }
-      try {
-        Thread.sleep(100)
-      } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        break
-      }
-    }
-    val snap = RecordingController.status()
-    if (snap.state == RecordingController.STATE_RECORDING) {
-      val ret = JSObject()
-      ret.put("path", snap.path)
-      invoke.resolve(ret)
-    } else {
-      invoke.reject("No se pudo iniciar la grabación")
-    }
+    // Resolve optimistically: the service reports STATE_RECORDING or
+    // STATE_ERROR through getStatus, which the UI polls. Never block this
+    // thread waiting: on some devices it is the main thread, and sleeping
+    // here delays onStartCommand past the foreground-service timeout (the
+    // system kills the app) or past any deadline (an orphan recorder keeps
+    // running behind a rejection).
+    val ret = JSObject()
+    ret.put("path", file.absolutePath)
+    invoke.resolve(ret)
   }
 
   @Command
@@ -187,6 +163,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     if (snap.path != null) ret.put("path", snap.path)
     ret.put("elapsedMs", snap.elapsedMs)
     ret.put("sizeBytes", snap.sizeBytes)
+    if (snap.state == RecordingController.STATE_ERROR && snap.error != null) {
+      ret.put("error", snap.error)
+    }
     invoke.resolve(ret)
   }
 
