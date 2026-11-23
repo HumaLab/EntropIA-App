@@ -36,8 +36,8 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Entorno Android: herramientas de línea de comandos en `~/Android/Sdk`, licencias aceptadas por el usuario, platform-tools, plataforma, build-tools, NDK, targets de Rust para Android y `scripts/android-env.sh` | S5 | inline + usuario (licencias) | en curso | — |
-| T2 | Esqueleto: workspace pnpm y app Tauri 2 + Svelte 5 en `apps/mobile`, que compila en escritorio | S1, S7, S8a | worker | pendiente | — |
+| T1 | Entorno Android: herramientas de línea de comandos en `~/Android/Sdk`, licencias aceptadas por el usuario, platform-tools, plataforma, build-tools, NDK, targets de Rust para Android y `scripts/android-env.sh` | S5 | inline + usuario (licencias) | bloqueada: falta que el usuario instale los paquetes y acepte las licencias | — |
+| T2 | Esqueleto: workspace pnpm y app Tauri 2 + Svelte 5 en `apps/mobile`, que compila en escritorio | S1, S7, S8a | worker | hecha (build, svelte-check, cargo check y clippy pasan; revisión nativa aprobada) | fc80833, 501ea13 |
 | T3 | Android: `tauri android init`, build e instalación en el teléfono por USB | S1, S6, S8a | inline + usuario (teléfono) | pendiente | — |
 | T4 | Grabación larga en un servicio en primer plano, AAC-LC; medir batería y tamaño | S4, S8b | por definir | pendiente | — |
 | T5 | Corte y recuperación: truncado en la última trama, reanudación, pérdida máxima y verificación en Lite y Pro | S8c | por definir | pendiente | — |
@@ -55,3 +55,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 - L4 (textual): «anotá los cambios sugeridos para entropia lite y pro en engram y pasemos a la app movil». Los cambios para Lite/Pro quedaron en Engram #4606 (`pending/entropia-app-desktop-changes`).
 - L5: Entorno, textual: «Lo instalás vos por línea de comandos (recomendado)». Dispositivo, textual: «lo que consideres más práctico». Decisión: teléfono real por USB, porque la fase 0 mide batería, el ahorro de energía del fabricante y grabaciones largas, que un emulador no reproduce.
 - L6: Estado del entorno al empezar: Java 17, Rust 1.95, Node 26 y pnpm 9.15 instalados; sin Android SDK, NDK, `adb` ni targets de Rust para Android.
+- L7: T1 en curso. Instaladas las herramientas de línea de comandos 23.0 en `~/Android/Sdk/cmdline-tools/latest` (sha1 verificado contra `repository2-3.xml`) y los targets de Rust `aarch64`, `armv7`, `i686` y `x86_64` para Android. `sdkmanager` quedó obsoleto: lo reemplaza `android sdk`. Paquetes elegidos: `platform-tools`, `platforms/android-36`, `build-tools` (última) y `ndk/29.0.14206865` (estable).
+- L8: La revisión nativa del primer commit del esqueleto (f08ed37) se cortó con `lens_context_budget_exceeded`: 5775 líneas, de las que 5477 eran lockfiles. No se creó autoridad de revisión.
+- L9 (textual): «Partir el commit y revisar solo el código». Se rehizo el commit local en dos: fc80833 (lockfiles; assess: no requiere revisión, bajo presupuesto) y 501ea13 (código; revisión nativa con la lente de riesgo aprobada y reconocida, linaje `review-9234e66bf11627d8`).
+- L10: Tramo de commits: 37693e4 (plan y tareas), fc80833 y 501ea13. Pasa las ~400 líneas por el plan (documento) y el esqueleto.
