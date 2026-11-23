@@ -1,0 +1,15 @@
+{
+  "name": "entropia-app",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter mobile dev",
+    "build": "pnpm --filter mobile build",
+    "check": "pnpm --filter mobile check",
+    "tauri": "pnpm --filter mobile tauri"
+  }
+}

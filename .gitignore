@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+.DS_Store
+*.log
+# Tauri generates these schemas on every build via tauri-build.
+**/src-tauri/gen/schemas/
+# Android/Gradle build outputs. The gen/android sources themselves are
+# committed (T3), so only the generated build dirs are ignored here.
+**/gen/android/**/build/
+**/gen/android/.gradle/
+local.properties
+*.apk
+*.aab
