@@ -143,6 +143,19 @@ internal object RecordingController {
       mr.setAudioChannels(1)
       mr.setAudioEncodingBitRate(128_000)
       mr.setOutputFile(outputPath)
+      // Async failures (storage full, microphone taken by a phone call)
+      // never surface through prepare()/start(): without these listeners
+      // the state would stay "recording" forever behind a dead recorder.
+      mr.setOnErrorListener { _, _, _ ->
+        failAsync(service, "Se interrumpió la grabación")
+      }
+      mr.setOnInfoListener { _, what, _ ->
+        if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
+          what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED
+        ) {
+          failAsync(service, "Se alcanzó el límite de tamaño o duración")
+        }
+      }
       mr.prepare()
       mr.start()
       recorder = mr
@@ -284,6 +297,51 @@ internal object RecordingController {
     )
   }
 
+  /**
+   * Async recorder failure (error listener, or max size/duration info):
+   * stop the recorder but keep the file for recovery, release the wake
+   * lock, report the error in Spanish, update the notification and stop
+   * the service. The next start clears the error.
+   */
+  private fun failAsync(service: Service, message: String) {
+    val context = appContext ?: service.applicationContext
+    synchronized(this) {
+      if (state != STATE_RECORDING && state != STATE_PAUSED) return
+      try {
+        recorder?.stop()
+      } catch (_: Exception) {
+      }
+      releaseRecorderLocked()
+      try {
+        wakeLock?.let { if (it.isHeld) it.release() }
+      } catch (_: Exception) {
+      }
+      wakeLock = null
+      state = STATE_ERROR
+      error = message
+      // The file is kept: a later pass can truncate it at the last
+      // complete frame, so `path` stays set.
+      tickHandler.removeCallbacks(tick)
+      try {
+        notify(context, buildNotification(context))
+      } catch (_: Exception) {
+      }
+    }
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        service.stopForeground(true)
+      }
+    } catch (_: Exception) {
+    }
+    try {
+      service.stopSelf()
+    } catch (_: Exception) {
+    }
+  }
+
   @Synchronized
   fun resetError() {
     if (state == STATE_ERROR) {
@@ -391,11 +449,16 @@ internal object RecordingController {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val paused = state == STATE_PAUSED
-    val title = if (paused) "Grabación en pausa" else "Grabación en curso"
-    val text = if (paused) {
-      "En pausa ${formatElapsed(elapsedMs())}"
-    } else {
-      "Grabando ${formatElapsed(elapsedMs())}"
+    val errored = state == STATE_ERROR
+    val title = when {
+      errored -> "Error de grabación"
+      paused -> "Grabación en pausa"
+      else -> "Grabación en curso"
+    }
+    val text = when {
+      errored -> error ?: "Se interrumpió la grabación"
+      paused -> "En pausa ${formatElapsed(elapsedMs())}"
+      else -> "Grabando ${formatElapsed(elapsedMs())}"
     }
     val builder = NotificationCompat.Builder(context, CHANNEL_ID)
       .setContentTitle(title)
@@ -442,6 +505,25 @@ class RecordingService : Service() {
       ACTION_START -> {
         val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
         if (outputPath == null) {
+          // Satisfy the foreground-service contract before stopping: on
+          // Android 12+ a startForegroundService() call that is never
+          // followed by startForeground() can crash the app.
+          try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              startForeground(
+                RecordingController.NOTIFICATION_ID,
+                RecordingController.buildNotification(this),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+              )
+            } else {
+              @Suppress("DEPRECATION")
+              startForeground(
+                RecordingController.NOTIFICATION_ID,
+                RecordingController.buildNotification(this)
+              )
+            }
+          } catch (_: Exception) {
+          }
           stopSelf()
         } else {
           val failure = RecordingController.start(this, outputPath)

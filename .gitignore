@@ -12,3 +12,6 @@ target/
 local.properties
 *.apk
 *.aab
+
+# Gentle Shell skill registry (local, generated)
+.atl/

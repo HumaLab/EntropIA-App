@@ -2,16 +2,22 @@
   import { onDestroy, onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke } from "@tauri-apps/api/core";
-
-  type RecordingState = "idle" | "recording" | "paused" | "error";
-
-  interface RecordingStatus {
-    state: RecordingState;
-    path?: string;
-    elapsedMs: number;
-    sizeBytes: number;
-    error?: string;
-  }
+  import {
+    SLOW_START_NOTE,
+    beginStart,
+    canPause,
+    canRecord,
+    canResume,
+    canStop,
+    errorText,
+    handleStartPoll,
+    handleStartRejection,
+    resolveStart,
+    shouldPoll,
+    stateLabel,
+    statusErrorText,
+    type RecordingStatus,
+  } from "./lib/recording-ui";
 
   interface StopResult {
     path: string;
@@ -25,13 +31,6 @@
     modifiedMs: number;
   }
 
-  const STATE_LABEL: Record<RecordingState, string> = {
-    idle: "Detenida",
-    recording: "Grabando",
-    paused: "En pausa",
-    error: "Error",
-  };
-
   // Displayed under the title. Falls back to a placeholder until the
   // Tauri bridge answers (e.g. plain `vite dev` without the shell).
   let appVersion = $state("…");
@@ -39,13 +38,16 @@
   let recordings = $state<RecordingEntry[]>([]);
   let errorMessage = $state<string | null>(null);
   let busy = $state(false);
-  // Set from tap on «Grabar» until the service reports back (recording,
-  // paused or error) or 10 s pass. While set, the UI shows «Iniciando…»
-  // instead of «Detenida» and keeps polling even though the state is idle.
+  // Start lifecycle (see ./lib/recording-ui): set at the tap on «Grabar»
+  // and cleared when the service reports back (recording, paused or error).
+  // The slow-start timeout counts from the command resolve, not the tap, so
+  // a slow first-run permission dialog does not consume it. Past the timeout
+  // polling continues and only a non-blocking note shows.
   let starting = $state(false);
-  let startingSince = 0;
-  const START_TIMEOUT_MS = 10_000;
+  let startResolvedAt = $state<number | null>(null);
+  let slowStart = $state(false);
   let pollTimer: number | null = null;
+  let serviceError = $derived(statusErrorText(status));
 
   function formatElapsed(totalMs: number): string {
     const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
@@ -58,14 +60,6 @@
 
   function formatMegabytes(bytes: number): string {
     return `${(bytes / 1048576).toFixed(1)} MB`;
-  }
-
-  function errorText(error: unknown): string {
-    if (typeof error === "string") return error;
-    if (error !== null && typeof error === "object" && "message" in error) {
-      return String((error as { message: unknown }).message);
-    }
-    return String(error);
   }
 
   async function refreshStatus(): Promise<void> {
@@ -101,18 +95,18 @@
   async function tick(): Promise<void> {
     await refreshStatus();
     if (starting) {
-      if (status.state !== "idle") {
-        starting = false;
-      } else if (Date.now() - startingSince > START_TIMEOUT_MS) {
-        starting = false;
-        errorMessage = "No se pudo iniciar la grabación: el servicio no respondió a tiempo";
-      }
+      const poll = handleStartPoll(status.state, startResolvedAt, Date.now());
+      starting = poll.starting;
+      if (!starting) startResolvedAt = null;
+      slowStart = poll.showSlowNote;
+    } else {
+      slowStart = false;
     }
     syncPolling();
   }
 
   function syncPolling(): void {
-    if (status.state === "idle" && !starting) {
+    if (!shouldPoll(status.state, starting)) {
       stopPolling();
     } else if (pollTimer === null) {
       startPolling();
@@ -134,6 +128,8 @@
       await refreshStatus();
       if (starting && status.state !== "idle") {
         starting = false;
+        startResolvedAt = null;
+        slowStart = false;
       }
       syncPolling();
       if (status.state === "idle" && !starting) {
@@ -145,9 +141,47 @@
 
   function startRecording(): Promise<void> {
     if (busy || starting) return Promise.resolve();
-    starting = true;
-    startingSince = Date.now();
-    return runAction(() => invoke("plugin:capture|start_recording"));
+    const begun = beginStart();
+    starting = begun.starting;
+    startResolvedAt = begun.startResolvedAt;
+    slowStart = false;
+    // Poll through the permission dialog: the service only reports back
+    // after the start command resolves.
+    startPolling();
+    return runStart();
+  }
+
+  async function runStart(): Promise<void> {
+    busy = true;
+    errorMessage = null;
+    try {
+      await invoke("plugin:capture|start_recording");
+      // The slow-start timeout counts from the resolve, not from the tap.
+      startResolvedAt = resolveStart(Date.now()).startResolvedAt;
+    } catch (error) {
+      // A rejection is final: clear `starting` at once and keep the real
+      // message instead of overwriting it with a timeout later.
+      const rejected = handleStartRejection(error);
+      starting = rejected.starting;
+      startResolvedAt = rejected.startResolvedAt;
+      slowStart = false;
+      errorMessage = rejected.message;
+    } finally {
+      // Always re-read the status, even after a failure: the service may
+      // still be recording behind a rejected promise, and the UI must
+      // never show «Detenida» while the microphone is recording.
+      await refreshStatus();
+      if (starting && status.state !== "idle") {
+        starting = false;
+        startResolvedAt = null;
+        slowStart = false;
+      }
+      syncPolling();
+      if (status.state === "idle" && !starting) {
+        await refreshRecordings();
+      }
+      busy = false;
+    }
   }
 
   function pauseRecording(): Promise<void> {
@@ -187,19 +221,22 @@
 
   <section aria-label="Grabación">
     <h2>Grabación</h2>
-    <p>Estado: {starting && status.state === "idle" ? "Iniciando…" : STATE_LABEL[status.state]} · {formatElapsed(status.elapsedMs)}</p>
+    <p>Estado: {stateLabel(status.state, starting)} · {formatElapsed(status.elapsedMs)}</p>
     <p>Tamaño: {formatMegabytes(status.sizeBytes)}</p>
     {#if status.path}
       <p class="path">{status.path}</p>
     {/if}
     <div class="buttons">
-      <button onclick={startRecording} disabled={busy || starting || status.state !== "idle"}>Grabar</button>
-      <button onclick={pauseRecording} disabled={busy || status.state !== "recording"}>Pausar</button>
-      <button onclick={resumeRecording} disabled={busy || status.state !== "paused"}>Reanudar</button>
-      <button onclick={stopRecording} disabled={busy || (status.state !== "recording" && status.state !== "paused")}>Detener</button>
+      <button onclick={startRecording} disabled={!canRecord(status.state, busy, starting)}>Grabar</button>
+      <button onclick={pauseRecording} disabled={!canPause(status.state, busy)}>Pausar</button>
+      <button onclick={resumeRecording} disabled={!canResume(status.state, busy)}>Reanudar</button>
+      <button onclick={stopRecording} disabled={!canStop(status.state, busy)}>Detener</button>
     </div>
-    {#if status.state === "error" && status.error}
-      <p class="error" role="alert">{status.error}</p>
+    {#if slowStart}
+      <p>{SLOW_START_NOTE}</p>
+    {/if}
+    {#if serviceError}
+      <p class="error" role="alert">{serviceError}</p>
     {/if}
     {#if errorMessage}
       <p class="error" role="alert">{errorMessage}</p>
