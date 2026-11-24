@@ -16,6 +16,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
   - S6c documento y foto: fecha y lugar de captura, marcados «De la captura · revisar» hasta que el usuario los edite o confirme con un toque; un dato marcado sin confirmar no se exporta, y Exportar avisa cuántos quedan sin revisar;
   - S6d los demás campos se completan desde Ajustes (investigador, proyecto, archivo/procedencia, derechos, idioma; para el idioma, el de la app). Nunca se inventan descripción ni temas;
   - S6e el contrato `package-v1` no cambia.
+- S7 (textual): «todaví le falta esteticamente y funcionalmente no es 100% responsive y hay funcones no muy bien implementadas , por ejemplo cuando recorto o corrijo la perspetiva tiene que realizarse en el momento sin requerir el botón de editar, lo mismo con girar, al girar el visor se come parte d elso costados  comos e ve en las imegenes, or otro lado los botones cortan los nombres o textos, los iconos de play y stop pausa son medios flojos eteticamente, revizar y afinar el etilo de todo». Lo que muestran las capturas: el editor se superpone con la barra de estado y deja ver la pantalla de abajo; la imagen girada se recorta a los costados; la regla marca 0.0° pero la aguja apunta a −15°; «Girar 90° a la izquierda» se parte en dos líneas; el rol se ve como «Entre»; «Aplicar edición» queda debajo de la barra de navegación; la ficha de la entrevista dice «Entrevista sin título» aunque tiene título y tiene tres cajas anidadas.
 
 ## Tasks
 
@@ -28,6 +29,8 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R3 | Entrevista: reloj grande, onda de nivel, franja de consentimiento, Pausa y Detener circulares, «Marcar momento», avisos | S3, S4 | worker | hecha | 4f29cfb |
 | R4 | Resto: Exportar, Ajustes, Ficha, borrado y visor de fotos con el mismo sistema | S3, S4 | worker | hecha | 68c41fe |
 | R6 | Valores por defecto de la ficha | S6 | worker | hecha | c16c075, 15268e4 |
+| R7a | Editor: pantalla completa con márgenes seguros; la imagen girada entra en el marco; regla corregida; recorte, perspectiva y giro se aplican y guardan solos al terminar cada gesto, sin «Aplicar»; «Restablecer» vuelve al original; botones sin textos cortados | S7, S2, S5 | worker | en curso | — |
+| R7b | Pasada de estilo y adaptación en toda la app: textos sin cortar, márgenes seguros abajo, sin cajas anidadas, íconos de reproducción nuevos, encabezado de ítem con su título, prueba con letra grande y pantalla angosta | S7, S3, S4 | worker | pendiente | — |
 
 ## Log
 
@@ -43,3 +46,4 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 - L10 El usuario eligió «Entrevistas sí; documentos y fotos, marcados (Recomendado)» después de que se le explicó que, en Dublin Core, la fecha y el lugar de un documento son los del documento y no los de la captura. Los créditos dicen «Desarrollado por HLab».
 - L11 R6: títulos numerados con contador global por tipo, dentro de la misma transacción, sin reusar números; migración v3 (`items.provisional_json`); fecha y lugar de documentos y fotos marcados; lo marcado sin confirmar no se exporta, y Exportar muestra cuántos ítems quedan así. El verificador encontró un bloqueante: `current_location` no tenía permiso. Corregido (`15268e4`), con un test que obliga a que cada comando tenga su permiso y con el contador blindado. La fecha de la entrevista pasa a ser la del inicio de la grabación. 299 tests de vitest y todos los de Rust.
 - L12 Revisión nativa de R6 (c16c075..): aprobada. R1-001 (un título escrito a mano con un número de 64 bits desbordaba el contador) se corrigió (`cf675a9`): los números de más de 9 dígitos no cuentan y la suma se hace con control de desborde; tiene su test. Avisos pendientes: R3-001 (falta un test del cableado de «Confirmar») y R3-002 (comparación con o sin espacios al limpiar marcas, latente).
+- L13 El usuario mandó 3 capturas del S22 con fallas en el editor y en la ficha de la entrevista (ver S7). Decisión: las ediciones se guardan solas al terminar cada gesto, como una edición nueva; el original no cambia.
