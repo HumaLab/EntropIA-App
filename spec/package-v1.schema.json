@@ -252,7 +252,6 @@
         },
         "participants": {
           "type": "array",
-          "minItems": 1,
           "items": { "$ref": "#/$defs/participant" }
         },
         "consent": { "$ref": "#/$defs/consent" },
@@ -290,7 +289,7 @@
         {
           "if": { "properties": { "type": { "const": "interview" } } },
           "then": {
-            "required": ["files", "participants", "consent"],
+            "required": ["files", "consent"],
             "properties": { "pages": false }
           }
         }

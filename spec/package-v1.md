@@ -104,7 +104,7 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 | `metadata` | objeto | sí | Ficha Dublin Core simple (ver tabla). `title` es obligatorio. |
 | `pages` | lista 1+ | solo `document` | Páginas en orden: el orden de la lista es el orden. |
 | `files` | lista 1–2 | solo `photo` / `interview` | Foto: original + como mucho una editada. Entrevista: exactamente un audio. |
-| `participants` | lista 1+ de `{name, role}` | solo `interview` | `name` 1–200 (vale seudónimo), `role` `interviewer` \| `interviewee`. |
+| `participants` | lista de `{name, role}`, opcional y puede estar vacía | solo `interview` | `name` 1–200 (vale seudónimo), `role` `interviewer` \| `interviewee`. |
 | `consent` | objeto | solo `interview` | Consentimiento oral (ver tabla). |
 | `markers` | lista de `{ms, text}` | solo `interview`, opcional | `ms` entero ≥ 0, `text` 1–500. |
 
@@ -235,7 +235,7 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `tag_file_too_large` | Archivo BagIt que supera 10 MiB | paquete |
 | `fetch_txt_present` | Existe `fetch.txt` | paquete |
 | `missing_tag_file` | Falta `bagit.txt`, `bag-info.txt`, `manifest-sha256.txt` o `tagmanifest-sha256.txt` | paquete |
-| `checksum_mismatch` | Bytes descomprimidos ≠ sha256 de `manifest-sha256.txt` | ítem (paquete si es un tag file) |
+| `checksum_mismatch` | Bytes descomprimidos ≠ sha256 de `manifest-sha256.txt` | paquete: un archivo dañado indica una copia fallida y se vuelve a exportar entero |
 | `manifest_sha_mismatch` | `files[].sha256` ≠ `manifest-sha256.txt` para la misma ruta | ítem |
 | `byte_count_mismatch` | `files[].bytes` ≠ bytes reales descomprimidos | ítem |
 | `payload_oxum_mismatch` | `Payload-Oxum` ≠ bytes y conteo reales de `data/` | paquete |

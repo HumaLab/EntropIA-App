@@ -19,7 +19,7 @@ Fuentes: `PLAN.md` («Formato del paquete (contrato v1)», «Ficha de datos», �
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | `spec/package-v1.md` y `spec/package-v1.schema.json` | S2a, S2b, S2f, S3 | worker | pendiente | — |
+| T1 | `spec/package-v1.md` y `spec/package-v1.schema.json` | S2a, S2b, S2f, S3 | worker | hecha | 4750065 + ajustes de L2 |
 | T2 | Validador de referencia `spec/tools/validate-package.py`, que da un código de error estable por regla | S2d, S2f | worker | pendiente | — |
 | T3 | Generador determinista de los ejemplos válidos e inválidos, más los ejemplos | S2c, S2d | worker | pendiente | — |
 | T4 | Comparador normalizado `spec/tools/compare-package.py` | S2e | worker | pendiente | — |
@@ -27,3 +27,4 @@ Fuentes: `PLAN.md` («Formato del paquete (contrato v1)», «Ficha de datos», �
 ## Log
 
 - L1 (textual, pedido de la fase): «sigamos en local por ahora», después de cerrar la fase 0 (`docs/fase-0-resultados.md`).
+- L2 (textual): «Los propuestos (recomendado)» (1 GiB por archivo, 100 GiB por paquete, 100.000 entradas, audio de hasta 24 h, manifiesto de hasta 10 MiB); «Se rechaza todo el paquete (recomendado)» (`checksum_mismatch` pasó a alcance paquete); participantes: «lo que te parezca más conveniente» → decisión: `participants` es opcional y puede quedar vacía, para grabar rápido o en entrevistas anónimas, y la ficha se completa después en Lite/Pro.
