@@ -3,12 +3,13 @@
   "chosen": "01-archivo-nocturno.html",
   "handoffs": {
     "01-archivo-nocturno.html": {
-      "status": "sent",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-11-24T19:18:14.444Z",
       "startedAt": null,
-      "implementedAt": null,
-      "feature": "odd/tasks/rediseno-tactil.md"
+      "implementedAt": "2026-11-24T20:05:44.517Z",
+      "feature": "odd/tasks/rediseno-tactil.md",
+      "note": "Implementado en Svelte (R1-R5) e instalado en el S22; sin campos numéricos en el editor."
     }
   }
 }
