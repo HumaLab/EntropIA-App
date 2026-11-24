@@ -61,3 +61,13 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
   - Guardado en Descargas. En la PC, `validate-package.py` dio «PACKAGE: VALID (6 items, 0 skipped)», y la huella recalculada coincide.
   - Se borró la copia de la PC.
   - Pendiente para T7: el nombre del zip es por lote, así que una segunda exportación sobrescribe la anterior; agregarle fecha y hora.
+- L8: Prueba de T7 y T8 en el S22.
+  - Acuse `00000000`: no coincide, no se borró nada.
+  - Acuse correcto y confirmación: se borraron los 6 ítems de «Prueba 1». El usuario se sorprendió, aunque fue el borrado que confirmó (textual: «si, confirme el borrado»).
+  - Mejoras (`fix(mobile): explain bulk deletion…`):
+    - la confirmación dice cuántos ítems y de qué lote;
+    - aviso persistente en el lote después del borrado en bloque;
+    - la tarjeta del último paquete se oculta si su zip ya no existe;
+    - los paquetes cuyos ítems ya no están solo ofrecen «Borrar paquete»;
+    - el botón del GPS indica la acción: «Prender GPS» o «Apagar GPS».
+  - Antes se corrigió el contraste de la fórmula y de los mensajes (e96fc08).
