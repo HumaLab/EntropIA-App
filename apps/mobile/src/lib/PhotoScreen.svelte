@@ -188,6 +188,7 @@
               originalSrcPath={originalFile.relPath}
               originalPreviewSrc={thumbs[originalFile.relPath] ?? null}
               initialParamsJson={storedParams}
+              hasEditedFile={edited() !== undefined}
               onClose={() => {
                 editing = false;
                 // Drop the cached params so reopening refetches the

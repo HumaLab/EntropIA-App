@@ -1477,6 +1477,110 @@ fn remove_page_edited_needs_its_page() {
 }
 
 #[test]
+// R7c R3-007: edit_state rows must die with their page/item/batch — never
+// outlive them as orphans.
+#[test]
+fn delete_page_drops_its_edit_state() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page1 = f.store.add_page(&doc, &f.capture("p1.jpg", &[1])).unwrap();
+    let page2 = f.store.add_page(&doc, &f.capture("p2.jpg", &[2])).unwrap();
+    f.store.set_edit_state(&page1.page_id, r#"{"quarterTurns":1}"#).unwrap();
+    f.store.set_edit_state(&page2.page_id, r#"{"quarterTurns":2}"#).unwrap();
+    f.store.delete_page(&page1.page_id).unwrap();
+    assert_eq!(f.store.get_edit_state(&page1.page_id).unwrap(), None);
+    // The surviving page keeps its params.
+    assert_eq!(
+        f.store.get_edit_state(&page2.page_id).unwrap().as_deref(),
+        Some(r#"{"quarterTurns":2}"#)
+    );
+}
+
+#[test]
+fn delete_item_drops_item_and_page_edit_states() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    f.store.set_edit_state(&page.page_id, r#"{"quarterTurns":1}"#).unwrap();
+    f.store.set_edit_state(&doc, r#"{"quarterTurns":2}"#).unwrap();
+    f.store.delete_item(&doc).unwrap();
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    assert_eq!(f.store.get_edit_state(&doc).unwrap(), None);
+}
+
+#[test]
+fn delete_batch_purges_edit_states_of_its_tombstones() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    f.store.delete_item(&doc).unwrap();
+    // A stale row as left behind by the pre-R7c builds (orphaned by
+    // delete_item): purging the batch must take it with the tombstone.
+    f.store.set_edit_state(&page.page_id, r#"{"quarterTurns":1}"#).unwrap();
+    f.store.set_edit_state(&doc, r#"{"quarterTurns":2}"#).unwrap();
+    f.store.delete_batch(&batch).unwrap();
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    assert_eq!(f.store.get_edit_state(&doc).unwrap(), None);
+}
+
+// R7c R3-006: rows commit first, files unlink after; an unlink failure
+// must never fail the reset nor leave rows pointing at missing files.
+#[test]
+fn remove_page_edited_survives_unlink_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
+    let ed = f.capture("p-edited.jpg", &[5, 6]);
+    f.store.add_edited(&page.page_id, &ed, Some("bw".to_string())).unwrap();
+    f.store.set_edit_state(&page.page_id, r#"{"quarterTurns":1}"#).unwrap();
+    let rev = f.store.get_item(&doc).unwrap().revision;
+    // Read-only files dir: the unlink fails, the rows must still go.
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = f.store.remove_page_edited(&page.page_id);
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.unwrap());
+    let files = f.store.get_item(&doc).unwrap().pages.into_iter()
+        .find(|p| p.page_id == page.page_id).unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].role, "original");
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev + 1);
+    // The orphan file on disk is safer than a row without a file.
+    assert!(std::path::Path::new(&ed).exists());
+}
+
+#[test]
+fn remove_photo_edited_survives_unlink_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let photo_id = f.store.create_item(
+        &batch, "photo", "2026-11-23T12:00:00-03:00",
+        r#"{"title":"Mesa de trabajo"}"#, None, None,
+    ).unwrap().id;
+    let orig = f.capture("foto.jpg", &[1, 2, 3]);
+    f.store.register_file(&photo_id, None, "original", &orig, None).unwrap();
+    let ed = f.capture("foto-edited.jpg", &[4, 5]);
+    f.store.register_file(&photo_id, None, "edited", &ed, None).unwrap();
+    f.store.set_edit_state(&photo_id, r#"{"quarterTurns":2}"#).unwrap();
+    let rev = f.store.get_item(&photo_id).unwrap().revision;
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = f.store.remove_photo_edited(&photo_id);
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.unwrap());
+    let files = f.store.get_item(&photo_id).unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].role, "original");
+    assert_eq!(f.store.get_edit_state(&photo_id).unwrap(), None);
+    assert_eq!(f.store.get_item(&photo_id).unwrap().revision, rev + 1);
+    assert!(std::path::Path::new(&ed).exists());
+}
+
 fn remove_photo_edited_restores_the_original() {
     let f = Fixture::new();
     let batch = f.batch("caja 12");

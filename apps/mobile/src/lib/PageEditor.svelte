@@ -36,7 +36,7 @@
     editParamsToOptions,
     emptyEditParams,
     hasEdits,
-    parseEditParams,
+    resolveInitialEdit,
     serializeEditParams,
     type EditParams,
   } from "./edit-params";
@@ -59,6 +59,14 @@
     originalPreviewSrc: string | null;
     /** Persisted params (store_get_edit_state) or null for a fresh edit. */
     initialParamsJson: string | null;
+    /**
+     * R7c R3-003: whether an edited file already exists. With params it
+     * is just the current edit; without params it is a pre-R7a edit whose
+     * file must not be replaced until the user makes a gesture.
+     */
+    hasEditedFile?: boolean;
+    /** Stored `files.filter` of the edited file (documents only). */
+    storedFilter?: string;
     /**
      * Show the Original/Enhanced/B&W selector. Document pages
      * only; photos keep the prop off and always use `original`.
@@ -87,6 +95,8 @@
     originalSrcPath,
     originalPreviewSrc,
     initialParamsJson,
+    hasEditedFile = false,
+    storedFilter,
     showFilter = false,
     onClose,
     persistEdited,
@@ -99,9 +109,17 @@
 
   // The editor instance is recreated on every open, so the persisted
   // params are read once (untrack: later refreshes must not clobber the
-  // user's in-progress gestures).
-  let params = $state<EditParams>(untrack(() => parseEditParams(initialParamsJson)));
+  // user's in-progress gestures). A pre-R7a edited file without params
+  // (R7c R3-003) opens from the identity edit with the known filter
+  // prefilled and a banner, guarded until the first gesture.
+  const resolvedInitial = untrack(() =>
+    resolveInitialEdit({ initialParamsJson, hasEditedFile, storedFilter }),
+  );
+  let params = $state<EditParams>(resolvedInitial.params);
   let lastCommitted = untrack(() => serializeEditParams(params));
+  let legacyGuard = $state(resolvedInitial.legacy);
+  let legacyReplaced = $state(false);
+  let showLegacyBanner = $derived(resolvedInitial.legacy && !legacyReplaced);
 
   let saveStatus = $state<AutosaveStatus>("idle");
   let resetFailed = $state(false);
@@ -118,6 +136,9 @@
         await persistEdited(result.path, snapshot.filter);
         await setEditState(targetId, serializeEditParams(snapshot));
         lastCommitted = serializeEditParams(snapshot);
+        // The first committed save replaces any pre-R7a edit (R7c R3-003).
+        legacyReplaced = true;
+        legacyGuard = false;
       },
       onStatus: (status) => {
         saveStatus = status;
@@ -135,8 +156,16 @@
     };
   }
 
+  /** A real edit gesture lifts the pre-R7a guard (R7c R3-003). */
+  function markGesture(): void {
+    legacyGuard = false;
+  }
+
   /** Commit when the finished gesture actually changed the output. */
   function scheduleSave(): void {
+    // A pre-R7a edited file is never replaced by browsing (notably mode
+    // switches): only a value-changing gesture commits the first save.
+    if (legacyGuard) return;
     if (params.mode === "perspective" && !isUsableQuad(params.quad)) return;
     const next = snapshot();
     if (serializeEditParams(next) === lastCommitted) return;
@@ -162,6 +191,9 @@
       fromSuggestion = false;
       userDragged = false;
       lastCommitted = serializeEditParams(params);
+      // «Restablecer» drops any pre-R7a edit too (R7c R3-003).
+      legacyReplaced = true;
+      legacyGuard = false;
       saveStatus = "idle";
       // No parent refresh: the caller reloads on close, so the overlay
       // stays open and the user keeps editing from the original.
@@ -173,9 +205,20 @@
     }
   }
 
-  function close(): void {
-    saver.cancel();
-    onClose();
+  let closing = $state(false);
+
+  async function close(): Promise<void> {
+    if (resetting || closing) return;
+    closing = true;
+    try {
+      // R7c R3-002: flush the pending debounced save («Guardando…» shows
+      // until done) instead of cancelling it. On error the editor stays
+      // open with the banner and the retry button.
+      if (!(await saver.drain())) return;
+      onClose();
+    } finally {
+      closing = false;
+    }
   }
 
   // ---- rotation-fit stage -------------------------------------------
@@ -301,7 +344,10 @@
     if (cropDrag && event.pointerId === cropDrag.pointerId) {
       const changed = cropDrag.changed;
       cropDrag = null;
-      if (changed) scheduleSave();
+      if (changed) {
+        markGesture();
+        scheduleSave();
+      }
     }
   }
 
@@ -385,6 +431,7 @@
   function onQuadUp(index: number): void {
     if (dragged === index) {
       dragged = null;
+      markGesture();
       scheduleSave();
     }
   }
@@ -420,6 +467,7 @@
     rulerDrag = null;
     // Encaje al centro: release inside ±0.5° snaps back to 0.
     params.straighten = snapStraightenAngle(params.straighten);
+    markGesture();
     scheduleSave();
   }
 
@@ -433,16 +481,19 @@
     if (next === null) return;
     event.preventDefault();
     params.straighten = clampStraightenAngle(Math.round(next * 2) / 2);
+    markGesture();
     scheduleSave();
   }
 
   function rotateLeft(): void {
     params.quarterTurns = ((params.quarterTurns + 3) % 4) as 0 | 1 | 2 | 3;
+    markGesture();
     scheduleSave();
   }
 
   function rotateRight(): void {
     params.quarterTurns = ((params.quarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
+    markGesture();
     scheduleSave();
   }
 
@@ -461,10 +512,21 @@
       <strong>{s.editPage}</strong>
       <small>{s.originalKept}</small>
     </div>
-    <button type="button" class="btn btn-primary done-btn" onclick={close} disabled={resetting}>
+    <button
+      type="button"
+      class="btn btn-primary done-btn"
+      onclick={() => void close()}
+      disabled={resetting || closing}
+    >
       {s.done}
     </button>
   </header>
+
+  {#if showLegacyBanner}
+    <div class="banner banner-warning" role="status">
+      <Icon name="warning" size={18} /><span>{s.legacyEditBanner}</span>
+    </div>
+  {/if}
 
   {#if originalPreviewSrc}
     <div class="seg" role="group" aria-label={s.editMode}>
@@ -683,19 +745,19 @@
         type="button"
         disabled={resetting}
         aria-pressed={params.filter === "original"}
-        onclick={() => { params.filter = "original"; scheduleSave(); }}>{s.filterOriginal}</button
+        onclick={() => { params.filter = "original"; markGesture(); scheduleSave(); }}>{s.filterOriginal}</button
       >
       <button
         type="button"
         disabled={resetting}
         aria-pressed={params.filter === "enhanced"}
-        onclick={() => { params.filter = "enhanced"; scheduleSave(); }}>{s.filterEnhanced}</button
+        onclick={() => { params.filter = "enhanced"; markGesture(); scheduleSave(); }}>{s.filterEnhanced}</button
       >
       <button
         type="button"
         disabled={resetting}
         aria-pressed={params.filter === "bw"}
-        onclick={() => { params.filter = "bw"; scheduleSave(); }}>{s.filterBw}</button
+        onclick={() => { params.filter = "bw"; markGesture(); scheduleSave(); }}>{s.filterBw}</button
       >
     </div>
   {/if}

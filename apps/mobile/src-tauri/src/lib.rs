@@ -25,6 +25,17 @@ pub fn run() {
             app.manage(store);
             Ok(())
         })
+        // R7c R3-005: the `store_*`/`export_*` app commands need NO
+        // capability entries. Tauri enforces the ACL only on `plugin:*`
+        // commands (or when the app ships its own permission manifest —
+        // this app has no `src-tauri/permissions/` dir, so `has_app_acl`
+        // is false and local app commands are always allowed). This is
+        // why `capabilities/default.json` lists only `core:default` and
+        // `capture:default` while every `store_*` command works. Plugin
+        // commands are different: each one needs its `allow-*` entry in
+        // the plugin's `permissions/default.toml` (missing it silently
+        // denies at runtime — that is how `current_location` shipped
+        // without working in R6).
         .invoke_handler(tauri::generate_handler![
             store::commands::store_create_batch,
             store::commands::store_rename_batch,

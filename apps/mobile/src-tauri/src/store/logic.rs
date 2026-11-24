@@ -506,8 +506,11 @@ impl Store {
     }
 
     pub fn delete_batch(&self, id: &str) -> StoreResult<()> {
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let exists: Option<String> = conn
+        // R7c R3-007: the tombstones go in one transaction, edit_state
+        // rows included, so none outlive their batch.
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let exists: Option<String> = tx
             .query_row("SELECT id FROM batches WHERE id = ?1", rusqlite::params![id], |row| {
                 row.get(0)
             })
@@ -516,7 +519,7 @@ impl Store {
         if exists.is_none() {
             return Err("batch not found".to_string());
         }
-        let remaining: i64 = conn
+        let remaining: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM items WHERE batch_id = ?1 AND deleted = 0",
                 rusqlite::params![id],
@@ -528,20 +531,34 @@ impl Store {
         }
         // Only tombstones remain: purge them (export rows keep their own
         // history via export_items, which reference item ids as plain text).
-        conn.execute(
+        tx.execute(
             "DELETE FROM markers WHERE item_id IN (SELECT id FROM items WHERE batch_id = ?1)",
             rusqlite::params![id],
         )
         .map_err(|e| e.to_string())?;
-        conn.execute(
+        tx.execute(
             "DELETE FROM consent WHERE item_id IN (SELECT id FROM items WHERE batch_id = ?1)",
             rusqlite::params![id],
         )
         .map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM items WHERE batch_id = ?1", rusqlite::params![id])
+        // Before the items go: every item-level row of this batch, plus
+        // any row whose target is already gone (R7c R3-007). Page rows of
+        // tombstoned items are unattributable — delete_item removed their
+        // pages — so dangling pre-R7c rows are swept by reference: a
+        // target named by no item and no page is garbage by definition.
+        tx.execute(
+            "DELETE FROM edit_state
+             WHERE target_id IN (SELECT id FROM items WHERE batch_id = ?1)
+             OR (target_id NOT IN (SELECT id FROM items)
+                 AND target_id NOT IN (SELECT page_id FROM pages))",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM items WHERE batch_id = ?1", rusqlite::params![id])
             .map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM batches WHERE id = ?1", rusqlite::params![id])
+        tx.execute("DELETE FROM batches WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -848,8 +865,12 @@ impl Store {
     }
 
     pub fn delete_item(&self, item_id: &str) -> StoreResult<()> {
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let deleted: Option<i64> = conn
+        // R7c R3-007: files, pages and every edit_state row of the item
+        // (its own plus its pages') go in one transaction, so no
+        // edit_state row ever outlives its item.
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let deleted: Option<i64> = tx
             .query_row(
                 "SELECT deleted FROM items WHERE id = ?1",
                 rusqlite::params![item_id],
@@ -861,7 +882,7 @@ impl Store {
             return Err("item not found".to_string());
         }
         // Remove the bytes from disk (best effort) with their rows.
-        let rels: Vec<String> = conn
+        let rels: Vec<String> = tx
             .prepare("SELECT rel_path FROM files WHERE item_id = ?1")
             .map_err(|e| e.to_string())?
             .query_map(rusqlite::params![item_id], |row| row.get(0))
@@ -874,16 +895,24 @@ impl Store {
                 let _ = std::fs::remove_file(&abs);
             }
         }
-        conn.execute("DELETE FROM files WHERE item_id = ?1", rusqlite::params![item_id])
+        tx.execute("DELETE FROM files WHERE item_id = ?1", rusqlite::params![item_id])
             .map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM pages WHERE item_id = ?1", rusqlite::params![item_id])
+        // Before the pages go: the item-level row plus every page row.
+        tx.execute(
+            "DELETE FROM edit_state WHERE target_id = ?1
+             OR target_id IN (SELECT page_id FROM pages WHERE item_id = ?1)",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM pages WHERE item_id = ?1", rusqlite::params![item_id])
             .map_err(|e| e.to_string())?;
-        conn.execute(
+        tx.execute(
             "UPDATE items SET deleted = 1 WHERE id = ?1",
             rusqlite::params![item_id],
         )
         .map_err(|e| e.to_string())?;
-        bump_revision(&conn, item_id)?;
+        bump_revision(&tx, item_id)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -998,8 +1027,11 @@ impl Store {
     }
 
     pub fn delete_page(&self, page_id: &str) -> StoreResult<()> {
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let (item_id, deleted): (String, i64) = conn
+        // R7c R3-007: the page, its files and its edit_state row go in one
+        // transaction, so no edit_state row ever outlives its page.
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let (item_id, deleted): (String, i64) = tx
             .query_row(
                 "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
                  WHERE pages.page_id = ?1",
@@ -1012,7 +1044,7 @@ impl Store {
         if deleted != 0 {
             return Err("item is deleted".to_string());
         }
-        let remaining: i64 = conn
+        let remaining: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM pages WHERE item_id = ?1",
                 rusqlite::params![item_id],
@@ -1022,11 +1054,17 @@ impl Store {
         if remaining <= 1 {
             return Err("a document keeps at least one page".to_string());
         }
-        self.remove_page_files_locked(&conn, page_id)?;
-        conn.execute("DELETE FROM pages WHERE page_id = ?1", rusqlite::params![page_id])
+        self.remove_page_files_locked(&tx, page_id)?;
+        tx.execute(
+            "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![page_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM pages WHERE page_id = ?1", rusqlite::params![page_id])
             .map_err(|e| e.to_string())?;
-        densify_positions(&conn, &item_id)?;
-        bump_revision(&conn, &item_id)?;
+        densify_positions(&tx, &item_id)?;
+        bump_revision(&tx, &item_id)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1081,102 +1119,120 @@ impl Store {
     /// untouched. Bumps the revision exactly once, and only when an
     /// edited file actually existed; without one it still clears the
     /// params and reports `false`.
+    ///
+    /// R7c R3-006: the row deletes, the `edit_state` clear and the
+    /// revision bump commit in ONE transaction; the files unlink only
+    /// after the commit. An orphan file on disk is safer than a row
+    /// pointing at a missing file, so unlink errors are logged and
+    /// ignored — they never fail the reset.
     pub fn remove_page_edited(&self, page_id: &str) -> StoreResult<bool> {
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let (item_id, deleted): (String, i64) = conn
-            .query_row(
-                "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
-                 WHERE pages.page_id = ?1",
+        let (rels, removed) = {
+            let mut conn = self.conn.lock().map_err(lock_err)?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let (item_id, deleted): (String, i64) = tx
+                .query_row(
+                    "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
+                     WHERE pages.page_id = ?1",
+                    rusqlite::params![page_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "page not found".to_string())?;
+            if deleted != 0 {
+                return Err("item is deleted".to_string());
+            }
+            let rels: Vec<String> = tx
+                .prepare("SELECT rel_path FROM files WHERE page_id = ?1 AND role = 'edited'")
+                .map_err(|e| e.to_string())?
+                .query_map(rusqlite::params![page_id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            let removed = tx
+                .execute(
+                    "DELETE FROM files WHERE page_id = ?1 AND role = 'edited'",
+                    rusqlite::params![page_id],
+                )
+                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM edit_state WHERE target_id = ?1",
                 rusqlite::params![page_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "page not found".to_string())?;
-        if deleted != 0 {
-            return Err("item is deleted".to_string());
-        }
-        let rels: Vec<String> = conn
-            .prepare("SELECT rel_path FROM files WHERE page_id = ?1 AND role = 'edited'")
-            .map_err(|e| e.to_string())?
-            .query_map(rusqlite::params![page_id], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
+            if removed > 0 {
+                bump_revision(&tx, &item_id)?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            (rels, removed)
+        };
         for rel in &rels {
             let abs = self.files_dir.join(rel);
             if abs.is_file() {
-                let _ = std::fs::remove_file(&abs);
+                if let Err(e) = std::fs::remove_file(&abs) {
+                    eprintln!("remove_page_edited: cannot unlink {rel}: {e}");
+                }
             }
         }
-        let removed = conn
-            .execute(
-                "DELETE FROM files WHERE page_id = ?1 AND role = 'edited'",
-                rusqlite::params![page_id],
-            )
-            .map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM edit_state WHERE target_id = ?1",
-            rusqlite::params![page_id],
-        )
-        .map_err(|e| e.to_string())?;
-        if removed > 0 {
-            bump_revision(&conn, &item_id)?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        Ok(removed > 0)
     }
 
     /// «Restablecer» for a photo item: same contract as
     /// `remove_page_edited`, scoped to the item-level edited file
     /// (`page_id IS NULL`). Document pages are never touched here.
+    /// Same R7c R3-006 ordering: rows + revision commit first, files
+    /// unlink after; unlink errors are logged and ignored.
     pub fn remove_photo_edited(&self, item_id: &str) -> StoreResult<bool> {
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let deleted: i64 = conn
-            .query_row(
-                "SELECT deleted FROM items WHERE id = ?1",
+        let (rels, removed) = {
+            let mut conn = self.conn.lock().map_err(lock_err)?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let deleted: i64 = tx
+                .query_row(
+                    "SELECT deleted FROM items WHERE id = ?1",
+                    rusqlite::params![item_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "item not found".to_string())?;
+            if deleted != 0 {
+                return Err("item is deleted".to_string());
+            }
+            let rels: Vec<String> = tx
+                .prepare(
+                    "SELECT rel_path FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'"
+                )
+                .map_err(|e| e.to_string())?
+                .query_map(rusqlite::params![item_id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            let removed = tx
+                .execute(
+                    "DELETE FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'",
+                    rusqlite::params![item_id],
+                )
+                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM edit_state WHERE target_id = ?1",
                 rusqlite::params![item_id],
-                |row| row.get(0),
             )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "item not found".to_string())?;
-        if deleted != 0 {
-            return Err("item is deleted".to_string());
-        }
-        let rels: Vec<String> = conn
-            .prepare(
-                "SELECT rel_path FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'"
-            )
-            .map_err(|e| e.to_string())?
-            .query_map(rusqlite::params![item_id], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
+            if removed > 0 {
+                bump_revision(&tx, item_id)?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            (rels, removed)
+        };
         for rel in &rels {
             let abs = self.files_dir.join(rel);
             if abs.is_file() {
-                let _ = std::fs::remove_file(&abs);
+                if let Err(e) = std::fs::remove_file(&abs) {
+                    eprintln!("remove_photo_edited: cannot unlink {rel}: {e}");
+                }
             }
         }
-        let removed = conn
-            .execute(
-                "DELETE FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'",
-                rusqlite::params![item_id],
-            )
-            .map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM edit_state WHERE target_id = ?1",
-            rusqlite::params![item_id],
-        )
-        .map_err(|e| e.to_string())?;
-        if removed > 0 {
-            bump_revision(&conn, item_id)?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        Ok(removed > 0)
     }
 
     // -- files ----------------------------------------------------------

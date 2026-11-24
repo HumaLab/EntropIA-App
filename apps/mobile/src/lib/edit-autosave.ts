@@ -6,9 +6,15 @@
  * the latest value). Every save runs from the ORIGINAL file, so quality
  * never degrades by re-editing an edited file.
  *
- * Pure scheduling logic: the caller supplies `run` (native edit +
- * store persist). Status fans out through `onStatus` for the small
+ * Pure scheduling logic: the caller supplies `run` (native edit + store
+ * persist). Status fans out through `onStatus` for the small
  * «Guardando… / Guardado» line and the error banner with retry.
+ *
+ * R7c R3-004: there is exactly ONE pending slot and it is latest-wins. A
+ * gesture that lands while a save runs (or after it failed) replaces the
+ * slot; the failed value only survives for retry when nothing newer
+ * arrived. Retry therefore re-runs only the latest value, exactly once —
+ * a stale value can never replay behind (or after) a newer gesture.
  */
 
 export type AutosaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
@@ -37,12 +43,13 @@ export class EditAutosaver<T> {
   private readonly debounceMs: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
-  private queued: T | null = null;
-  private hasQueued = false;
-  private lastValue: T | null = null;
-  private hasLast = false;
+  /** The single latest-wins pending slot (R7c R3-004). */
+  private pending: T | null = null;
+  private hasPending = false;
   private current: AutosaveStatus = "idle";
   private failure: string | null = null;
+  /** Waiters for the pipeline to settle (used by `drain`). */
+  private settled: Array<() => void> = [];
 
   constructor(
     private readonly handlers: AutosaveHandlers<T>,
@@ -65,31 +72,50 @@ export class EditAutosaver<T> {
 
   /** Latest finished gesture: debounce, then save (coalesced, serial). */
   request(value: T): void {
-    this.lastValue = value;
-    this.hasLast = true;
+    // Latest wins: a newer gesture always replaces the pending slot,
+    // including a value left behind by a failed save.
+    this.pending = value;
+    this.hasPending = true;
     this.failure = null;
     if (this.running) {
-      // A save is in flight: collapse into one follow-up save.
-      this.queued = value;
-      this.hasQueued = true;
+      // A save is in flight: it collapses into one follow-up save with
+      // this latest value once the loop below reaches it.
       return;
     }
     this.setStatus("pending");
     this.restartTimer();
   }
 
-  /** Retry the last value now (error banner button). */
+  /** Retry the latest value now (error banner button). */
   retry(): void {
-    if (this.current !== "error" || !this.hasLast || this.running) return;
+    if (this.current !== "error" || !this.hasPending || this.running) return;
     this.clearTimer();
     void this.flush();
+  }
+
+  /**
+   * R7c R3-002 («Listo»): run whatever is waiting now and wait until the
+   * pipeline settles. Resolves `true` when everything is saved, `false`
+   * when the save failed — the caller keeps the editor open with the
+   * error and the retry button instead of dropping the gesture.
+   */
+  async drain(): Promise<boolean> {
+    this.clearTimer();
+    for (;;) {
+      // A no-op when another loop is running or nothing is pending; the
+      // wait below then covers the in-flight work.
+      await this.flush();
+      if (!this.running) break;
+      await this.whenSettled();
+    }
+    return this.current !== "error";
   }
 
   /** Drop a pending debounced save (unmount / reset). */
   cancel(): void {
     this.clearTimer();
-    this.queued = null;
-    this.hasQueued = false;
+    this.pending = null;
+    this.hasPending = false;
     // An in-flight save still finishes and reports itself; a mere
     // pending request goes back to idle.
     if (!this.running) this.setStatus("idle");
@@ -111,30 +137,49 @@ export class EditAutosaver<T> {
   }
 
   private async flush(): Promise<void> {
-    if (this.running || !this.hasLast) return;
-    const value = this.lastValue as T;
-    this.running = true;
-    this.setStatus("saving");
-    try {
-      await this.handlers.run(value);
-    } catch (failure) {
+    if (this.running) return;
+    while (this.hasPending) {
+      const value = this.pending as T;
+      this.pending = null;
+      this.hasPending = false;
+      this.running = true;
+      this.setStatus("saving");
+      try {
+        await this.handlers.run(value);
+      } catch (failure) {
+        this.running = false;
+        // Keep the failed value for retry only when nothing newer
+        // arrived mid-save: a newer gesture already replaced the slot
+        // and supersedes the failure (every save runs from the original
+        // with the full snapshot, so the newest value alone is enough).
+        if (!this.hasPending) {
+          this.pending = value;
+          this.hasPending = true;
+        }
+        this.failure = errorMessage(failure);
+        this.setStatus("error");
+        this.notifySettled();
+        return;
+      }
       this.running = false;
-      this.failure = errorMessage(failure);
-      this.setStatus("error");
-      return;
-    }
-    this.running = false;
-    if (this.hasQueued) {
-      // Changes arrived mid-save: one follow-up save, immediately
-      // (already debounced while the first ran), still serialized.
-      const next = this.queued as T;
-      this.queued = null;
-      this.hasQueued = false;
-      this.lastValue = next;
-      void this.flush();
-      return;
+      // A gesture that landed mid-save left the slot full: loop around
+      // for one follow-up save, immediately (already debounced while the
+      // first ran) and still serialized.
     }
     this.setStatus("saved");
+    this.notifySettled();
+  }
+
+  private whenSettled(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.settled.push(resolve);
+    });
+  }
+
+  private notifySettled(): void {
+    const waiters = this.settled;
+    this.settled = [];
+    for (const waiter of waiters) waiter();
   }
 
   private setStatus(status: AutosaveStatus): void {

@@ -127,6 +127,49 @@ export function parseEditParams(raw: unknown): EditParams {
   };
 }
 
+/**
+ * R7c R3-003: decide how the editor opens when an edited file may predate
+ * the params table. Pages/photos edited before R7a have an edited file
+ * but no `edit_state` row: the params behind that file are unknowable
+ * (the file is the only record), so the editor opens from the identity
+ * edit with a warning banner instead of silently replacing the file on
+ * open. What IS known is prefilled: the stored `files.filter` for
+ * documents (photos keep the pre-filter pipeline, always `original`).
+ *
+ * The editor additionally arms a gesture guard on `legacy: true` so the
+ * first committed save only happens after a real user gesture (drag end,
+ * ruler release, rotation, filter change) — browsing modes never replaces
+ * the legacy file — and «Restablecer» keeps working from the identity.
+ */
+export interface LegacyEditInput {
+  /** Persisted params (`store_get_edit_state`) or null for a fresh edit. */
+  initialParamsJson: string | null;
+  /** Whether an edited file already exists for this page/item. */
+  hasEditedFile: boolean;
+  /** Stored `files.filter` of the edited file (documents only). */
+  storedFilter?: unknown;
+}
+
+export interface ResolvedInitialEdit {
+  params: EditParams;
+  /**
+   * True for a pre-R7a edit: show «Esta página tiene una edición
+   * anterior…» and guard the file until the first gesture.
+   */
+  legacy: boolean;
+}
+
+export function resolveInitialEdit(input: LegacyEditInput): ResolvedInitialEdit {
+  const params = parseEditParams(input.initialParamsJson);
+  if (input.initialParamsJson !== null || !input.hasEditedFile) {
+    return { params, legacy: false };
+  }
+  return {
+    params: { ...params, filter: parseEditFilter(input.storedFilter) },
+    legacy: true,
+  };
+}
+
 /** Params → the JSON stored in `edit_state`. */
 export function serializeEditParams(params: EditParams): string {
   return JSON.stringify({

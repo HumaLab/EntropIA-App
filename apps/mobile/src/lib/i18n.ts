@@ -68,6 +68,8 @@ export const es = {
   editModePersp: "Perspectiva",
   quadHint: "Arrastrá las 4 esquinas sobre la vista previa",
   quadInvalid: "Las esquinas no forman un recorte válido: revisalas",
+  legacyEditBanner:
+    "Esta página tiene una edición anterior. Al editar se reemplaza.",
   cornersSuggested: "Esquinas sugeridas: revisalas",
   suggestingCorners: "Buscando esquinas…",
   filterLabel: "Filtro de la versión editada",
@@ -315,6 +317,8 @@ export const en: Strings = {
   editModePersp: "Perspective",
   quadHint: "Drag the 4 corners over the preview",
   quadInvalid: "The corners don't form a valid crop: please check them",
+  legacyEditBanner:
+    "This page has a previous edit. Editing replaces it.",
   cornersSuggested: "Suggested corners: please check",
   suggestingCorners: "Looking for corners…",
   filterLabel: "Edited version filter",

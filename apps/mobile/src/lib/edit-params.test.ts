@@ -4,6 +4,7 @@ import {
   emptyEditParams,
   hasEdits,
   parseEditParams,
+  resolveInitialEdit,
   serializeEditParams,
   type EditParams,
 } from "./edit-params";
@@ -64,6 +65,59 @@ describe("parseEditParams", () => {
     expect(params.straighten).toBe(15);
     // A degenerate quad never persists: the editor reopens on the inset.
     expect(params.quad).toEqual(emptyEditParams().quad);
+  });
+});
+
+describe("resolveInitialEdit", () => {
+  // R7c R3-003: pages/photos edited before R7a have an edited file but no
+  // edit_state. The editor must prefill what is known, warn with a banner,
+  // and never silently replace the file on open.
+  it("treats an edited file without params as a legacy edit", () => {
+    const resolved = resolveInitialEdit({
+      initialParamsJson: null,
+      hasEditedFile: true,
+      storedFilter: "bw",
+    });
+    expect(resolved.legacy).toBe(true);
+    // What is known is prefilled (the stored filter for documents).
+    expect(resolved.params.filter).toBe("bw");
+    // Everything else stays at the identity edit.
+    expect(resolved.params).toEqual({
+      ...emptyEditParams(),
+      filter: "bw",
+    });
+  });
+
+  it("falls back to the original filter when nothing stored is known", () => {
+    const resolved = resolveInitialEdit({
+      initialParamsJson: null,
+      hasEditedFile: true,
+    });
+    expect(resolved.legacy).toBe(true);
+    expect(resolved.params).toEqual(emptyEditParams());
+  });
+
+  it("is not legacy when params exist or no edited file exists", () => {
+    const params = serializeEditParams({
+      ...emptyEditParams(),
+      quarterTurns: 1,
+    });
+    const stored = resolveInitialEdit({
+      initialParamsJson: params,
+      hasEditedFile: true,
+      storedFilter: "bw",
+    });
+    // Stored params win over the file: no banner, no prefill.
+    expect(stored.legacy).toBe(false);
+    expect(stored.params.quarterTurns).toBe(1);
+    expect(stored.params.filter).toBe("original");
+
+    const fresh = resolveInitialEdit({
+      initialParamsJson: null,
+      hasEditedFile: false,
+    });
+    expect(fresh.legacy).toBe(false);
+    expect(fresh.params).toEqual(emptyEditParams());
   });
 });
 

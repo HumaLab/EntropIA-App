@@ -92,4 +92,112 @@ describe("EditAutosaver", () => {
     expect(run).not.toHaveBeenCalled();
     expect(saver.status).toBe("idle");
   });
+
+  // R7c R3-002: «Listo» flushes instead of cancelling: a rotation followed
+  // by Listo within the debounce window must still be saved, exactly once.
+  it("drains the pending value now instead of dropping it", async () => {
+    const run = vi.fn(async (_value: number) => {});
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 500 });
+    saver.request(1);
+    // No waiting for the debounce: Listo flushes immediately.
+    expect(await saver.drain()).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(1);
+    expect(saver.status).toBe("saved");
+  });
+
+  it("drain waits out an in-flight save and its coalesced follow-up", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const seen: number[] = [];
+    const run = vi.fn(async (value: number) => {
+      seen.push(value);
+      await gate;
+    });
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 10 });
+    saver.request(1);
+    await sleep(50);
+    expect(run).toHaveBeenCalledTimes(1);
+    saver.request(2);
+    const draining = saver.drain();
+    release();
+    expect(await draining).toBe(true);
+    expect(seen).toEqual([1, 2]);
+    expect(saver.status).toBe("saved");
+  });
+
+  it("drain reports failure so Listo stays open with the error", async () => {
+    const run = vi.fn(async (_value: number) => {
+      throw new Error("sin señal");
+    });
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 10 });
+    saver.request(1);
+    expect(await saver.drain()).toBe(false);
+    expect(saver.status).toBe("error");
+    expect(saver.lastError).toBe("sin señal");
+  });
+
+  // R7c R3-004: one latest-wins pending slot. A failed value never replays
+  // behind a newer gesture, and retry runs only the latest value once.
+  it("a gesture that lands mid-save wins over the failed value", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = vi.fn(async (value: number) => {
+      await gate;
+      if (value === 1) throw new Error("corte");
+    });
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 10 });
+    saver.request(1);
+    await sleep(50);
+    saver.request(2);
+    release();
+    await sleep(80);
+    // The first save failed; the newer gesture is the only pending value.
+    expect(saver.status).toBe("error");
+    expect(run).toHaveBeenCalledTimes(1);
+    saver.retry();
+    await sleep(80);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(2);
+    expect(saver.status).toBe("saved");
+    await sleep(60);
+    // No stale replay of the failed value behind the newer one.
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("a new gesture after a failure replaces the pending value", async () => {
+    const run = vi.fn(async (_value: number) => {});
+    run.mockRejectedValueOnce(new Error("corte"));
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 20 });
+    saver.request(1);
+    await sleep(80);
+    expect(saver.status).toBe("error");
+    saver.request(2);
+    saver.retry();
+    await sleep(80);
+    // The failed value never replays: only the newest gesture is saved.
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(2);
+    expect(saver.status).toBe("saved");
+  });
+
+  it("retry after a failure saves the failed value exactly once", async () => {
+    const run = vi.fn(async (_value: number) => {});
+    run.mockRejectedValueOnce(new Error("corte"));
+    const saver = new EditAutosaver<number>({ run }, { debounceMs: 20 });
+    saver.request(7);
+    await sleep(80);
+    expect(saver.status).toBe("error");
+    saver.retry();
+    await sleep(80);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(7);
+    expect(saver.status).toBe("saved");
+    await sleep(60);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });

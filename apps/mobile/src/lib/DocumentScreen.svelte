@@ -334,6 +334,8 @@
               originalSrcPath={original.relPath}
               originalPreviewSrc={thumbs[original.relPath] ?? null}
               initialParamsJson={storedParams}
+              hasEditedFile={edited !== undefined}
+              storedFilter={edited?.filter ?? "original"}
               showFilter
               onClose={() => {
                 editingPageId = null;
