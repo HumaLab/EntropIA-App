@@ -18,7 +18,7 @@ Valida con `package-v1.schema.json`. Lo que el schema no puede expresar está en
 | Manifiesto | `data/entropia-package.json`, versión 1, claves en inglés |
 | Fotos | JPEG (`.jpg`), hasta 100 MP; el original no se toca; sin ubicación salvo GPS prendido |
 | Audio | AAC-LC en ADTS (`.aac`), 48 kHz, mono, 128 kbps; un archivo por entrevista, inmutable |
-| Duración | `duration_ms` = tramas × 1024 × 1000 / 48000, redondeado; tolerancia de una trama |
+| Duración | `duration_ms` = tramas × 1024 × 1000 / 48000, redondeado; tolerancia `\|declarado − contado\| ≤ 22 ms` (una trama de 1024/48000 s = 21,333… ms más redondeo) |
 | Corte | Se sigue en el mismo archivo y se deja la marca `corte` |
 | Consentimiento | Estado `pending` / `granted` / `denied`; solo viaja `granted`; dos permisos aparte |
 | Huella | Primeros 8 hex del sha256 de `manifest-sha256.txt` |
@@ -173,7 +173,8 @@ la ficha: van en `participants` (equivalen a `contributor` como
   píxeles del original no se tocan.
 - **Audio:** AAC-LC en ADTS (`.aac`), 48 kHz, mono; conviene 128 kbps.
   `duration_ms` = tramas × 1024 × 1000 / 48000, redondeado al milisegundo. Vale
-  una diferencia de hasta una trama (21 ms) contra lo contado.
+  `|declarado − contado| ≤ 22 ms`: una trama dura 1024/48000 s = 21,333… ms y
+  los 22 ms cubren la trama más el redondeo al milisegundo.
 - **Tiempos:** los `ms` se miden sobre la línea de tramas, sin contar pausas.
   En `granted` tiene que cumplirse `0 ≤ start_ms < end_ms ≤ duration_ms`, y
   cada marcador `0 ≤ ms ≤ duration_ms`.
@@ -231,10 +232,12 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `case_collision` | Dos nombres que chocan por mayúsculas o Unicode (NFC + casefold) | paquete |
 | `too_many_entries` | Más de 100 000 entradas en el zip | paquete |
 | `file_too_large` | Entrada que supera 1 GiB descomprimida | paquete |
+| `package_too_large` | Total descomprimido que supera 100 GiB | paquete |
 | `manifest_too_large` | `entropia-package.json` que supera 10 MiB | paquete |
 | `tag_file_too_large` | Archivo BagIt que supera 10 MiB | paquete |
 | `fetch_txt_present` | Existe `fetch.txt` | paquete |
 | `missing_tag_file` | Falta `bagit.txt`, `bag-info.txt`, `manifest-sha256.txt` o `tagmanifest-sha256.txt` | paquete |
+| `invalid_bagit_declaration` | `bagit.txt` sin sus dos líneas requeridas (`BagIt-Version: 1.0` y `Tag-File-Character-Encoding: UTF-8`) | paquete |
 | `checksum_mismatch` | Bytes descomprimidos ≠ sha256 de `manifest-sha256.txt` | paquete: un archivo dañado indica una copia fallida y se vuelve a exportar entero |
 | `manifest_sha_mismatch` | `files[].sha256` ≠ `manifest-sha256.txt` para la misma ruta | ítem |
 | `byte_count_mismatch` | `files[].bytes` ≠ bytes reales descomprimidos | ítem |
@@ -244,7 +247,8 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `schema_violation` | No cumple `package-v1.schema.json` (tipo, enum, patrón, campo obligatorio) | paquete o ítem, según el puntero |
 | `future_schema_version` | `schema_version` mayor que la conocida | paquete |
 | `missing_file` | `files[]` o el manifiesto referencia un archivo ausente en el zip | paquete |
-| `unreferenced_file` | Archivo de `data/` (salvo el manifiesto) sin referencia en ningún `files[]` | paquete |
+| `unexpected_entry` | Entrada de archivo fuera de `data/` que no es uno de los cuatro tag files | paquete |
+| `unreferenced_file` | Archivo dentro de `data/` (salvo el manifiesto) sin referencia en ningún `files[]` | paquete |
 | `duplicate_file_reference` | Misma ruta de `data/` en dos `files[]` | paquete |
 | `duplicate_item_id` | `item.id` repetido (se rechazan los ítems implicados) | ítem |
 | `duplicate_page_id` | `page_id` repetido (se rechazan los ítems implicados) | ítem |
@@ -256,12 +260,28 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `jpeg_corrupt` | JPEG con cabecera y fin válidos pero dañado en el medio (solo se ve al decodificar entero) | ítem |
 | `image_too_large` | Imagen de más de 100 MP | ítem |
 | `not_aac_lc` | Audio que no es AAC-LC en ADTS de 48 kHz mono | ítem |
-| `duration_mismatch` | `duration_ms` difiere en más de una trama de lo contado | ítem |
+| `duration_mismatch` | `duration_ms` con `|declarado − contado| > 22 ms` | ítem |
 | `consent_out_of_bounds` | En `granted`: falta `end_ms` o no cumple `0 ≤ start_ms < end_ms ≤ duration_ms` | ítem |
 | `marker_out_of_bounds` | Marcador con `ms` fuera de `0 ≤ ms ≤ duration_ms` | ítem |
 | `revision_content_conflict` | Misma `revision` con distinto contenido (importador) | ítem |
 | `original_changed` | Cambió el original de un `page_id` entre revisiones (importador) | ítem |
 | `audio_changed` | Cambió el sha256 del audio entre revisiones (importador) | ítem |
+
+## Precedencia de códigos
+
+Un paquete puede romper varias reglas a la vez. El validador lista todos los
+errores, pero cada ítem informa un código principal: el primero en el orden
+de validación, con la regla más específica primero. En particular,
+`extension_role_mismatch` gana a `schema_violation` en `files[].path`: una
+ruta con extensión que no corresponde al rol se informa como
+`extension_role_mismatch`, aunque también rompa el patrón del schema.
+
+Dos ejemplos inválidos arrastran errores de consecuencia documentados en
+`expected.json`: `encrypted` deja la entrada ilegible y por eso también
+fallan `checksum_mismatch` y `payload_oxum_mismatch`; `unicode-collision`
+usa nombres que no pueden ser referencias válidas del schema, así que viajan
+como archivos extra y además se informan como `unreferenced_file`. La
+cascada es esperada: el código esperado sigue siendo el primero.
 
 ## Reglas fuera del schema
 
@@ -276,7 +296,7 @@ el importador/validador, no el schema:
 - Estructura: exactamente un `original` por página, `edited` exige `original`,
   entrevista con exactamente un `audio`.
 - Formatos: JPEG decodificado entero ≤ 100 MP; audio AAC-LC ADTS 48 kHz mono;
-  `duration_ms` contra las tramas con tolerancia de una trama.
+  `duration_ms` contra las tramas con `|declarado − contado| ≤ 22 ms`.
 - Tiempos: tramo de consentimiento y marcadores dentro del audio.
 - Zip: rutas, enlaces, cifrado, duplicados, choques de mayúsculas/Unicode,
   topes de entradas y tamaños, espacio libre.

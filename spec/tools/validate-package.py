@@ -20,11 +20,13 @@ What is checked (every rule of the spec that a single package can show):
   entries (``encrypted_entry``), exact duplicate names (``duplicate_entry``),
   case/Unicode collisions on NFC + casefold (``case_collision``), entry-count
   cap read from the end-of-central-directory record before the index is
-  opened (``too_many_entries``), per-entry and total decompressed size caps
-  counted on the bytes actually produced by the decompressor
-  (``file_too_large``), manifest/tag-file caps enforced before parsing
+  opened (``too_many_entries``), per-entry decompressed size cap counted on
+  the bytes actually produced by the decompressor (``file_too_large``),
+  total decompressed size cap (``package_too_large``),
+  manifest/tag-file caps enforced before parsing
   (``manifest_too_large``, ``tag_file_too_large``).
-* BagIt: required tag files (``missing_tag_file``), no ``fetch.txt``
+* BagIt: required tag files (``missing_tag_file``), ``bagit.txt``
+  declaration lines (``invalid_bagit_declaration``), no ``fetch.txt``
   (``fetch_txt_present``), ``manifest-sha256.txt`` cross-check against the
   real bytes (``checksum_mismatch``: package scope, the whole package is
   rejected per L2), ``Payload-Oxum`` (``payload_oxum_mismatch``),
@@ -41,7 +43,8 @@ What is checked (every rule of the spec that a single package can show):
   Schema engine: ``additionalProperties`` is always ignored (unknown fields
   are allowed, as the contract requires), and no other keywords apply.
 * Cross-checks ``files[]`` vs BagIt: unknown path in the zip
-  (``missing_file``), ``data/`` file referenced nowhere
+  (``missing_file``), stray file entry outside ``data/`` that is not a tag
+  file (``unexpected_entry``), ``data/`` file referenced nowhere
   (``unreferenced_file``), one path in two ``files[]``
   (``duplicate_file_reference``), ``files[].sha256`` vs the manifest line
   (``manifest_sha_mismatch``, item), ``files[].bytes`` vs the real bytes
@@ -51,14 +54,14 @@ What is checked (every rule of the spec that a single package can show):
   rejected), exactly one ``original`` per page (``page_two_originals``),
   ``edited`` requires its ``original`` (``edited_without_original``),
   interviews carry exactly one ``audio`` file and documents/photos carry no
-  ``audio`` (reported as ``extension_role_mismatch``; see mapping note).
+  ``audio`` (reported as ``extension_role_mismatch``; see Precedence above).
 * Formats: JPEG signature ``FF D8`` (``content_extension_mismatch``),
   SOF dimensions with a 100 MP cap (``image_too_large``), missing EOI or a
   cut segment (``jpeg_truncated``), invalid/reserved markers in the header or
   in the entropy segment (``jpeg_corrupt``); ADTS frame scan with the same
   rules as ``scripts/adts-info.py`` (syncword, zero layer bits, LC profile,
   consistent stream) requiring 48 kHz mono (``not_aac_lc``); ``duration_ms``
-  against the counted frames with one-frame tolerance
+  against the counted frames with ``|declared - computed| <= 22 ms``
   (``duration_mismatch``); ``granted`` consent windows and marker positions
   against the counted duration (``consent_out_of_bounds``,
   ``marker_out_of_bounds``).
@@ -76,13 +79,14 @@ as detected. Files that fail the signature check report
 Single-package limits (documented, not bugs): ``revision_content_conflict``,
 ``original_changed`` and ``audio_changed`` compare revisions across imports,
 so a lone package cannot exhibit them and this validator never emits them.
-The 100 GiB total-decompressed ceiling has no dedicated code in the spec, so
-it is reported as ``file_too_large`` at package scope. A ``bagit.txt``
-without its two required lines is reported as ``missing_tag_file`` (the
-required tag declaration is absent). A stray non-tag file outside ``data/``
-is reported as ``unreferenced_file``. Where the schema ``path`` pattern and
-the role/extension rule overlap, the more specific
-``extension_role_mismatch`` wins.
+Precedence: every applicable package error is listed; each item reports all
+of its errors with the first one as its primary code. Where the schema
+``path`` pattern and the role/extension rule overlap, the more specific
+``extension_role_mismatch`` wins over ``schema_violation``. Two examples
+cascade by design (see ``spec/package-v1.md`` "Precedencia de códigos"):
+``encrypted`` is unreadable so ``checksum_mismatch`` and
+``payload_oxum_mismatch`` follow, and ``unicode-collision`` names cannot be
+schema-valid references so the extra files are also ``unreferenced_file``.
 
 Every content stream is read with a 1 MiB buffer; per-entry hashes and byte
 counts come from those streamed bytes, never from zip metadata. The
@@ -110,9 +114,8 @@ MAX_ENTRIES = 100000
 MAX_TOTAL_BYTES = 100 * 1024 * 1024 * 1024
 IMAGE_MAX_PIXELS = 100 * 1000 * 1000
 KNOWN_SCHEMA_VERSION = 1
-# One ADTS frame at 48 kHz lasts 1024*1000/48000 = 21.33 ms; the rounded
-# millisecond values of two durations one frame apart differ by 21 or 22,
-# so a one-frame tolerance is <= 22 ms.
+# One ADTS frame at 48 kHz lasts 1024/48000 s = 21.333... ms. The rule is
+# |declared - computed| <= 22 ms: one frame plus rounding to the millisecond.
 DURATION_TOLERANCE_MS = 22
 AUDIO_SAMPLE_RATE = 48000
 AUDIO_CHANNELS = 1
@@ -930,7 +933,7 @@ def validate(path, limits):
             if base == "fetch.txt":
                 package_error("fetch_txt_present", "fetch.txt present at %r" % name)
             elif not (name in TAG_FILES or name.startswith("data/")):
-                package_error("unreferenced_file", "stray file outside data/: %r" % name)
+                package_error("unexpected_entry", "unexpected entry outside data/: %r" % name)
             entries[name] = info
             # Stream content with a 1 MiB buffer.
             digest = hashlib.sha256()
@@ -955,12 +958,12 @@ def validate(path, limits):
                               "cannot decompress %r: %s" % (name, read_error))
             if too_big:
                 package_error("file_too_large",
-                              "%r exceeds %d bytes decompressed" % (name, size))
+                              "%r exceeds %d bytes decompressed" % (name, max_file))
             real[name] = {"size": size, "sha": digest.hexdigest(),
                           "error": read_error}
             total_bytes += size
         if total_bytes > max_total:
-            package_error("file_too_large",
+            package_error("package_too_large",
                           "total decompressed %d bytes exceed %d"
                           % (total_bytes, max_total))
 
@@ -981,7 +984,7 @@ def validate(path, limits):
         if "bagit.txt" in tag_data:
             text = tag_data["bagit.txt"].decode("utf-8", errors="replace")
             if "BagIt-Version: 1.0" not in text or "Tag-File-Character-Encoding: UTF-8" not in text:
-                package_error("missing_tag_file", "bagit.txt lacks required lines")
+                package_error("invalid_bagit_declaration", "bagit.txt lacks required declaration lines")
 
         # -- manifest-sha256.txt ------------------------------------------
         manifest_map = {}  # data path -> sha
@@ -1156,7 +1159,6 @@ def validate(path, limits):
                         if isinstance(rel, str):
                             path_owner.setdefault("data/" + rel, index)
                     for pointer, message in checker.item_errors[index]:
-                        # Extension/role overlap: report the specific code.
                         # Extension/role overlap: report the specific code.
                         if pointer.endswith("/path") and isinstance(item, dict):
                             errors.append(Issue("extension_role_mismatch",

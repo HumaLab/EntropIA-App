@@ -101,6 +101,11 @@
       "result": "rejected",
       "scope": "item"
     },
+    "invalid/invalid-bagit-declaration.entropia.zip": {
+      "code": "invalid_bagit_declaration",
+      "result": "rejected",
+      "scope": "package"
+    },
     "invalid/invalid-manifest.entropia.zip": {
       "code": "invalid_manifest",
       "result": "rejected",
@@ -203,13 +208,18 @@
       ]
     },
     "invalid/total-too-large.entropia.zip": {
-      "code": "file_too_large",
+      "code": "package_too_large",
       "note": "total-decompressed ceiling",
       "result": "rejected",
       "scope": "package",
       "validator_flags": [
         "--max-total-bytes=10"
       ]
+    },
+    "invalid/unexpected-entry.entropia.zip": {
+      "code": "unexpected_entry",
+      "result": "rejected",
+      "scope": "package"
     },
     "invalid/unicode-collision.entropia.zip": {
       "code": "case_collision",

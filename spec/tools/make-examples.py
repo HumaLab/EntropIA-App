@@ -173,6 +173,7 @@ def assemble(path, manifest=None, raw_manifest=None, files=None,
              hash_variant=None, extra=(), omit_tags=(),
              oxum_override=None, tagmanifest_override=None,
              manifest_lines_override=None, baginfo_override=None,
+             bagit_override=None,
              encrypted_names=()):
     """Build one deterministic package.
 
@@ -181,6 +182,9 @@ def assemble(path, manifest=None, raw_manifest=None, files=None,
     manifest-sha instead of the stored bytes (checksum-mismatch case).
     extra: [(name, bytes, props)] appended after the tag files (duplicates,
     stray dirs, fetch.txt, symlinks...). omit_tags: tag files to skip.
+    bagit_override: raw text for bagit.txt (invalid-declaration case);
+    the tagmanifest is computed over the overridden bytes so only the
+    declaration rule fires.
     """
     files = dict(files or {})
     hash_variant = dict(hash_variant or {})
@@ -207,7 +211,8 @@ def assemble(path, manifest=None, raw_manifest=None, files=None,
     else:
         baginfo = ("Bag-Software-Agent: EntropIA-App %s\nPayload-Oxum: %s\n"
                    % (APP_VERSION, oxum)).encode("utf-8")
-    tags = {"bagit.txt": BAGIT_TXT, "bag-info.txt": baginfo,
+    bagit = BAGIT_TXT if bagit_override is None else bagit_override.encode("utf-8")
+    tags = {"bagit.txt": bagit, "bag-info.txt": baginfo,
             "manifest-sha256.txt": msha}
     if tagmanifest_override is not None:
         tsha = tagmanifest_override.encode("utf-8")
@@ -542,6 +547,17 @@ def build_invalid(out_dir):
         expected={"result": "rejected", "code": "missing_tag_file",
                   "scope": "package"}))
 
+    # invalid_bagit_declaration (bagit.txt without its required lines;
+    # the tagmanifest is computed over the same bytes so only the
+    # declaration rule fires).
+    results.append(photo_package(
+        out_dir, "invalid/invalid-bagit-declaration.entropia.zip",
+        bagit_override=("BagIt-Version: 0.97\n"
+                        "Tag-File-Character-Encoding: UTF-8\n"),
+        expected={"result": "rejected",
+                  "code": "invalid_bagit_declaration",
+                  "scope": "package"}))
+
     # fetch_txt_present.
     results.append(photo_package(
         out_dir, "invalid/fetch-txt.entropia.zip",
@@ -577,12 +593,19 @@ def build_invalid(out_dir):
         expected={"result": "rejected", "code": "missing_file",
                   "scope": "package"}))
 
-    # unreferenced_file.
+    # unreferenced_file (extra file inside data/ with no files[] owner).
     results.append(photo_package(
         out_dir, "invalid/unreferenced-file.entropia.zip",
         files_extra={"data/items/foto01/stray.jpg":
                      jpeg_bytes(8, 8, seed=0x51)},
         expected={"result": "rejected", "code": "unreferenced_file",
+                  "scope": "package"}))
+
+    # unexpected_entry (stray file outside data/ that is not a tag file).
+    results.append(photo_package(
+        out_dir, "invalid/unexpected-entry.entropia.zip",
+        extra=[("notes.txt", b"stray file outside data/\n", {})],
+        expected={"result": "rejected", "code": "unexpected_entry",
                   "scope": "package"}))
 
     # duplicate_file_reference.
@@ -712,12 +735,12 @@ def build_invalid(out_dir):
         expected={"result": "rejected", "code": "tag_file_too_large",
                   "scope": "package",
                   "validator_flags": ["--max-tag-file-bytes=20"]}))
-    # Also exercise the total-decompressed ceiling hook (maps to the same
-    # file_too_large package code; the spec defines no dedicated total code).
+    # Total-decompressed ceiling hook (tiny files, capped validator).
     results.append(photo_package(
         out_dir, "invalid/total-too-large.entropia.zip",
-        expected={"result": "rejected", "code": "file_too_large",
-                  "scope": "package", "note": "total-decompressed ceiling",
+        expected={"result": "rejected", "code": "package_too_large",
+                  "scope": "package",
+                  "note": "total-decompressed ceiling",
                   "validator_flags": ["--max-total-bytes=10"]}))
 
     # duplicate_item_id.
