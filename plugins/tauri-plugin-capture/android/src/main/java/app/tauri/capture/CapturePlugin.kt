@@ -34,7 +34,8 @@ import java.util.UUID
     Permission(
       strings = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION],
       alias = "location"
-    )
+    ),
+    Permission(strings = [Manifest.permission.BLUETOOTH_CONNECT], alias = "bluetoothConnect")
   ]
 )
 class CapturePlugin(private val activity: Activity) : Plugin(activity) {
@@ -101,6 +102,54 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  private fun readInputDeviceId(invoke: Invoke): String? {
+    return try {
+      invoke.getArgs().getString("inputDeviceId", null)?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * T7 S5c BLUETOOTH_CONNECT is needed on API 31+ only for the BT route
+   * (`setCommunicationDevice`; listing via `getDevices` works without it,
+   * so the selector shows BT entries before any permission prompt). Only
+   * a Bluetooth pick requests it, and a denial still starts on the
+   * built-in mic with `inputFallback` (never a hard rejection).
+   */
+  private fun bluetoothConnectGranted(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    return try {
+      ContextCompat.checkSelfPermission(
+        activity,
+        Manifest.permission.BLUETOOTH_CONNECT
+      ) == PackageManager.PERMISSION_GRANTED
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  private fun isBluetoothPick(inputDeviceId: String?): Boolean {
+    if (inputDeviceId.isNullOrBlank()) return false
+    return try {
+      val audio = activity.getSystemService(Activity.AUDIO_SERVICE) as? android.media.AudioManager
+        ?: return false
+      val infos = try {
+        audio.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+      } catch (_: Exception) {
+        return false
+      }
+      val mapped = InputDevices.map(
+        infos.map { info ->
+          InputDevices.RawInput(info.id, info.type, info.productName?.toString())
+        }
+      )
+      InputDevices.findById(mapped, inputDeviceId)?.type == InputDevices.TYPE_BLUETOOTH
+    } catch (_: Exception) {
+      false
+    }
+  }
+
   /** S5a instant refusal before the service even launches. */
   private fun rejectWhenNoRoom(invoke: Invoke, message: String): Boolean {
     if (StorageGuard.canStart(StorageStat.freeBytes(activity.filesDir))) return false
@@ -117,14 +166,48 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private fun doStartRecording(invoke: Invoke) {
+  @PermissionCallback
+  fun onBluetoothPermissionResult(invoke: Invoke) {
+    // B1: the ask already happened (granted or denied, even "don't ask
+    // again"), so never re-ask: denial still starts on the built-in mic
+    // with inputFallback; the status (not a rejection) explains it.
+    try {
+      doStartRecording(invoke, permissionAsked = true)
+    } catch (e: Exception) {
+      Logger.error("onBluetoothPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo iniciar la grabación")
+    }
+  }
+
+  private fun doStartRecording(invoke: Invoke, permissionAsked: Boolean = false) {
     RecordingController.appLang = readAppLang(invoke)
+    val pendingInput = readInputDeviceId(invoke)
+    // B1: ask BLUETOOTH_CONNECT at most once per start; the pure helper
+    // pins the don't-loop decision (JVM-tested).
+    if (InputDevices.shouldAskBluetoothPermission(
+        isBluetoothPick(pendingInput),
+        bluetoothConnectGranted(),
+        permissionAsked
+      )
+    ) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        requestPermissionForAliases(arrayOf("bluetoothConnect"), invoke, "onBluetoothPermissionResult")
+        return
+      }
+    }
     val current = RecordingController.status()
+    // R3: a second start while the BT wait is in flight reuses the pending
+    // path instead of creating a new file (pure decision, JVM-tested).
+    val pending = ScoWait.pendingPathForStart(
+      RecordingController.isStarting(),
+      current.path
+    )
     if (current.state == RecordingController.STATE_RECORDING ||
-      current.state == RecordingController.STATE_PAUSED
+      current.state == RecordingController.STATE_PAUSED ||
+      pending != null
     ) {
       val ret = JSObject()
-      ret.put("path", current.path)
+      ret.put("path", pending ?: current.path)
       invoke.resolve(ret)
       return
     }
@@ -134,6 +217,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val intent = Intent(activity, RecordingService::class.java)
       .setAction(RecordingService.ACTION_START)
       .putExtra(RecordingService.EXTRA_OUTPUT_PATH, file.absolutePath)
+      .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, pendingInput)
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         activity.startForegroundService(intent)
@@ -238,11 +322,62 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } else {
       StorageStat.freeBytesOrNull(activity.filesDir)
     }
+    // T7 S5c currently used input; the UI explains fallback/switch.
+    val inputObj = JSObject()
+    inputObj.put("type", snap.inputDeviceType ?: InputDevices.TYPE_BUILTIN)
+    inputObj.put("name", snap.inputDeviceName ?: InputDevices.TYPE_BUILTIN)
+    ret.put("inputDevice", inputObj)
+    if (snap.inputFallback) ret.put("inputFallback", true)
+    if (snap.inputChanged) ret.put("inputChanged", true)
     if (free != null) {
       ret.put("freeBytes", free)
       ret.put("estimatedMinutesLeft", StorageGuard.minutesLeft(free))
     }
     invoke.resolve(ret)
+  }
+
+  /**
+   * T7 S5c list of recordable inputs from
+   * `AudioManager.getDevices(GET_DEVICES_INPUTS)`, built-in first.
+   * Needs no runtime permission on any API: `setCommunicationDevice`
+   * (API 31+) is the call that needs BLUETOOTH_CONNECT, requested only
+   * when the user picks a Bluetooth device.
+   */
+  @Command
+  fun listInputDevices(invoke: Invoke) {
+    try {
+      val audio = activity.getSystemService(Activity.AUDIO_SERVICE) as? android.media.AudioManager
+      val infos = try {
+        audio?.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)?.toList().orEmpty()
+      } catch (e: SecurityException) {
+        Logger.error("listInputDevices needs permission: ${e.message}")
+        invoke.reject("Permiso de Bluetooth denegado")
+        return
+      } catch (e: Exception) {
+        Logger.error("listInputDevices failed: ${e.message}")
+        invoke.reject("No se pudo listar los micrófonos")
+        return
+      }
+      val mapped = InputDevices.map(
+        infos.map { info ->
+          InputDevices.RawInput(info.id, info.type, info.productName?.toString())
+        }
+      )
+      val array = JSArray()
+      for (device in mapped) {
+        val entry = JSObject()
+        entry.put("id", device.id)
+        entry.put("type", device.type)
+        entry.put("name", device.name)
+        array.put(entry)
+      }
+      val ret = JSObject()
+      ret.put("inputs", array)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("listInputDevices failed: ${e.message}")
+      invoke.reject("No se pudo listar los micrófonos")
+    }
   }
 
   @Command
@@ -316,8 +451,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun resumeInterrupted(invoke: Invoke) {
+    doResumeInterrupted(invoke, permissionAsked = false)
+  }
+
+  private fun doResumeInterrupted(invoke: Invoke, permissionAsked: Boolean = false) {
     try {
       ensureStartupRecovery()
+      val resumeInput = readInputDeviceId(invoke)
+      // B1: same ask-once contract as start (JVM-tested helper).
+      if (InputDevices.shouldAskBluetoothPermission(
+          isBluetoothPick(resumeInput),
+          bluetoothConnectGranted(),
+          permissionAsked
+        )
+      ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          requestPermissionForAliases(arrayOf("bluetoothConnect"), invoke, "onBluetoothPermissionResultResume")
+          return
+        }
+      }
       val arg = invoke.getArgs().getString("path", null)
       if (arg.isNullOrEmpty()) {
         invoke.reject("Falta la ruta de la grabación")
@@ -354,6 +506,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         .putExtra(RecordingService.EXTRA_OUTPUT_PATH, segment.absolutePath)
         .putExtra(RecordingService.EXTRA_RESUME_ORIGINAL, original.absolutePath)
         .putExtra(RecordingService.EXTRA_RESUME_JOIN_MS, session.durationMs)
+        .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, resumeInput)
       try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           activity.startForegroundService(intent)
@@ -371,6 +524,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("resumeInterrupted failed: ${e.message}")
+      invoke.reject("No se pudo continuar la grabación")
+    }
+  }
+
+  @PermissionCallback
+  fun onBluetoothPermissionResultResume(invoke: Invoke) {
+    // B1: the ask already happened, so never re-ask. Same fallback
+    // contract as start: denial still continues on the built-in mic,
+    // reported via status.
+    try {
+      doResumeInterrupted(invoke, permissionAsked = true)
+    } catch (e: Exception) {
+      Logger.error("onBluetoothPermissionResultResume failed: ${e.message}")
       invoke.reject("No se pudo continuar la grabación")
     }
   }

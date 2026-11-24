@@ -22,9 +22,10 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, LocationPermission, RecoveryEntry,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus,
-    StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef,
+    InputDeviceType, LocationPermission, RecoveryEntry, RecoveryReport, RecordingInfo,
+    RecordingLevel, RecordingList, RecordingState, RecordingStatus, StartResult, StopResult,
+    TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -45,6 +46,14 @@ impl<R: Runtime, T: Manager<R>> CaptureExt<R> for T {
     }
 }
 
+/// T7 S5c envelope for `listInputDevices` (`{inputs: [...]}`).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputDeviceList {
+    #[serde(default)]
+    pub inputs: Vec<InputDevice>,
+}
+
 /// Initializes the plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     PluginBuilder::new("capture")
@@ -54,6 +63,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::request_location_permission,
             commands::thumbnail_photo,
             commands::edit_photo,
+            commands::list_input_devices,
             commands::start_recording,
             commands::pause_recording,
             commands::resume_recording,

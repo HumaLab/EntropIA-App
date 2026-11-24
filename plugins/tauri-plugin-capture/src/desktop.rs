@@ -24,7 +24,17 @@ impl<R: Runtime> Capture<R> {
         Err(crate::Error::UnsupportedPlatform)
     }
 
-    pub async fn start_recording(&self, _lang: Option<String>) -> Result<StartResult> {
+    pub async fn start_recording(
+        &self,
+        _lang: Option<String>,
+        _input_device_id: Option<String>,
+    ) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn list_input_devices(
+        &self,
+    ) -> Result<Vec<crate::InputDevice>> {
         Self::unsupported().await
     }
 
@@ -56,7 +66,11 @@ impl<R: Runtime> Capture<R> {
         Self::unsupported().await
     }
 
-    pub async fn resume_interrupted(&self, _path: &str) -> Result<StartResult> {
+    pub async fn resume_interrupted(
+        &self,
+        _path: &str,
+        _input_device_id: Option<String>,
+    ) -> Result<StartResult> {
         Self::unsupported().await
     }
 

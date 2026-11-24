@@ -3,6 +3,7 @@
 [default]
 description = "Allows the field-recording commands (long interview recording) and the document/photo capture commands."
 permissions = [
+    "allow-list-input-devices",
     "allow-start-recording",
     "allow-pause-recording",
     "allow-resume-recording",

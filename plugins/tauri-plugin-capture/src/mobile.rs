@@ -2,9 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
-    RecordingInfo, RecordingLevel, RecordingList, RecordingStatus, Result, StartResult, StopResult,
-    TestSaveReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, InputDevice, InputDeviceList,
+    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
+    RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -42,8 +42,26 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Starts a new recording in the foreground service. Idempotent while recording.
-    pub async fn start_recording(&self, lang: Option<String>) -> Result<StartResult> {
-        self.invoke("startRecording", serde_json::json!({ "lang": lang })).await
+    /// T7 S5c: `input_device_id` selects an external mic; `None` keeps the
+    /// built-in mic with no `setPreferredDevice` call.
+    pub async fn start_recording(
+        &self,
+        lang: Option<String>,
+        input_device_id: Option<String>,
+    ) -> Result<StartResult> {
+        self.invoke(
+            "startRecording",
+            serde_json::json!({ "lang": lang, "inputDeviceId": input_device_id }),
+        )
+        .await
+    }
+
+    /// T7 S5c recordable inputs, built-in first.
+    pub async fn list_input_devices(&self) -> Result<Vec<InputDevice>> {
+        let list: InputDeviceList = self
+            .invoke("listInputDevices", serde_json::json!({}))
+            .await?;
+        Ok(list.inputs)
     }
 
     /// Pauses the ongoing recording. Idempotent.
@@ -85,10 +103,15 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Continues an interrupted recording, appending to the same file.
-    pub async fn resume_interrupted(&self, path: &str) -> Result<StartResult> {
+    /// T7 S5c: `input_device_id` selects the mic for the new segment.
+    pub async fn resume_interrupted(
+        &self,
+        path: &str,
+        input_device_id: Option<String>,
+    ) -> Result<StartResult> {
         self.invoke(
             "resumeInterrupted",
-            serde_json::json!({ "path": path }),
+            serde_json::json!({ "path": path, "inputDeviceId": input_device_id }),
         )
         .await
     }

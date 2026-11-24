@@ -43,12 +43,52 @@ pub struct RecordingStatus {
     /// Missing on older natives.
     #[serde(default)]
     pub interruption_marks: Option<Vec<u64>>,
+    /// T7 S5c currently used input (`{type, name}`). Missing on older natives.
+    #[serde(default)]
+    pub input_device: Option<InputDeviceRef>,
+    /// T7 S5c true when the pick failed and the built-in mic is used.
+    /// Missing on older natives.
+    #[serde(default)]
+    pub input_fallback: Option<bool>,
+    /// T7 S5c true after the external mic disconnects mid-recording.
+    /// Missing on older natives.
+    #[serde(default)]
+    pub input_changed: Option<bool>,
     /// S5a: free bytes on the recordings volume. Missing on older natives.
     #[serde(default)]
     pub free_bytes: Option<u64>,
     /// S5a: estimated recording minutes left. Missing on older natives.
     #[serde(default)]
     pub estimated_minutes_left: Option<u64>,
+}
+
+/// T7 S5c selectable input bucket, mirroring the Kotlin `InputDevices` map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputDeviceType {
+    Builtin,
+    Wired,
+    Usb,
+    Bluetooth,
+}
+
+/// T7 S5c one recordable input: stable device `id`, bucket `type`, product `name`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputDevice {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub device_type: InputDeviceType,
+    pub name: String,
+}
+
+/// T7 S5c currently used input reported in status (`{type, name}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputDeviceRef {
+    #[serde(rename = "type")]
+    pub device_type: InputDeviceType,
+    pub name: String,
 }
 
 /// Multi-page CameraX session (T3): every path captured before «Listo».
@@ -229,6 +269,9 @@ mod tests {
             interruption_at_ms: None,
             interruption_active: None,
             interruption_marks: None,
+            input_device: None,
+            input_fallback: None,
+            input_changed: None,
             free_bytes: None,
             estimated_minutes_left: None,
         };
@@ -508,6 +551,59 @@ mod tests {
             serde_json::from_str(r#"{"state":"idle","elapsedMs":0,"sizeBytes":0}"#).unwrap();
         assert_eq!(status.state, RecordingState::Idle);
         assert_eq!(status.stop_reason, None);
+    }
+
+    #[test]
+    fn input_device_list_round_trips() {
+        // T7 S5c: `list_input_devices` returns stable ids with a type bucket.
+        let device: InputDevice = serde_json::from_str(
+            r#"{"id":"5","type":"wired","name":"Wired Headset"}"#,
+        )
+        .unwrap();
+        assert_eq!(device.device_type, InputDeviceType::Wired);
+        assert_eq!(device.id, "5");
+        let value = serde_json::to_value(&device).unwrap();
+        assert_eq!(value["type"], "wired");
+        assert_eq!(value["id"], "5");
+    }
+
+    #[test]
+    fn input_status_fields_default_to_none_for_backward_compat() {
+        // Older natives omit every T7 field; the UI treats them as builtin.
+        let status: RecordingStatus =
+            serde_json::from_str(r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000}"#)
+                .unwrap();
+        assert_eq!(status.input_device, None);
+        assert_eq!(status.input_fallback, None);
+        assert_eq!(status.input_changed, None);
+    }
+
+    #[test]
+    fn input_status_round_trips_with_fallback() {
+        // The pick failed: status reports the built-in mic in use plus the flag.
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000,"inputDevice":{"type":"builtin","name":"Built-in"},"inputFallback":true}"#,
+        )
+        .unwrap();
+        let used = status.input_device.as_ref().unwrap();
+        assert_eq!(used.device_type, InputDeviceType::Builtin);
+        assert_eq!(status.input_fallback, Some(true));
+        assert_eq!(status.input_changed, None);
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["inputDevice"]["type"], "builtin");
+        assert_eq!(value["inputFallback"], true);
+    }
+
+    #[test]
+    fn input_changed_reports_without_markers() {
+        // A disconnect keeps recording on the default mic: only the flag.
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000,"inputDevice":{"type":"builtin","name":"Built-in"},"inputChanged":true}"#,
+        )
+        .unwrap();
+        assert_eq!(status.input_changed, Some(true));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["inputChanged"], true);
     }
 
     #[test]

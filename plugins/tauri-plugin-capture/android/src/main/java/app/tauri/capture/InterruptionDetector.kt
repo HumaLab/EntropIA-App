@@ -11,7 +11,7 @@ package app.tauri.capture
  *   mic, so `MODE_RINGTONE` never pauses). Polling `mode` needs no
  *   `READ_PHONE_STATE` permission, and the mode is the only signal
  *   authoritative enough to refuse a user resume (B1, B2).
- * - Our own session silenced: on API 29+ the tick reads our own
+ * - Our own session silenced: on API 29+, the tick reads our own
  *   `MediaRecorder.activeRecordingConfiguration.isClientSilenced` while
  *   recording (B3: never another app's config from a callback list).
  * - Audio-focus loss: the recorder holds `AUDIOFOCUS_GAIN_TRANSIENT`
@@ -21,6 +21,12 @@ package app.tauri.capture
  *   `LOSS_TRANSIENT_CAN_DUCK` is ignored: the recorder outputs no audio
  *   to duck. `USAGE_ASSISTANT` is for assistant sessions, not user
  *   recordings; TRANSIENT (not GAIN) so background music resumes on stop.
+ *
+ * T7 S5c: a Bluetooth headset mic records over SCO, which parks the mode
+ * in `MODE_IN_COMMUNICATION` (8/16 kHz; MediaRecorder stays at 48 kHz AAC
+ * and resamples). While our own BT session is active (`ownScoActive`),
+ * that mode is OURS and must not auto-pause, refuse a resume or read as
+ * an ongoing call; a real phone call (`MODE_IN_CALL`) still does.
  *
  * Mode and focus constants mirror `AudioManager` (`MODE_NORMAL = 0`,
  * `MODE_RINGTONE = 1`, `MODE_IN_CALL = 2`, `MODE_IN_COMMUNICATION = 3`;
@@ -43,13 +49,18 @@ object InterruptionDetector {
   const val FOCUS_LOSS_TRANSIENT = -2
   const val FOCUS_LOSS_TRANSIENT_CAN_DUCK = -3
 
-  /** True when the audio mode shows a call owning the mic (M3). */
-  fun isModeInterrupted(mode: Int): Boolean =
-    mode == MODE_IN_CALL || mode == MODE_IN_COMMUNICATION
+  /** True when the audio mode shows a call owning the mic (M3, T7 own-SCO). */
+  fun isModeInterrupted(mode: Int, ownScoActive: Boolean = false): Boolean =
+    mode == MODE_IN_CALL || (mode == MODE_IN_COMMUNICATION && !ownScoActive)
 
   /** True when any interruption signal is active. */
-  fun isInterrupted(mode: Int, clientSilenced: Boolean, focusLost: Boolean): Boolean =
-    isModeInterrupted(mode) || clientSilenced || focusLost
+  fun isInterrupted(
+    mode: Int,
+    clientSilenced: Boolean,
+    focusLost: Boolean,
+    ownScoActive: Boolean = false
+  ): Boolean =
+    isModeInterrupted(mode, ownScoActive) || clientSilenced || focusLost
 
   /**
    * True when an audio-focus change means a call took over. Only a
@@ -64,10 +75,11 @@ object InterruptionDetector {
     state: String,
     mode: Int,
     clientSilenced: Boolean,
-    focusLost: Boolean
+    focusLost: Boolean,
+    ownScoActive: Boolean = false
   ): Boolean =
     state == RecordingController.STATE_RECORDING &&
-      isInterrupted(mode, clientSilenced, focusLost)
+      isInterrupted(mode, clientSilenced, focusLost, ownScoActive)
 
   /**
    * The call is over while the recorder stays paused for the interruption:
@@ -78,18 +90,25 @@ object InterruptionDetector {
     pauseReason: String?,
     mode: Int,
     clientSilenced: Boolean,
-    focusLost: Boolean
+    focusLost: Boolean,
+    ownScoActive: Boolean = false
   ): Boolean =
     pauseReason == PAUSE_REASON_INTERRUPTION &&
-      !isInterrupted(mode, clientSilenced, focusLost)
+      !isInterrupted(mode, clientSilenced, focusLost, ownScoActive)
 
   /**
    * Resume is refused only while a live call owns the mic (B2). Stale
    * focus/silenced flags never refuse: resume clears them and re-arms the
    * focus watch, so only the live `AudioManager.mode` decides (B1).
+   * T7 S5c: our own SCO communication mode never refuses.
    */
-  fun shouldRefuseResume(mode: Int, clientSilenced: Boolean, focusLost: Boolean): Boolean =
-    mode == MODE_IN_CALL || mode == MODE_IN_COMMUNICATION
+  fun shouldRefuseResume(
+    mode: Int,
+    clientSilenced: Boolean,
+    focusLost: Boolean,
+    ownScoActive: Boolean = false
+  ): Boolean =
+    mode == MODE_IN_CALL || (mode == MODE_IN_COMMUNICATION && !ownScoActive)
 
   /** True inside the grace window after a user resume (B2). */
   fun isInResumeGrace(nowMs: Long, graceUntilMs: Long): Boolean =

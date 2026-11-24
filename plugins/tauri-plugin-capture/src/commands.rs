@@ -1,19 +1,32 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
-    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport,
-    ThumbnailInfo,
+    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, InputDevice,
+    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
+    StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
 /// missing means the device locale.
+/// T7 S5c: `input_device_id` selects an external mic; missing keeps the
+/// built-in mic with no `setPreferredDevice` call.
 #[command]
 pub(crate) async fn start_recording<R: Runtime>(
     app: AppHandle<R>,
     lang: Option<String>,
+    input_device_id: Option<String>,
 ) -> Result<StartResult> {
-    app.capture().start_recording(lang).await
+    app.capture()
+        .start_recording(lang, input_device_id)
+        .await
+}
+
+/// T7 S5c recordable inputs (`getDevices(GET_DEVICES_INPUTS)`), built-in first.
+#[command]
+pub(crate) async fn list_input_devices<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<InputDevice>> {
+    app.capture().list_input_devices().await
 }
 
 #[command]
@@ -40,8 +53,11 @@ pub(crate) async fn recovery_report<R: Runtime>(app: AppHandle<R>) -> Result<Rec
 pub(crate) async fn resume_interrupted<R: Runtime>(
     app: AppHandle<R>,
     path: String,
+    input_device_id: Option<String>,
 ) -> Result<StartResult> {
-    app.capture().resume_interrupted(&path).await
+    app.capture()
+        .resume_interrupted(&path, input_device_id)
+        .await
 }
 
 /// Multi-page CameraX session (T3, S2c): captures pages in a row; «Listo»

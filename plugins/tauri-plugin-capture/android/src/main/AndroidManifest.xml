@@ -8,6 +8,15 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- T7 S5c external mic: BT headset mics record over SCO. Listing via
+         getDevices needs no runtime permission; only the API 31+
+         setCommunicationDevice route needs BLUETOOTH_CONNECT, requested
+         only when the user picks a Bluetooth device. MODIFY_AUDIO_SETTINGS
+         (normal) covers the pre-31 startBluetoothSco/mode path, and the
+         legacy BLUETOOTH grant is only needed up to API 30. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application>

@@ -409,3 +409,49 @@ export function errorText(error: unknown): string {
   }
   return String(error);
 }
+
+/** T7 S5c setting key remembering the last mic choice (device id, "" = built-in). */
+export const INPUT_DEVICE_SETTING_KEY = "interview.micDeviceId";
+
+/** T7 S5c selectable input for the pre-recording selector. */
+export interface InputDeviceOption {
+  id: string;
+  type: string;
+  name: string;
+}
+
+/**
+ * T7 S5c: show the mic selector only when an external input exists.
+ * A single built-in entry (or an empty list on desktop/vite dev) keeps
+ * the pre-recording step exactly as today.
+ */
+export function shouldShowInputSelector(devices: InputDeviceOption[]): boolean {
+  return devices.length > 1;
+}
+
+/**
+ * T7 S5c: which device id to use. The remembered setting wins when it
+ * still exists; anything else (missing, gone, builtin list) falls back
+ * to null, which is the built-in mic with no `setPreferredDevice` call.
+ * The UI stores "" for the built-in choice.
+ */
+export function resolveSelectedInput(
+  devices: InputDeviceOption[],
+  savedId: string | null | undefined,
+): string | null {
+  const wanted = (savedId ?? "").trim();
+  if (!wanted) return null;
+  const found = devices.find((device) => device.id === wanted);
+  if (!found) return null;
+  return found.id;
+}
+
+/** T7 S5c fallback banner after the pick failed (status `inputFallback`). */
+export function inputFallbackMessage(lang: Lang = "es"): string {
+  return stringsFor(lang).micFallback;
+}
+
+/** T7 S5c disconnect banner while still recording (status `inputChanged`). */
+export function inputChangedMessage(lang: Lang = "es"): string {
+  return stringsFor(lang).micChanged;
+}

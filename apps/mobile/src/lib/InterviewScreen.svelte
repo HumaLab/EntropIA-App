@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import {
+    listInputDevices,
     listRecordings,
     pauseRecording,
     recordingLevel,
@@ -12,6 +13,7 @@
     startRecording,
     stopRecording,
     type CaptureRecordingStatus,
+    type InputDevice,
   } from "./capture";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
@@ -31,18 +33,23 @@
   } from "./interview";
   import { formatItemDate, isCancelled, resolveItemTitle } from "./items";
   import {
+    INPUT_DEVICE_SETTING_KEY,
     STOP_REASON_LOW_SPACE,
     findAdoptableFinished,
     formatClock,
     hasLowSpaceWarning,
+    inputChangedMessage,
+    inputFallbackMessage,
     interruptedLabel,
     interruptionBanner,
     isResumeBlockedByCall,
     lowSpaceWarningText,
     missingInterruptionMarkers,
     resolveMarkerMs,
+    resolveSelectedInput,
     shouldAddInterruptionMarker,
     shouldRegisterLowSpaceStop,
+    shouldShowInputSelector,
     stateLabel,
     stopReasonMessage,
     type PreviousRecordingState,
@@ -102,6 +109,20 @@
 
   // Resume join point, mirrored into the store markers on stop.
   let joiningMs = $state<number | null>(null);
+
+  // T7 S5c external mic pick (pre-recording step only). Null = built-in,
+  // which keeps the default path with no setPreferredDevice call.
+  let inputs = $state<InputDevice[]>([]);
+  let selectedMicId = $state<string | null>(null);
+
+  const showMicSelector = $derived(shouldShowInputSelector(inputs));
+  const micBuiltinLabel = $derived(s.micBuiltin);
+  const inputFallbackNote = $derived(
+    recorder.inputFallback ? inputFallbackMessage(lang) : null,
+  );
+  const inputChangedNote = $derived(
+    recorder.inputChanged ? inputChangedMessage(lang) : null,
+  );
 
   // Marked-later playback (no seeking: reaching a point proves it was heard).
   let audioEl = $state<HTMLAudioElement | null>(null);
@@ -390,7 +411,7 @@
     busy = true;
     error = null;
     try {
-      const started = await startRecording(getLang());
+      const started = await startRecording(getLang(), selectedMicId);
       recPath = started.path;
       await setSetting(recKey(), started.path).catch(() => {});
       recordedRef = true;
@@ -505,7 +526,7 @@
     busy = true;
     error = null;
     try {
-      const resumed = await resumeInterrupted(entry.path);
+      const resumed = await resumeInterrupted(entry.path, selectedMicId);
       recPath = resumed.path;
       await setSetting(recKey(), resumed.path).catch(() => {});
       joiningMs = entry.durationMs;
@@ -629,6 +650,19 @@
       if (entry) recordedRef = true;
       const joinMs = Number.parseInt(savedJoin ?? "", 10);
       if (Number.isFinite(joinMs) && joinMs >= 0) joiningMs = joinMs;
+      // T7 S5c mic list + remembered pick (built-in preselected). Empty
+      // on desktop/vite dev keeps the step exactly as today.
+      try {
+        const [micList, savedMic] = await Promise.all([
+          listInputDevices().catch(() => []),
+          getSetting(INPUT_DEVICE_SETTING_KEY).catch(() => null),
+        ]);
+        inputs = Array.isArray(micList) ? micList : [];
+        selectedMicId = resolveSelectedInput(inputs, savedMic);
+      } catch {
+        inputs = [];
+        selectedMicId = null;
+      }
       if (audioFile) {
         recordedRef = true;
         if (recPath) {
@@ -782,6 +816,12 @@
           {#if interruptionNote}
             <p class="notice" role="status">{interruptionNote}</p>
           {/if}
+          {#if inputFallbackNote}
+            <p class="notice" role="status">{inputFallbackNote}</p>
+          {/if}
+          {#if inputChangedNote}
+            <p class="notice" role="status">{inputChangedNote}</p>
+          {/if}
           <div class="meter" aria-label={s.levelLabel}>
             <div class="meter-fill" style={`width: ${Math.round(level * 100)}%`}></div>
           </div>
@@ -824,6 +864,32 @@
           <h3>{s.interviewPrevia}</h3>
           <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
         </section>
+        {#if showMicSelector}
+          <section aria-label={s.micLabel}>
+            <h3>{s.micLabel}</h3>
+            <label>
+              {s.micLabel}
+              <select
+                value={selectedMicId ?? ""}
+                disabled={busy || starting}
+                onchange={async (event) => {
+                  const next = (event.currentTarget as HTMLSelectElement).value || null;
+                  selectedMicId = next;
+                  try {
+                    await setSetting(INPUT_DEVICE_SETTING_KEY, next ?? "");
+                  } catch {
+                    // The pick still applies to this recording.
+                  }
+                }}
+              >
+                <option value="">{micBuiltinLabel}</option>
+                {#each inputs.filter((entry) => entry.type !== "builtin") as entry (entry.id)}
+                  <option value={entry.id}>{entry.name}</option>
+                {/each}
+              </select>
+            </label>
+          </section>
+        {/if}
         <section aria-label={s.consentTitle}>
           <h3>{s.consentTitle}</h3>
           {#if !formulaFromSettings}

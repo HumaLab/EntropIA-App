@@ -71,6 +71,20 @@ export interface EditOptions {
   quality?: number;
 }
 
+/** T7 S5c one recordable input (`list_input_devices`, built-in first). */
+export type InputDeviceType = "builtin" | "wired" | "usb" | "bluetooth";
+
+export interface InputDevice {
+  id: string;
+  type: InputDeviceType;
+  name: string;
+}
+
+export interface InputDeviceRef {
+  type: InputDeviceType;
+  name: string;
+}
+
 /** Live input state of the foreground interview recorder (T5, S2e). */
 export type RecordingState = "idle" | "recording" | "paused" | "error";
 
@@ -79,6 +93,12 @@ export interface CaptureRecordingStatus {
   path?: string | null;
   elapsedMs: number;
   sizeBytes: number;
+  /** T7 S5c currently used input (`{type,name}`); builtin when default. */
+  inputDevice?: InputDeviceRef | null;
+  /** T7 S5c true when the pick failed and the built-in mic is used. */
+  inputFallback?: boolean | null;
+  /** T7 S5c true after the external mic disconnects mid-recording. */
+  inputChanged?: boolean | null;
   error?: string | null;
   resumeOriginalPath?: string | null;
   /** S5a sticky stop reason (`low_space`) kept until the next start. */
@@ -145,9 +165,22 @@ export interface RecoveryEntry {
 /**
  * Starts the foreground interview recorder (AAC-LC in ADTS).
  * T6 S5b L1: `lang` drives the notification language (else device locale).
+ * T7 S5c: `inputDeviceId` selects an external mic; omitted keeps the
+ * built-in mic with no `setPreferredDevice` call.
  */
-export function startRecording(lang?: string): Promise<RecordingStart> {
-  return invoke<RecordingStart>("plugin:capture|start_recording", { lang: lang ?? null });
+export function startRecording(lang?: string, inputDeviceId?: string | null): Promise<RecordingStart> {
+  return invoke<RecordingStart>("plugin:capture|start_recording", {
+    lang: lang ?? null,
+    inputDeviceId: inputDeviceId ?? null,
+  });
+}
+
+/**
+ * T7 S5c recordable inputs from `AudioManager.getDevices(GET_DEVICES_INPUTS)`,
+ * built-in first. Empty on desktop/`vite dev` (no native bridge).
+ */
+export function listInputDevices(): Promise<InputDevice[]> {
+  return invoke<InputDevice[]>("plugin:capture|list_input_devices", {});
 }
 
 /** Pauses the ongoing recording. */
@@ -188,9 +221,15 @@ export function recoveryReport(): Promise<{ reports: RecoveryEntry[] }> {
   return invoke<{ reports: RecoveryEntry[] }>("plugin:capture|recovery_report", {});
 }
 
-/** Continues an interrupted recording, appending to the same file. */
-export function resumeInterrupted(path: string): Promise<RecordingStart> {
-  return invoke<RecordingStart>("plugin:capture|resume_interrupted", { path });
+/**
+ * Continues an interrupted recording, appending to the same file.
+ * T7 S5c: `inputDeviceId` selects the mic for the new segment.
+ */
+export function resumeInterrupted(path: string, inputDeviceId?: string | null): Promise<RecordingStart> {
+  return invoke<RecordingStart>("plugin:capture|resume_interrupted", {
+    path,
+    inputDeviceId: inputDeviceId ?? null,
+  });
 }
 
 /**

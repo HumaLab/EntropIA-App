@@ -4,6 +4,7 @@ Allows the field-recording commands (long interview recording) and the document/
 
 #### This default permission set includes the following:
 
+- `allow-list-input-devices`
 - `allow-start-recording`
 - `allow-pause-recording`
 - `allow-resume-recording`
@@ -104,6 +105,32 @@ Enables the edit_photo command without any pre-configured scope.
 <td>
 
 Denies the edit_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-list-input-devices`
+
+</td>
+<td>
+
+Enables the list_input_devices command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-list-input-devices`
+
+</td>
+<td>
+
+Denies the list_input_devices command without any pre-configured scope.
 
 </td>
 </tr>

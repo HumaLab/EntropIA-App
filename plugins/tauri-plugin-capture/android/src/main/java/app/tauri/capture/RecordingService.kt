@@ -5,15 +5,20 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
@@ -22,6 +27,9 @@ import androidx.core.app.NotificationCompat
 import app.tauri.Logger
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal data class FinishedRecording(
   val path: String,
@@ -59,6 +67,13 @@ internal data class StatusSnapshot(
    * this list on mount, restart and after the stop.
    */
   val interruptionMarks: List<Long> = emptyList(),
+  /** T7 S5c currently used input ({type,name}); builtin when default. */
+  val inputDeviceType: String? = null,
+  val inputDeviceName: String? = null,
+  /** T7 S5c true when the pick failed and the built-in mic is used. */
+  val inputFallback: Boolean = false,
+  /** T7 S5c true after the external mic disconnects mid-recording. */
+  val inputChanged: Boolean = false,
   /** Free bytes on the recordings volume, -1 when unknown. */
   val freeBytes: Long = -1L,
   /** Estimated recording minutes left, -1 when unknown. */
@@ -120,6 +135,36 @@ internal object RecordingController {
    * Cleared on resume, which also re-arms the focus watch.
    */
   @Volatile private var focusLost = false
+  /** T7 S5c currently used input bucket (`builtin` when default). */
+  @Volatile var inputType: String = InputDevices.TYPE_BUILTIN
+  @Volatile var inputName: String? = null
+  /** T7 S5c true when the pick failed and we record on the built-in mic. */
+  @Volatile var inputFallback: Boolean = false
+  /** T7 S5c sticky: the external mic disconnected mid-recording. */
+  @Volatile var inputChanged: Boolean = false
+  /**
+   * T7 S5c true while OUR Bluetooth SCO / communication-device route is
+   * active. The tick excludes our own MODE_IN_COMMUNICATION from the
+   * call detection while this holds (pinned by InputDevicesTest).
+   */
+  @Volatile var ownScoActive: Boolean = false
+  private var activeInputId: Int? = null
+  private var scoStarted: Boolean = false
+  private var communicationDeviceSet: Boolean = false
+  /**
+   * B2 previous `AudioManager.mode` before our SCO route parked it in
+   * MODE_IN_COMMUNICATION; restored on clear when the mode is still ours.
+   */
+  private var previousAudioMode: Int? = null
+  /**
+   * B2 a Bluetooth SCO wait is in flight (route requested, recorder not
+   * yet set up). A second start while true is a no-op, like an active
+   * recording; stop() cancels the wait via [startGen].
+   */
+  @Volatile private var btStarting: Boolean = false
+  /** Generation bumped on every reset: a stale BT wait stands down. */
+  @Volatile private var startGen: Long = 0L
+  private var deviceCallback: AudioDeviceCallback? = null
   /** T6 S5b B2 grace window end (uptime ms) after a user resume. */
   private var resumeGraceUntilMs = 0L
   /** T6 S5b M1 marks of this session (segment-relative audio ms). */
@@ -200,6 +245,7 @@ internal object RecordingController {
   @Synchronized
   fun checkInterruption(context: Context) {
     val mode = readAudioMode(context)
+    val sco = ownScoActive
     if (state == STATE_RECORDING) {
       var silenced = readOwnSilenced()
       var lost = focusLost
@@ -207,13 +253,13 @@ internal object RecordingController {
         silenced = false
         lost = false
       }
-      if (InterruptionDetector.shouldAutoPause(state, mode, silenced, lost)) {
+      if (InterruptionDetector.shouldAutoPause(state, mode, silenced, lost, sco)) {
         pause(InterruptionDetector.PAUSE_REASON_INTERRUPTION)
       }
       return
     }
     if (state == STATE_PAUSED && pauseReason == InterruptionDetector.PAUSE_REASON_INTERRUPTION) {
-      val over = InterruptionDetector.isInterruptionOver(pauseReason, mode, false, focusLost)
+      val over = InterruptionDetector.isInterruptionOver(pauseReason, mode, false, focusLost, sco)
       interruptionActive = !over
     }
   }
@@ -394,9 +440,10 @@ internal object RecordingController {
     service: Service,
     outputPath: String,
     resumeOriginal: String? = null,
-    resumeJoinMs: Long = 0L
+    resumeJoinMs: Long = 0L,
+    inputDeviceId: String? = null
   ): String? {
-    if (state == STATE_RECORDING || state == STATE_PAUSED) return null
+    if (state == STATE_RECORDING || state == STATE_PAUSED || btStarting) return null
     resetLocked()
     val context = service.applicationContext
     // A fresh start clears any stale final note from a previous stop.
@@ -436,6 +483,108 @@ internal object RecordingController {
       error = "No hay espacio suficiente para grabar"
       return error
     }
+    // T7 S5c input routing: resolve the pick against the live list.
+    // Null/blank/builtin keeps the default path (no setPreferredDevice).
+    // A gone pick or a failed BT route falls back to the built-in mic and
+    // reports inputFallback so the UI explains it. SCO parks the mode in
+    // MODE_IN_COMMUNICATION, excluded from the call detection while our
+    // own BT session is active. MediaRecorder stays at 48 kHz AAC: the
+    // 8/16 kHz SCO stream resamples in the framework.
+    val resolved = resolveRecordingInput(context, inputDeviceId)
+    inputType = resolved.usedType
+    inputName = resolved.usedName
+    inputFallback = resolved.fallback
+    inputChanged = false
+    activeInputId = resolved.activeId
+    // B2: a requested BT route must confirm before prepare(). The request
+    // above is instant; the confirmation waits up to 3 s (API 31+) / 5 s
+    // (pre-31) and never blocks the main thread: on-main the remainder of
+    // the start continues on a background thread (the UI polls status,
+    // still idle, with its own starting latch); off-main it waits inline.
+    // A timeout clears the route and falls back to the built-in mic.
+    if (resolved.needsBtWait && !resolved.fallback) {
+      if (isMainThread()) {
+        btStarting = true
+        try {
+          notify(context, buildNotification(context))
+        } catch (_: Exception) {
+        }
+        val gen = startGen
+        val pendingPreferred = resolved.preferredId
+        val pendingBuiltin = resolved.builtinName
+        Thread {
+          val ready = awaitBtRouteReady(context, resolved)
+          synchronized(this@RecordingController) {
+            // R1: a stale wait (superseded generation) stands down WITHOUT
+            // touching btStarting or the route — stop() already cleared
+            // them, and the newer start owns both now.
+            if (ScoWait.shouldStandDown(gen, startGen) || !btStarting) {
+              return@synchronized
+            }
+            btStarting = false
+            var preferred = pendingPreferred
+            if (!ready) {
+              try {
+                clearBluetoothRoute(context)
+              } catch (_: Exception) {
+              }
+              inputFallback = true
+              inputType = InputDevices.TYPE_BUILTIN
+              inputName = pendingBuiltin
+              activeInputId = null
+              preferred = null
+            }
+            val err = finishStart(
+              service, context, outputPath, resumeOriginal, resumeJoinMs,
+              preferred, pendingBuiltin
+            )
+            if (err != null) {
+              try {
+                service.stopSelf()
+              } catch (_: Exception) {
+              }
+            }
+          }
+        }.apply { isDaemon = true; start() }
+        return null
+      }
+      val ready = awaitBtRouteReady(context, resolved)
+      if (!ready) {
+        try {
+          clearBluetoothRoute(context)
+        } catch (_: Exception) {
+        }
+        inputFallback = true
+        inputType = InputDevices.TYPE_BUILTIN
+        inputName = resolved.builtinName
+        activeInputId = null
+        return finishStart(
+          service, context, outputPath, resumeOriginal, resumeJoinMs,
+          null, resolved.builtinName
+        )
+      }
+    }
+    return finishStart(
+      service, context, outputPath, resumeOriginal, resumeJoinMs,
+      resolved.preferredId, resolved.builtinName
+    )
+  }
+
+  /**
+   * Remainder of [start] after input routing (and the B2 BT wait): recorder
+   * setup, wake lock, focus watch and session write. Callers hold the
+   * monitor. Returns null on success, or a Spanish error (the state is
+   * already ERROR, like the inline path it was extracted from).
+   */
+  private fun finishStart(
+    service: Service,
+    context: Context,
+    outputPath: String,
+    resumeOriginal: String?,
+    resumeJoinMs: Long,
+    preferredId: String?,
+    builtinName: String?
+  ): String? {
     val parent = File(outputPath).parentFile
     try {
       parent?.mkdirs()
@@ -451,6 +600,43 @@ internal object RecordingController {
       mr.setAudioSamplingRate(48_000)
       mr.setAudioChannels(1)
       mr.setAudioEncodingBitRate(128_000)
+      // T7 S5c external mic: route before prepare() (API 28+). A throw
+      // falls back to the built-in mic instead of failing the start.
+      if (preferredId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        try {
+          val audioForPref = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+          val info = audioForPref?.let { findAudioDevice(it, preferredId) }
+          if (info != null) {
+            mr.setPreferredDevice(info)
+          } else {
+            // Minor 1: a BT pick that vanished after its route started
+            // must release the route when falling back.
+            if (ownScoActive) {
+              try {
+                clearBluetoothRoute(context)
+              } catch (_: Exception) {
+              }
+            }
+            inputFallback = true
+            inputType = InputDevices.TYPE_BUILTIN
+            inputName = builtinName
+            activeInputId = null
+          }
+        } catch (e: Exception) {
+          Logger.error("setPreferredDevice failed: ${e.message}")
+          // Minor 1: same route release on a BT pick.
+          if (ownScoActive) {
+            try {
+              clearBluetoothRoute(context)
+            } catch (_: Exception) {
+            }
+          }
+          inputFallback = true
+          inputType = InputDevices.TYPE_BUILTIN
+          inputName = builtinName
+          activeInputId = null
+        }
+      }
       mr.setOutputFile(outputPath)
       // Async failures (storage full, microphone taken by a phone call)
       // never surface through prepare()/start(): without these listeners
@@ -470,6 +656,7 @@ internal object RecordingController {
       recorder = mr
     } catch (e: Exception) {
       Logger.error("Recording start failed: ${e.message}")
+      clearBluetoothRoute(context)
       stopLocked(context, service)
       state = STATE_ERROR
       error = "No se pudo iniciar la grabación"
@@ -491,6 +678,7 @@ internal object RecordingController {
     // T6 S5b: arm the transient focus watch (fail-open); the tick polls
     // the call mode and our own silenced config on every device.
     requestRecordingFocus(context)
+    registerDeviceCallback(context)
     if (resumeOriginal != null) {
       pendingResume = PendingResume(resumeOriginal, resumeJoinMs, outputPath)
     }
@@ -557,7 +745,7 @@ internal object RecordingController {
     // T6 S5b B2: only a live call refuses the resume; stale focus/silenced
     // flags never do (they clear below and the focus watch re-arms).
     val modeNow = if (ctx != null) readAudioMode(ctx) else InterruptionDetector.MODE_NORMAL
-    if (InterruptionDetector.shouldRefuseResume(modeNow, false, focusLost)) {
+    if (InterruptionDetector.shouldRefuseResume(modeNow, false, focusLost, ownScoActive)) {
       return "La llamada sigue en curso; esperá a que termine para reanudar"
     }
     // S5a: resuming with the margin gone is a refusal, the pause is kept.
@@ -609,6 +797,30 @@ internal object RecordingController {
    */
   @Synchronized
   fun stop(context: Context, service: Service?, stopReason: String? = null): StopOutcome {
+    // B2: cancel a BT SCO wait in flight (state is still idle, path is
+    // set). The background completion stands down via the generation
+    // check and records nothing.
+    if (btStarting) {
+      startGen++
+      btStarting = false
+      try {
+        clearBluetoothRoute(context)
+      } catch (_: Exception) {
+      }
+      activeInputId = null
+      ownScoActive = false
+      // R2: the foreground state was already claimed: tear the service
+      // down like the normal stop path when no instance travels along.
+      if (service == null) {
+        try {
+          appContext?.let { ctx ->
+            ctx.stopService(Intent(ctx, RecordingService::class.java))
+          }
+        } catch (_: Exception) {
+        }
+      }
+      return StopOutcome(null, "No hay grabación activa")
+    }
     if (state != STATE_RECORDING && state != STATE_PAUSED) {
       // A repeated stop never replays the previous file.
       return StopOutcome(null, "No hay grabación activa")
@@ -807,6 +1019,10 @@ internal object RecordingController {
       elapsedMs = elapsedMs(),
       sizeBytes = sizeBytes(),
       error = error,
+      inputDeviceType = inputType,
+      inputDeviceName = inputName ?: InputDevices.displayName(null, inputType),
+      inputFallback = inputFallback,
+      inputChanged = inputChanged,
       resumeOriginalPath = pendingResume?.originalPath,
       stopReason = lastStopReason,
       pauseReason = pauseReason,
@@ -834,6 +1050,17 @@ internal object RecordingController {
       }
       releaseRecorderLocked()
       releaseFocus(context)
+      try {
+        clearBluetoothRoute(context)
+      } catch (_: Exception) {
+      }
+      try {
+        val am = try { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager } catch (_: Exception) { null }
+        unregisterDeviceCallback(am)
+      } catch (_: Exception) {
+      }
+      activeInputId = null
+      ownScoActive = false
       try {
         wakeLock?.let { if (it.isHeld) it.release() }
       } catch (_: Exception) {
@@ -909,6 +1136,8 @@ internal object RecordingController {
     interruptionActive = null
     sessionInterruptionMarks.clear()
     resumeGraceUntilMs = 0L
+    inputFallback = false
+    inputChanged = false
     if (state == STATE_ERROR) {
       state = STATE_IDLE
       error = null
@@ -920,6 +1149,17 @@ internal object RecordingController {
     tickHandler.removeCallbacks(tick)
     releaseRecorderLocked()
     releaseFocus(context)
+    try {
+      clearBluetoothRoute(context)
+    } catch (_: Exception) {
+    }
+    try {
+      val am = try { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager } catch (_: Exception) { null }
+      unregisterDeviceCallback(am)
+    } catch (_: Exception) {
+    }
+    activeInputId = null
+    ownScoActive = false
     try {
       wakeLock?.let { if (it.isHeld) it.release() }
     } catch (e: Exception) {
@@ -957,6 +1197,8 @@ internal object RecordingController {
   }
 
   private fun resetLocked() {
+    startGen++
+    previousAudioMode = null
     lastStopReason = null
     pauseReason = null
     interruptionAtMs = null
@@ -964,6 +1206,15 @@ internal object RecordingController {
     sessionInterruptionMarks.clear()
     resumeGraceUntilMs = 0L
     focusLost = false
+    inputType = InputDevices.TYPE_BUILTIN
+    inputName = null
+    inputFallback = false
+    inputChanged = false
+    ownScoActive = false
+    activeInputId = null
+    scoStarted = false
+    communicationDeviceSet = false
+    deviceCallback = null
     releaseRecorderLocked()
     try {
       wakeLock?.let { if (it.isHeld) it.release() }
@@ -982,6 +1233,504 @@ internal object RecordingController {
 
   private fun notificationManager(context: Context): NotificationManager {
     return context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+  }
+
+  /**
+   * T7 S5c resolved input for a start: which device is actually used, which
+   * id (if any) goes to `setPreferredDevice`, and whether the UI must show
+   * the fallback note. Pure except for the AudioManager reads; the mapping
+   * itself lives in [InputDevices] (JVM-tested).
+   *
+   * - Null/blank/builtin: default path, no preferred device, no fallback.
+   * - Gone pick: built-in with fallback.
+   * - Wired/USB on API <28: built-in with fallback (no preferred-device
+   *   API to honor the pick).
+   * - Bluetooth: needs the SCO / communication-device route; when it fails
+   *   the recorder stays on the built-in mic with fallback. SCO audio is
+   *   8/16 kHz but MediaRecorder keeps 48 kHz AAC (framework resamples).
+   */
+  private data class ResolvedRecordingInput(
+    val usedType: String,
+    val usedName: String?,
+    val builtinName: String?,
+    val preferredId: String?,
+    val fallback: Boolean,
+    val activeId: Int?,
+    /** B2: a BT route was requested and must confirm before prepare(). */
+    val needsBtWait: Boolean = false
+  )
+
+  private fun listMappedInputs(context: Context): List<InputDevices.InputDevice> {
+    return try {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return emptyList()
+      val infos = try {
+        audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+      } catch (e: SecurityException) {
+        // Missing BLUETOOTH_CONNECT on API 31+: the BT entries are not
+        // visible. Return the rest instead of failing the list.
+        return emptyList()
+      } catch (_: Exception) {
+        return emptyList()
+      }
+      InputDevices.map(
+        infos.map { info ->
+          InputDevices.RawInput(info.id, info.type, info.productName?.toString())
+        }
+      )
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private fun findAudioDevice(audio: AudioManager, idStr: String?): AudioDeviceInfo? {
+    val id = idStr?.toIntOrNull() ?: return null
+    return try {
+      audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.id == id }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun resolveRecordingInput(
+    context: Context,
+    requestedId: String?
+  ): ResolvedRecordingInput {
+    val mapped = listMappedInputs(context)
+    val builtin = mapped.firstOrNull { it.type == InputDevices.TYPE_BUILTIN }
+    val builtinName = builtin?.name
+    val requested = requestedId?.takeIf { it.isNotBlank() }
+    if (requested == null) {
+      return ResolvedRecordingInput(
+        usedType = InputDevices.TYPE_BUILTIN,
+        usedName = builtinName,
+        builtinName = builtinName,
+        preferredId = null,
+        fallback = false,
+        activeId = null
+      )
+    }
+    val target = InputDevices.findById(mapped, requested)
+    if (target == null) {
+      return ResolvedRecordingInput(
+        usedType = InputDevices.TYPE_BUILTIN,
+        usedName = builtinName,
+        builtinName = builtinName,
+        preferredId = null,
+        fallback = true,
+        activeId = null
+      )
+    }
+    if (target.type == InputDevices.TYPE_BUILTIN) {
+      return ResolvedRecordingInput(
+        usedType = InputDevices.TYPE_BUILTIN,
+        usedName = target.name,
+        builtinName = builtinName ?: target.name,
+        preferredId = null,
+        fallback = false,
+        activeId = null
+      )
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+      return ResolvedRecordingInput(
+        usedType = InputDevices.TYPE_BUILTIN,
+        usedName = builtinName,
+        builtinName = builtinName,
+        preferredId = null,
+        fallback = true,
+        activeId = null
+      )
+    }
+    if (target.type == InputDevices.TYPE_BLUETOOTH) {
+      val audio = try {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      } catch (_: Exception) {
+        null
+      }
+      val device = audio?.let { findAudioDevice(it, target.id) }
+      if (audio == null || device == null) {
+        return ResolvedRecordingInput(
+          usedType = InputDevices.TYPE_BUILTIN,
+          usedName = builtinName,
+          builtinName = builtinName,
+          preferredId = null,
+          fallback = true,
+          activeId = null
+        )
+      }
+      val routeOk = startBluetoothRoute(context, audio, device)
+      if (!routeOk) {
+        return ResolvedRecordingInput(
+          usedType = InputDevices.TYPE_BUILTIN,
+          usedName = builtinName,
+          builtinName = builtinName,
+          preferredId = null,
+          fallback = true,
+          activeId = null
+        )
+      }
+      return ResolvedRecordingInput(
+        usedType = target.type,
+        usedName = target.name,
+        builtinName = builtinName,
+        preferredId = target.id,
+        fallback = false,
+        activeId = target.id.toIntOrNull(),
+        needsBtWait = true
+      )
+    }
+    return ResolvedRecordingInput(
+      usedType = target.type,
+      usedName = target.name,
+      builtinName = builtinName,
+      preferredId = target.id,
+      fallback = false,
+      activeId = target.id.toIntOrNull()
+    )
+  }
+
+  /**
+   * T7 S5c Bluetooth route for a headset mic. Android records from a BT
+   * headset mic only over SCO: on API 31+ via
+   * `setCommunicationDevice` (needs BLUETOOTH_CONNECT, throws
+   * SecurityException without it), below 31 via `startBluetoothSco` with
+   * MODE_IN_COMMUNICATION. Returns false when the route fails so the
+   * caller falls back to the built-in mic.
+   */
+  private fun startBluetoothRoute(
+    context: Context,
+    audio: AudioManager,
+    device: AudioDeviceInfo
+  ): Boolean {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        try {
+          if (!ownScoActive) {
+            previousAudioMode = try {
+              audio.mode
+            } catch (_: Exception) {
+              null
+            }
+          }
+          val ok = audio.setCommunicationDevice(device)
+          if (ok) {
+            communicationDeviceSet = true
+            ownScoActive = true
+            // B2 minor 3: park the mode in IN_COMMUNICATION when nothing
+            // owns it, so the SCO mic path actually captures on devices
+            // that gate it on the mode.
+            try {
+              @Suppress("DEPRECATION")
+              if (audio.mode == AudioManager.MODE_NORMAL) {
+                @Suppress("DEPRECATION")
+                audio.mode = AudioManager.MODE_IN_COMMUNICATION
+              }
+            } catch (_: Exception) {
+            }
+            true
+          } else {
+            false
+          }
+        } catch (e: SecurityException) {
+          Logger.error("BT communication device needs permission: ${e.message}")
+          false
+        } catch (e: Exception) {
+          Logger.error("BT communication device failed: ${e.message}")
+          false
+        }
+      } else {
+        try {
+          if (!ownScoActive) {
+            previousAudioMode = try {
+              @Suppress("DEPRECATION")
+              audio.mode
+            } catch (_: Exception) {
+              null
+            }
+          }
+          @Suppress("DEPRECATION")
+          audio.mode = AudioManager.MODE_IN_COMMUNICATION
+          audio.startBluetoothSco()
+          @Suppress("DEPRECATION")
+          audio.isBluetoothScoOn = true
+          scoStarted = true
+          ownScoActive = true
+          true
+        } catch (e: Exception) {
+          Logger.error("Bluetooth SCO failed: ${e.message}")
+          false
+        }
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * Restores the audio mode parked by [startBluetoothRoute], but only
+   * when the mode is still ours (IN_COMMUNICATION with our session
+   * active): a real call that took the path meanwhile is never touched.
+   */
+  private fun restorePreviousMode(audio: AudioManager) {
+    try {
+      @Suppress("DEPRECATION")
+      if (ownScoActive && audio.mode == AudioManager.MODE_IN_COMMUNICATION) {
+        @Suppress("DEPRECATION")
+        audio.mode = previousAudioMode ?: AudioManager.MODE_NORMAL
+      }
+    } catch (_: Exception) {
+    } finally {
+      previousAudioMode = null
+    }
+  }
+
+  /** Clears the BT route claimed by [startBluetoothRoute], if any. */
+  private fun clearBluetoothRoute(context: Context) {
+    if (!ownScoActive && !scoStarted && !communicationDeviceSet) return
+    try {
+      val audio = try {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      } catch (_: Exception) {
+        null
+      }
+      if (audio != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          if (communicationDeviceSet) {
+            try {
+              audio.clearCommunicationDevice()
+            } catch (_: Exception) {
+            }
+            communicationDeviceSet = false
+          }
+          restorePreviousMode(audio)
+        } else if (scoStarted) {
+          try {
+            audio.stopBluetoothSco()
+          } catch (_: Exception) {
+          }
+          try {
+            @Suppress("DEPRECATION")
+            audio.isBluetoothScoOn = false
+          } catch (_: Exception) {
+          }
+          scoStarted = false
+          restorePreviousMode(audio)
+        }
+      }
+    } catch (_: Exception) {
+    } finally {
+      ownScoActive = false
+      scoStarted = false
+      communicationDeviceSet = false
+    }
+  }
+
+  /** Watches for the active external mic going away mid-recording. */
+  private fun registerDeviceCallback(context: Context) {
+    val target = activeInputId ?: return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    try {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      unregisterDeviceCallback(audio)
+      val cb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+          try {
+            val gone = removedDevices.any { it.id == activeInputId }
+            if (gone && (state == STATE_RECORDING || state == STATE_PAUSED)) {
+              // MediaRecorder keeps recording on the default mic; report
+              // the switch and add nothing else (no marker).
+              inputChanged = true
+              activeInputId = null
+              try {
+                appContext?.let { notify(it, buildNotification(it)) }
+              } catch (_: Exception) {
+              }
+            }
+          } catch (_: Exception) {
+          }
+        }
+      }
+      deviceCallback = cb
+      try {
+        audio.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+      } catch (_: Exception) {
+        deviceCallback = null
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun unregisterDeviceCallback(audio: AudioManager? = null) {
+    val cb = deviceCallback ?: return
+    deviceCallback = null
+    try {
+      val manager = audio
+        ?: try {
+          appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Exception) {
+          null
+        }
+      manager?.unregisterAudioDeviceCallback(cb)
+    } catch (_: Exception) {
+    }
+  }
+
+  /**
+   * R3: true while a Bluetooth SCO wait is in flight (route requested,
+   * recorder not yet set up). The plugin answers a second start with the
+   * pending path instead of creating a new file.
+   */
+  fun isStarting(): Boolean = btStarting
+
+  /** True on the main thread: a BT wait must never block it (B2). */
+  private fun isMainThread(): Boolean {
+    return try {
+      Looper.myLooper() == Looper.getMainLooper()
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * B2 confirmation that the BT route is up before `prepare()`.
+   * API 31+: the communication-device id matches; below 31 the SCO link
+   * is connected. Pure readiness predicates live in [ScoWait] (JVM-tested).
+   */
+  private fun awaitBtRouteReady(context: Context, resolved: ResolvedRecordingInput): Boolean {
+    return try {
+      val audio = try {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      } catch (_: Exception) {
+        null
+      } ?: return false
+      val expectedId = resolved.preferredId?.toIntOrNull() ?: return false
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        awaitCommunicationReady(audio, expectedId, ScoWait.COMM_TIMEOUT_MS)
+      } else {
+        awaitScoConnected(context, ScoWait.SCO_TIMEOUT_MS)
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * B2 API 31+: wait up to [timeoutMs] for `getCommunicationDevice().id`
+   * to match, via listener plus polling (the listener may predate us).
+   * A timeout without readiness is a builtin fallback, never a failure.
+   */
+  private fun awaitCommunicationReady(
+    audio: AudioManager,
+    expectedId: Int,
+    timeoutMs: Long
+  ): Boolean {
+    fun currentReady(): Boolean {
+      return try {
+        ScoWait.isCommunicationReady(audio.getCommunicationDevice()?.id, expectedId)
+      } catch (_: Exception) {
+        false
+      }
+    }
+    if (currentReady()) return true
+    val latch = CountDownLatch(1)
+    var listener: AudioManager.OnCommunicationDeviceChangedListener? = null
+    val executor = Executors.newSingleThreadExecutor()
+    try {
+      listener = AudioManager.OnCommunicationDeviceChangedListener { device ->
+        try {
+          if (device?.id == expectedId) latch.countDown()
+        } catch (_: Exception) {
+        }
+      }
+      try {
+        audio.addOnCommunicationDeviceChangedListener(executor, listener)
+      } catch (_: Exception) {
+        return false
+      }
+      val startMs = SystemClock.elapsedRealtime()
+      while (!ScoWait.hasTimedOut(startMs, SystemClock.elapsedRealtime(), timeoutMs)) {
+        try {
+          if (latch.await(200L, TimeUnit.MILLISECONDS)) break
+        } catch (_: Exception) {
+          break
+        }
+        if (currentReady()) break
+      }
+      val ready = currentReady()
+      val timedOut = ScoWait.hasTimedOut(startMs, SystemClock.elapsedRealtime(), timeoutMs)
+      if (ScoWait.shouldFallbackOnTimeout(timedOut, ready)) return false
+      return ready
+    } finally {
+      try {
+        listener?.let { audio.removeOnCommunicationDeviceChangedListener(it) }
+      } catch (_: Exception) {
+      }
+      try {
+        executor.shutdownNow()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  /**
+   * B2 pre-31: wait up to [timeoutMs] for SCO_AUDIO_STATE_CONNECTED.
+   * The sticky return of `registerReceiver` is the fast path when the
+   * link is already up; the latch covers the async connect. Callbacks land
+   * on the main thread, the wait itself runs off-main (see [start]).
+   */
+  private fun awaitScoConnected(context: Context, timeoutMs: Long): Boolean {
+    val latch = CountDownLatch(1)
+    val filter = IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(c: Context?, intent: Intent?) {
+        try {
+          val state = intent?.getIntExtra(
+            AudioManager.EXTRA_SCO_AUDIO_STATE,
+            ScoWait.SCO_STATE_DISCONNECTED
+          ) ?: ScoWait.SCO_STATE_DISCONNECTED
+          if (ScoWait.isScoConnected(state)) latch.countDown()
+        } catch (_: Exception) {
+        }
+      }
+    }
+    var registered = false
+    try {
+      try {
+        val sticky = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+          @Suppress("DEPRECATION")
+          context.registerReceiver(receiver, filter)
+        }
+        registered = true
+        val stickyState = sticky?.getIntExtra(
+          AudioManager.EXTRA_SCO_AUDIO_STATE,
+          ScoWait.SCO_STATE_DISCONNECTED
+        ) ?: ScoWait.SCO_STATE_DISCONNECTED
+        if (ScoWait.isScoConnected(stickyState)) return true
+      } catch (_: Exception) {
+        return false
+      }
+      val startMs = SystemClock.elapsedRealtime()
+      while (!ScoWait.hasTimedOut(startMs, SystemClock.elapsedRealtime(), timeoutMs)) {
+        try {
+          if (latch.await(250L, TimeUnit.MILLISECONDS)) break
+        } catch (_: Exception) {
+          break
+        }
+      }
+      val ready = latch.count == 0L
+      val timedOut = ScoWait.hasTimedOut(startMs, SystemClock.elapsedRealtime(), timeoutMs)
+      if (ScoWait.shouldFallbackOnTimeout(timedOut, ready)) return false
+      return ready
+    } finally {
+      if (registered) {
+        try {
+          context.unregisterReceiver(receiver)
+        } catch (_: Exception) {
+        }
+      }
+    }
   }
 
   fun createChannel(context: Context) {
@@ -1027,6 +1776,8 @@ internal object RecordingController {
     )
     val paused = state == STATE_PAUSED
     val errored = state == STATE_ERROR
+    // R4: while the BT route confirms, the foreground note names it.
+    val connecting = btStarting
     // T6 S5b: while a call holds the recorder, the foreground note names
     // it; once the call ends it invites the user to tap Resume (the app
     // never resumes on its own). English follows the device locale.
@@ -1035,6 +1786,7 @@ internal object RecordingController {
     val english = notificationInEnglish()
     val title = when {
       errored -> "Error de grabación"
+      connecting -> if (english) "Connecting the microphone…" else "Conectando el micrófono…"
       callOver -> if (english) "Call ended. Tap Resume" else "La llamada terminó. Tocá Reanudar"
       interrupted -> if (english) {
         "Recording paused: call in progress"
@@ -1122,6 +1874,7 @@ class RecordingService : Service() {
     const val EXTRA_OUTPUT_PATH = "outputPath"
     const val EXTRA_RESUME_ORIGINAL = "resumeOriginal"
     const val EXTRA_RESUME_JOIN_MS = "resumeJoinMs"
+    const val EXTRA_INPUT_DEVICE_ID = "inputDeviceId"
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -1159,7 +1912,8 @@ class RecordingService : Service() {
         } else {
           val resumeOriginal = intent.getStringExtra(EXTRA_RESUME_ORIGINAL)
           val resumeJoinMs = intent.getLongExtra(EXTRA_RESUME_JOIN_MS, 0L)
-          val failure = RecordingController.start(this, outputPath, resumeOriginal, resumeJoinMs)
+          val inputDeviceId = intent.getStringExtra(EXTRA_INPUT_DEVICE_ID)
+          val failure = RecordingController.start(this, outputPath, resumeOriginal, resumeJoinMs, inputDeviceId)
           if (failure != null) stopSelf()
         }
       }
