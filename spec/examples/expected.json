@@ -1,0 +1,249 @@
+{
+  "files": {
+    "invalid/absolute-path.entropia.zip": {
+      "code": "absolute_path",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/byte-count-mismatch.entropia.zip": {
+      "code": "byte_count_mismatch",
+      "item": "foto01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/case-collision.entropia.zip": {
+      "code": "case_collision",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/checksum-mismatch.entropia.zip": {
+      "code": "checksum_mismatch",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/consent-out-of-bounds.entropia.zip": {
+      "code": "consent_out_of_bounds",
+      "item": "ent01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/content-extension-mismatch.entropia.zip": {
+      "code": "content_extension_mismatch",
+      "item": "fotoC",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/duplicate-entry.entropia.zip": {
+      "code": "duplicate_entry",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/duplicate-file-reference.entropia.zip": {
+      "code": "duplicate_file_reference",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/duplicate-item-id.entropia.zip": {
+      "code": "duplicate_item_id",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/duplicate-page-id.entropia.zip": {
+      "code": "duplicate_page_id",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/duration-mismatch.entropia.zip": {
+      "code": "duration_mismatch",
+      "item": "ent01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/edited-without-original.entropia.zip": {
+      "code": "edited_without_original",
+      "item": "docE",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/encrypted.entropia.zip": {
+      "code": "encrypted_entry",
+      "note": "entry is unreadable, so checksum and Payload-Oxum also fail as a consequence",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/extension-role-mismatch.entropia.zip": {
+      "code": "extension_role_mismatch",
+      "item": "fotoM",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/fetch-txt.entropia.zip": {
+      "code": "fetch_txt_present",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/file-too-large.entropia.zip": {
+      "code": "file_too_large",
+      "result": "rejected",
+      "scope": "package",
+      "validator_flags": [
+        "--max-file-bytes=10"
+      ]
+    },
+    "invalid/future-schema.entropia.zip": {
+      "code": "future_schema_version",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/image-too-large.entropia.zip": {
+      "code": "image_too_large",
+      "item": "fotoH",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/invalid-manifest.entropia.zip": {
+      "code": "invalid_manifest",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/jpeg-corrupt.entropia.zip": {
+      "code": "jpeg_corrupt",
+      "item": "fotoX",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/jpeg-truncated.entropia.zip": {
+      "code": "jpeg_truncated",
+      "item": "fotoT",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/manifest-sha-mismatch.entropia.zip": {
+      "code": "manifest_sha_mismatch",
+      "item": "foto01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/manifest-too-large.entropia.zip": {
+      "code": "manifest_too_large",
+      "result": "rejected",
+      "scope": "package",
+      "validator_flags": [
+        "--max-manifest-bytes=100"
+      ]
+    },
+    "invalid/marker-out-of-bounds.entropia.zip": {
+      "code": "marker_out_of_bounds",
+      "item": "ent01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/missing-file.entropia.zip": {
+      "code": "missing_file",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/missing-tag-file.entropia.zip": {
+      "code": "missing_tag_file",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/not-aac-lc.entropia.zip": {
+      "code": "not_aac_lc",
+      "item": "entB",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/page-two-originals.entropia.zip": {
+      "code": "page_two_originals",
+      "item": "docT",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/path-traversal.entropia.zip": {
+      "code": "path_traversal",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/payload-oxum-mismatch.entropia.zip": {
+      "code": "payload_oxum_mismatch",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/schema-violation.entropia.zip": {
+      "code": "schema_violation",
+      "item": "foto01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/symlink.entropia.zip": {
+      "code": "symlink_entry",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/tag-file-too-large.entropia.zip": {
+      "code": "tag_file_too_large",
+      "result": "rejected",
+      "scope": "package",
+      "validator_flags": [
+        "--max-tag-file-bytes=20"
+      ]
+    },
+    "invalid/tagmanifest-mismatch.entropia.zip": {
+      "code": "tagmanifest_mismatch",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/too-many-entries.entropia.zip": {
+      "code": "too_many_entries",
+      "result": "rejected",
+      "scope": "package",
+      "validator_flags": [
+        "--max-entries=5"
+      ]
+    },
+    "invalid/total-too-large.entropia.zip": {
+      "code": "file_too_large",
+      "note": "total-decompressed ceiling",
+      "result": "rejected",
+      "scope": "package",
+      "validator_flags": [
+        "--max-total-bytes=10"
+      ]
+    },
+    "invalid/unicode-collision.entropia.zip": {
+      "code": "case_collision",
+      "note": "colliding names cannot be schema-valid references, so they ride as extra files and are also unreferenced",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "invalid/unreferenced-file.entropia.zip": {
+      "code": "unreferenced_file",
+      "result": "rejected",
+      "scope": "package"
+    },
+    "valid/doc-multipage.entropia.zip": {
+      "result": "valid"
+    },
+    "valid/doc-revision2.entropia.zip": {
+      "result": "valid"
+    },
+    "valid/interview-granted.entropia.zip": {
+      "result": "valid"
+    },
+    "valid/mixed-pending.entropia.zip": {
+      "result": "valid",
+      "skipped": [
+        {
+          "consent": "pending",
+          "id": "ent11"
+        }
+      ]
+    },
+    "valid/photo.entropia.zip": {
+      "result": "valid"
+    }
+  },
+  "generated_by": "spec/tools/make-examples.py",
+  "notes": "validator_flags are test hooks documented in validate-package.py; the capped files stay tiny on purpose."
+}
