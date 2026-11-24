@@ -3,7 +3,7 @@ name = "tauri-plugin-capture"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.77"
-description = "Field capture for EntropIA App: long audio recording on Android."
+description = "Field capture for EntropIA: long audio recording on Android."
 license = "MIT"
 links = "tauri-plugin-capture"
 

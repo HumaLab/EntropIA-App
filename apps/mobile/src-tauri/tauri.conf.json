@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "EntropIA App",
+  "productName": "EntropIA",
   "version": "0.1.0",
   "identifier": "com.entropia.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "EntropIA App",
+        "title": "EntropIA",
         "width": 800,
         "height": 600
       }

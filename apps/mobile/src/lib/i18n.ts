@@ -7,7 +7,7 @@
 export type Lang = "es" | "en";
 
 export const es = {
-  appTitle: "EntropIA App",
+  appTitle: "EntropIA",
   batches: "Lotes",
   batch: "Lote",
   noBatches: "Todavía no hay lotes.",
@@ -234,7 +234,7 @@ export const es = {
 export type Strings = typeof es;
 
 export const en: Strings = {
-  appTitle: "EntropIA App",
+  appTitle: "EntropIA",
   batches: "Batches",
   batch: "Batch",
   noBatches: "No batches yet.",
