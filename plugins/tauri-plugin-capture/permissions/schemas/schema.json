@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the build_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-build-test-zip",
+          "markdownDescription": "Enables the build_test_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the build_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-build-test-zip",
+          "markdownDescription": "Denies the build_test_zip command without any pre-configured scope."
+        },
+        {
           "description": "Enables the capture_camerax command without any pre-configured scope.",
           "type": "string",
           "const": "allow-capture-camerax",
@@ -343,6 +355,18 @@
           "markdownDescription": "Denies the delete_photo command without any pre-configured scope."
         },
         {
+          "description": "Enables the delete_test_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-test-data",
+          "markdownDescription": "Enables the delete_test_data command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_test_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-test-data",
+          "markdownDescription": "Denies the delete_test_data command without any pre-configured scope."
+        },
+        {
           "description": "Enables the inspect_photo command without any pre-configured scope.",
           "type": "string",
           "const": "allow-inspect-photo",
@@ -377,6 +401,18 @@
           "type": "string",
           "const": "deny-list-recordings",
           "markdownDescription": "Denies the list_recordings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the make_test_payload command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-make-test-payload",
+          "markdownDescription": "Enables the make_test_payload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the make_test_payload command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-make-test-payload",
+          "markdownDescription": "Denies the make_test_payload command without any pre-configured scope."
         },
         {
           "description": "Enables the pause_recording command without any pre-configured scope.",
@@ -439,6 +475,30 @@
           "markdownDescription": "Denies the resume_recording command without any pre-configured scope."
         },
         {
+          "description": "Enables the save_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-test-zip",
+          "markdownDescription": "Enables the save_test_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-test-zip",
+          "markdownDescription": "Denies the save_test_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-test-zip",
+          "markdownDescription": "Enables the share_test_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_test_zip command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-test-zip",
+          "markdownDescription": "Denies the share_test_zip command without any pre-configured scope."
+        },
+        {
           "description": "Enables the start_recording command without any pre-configured scope.",
           "type": "string",
           "const": "allow-start-recording",
@@ -463,10 +523,10 @@
           "markdownDescription": "Denies the stop_recording command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`",
+          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`"
         }
       ]
     }

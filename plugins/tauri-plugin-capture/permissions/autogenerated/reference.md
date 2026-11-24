@@ -18,6 +18,11 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 - `allow-inspect-photo`
 - `allow-list-photos`
 - `allow-delete-photo`
+- `allow-make-test-payload`
+- `allow-build-test-zip`
+- `allow-share-test-zip`
+- `allow-save-test-zip`
+- `allow-delete-test-data`
 
 ## Permission Table
 
@@ -27,6 +32,32 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`capture:allow-build-test-zip`
+
+</td>
+<td>
+
+Enables the build_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-build-test-zip`
+
+</td>
+<td>
+
+Denies the build_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -135,6 +166,32 @@ Denies the delete_photo command without any pre-configured scope.
 <tr>
 <td>
 
+`capture:allow-delete-test-data`
+
+</td>
+<td>
+
+Enables the delete_test_data command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-delete-test-data`
+
+</td>
+<td>
+
+Denies the delete_test_data command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `capture:allow-inspect-photo`
 
 </td>
@@ -206,6 +263,32 @@ Enables the list_recordings command without any pre-configured scope.
 <td>
 
 Denies the list_recordings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-make-test-payload`
+
+</td>
+<td>
+
+Enables the make_test_payload command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-make-test-payload`
+
+</td>
+<td>
+
+Denies the make_test_payload command without any pre-configured scope.
 
 </td>
 </tr>
@@ -336,6 +419,58 @@ Enables the resume_recording command without any pre-configured scope.
 <td>
 
 Denies the resume_recording command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-save-test-zip`
+
+</td>
+<td>
+
+Enables the save_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-save-test-zip`
+
+</td>
+<td>
+
+Denies the save_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-share-test-zip`
+
+</td>
+<td>
+
+Enables the share_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-share-test-zip`
+
+</td>
+<td>
+
+Denies the share_test_zip command without any pre-configured scope.
 
 </td>
 </tr>
