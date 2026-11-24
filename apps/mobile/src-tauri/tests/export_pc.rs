@@ -408,15 +408,24 @@ fn pc_builds_readable_zip_with_folders_ficha_csv_and_leeme() {
     assert!(granted.contains("Ana (Entrevistador/a)"), "participants travel, got: {granted}");
     assert!(granted.contains("audio.aac"), "media list travels, got: {granted}");
 
-    // ficha.txt: plain Campo: valor lines, provisional flagged.
+    // ficha.txt: provisional date/place withheld with a note, never the value.
     let ficha = String::from_utf8(read_zip_entry(
         &built.zip_path,
         &format!("{root}/Foto sin revisar/ficha.txt"),
     ))
     .unwrap();
     assert!(ficha.contains("Título: Foto sin revisar"), "got: {ficha}");
-    assert!(ficha.contains("(sin revisar)"), "provisional flagged, got: {ficha}");
-    assert!(ficha.contains("Fecha de captura: 2026-11-23T10:23:00-03:00"));
+    assert!(ficha.contains("sin revisar, no se exporta"), "withheld note, got: {ficha}");
+    assert!(!ficha.contains("2026-11-23 10:23"), "provisional date must not leak, got: {ficha}");
+    assert!(!ficha.contains("-34.90"), "provisional place must not leak, got: {ficha}");
+    assert!(!ficha.contains("-56.16"), "provisional place must not leak, got: {ficha}");
+    assert!(!ficha.contains("Fecha de captura"), "capture line omitted when date provisional, got: {ficha}");
+    for name in &names {
+        let bytes = read_zip_entry(&built.zip_path, name);
+        let hay = String::from_utf8_lossy(&bytes);
+        assert!(!hay.contains("2026-11-23 10:23"), "provisional date in {name}");
+        assert!(!hay.contains("-34.90"), "provisional place in {name}");
+    }
     let interview_ficha = String::from_utf8(read_zip_entry(
         &built.zip_path,
         &format!("{root}/Entrevista a J. G/ficha.txt"),
@@ -426,11 +435,12 @@ fn pc_builds_readable_zip_with_folders_ficha_csv_and_leeme() {
     assert!(interview_ficha.contains("Consentimiento: Otorgado"), "got: {interview_ficha}");
     assert!(interview_ficha.contains("0:00 — habla del puerto"), "markers carry times, got: {interview_ficha}");
 
-    // LEEME lists the excluded interview with its reason.
+    // LEEME hides excluded titles, keeps count and reason, and matches the new note.
     let leeme = String::from_utf8(read_zip_entry(&built.zip_path, &format!("{root}/LEEME.txt"))).unwrap();
-    assert!(leeme.contains("Entrevista pendiente"), "got: {leeme}");
-    assert!(leeme.contains("consentimiento"), "reason travels, got: {leeme}");
+    assert!(!leeme.contains("Entrevista pendiente"), "excluded titles must not appear, got: {leeme}");
+    assert!(leeme.contains("sin consentimiento otorgado"), "reason travels, got: {leeme}");
     assert!(leeme.contains("página-01.jpg"), "layout described, got: {leeme}");
+    assert!(leeme.contains("sin revisar, no se exporta"), "note matches new convention, got: {leeme}");
 
     // The PC zip is never recorded as an export (no receipt flow).
     let exports = f.store.list_exports(&batch_id).unwrap();
@@ -465,7 +475,13 @@ fn pc_uses_app_language_for_ficha_csv_and_leeme() {
     ))
     .unwrap();
     assert!(ficha.contains("Title: Foto sin revisar"), "got: {ficha}");
-    assert!(ficha.contains("(unreviewed)"), "got: {ficha}");
+    assert!(ficha.contains("not reviewed, not exported"), "got: {ficha}");
+    assert!(!ficha.contains("2026-11-23 10:23"), "provisional date must not leak, got: {ficha}");
+    assert!(!ficha.contains("-34.90"), "provisional place must not leak, got: {ficha}");
+    assert!(!ficha.contains("Capture date"), "capture line omitted when date provisional, got: {ficha}");
+    assert!(!leeme.contains("Entrevista pendiente"), "excluded titles must not appear, got: {leeme}");
+    assert!(leeme.contains("without granted consent"), "got: {leeme}");
+    assert!(leeme.contains("not reviewed, not exported"), "got: {leeme}");
 }
 
 #[test]

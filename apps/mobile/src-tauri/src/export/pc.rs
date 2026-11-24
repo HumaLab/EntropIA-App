@@ -271,17 +271,18 @@ fn marker_time(ms: i64) -> String {
     }
 }
 
-fn unreviewed_flag(lang: &str) -> &str {
+fn withheld_note(lang: &str) -> &str {
     if is_en(lang) {
-        " (unreviewed)"
+        "not reviewed, not exported"
     } else {
-        " (sin revisar)"
+        "sin revisar, no se exporta"
     }
 }
 
 /// Human-readable `ficha.txt`: `Campo: valor` lines in the app language.
-/// Unconfirmed capture date/place read as empty and flagged; GPS
-/// coordinates never appear unless they are written in the ficha itself.
+/// Unconfirmed capture date/place are withheld (empty with a note, never
+/// the value); GPS coordinates never appear; the capture line is omitted
+/// when the date is provisional.
 #[allow(clippy::too_many_arguments)]
 fn ficha_txt(
     title: &str,
@@ -301,15 +302,12 @@ fn ficha_txt(
     let place_prov = provisional.iter().any(|f| f == "coverage");
     let date = meta_str(metadata, "date");
     let place = meta_str(metadata, "coverage");
+    let withheld = withheld_note(lang);
     let show = |value: &str, unreviewed: bool| -> String {
-        if value.is_empty() {
-            if unreviewed {
-                format!("{dash}{}", unreviewed_flag(lang))
-            } else {
-                dash.to_string()
-            }
-        } else if unreviewed {
-            format!("{value}{}", unreviewed_flag(lang))
+        if unreviewed {
+            withheld.to_string()
+        } else if value.is_empty() {
+            dash.to_string()
         } else {
             value.to_string()
         }
@@ -403,10 +401,12 @@ fn ficha_txt(
             }
         ));
     }
-    lines.push(format!(
-        "{}: {captured_at}",
-        field("Fecha de captura", "Capture date")
-    ));
+    if !date_prov {
+        lines.push(format!(
+            "{}: {captured_at}",
+            field("Fecha de captura", "Capture date")
+        ));
+    }
     lines.push(format!(
         "{}: {}",
         field("Archivos", "Files"),
@@ -449,18 +449,15 @@ fn leeme_txt(
         if excluded.is_empty() {
             out.push_str(&format!("Excluded: none (every captured item travels, {exported} in total).\n"));
         } else {
-            out.push_str(&format!("Not included ({}):\n", excluded.len()));
-            for item in excluded {
-                out.push_str(&format!(
-                    "- {} ({}): {}\n",
-                    item.title,
-                    type_label(&item.item_type, lang),
-                    item.reason
-                ));
+            let n = excluded.len();
+            if n == 1 {
+                out.push_str("Not included (1): 1 interview without granted consent is not included.\n");
+            } else {
+                out.push_str(&format!("Not included ({n}): {n} interviews without granted consent are not included.\n"));
             }
         }
         if unreviewed > 0 {
-            out.push_str("Note: empty date or place in a ficha or in the spreadsheet means it is still unreviewed on the phone.\n");
+            out.push_str("Note: \"not reviewed, not exported\" in date or place means it is still unreviewed on the phone and is not exported.\n");
         }
     } else {
         out.push_str(&format!("{batch_name} — archivos para la PC\n"));
@@ -472,18 +469,15 @@ fn leeme_txt(
                 "No incluidos: ninguno (viaja todo lo capturado, {exported} en total).\n"
             ));
         } else {
-            out.push_str(&format!("No incluidos ({}):\n", excluded.len()));
-            for item in excluded {
-                out.push_str(&format!(
-                    "- {} ({}): {}\n",
-                    item.title,
-                    type_label(&item.item_type, lang),
-                    item.reason
-                ));
+            let n = excluded.len();
+            if n == 1 {
+                out.push_str("No incluidos (1): 1 entrevista sin consentimiento otorgado no se incluye.\n");
+            } else {
+                out.push_str(&format!("No incluidos ({n}): {n} entrevistas sin consentimiento otorgado no se incluyen.\n"));
             }
         }
         if unreviewed > 0 {
-            out.push_str("Nota: fecha o lugar vacíos en una ficha o en la planilla están sin revisar en el teléfono.\n");
+            out.push_str("Nota: «sin revisar, no se exporta» en fecha o lugar significa que está sin revisar en el teléfono y no se exporta.\n");
         }
     }
     out
