@@ -125,6 +125,49 @@ pub struct RecoveryReport {
     pub reports: Vec<RecoveryEntry>,
 }
 
+/// Report for the phase-0 Zip64 test payload (S8e): N files of 512 MiB of
+/// deterministic pseudo-random bytes under `filesDir/zip-test/payload/`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestPayloadReport {
+    pub files_count: u32,
+    pub total_bytes: u64,
+    pub elapsed_ms: u64,
+    pub free_before_bytes: u64,
+    pub free_after_bytes: u64,
+}
+
+/// Report for the phase-0 Zip64 test zip (S8e): entries in STORED mode with
+/// a `manifest-sha256.txt` entry, plus the peak Java heap sampled while
+/// streaming so the phone test can show memory stayed flat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestZipReport {
+    pub entries: u32,
+    pub zip_bytes: u64,
+    pub elapsed_ms: u64,
+    pub peak_heap_bytes: u64,
+    pub free_before_bytes: u64,
+    pub free_after_bytes: u64,
+    pub path: String,
+}
+
+/// Report for saving the test zip through the Storage Access Framework (S8f).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestSaveReport {
+    pub bytes_written: u64,
+    pub elapsed_ms: u64,
+}
+
+/// Report for deleting the phase-0 zip test data.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestDeleteReport {
+    pub deleted_files: u32,
+    pub freed_bytes: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +305,68 @@ mod tests {
         let back: PhotoInfo = serde_json::from_value(value).unwrap();
         assert_eq!(back.name, info.name);
         assert!(back.has_gps);
+    }
+
+    #[test]
+    fn test_payload_report_round_trips_through_camel_case_json() {
+        let report = TestPayloadReport {
+            files_count: 9,
+            total_bytes: 4_831_838_208,
+            elapsed_ms: 120_000,
+            free_before_bytes: 22_548_578_304,
+            free_after_bytes: 17_716_740_096,
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["filesCount"], 9);
+        assert_eq!(value["totalBytes"], 4_831_838_208u64);
+        assert_eq!(value["freeAfterBytes"], 17_716_740_096u64);
+        let back: TestPayloadReport = serde_json::from_value(value).unwrap();
+        assert_eq!(back.files_count, 9);
+        assert_eq!(back.total_bytes, report.total_bytes);
+    }
+
+    #[test]
+    fn test_zip_report_round_trips_through_camel_case_json() {
+        let report = TestZipReport {
+            entries: 9,
+            zip_bytes: 4_831_966_000,
+            elapsed_ms: 300_000,
+            peak_heap_bytes: 33_554_432,
+            free_before_bytes: 17_716_740_096,
+            free_after_bytes: 12_884_773_696,
+            path: "/data/user/0/com.entropia.app/cache/export/zip-test.zip".to_string(),
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["entries"], 9);
+        assert_eq!(value["peakHeapBytes"], 33_554_432u64);
+        let back: TestZipReport = serde_json::from_value(value).unwrap();
+        assert_eq!(back.entries, 9);
+        assert_eq!(back.path, report.path);
+    }
+
+    #[test]
+    fn test_save_report_round_trips_through_camel_case_json() {
+        let report = TestSaveReport {
+            bytes_written: 4_831_966_000,
+            elapsed_ms: 180_000,
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["bytesWritten"], 4_831_966_000u64);
+        let back: TestSaveReport = serde_json::from_value(value).unwrap();
+        assert_eq!(back.bytes_written, report.bytes_written);
+        assert_eq!(back.elapsed_ms, 180_000);
+    }
+
+    #[test]
+    fn test_delete_report_round_trips_through_camel_case_json() {
+        let report = TestDeleteReport {
+            deleted_files: 10,
+            freed_bytes: 9_663_804_208,
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["deletedFiles"], 10);
+        assert_eq!(value["freedBytes"], 9_663_804_208u64);
+        let back: TestDeleteReport = serde_json::from_value(value).unwrap();
+        assert_eq!(back.deleted_files, 10);
     }
 }

@@ -23,7 +23,8 @@ mod models;
 pub use error::{Error, Result};
 pub use models::{
     PhotoInfo, PhotoInspection, PhotoList, RecoveryEntry, RecoveryReport, RecordingInfo,
-    RecordingList, RecordingState, RecordingStatus, StartResult, StopResult,
+    RecordingList, RecordingState, RecordingStatus, StartResult, StopResult, TestDeleteReport,
+    TestPayloadReport, TestSaveReport, TestZipReport,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -62,6 +63,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::inspect_photo,
             commands::list_photos,
             commands::delete_photo,
+            commands::make_test_payload,
+            commands::build_test_zip,
+            commands::share_test_zip,
+            commands::save_test_zip,
+            commands::delete_test_data,
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]

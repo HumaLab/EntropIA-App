@@ -659,6 +659,153 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  // ------------------------------------------------------------------
+  // Phase-0 Zip64 measurement tool (S8e/S8f). Generates a > 4 GiB STORED
+  // zip with sha256 per file, shares it and saves it through SAF. The
+  // heavy work runs on a background thread; the Invoke resolves when
+  // done. No foreground service: the work only runs while the UI stays
+  // open. The temp zip is kept when the share sheet returns.
+  // ------------------------------------------------------------------
+
+  @Command
+  fun makeTestPayload(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val totalMb: Long? = if (args.isNull("totalMb")) null else args.optLong("totalMb", ZipTest.DEFAULT_TOTAL_MB)
+    Thread {
+      try {
+        val report = ZipTest.makePayload(activity, totalMb)
+        val ret = JSObject()
+        ret.put("filesCount", report.filesCount)
+        ret.put("totalBytes", report.totalBytes)
+        ret.put("elapsedMs", report.elapsedMs)
+        ret.put("freeBeforeBytes", report.freeBefore)
+        ret.put("freeAfterBytes", report.freeAfter)
+        invoke.resolve(ret)
+      } catch (e: ZipTestFailure) {
+        invoke.reject(e.message ?: "No se pudo generar los datos de prueba")
+      } catch (e: Exception) {
+        Logger.error("makeTestPayload failed: ${e.message}")
+        invoke.reject("No se pudo generar los datos de prueba")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  @Command
+  fun buildTestZip(invoke: Invoke) {
+    Thread {
+      try {
+        val report = ZipTest.buildZip(activity)
+        val ret = JSObject()
+        ret.put("entries", report.entries)
+        ret.put("zipBytes", report.zipBytes)
+        ret.put("elapsedMs", report.elapsedMs)
+        ret.put("peakHeapBytes", report.peakHeapBytes)
+        ret.put("freeBeforeBytes", report.freeBefore)
+        ret.put("freeAfterBytes", report.freeAfter)
+        ret.put("path", report.path)
+        invoke.resolve(ret)
+      } catch (e: ZipTestFailure) {
+        invoke.reject(e.message ?: "No se pudo armar el zip")
+      } catch (e: Exception) {
+        Logger.error("buildTestZip failed: ${e.message}")
+        invoke.reject("No se pudo armar el zip")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  @Command
+  fun shareTestZip(invoke: Invoke) {
+    try {
+      val zip = ZipTest.zipFile(activity)
+      if (!zip.exists() || zip.length() == 0L) {
+        invoke.reject("Primero armá el zip con «Armar zip»")
+        return
+      }
+      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", zip)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/zip"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivity(Intent.createChooser(send, "Compartir zip de prueba"))
+      invoke.resolve()
+    } catch (e: Exception) {
+      Logger.error("shareTestZip failed: ${e.message}")
+      invoke.reject("No se pudo compartir el zip")
+    }
+  }
+
+  @Command
+  fun saveTestZip(invoke: Invoke) {
+    try {
+      val zip = ZipTest.zipFile(activity)
+      if (!zip.exists() || zip.length() == 0L) {
+        invoke.reject("Primero armá el zip con «Armar zip»")
+        return
+      }
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/zip"
+        putExtra(Intent.EXTRA_TITLE, ZipTest.ZIP_NAME)
+      }
+      try {
+        if (intent.resolveActivity(activity.packageManager) == null) {
+          invoke.reject("No hay selector de archivos disponible")
+          return
+        }
+      } catch (e: Exception) {
+        Logger.error("saveTestZip resolve failed: ${e.message}")
+        invoke.reject("No hay selector de archivos disponible")
+        return
+      }
+      startActivityForResult(invoke, intent, "onSaveZipResult")
+    } catch (e: Exception) {
+      Logger.error("saveTestZip failed: ${e.message}")
+      invoke.reject("No se pudo guardar el zip")
+    }
+  }
+
+  @ActivityCallback
+  fun onSaveZipResult(invoke: Invoke, result: ActivityResult) {
+    val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (uri == null) {
+      invoke.reject("Guardado cancelado")
+      return
+    }
+    Thread {
+      try {
+        val report = ZipTest.copyZipToUri(activity, uri)
+        val ret = JSObject()
+        ret.put("bytesWritten", report.bytesWritten)
+        ret.put("elapsedMs", report.elapsedMs)
+        invoke.resolve(ret)
+      } catch (e: ZipTestFailure) {
+        invoke.reject(e.message ?: "No se pudo guardar el zip")
+      } catch (e: Exception) {
+        Logger.error("onSaveZipResult failed: ${e.message}")
+        invoke.reject("No se pudo guardar el zip")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  @Command
+  fun deleteTestData(invoke: Invoke) {
+    Thread {
+      try {
+        val report = ZipTest.deleteTestData(activity)
+        val ret = JSObject()
+        ret.put("deletedFiles", report.deletedFiles)
+        ret.put("freedBytes", report.freedBytes)
+        invoke.resolve(ret)
+      } catch (e: ZipTestFailure) {
+        invoke.reject(e.message ?: "No se pudo borrar los datos de prueba")
+      } catch (e: Exception) {
+        Logger.error("deleteTestData failed: ${e.message}")
+        invoke.reject("No se pudo borrar los datos de prueba")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
   /** Only files inside the recordings dir, never segments or sidecars. */
   private fun resolveInRecordings(arg: String): File? {
     return try {

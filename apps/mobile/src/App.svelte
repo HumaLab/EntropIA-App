@@ -29,6 +29,14 @@
     methodLabel,
     type PhotoEntry,
   } from "./lib/photo-ui";
+  import {
+    payloadSummary,
+    saveSummary,
+    zipSummary,
+    type TestPayloadReport,
+    type TestSaveReport,
+    type TestZipReport,
+  } from "./lib/zip-test-ui";
 
   interface StopResult {
     path: string;
@@ -55,6 +63,9 @@
   let photoError = $state<string | null>(null);
   let busy = $state(false);
   let photoBusy = $state(false);
+  let zipBusy = $state(false);
+  let zipMessage = $state<string | null>(null);
+  let zipError = $state<string | null>(null);
   // Start lifecycle (see ./lib/recording-ui): set at the tap on «Grabar»
   // and cleared when the service reports back (recording, paused or error).
   // The slow-start timeout counts from the command resolve, not the tap, so
@@ -120,6 +131,73 @@
       await refreshPhotos();
       photoBusy = false;
     }
+  }
+
+  // Zip (prueba): long operations run on a background thread natively and
+  // the invoke resolves when done, so the UI never blocks.
+  async function runZipStep(
+    progress: string,
+    command: string,
+    args: Record<string, unknown>,
+    summarize: (result: never) => string,
+  ): Promise<void> {
+    if (zipBusy) return;
+    zipBusy = true;
+    zipError = null;
+    zipMessage = progress;
+    try {
+      const result = await invoke<never>(command, args);
+      zipMessage = summarize(result);
+    } catch (error) {
+      zipError = errorText(error);
+    } finally {
+      zipBusy = false;
+    }
+  }
+
+  function generatePayload(): Promise<void> {
+    return runZipStep(
+      "Generando datos…",
+      "plugin:capture|make_test_payload",
+      {},
+      (result: TestPayloadReport) => payloadSummary(result),
+    );
+  }
+
+  function buildZip(): Promise<void> {
+    return runZipStep(
+      "Armando zip… (tarda varios minutos)",
+      "plugin:capture|build_test_zip",
+      {},
+      (result: TestZipReport) => zipSummary(result),
+    );
+  }
+
+  function shareZip(): Promise<void> {
+    return runZipStep(
+      "Abriendo la hoja de compartir…",
+      "plugin:capture|share_test_zip",
+      {},
+      () => "Hoja de compartir abierta. El zip temporal se conserva.",
+    );
+  }
+
+  function saveZip(): Promise<void> {
+    return runZipStep(
+      "Elegí la carpeta donde guardar el zip…",
+      "plugin:capture|save_test_zip",
+      {},
+      (result: TestSaveReport) => saveSummary(result),
+    );
+  }
+
+  function deleteTestData(): Promise<void> {
+    return runZipStep(
+      "Borrando datos de prueba…",
+      "plugin:capture|delete_test_data",
+      {},
+      () => "Datos de prueba borrados.",
+    );
   }
 
   function startPolling(): void {
@@ -388,6 +466,24 @@
           {/each}
         </tbody>
       </table>
+    {/if}
+  </section>
+
+  <section aria-label="Zip (prueba)">
+    <h2>Zip (prueba)</h2>
+    <p>Zip64 de más de 4 GiB con sha256 por archivo (S8e/S8f). Solo medición, no es la exportación final.</p>
+    <div class="buttons">
+      <button onclick={generatePayload} disabled={zipBusy}>Generar datos (4,5 GB)</button>
+      <button onclick={buildZip} disabled={zipBusy}>Armar zip</button>
+      <button onclick={shareZip} disabled={zipBusy}>Compartir</button>
+      <button onclick={saveZip} disabled={zipBusy}>Guardar en carpeta</button>
+      <button onclick={deleteTestData} disabled={zipBusy}>Borrar datos de prueba</button>
+    </div>
+    {#if zipMessage}
+      <p>{zipMessage}</p>
+    {/if}
+    {#if zipError}
+      <p class="error" role="alert">{zipError}</p>
     {/if}
   </section>
 </main>

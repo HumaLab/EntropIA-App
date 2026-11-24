@@ -13,6 +13,11 @@ const COMMANDS: &[&str] = &[
     "inspect_photo",
     "list_photos",
     "delete_photo",
+    "make_test_payload",
+    "build_test_zip",
+    "share_test_zip",
+    "save_test_zip",
+    "delete_test_data",
 ];
 
 fn main() {

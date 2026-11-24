@@ -3,7 +3,7 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     PhotoInfo, PhotoInspection, RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult,
-    StopResult,
+    StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -76,6 +76,26 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn delete_photo(&self, _path: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn make_test_payload(&self, _total_mb: Option<u64>) -> Result<TestPayloadReport> {
+        Self::unsupported().await
+    }
+
+    pub async fn build_test_zip(&self) -> Result<TestZipReport> {
+        Self::unsupported().await
+    }
+
+    pub async fn share_test_zip(&self) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn save_test_zip(&self) -> Result<TestSaveReport> {
+        Self::unsupported().await
+    }
+
+    pub async fn delete_test_data(&self) -> Result<TestDeleteReport> {
         Self::unsupported().await
     }
 }

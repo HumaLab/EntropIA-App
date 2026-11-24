@@ -17,4 +17,9 @@ permissions = [
     "allow-inspect-photo",
     "allow-list-photos",
     "allow-delete-photo",
+    "allow-make-test-payload",
+    "allow-build-test-zip",
+    "allow-share-test-zip",
+    "allow-save-test-zip",
+    "allow-delete-test-data",
 ]
