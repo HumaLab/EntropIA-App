@@ -45,7 +45,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 | T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | worker + usuario | hecha: Zip64 4,8 GB, sha256 OK, 29 MB de heap | 88aacde, b1d7026 |
 | T8 | Compartir y guardar el zip; espacio extra | S2, S8f | worker + usuario | hecha: hoja de compartir y guardado en Descargas | b1d7026, d1a68e0 |
 | T9 | Backup automático excluido, probado con `adb shell bmgr` | S8g | inline | hecha: «Backup is not allowed» | ver L19 |
-| T10 | Nota de resultados con medidas y decisiones para la fase 1 | S8h | inline | pendiente | — |
+| T10 | Nota de resultados con medidas y decisiones para la fase 1 | S8h | inline | hecha: docs/fase-0-resultados.md | ver L27 |
 
 ## Log
 
@@ -98,3 +98,4 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
   - Segunda corrida de «Armar zip» (textual de la pantalla): «Zip listo: 9 entradas, 4.5 GB en 40 s. Pico de heap: 29.0 MB. Espacio libre: 7.0 GB → 6.9 GB». La memoria quedó plana (29 MB para 4,5 GB). El espacio casi no varió porque esa corrida sobrescribió el zip anterior.
   - Espacio extra de exportar: un zip del tamaño del lote en la caché de la app, más la copia en la carpeta de destino. En total, unas 2 veces el lote además de los originales.
   - La hoja de compartir abrió; no se compartió a ningún destino. La copia de la PC se borró. Quedan por borrar los datos de la app («Borrar datos de prueba») y `Download/zip-test.zip`, que borra el usuario.
+- L27 (textual): «si, hacelo». T10: nota de resultados en `docs/fase-0-resultados.md`, con las decisiones para la fase 1, las medidas de T4 a T8, los defectos corregidos y los pendientes. Fase 0 completa.
