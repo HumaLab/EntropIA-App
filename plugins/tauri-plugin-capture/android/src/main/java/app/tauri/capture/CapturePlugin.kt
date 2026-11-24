@@ -748,17 +748,15 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         type = "application/zip"
         putExtra(Intent.EXTRA_TITLE, ZipTest.ZIP_NAME)
       }
+      // No resolveActivity() pre-check: on Android 11+ package visibility hides
+      // the system document picker without a <queries> entry, so the check
+      // reported «no picker» on a phone that has one. Launch and catch instead.
       try {
-        if (intent.resolveActivity(activity.packageManager) == null) {
-          invoke.reject("No hay selector de archivos disponible")
-          return
-        }
-      } catch (e: Exception) {
-        Logger.error("saveTestZip resolve failed: ${e.message}")
+        startActivityForResult(invoke, intent, "onSaveZipResult")
+      } catch (e: android.content.ActivityNotFoundException) {
+        Logger.error("saveTestZip: no document picker: ${e.message}")
         invoke.reject("No hay selector de archivos disponible")
-        return
       }
-      startActivityForResult(invoke, intent, "onSaveZipResult")
     } catch (e: Exception) {
       Logger.error("saveTestZip failed: ${e.message}")
       invoke.reject("No se pudo guardar el zip")
