@@ -90,3 +90,9 @@ export function formatItemDate(capturedAt: string): string {
   if (!date || !time) return capturedAt;
   return `${date} ${time.slice(0, 5)}`;
 }
+
+/** True when a capture was cancelled by the user (native rejection text). */
+export function isCancelled(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /cancelad/i.test(text);
+}

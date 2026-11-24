@@ -13,7 +13,11 @@
   import DocumentScreen from "./lib/DocumentScreen.svelte";
   import PhotoScreen from "./lib/PhotoScreen.svelte";
   import { currentStrings } from "./lib/i18n";
+  import { captureDocumentSession, capturePhoto } from "./lib/capture";
+  import { isCancelled } from "./lib/items";
   import {
+    addPage,
+    registerFile,
     createBatch,
     createItem,
     deleteBatch,
@@ -228,11 +232,27 @@
     itemBusy = true;
     batchError = null;
     try {
-      const item = await createItem(batchId, itemType, new Date().toISOString(), "{}");
-      if (itemType === "document") go({ screen: "document", itemId: item.id });
-      else if (itemType === "photo") go({ screen: "photo", itemId: item.id });
-      else go({ screen: "interview", itemId: item.id });
+      // Capture first: a document or photo record is created only when the
+      // camera returned at least one image, so a cancelled shot leaves no
+      // empty item behind.
+      if (itemType === "document") {
+        const session = await captureDocumentSession();
+        if (session.paths.length === 0) return;
+        const item = await createItem(batchId, "document", new Date().toISOString(), "{}");
+        for (const path of session.paths) await addPage(item.id, path);
+        go({ screen: "document", itemId: item.id });
+      } else if (itemType === "photo") {
+        const photo = await capturePhoto();
+        if (!photo.path) return;
+        const item = await createItem(batchId, "photo", new Date().toISOString(), "{}");
+        await registerFile(item.id, "original", photo.path);
+        go({ screen: "photo", itemId: item.id });
+      } else {
+        const item = await createItem(batchId, itemType, new Date().toISOString(), "{}");
+        go({ screen: "interview", itemId: item.id });
+      }
     } catch (error) {
+      if (isCancelled(error)) return;
       batchError = message(error);
     } finally {
       itemBusy = false;

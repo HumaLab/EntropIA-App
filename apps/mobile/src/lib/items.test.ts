@@ -67,3 +67,12 @@ describe("formatItemDate", () => {
     expect(formatItemDate("2026-11-23T10:20:00-03:00")).toBe("2026-11-23 10:20");
   });
 });
+
+import { isCancelled } from "./items";
+describe("isCancelled", () => {
+  it("detects the native cancel rejections", () => {
+    expect(isCancelled("Captura cancelada")).toBe(true);
+    expect(isCancelled(new Error("Captura cancelada"))).toBe(true);
+    expect(isCancelled("No se pudo abrir la cámara")).toBe(false);
+  });
+});
