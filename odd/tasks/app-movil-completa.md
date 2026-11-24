@@ -35,6 +35,8 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | hecha y verificada (falta probar en el S22) | 841d5af |
 | T9 | Estimación de la proporción en la perspectiva | S6b | worker | hecha: implementada desde el paper de Zhang y He, sin copiar código; todavía no se usa desde la interfaz (no hay editor de 4 esquinas) | 2193f80 |
 | T10 | Editor de 4 esquinas (perspectiva) y sugerencia automática que el usuario confirma | S6c | worker | hecha (falta probar en el S22 con documentos reales) | 5a10dbc |
+| T12 | Adopción de una grabación cortada por espacio: usar la duración medida, nunca 1 ms (aviso T5 R3-4) | S5a | worker | pendiente | — |
+| T13 | Reanudar tras un corte durante la espera de Bluetooth: no puede informar éxito sin grabar (aviso T7 R3-2) | S5c | worker | pendiente | — |
 | T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
 
 ## Prueba en el S22 (T11)
@@ -69,3 +71,4 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 - L14 Revisión nativa de T6 (`bdbdaf6`): aprobada sin correcciones. Avisos no bloqueantes: R3-1 (la cadena de marcas durables en el sidecar no tiene test automático), R3-2 (la sincronización posterior al stop busca por el nombre del segmento, que tras «Continuar» puede no coincidir), R3-3 (la ventana de ±1500 ms también absorbe una segunda interrupción real muy cercana).
 - L15 Revisión nativa de T7 (`962bd39`): aprobada. R4-bt-pending-path-divergence (BLOCKER) quedó refutado. Avisos no bloqueantes para después: R1-BT-RECEIVER-SPOOF (el broadcast SCO de Android <12 no restringe el emisor), **R3-2 (reanudar tras un corte durante la espera de Bluetooth da éxito sin grabar)**, R3-1 (con Bluetooth propio se enmascara el modo de una llamada VoIP), R3-3 (sin tests del ciclo concurrente), R3-4 (la lista de micrófonos no se refresca), R4 (la lista de Bluetooth se oculta sin permiso; cancelar no corta la espera).
 - L16 Revisión nativa de T8 (`841d5af`): pidió corregir R3-001 (BLOCKER): un `filter` nulo llegaría a Android como la cadena `"null"`. Comprobado que no se reproduce: `JSObject.getString(key, default)` de Tauri revisa `isNull` y devuelve el valor por defecto. Igual se aplicó una corrección defensiva: `mobile.rs` no manda la clave cuando no hay filtro. Aprobada (`6dee5f8` en el worktree, `032d1d7` en la rama). Aviso: R3-002 (fijar el manifiesto exportado con una prueba de igualdad exacta).
+- L17 El usuario aprobó corregir los avisos T5 R3-4 y T7 R3-2 («si»). Se agregan como T12 y T13.
