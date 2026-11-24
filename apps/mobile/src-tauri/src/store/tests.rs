@@ -572,6 +572,8 @@ fn ficha_requires_title_and_valid_json() {
         .store
         .create_item(batch.as_str(), "document", "2026-11-23T10:20:00-03:00", "not json", None)
         .is_err());
+    // A new capture without a title gets the default one (the user fills the
+    // ficha after shooting); editing the ficha later still requires a title.
     assert!(f
         .store
         .create_item(
@@ -581,7 +583,7 @@ fn ficha_requires_title_and_valid_json() {
             r#"{"description":"sin título"}"#,
             None,
         )
-        .is_err());
+        .is_ok());
     // captured_at must carry a time zone offset (RFC 3339).
     assert!(f
         .store
@@ -758,4 +760,26 @@ fn batch_names_validate_and_rename_stamps() {
     assert_eq!(renamed.name, "caja 13");
     assert!(renamed.renamed_at.is_some());
     assert!(f.store.rename_batch(&b.id, "").is_err());
+}
+
+#[test]
+fn new_capture_without_title_gets_default_title() {
+    let f = Fixture::new();
+    let batch = f.batch("Caja 1");
+    for (kind, expected) in [
+        ("document", "Documento sin título"),
+        ("photo", "Foto sin título"),
+    ] {
+        let item = f
+            .store
+            .create_item(&batch, kind, "2026-11-24T01:53:00-03:00", "{}", None)
+            .unwrap();
+        let detail = f.store.get_item(&item.id).unwrap();
+        assert_eq!(detail.metadata["title"], expected);
+    }
+    let blank = f
+        .store
+        .create_item(&batch, "document", "2026-11-24T01:53:00-03:00", r#"{"title":"  "}"#, None)
+        .unwrap();
+    assert_eq!(f.store.get_item(&blank.id).unwrap().metadata["title"], "Documento sin título");
 }

@@ -68,6 +68,35 @@ fn check_metadata(value: &serde_json::Value) -> StoreResult<()> {
     }
 }
 
+/// Spanish default title by item type, used when a capture is created
+/// without one (the UI fills the ficha afterwards).
+fn default_title(item_type: &str) -> &'static str {
+    match item_type {
+        "document" => "Documento sin título",
+        "photo" => "Foto sin título",
+        _ => "Entrevista sin título",
+    }
+}
+
+fn with_default_title(metadata_json: &str, item_type: &str) -> StoreResult<String> {
+    let mut value: serde_json::Value = serde_json::from_str(metadata_json)
+        .map_err(|_| "metadata must be valid JSON".to_string())?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "metadata must be a JSON object".to_string())?;
+    let missing = match obj.get("title") {
+        Some(serde_json::Value::String(t)) => t.trim().is_empty(),
+        _ => true,
+    };
+    if missing {
+        obj.insert(
+            "title".to_string(),
+            serde_json::Value::String(default_title(item_type).to_string()),
+        );
+    }
+    Ok(value.to_string())
+}
+
 fn check_participants(value: &serde_json::Value) -> StoreResult<()> {
     let arr = value
         .as_array()
@@ -370,7 +399,10 @@ impl Store {
             return Err("type must be document|photo|interview".to_string());
         }
         check_captured_at(captured_at)?;
-        let metadata = parse_metadata(metadata_json)?;
+        // A new capture starts with a default title so the user can shoot
+        // first and fill the ficha later; the manifest still gets a title.
+        let metadata_json = with_default_title(metadata_json, item_type)?;
+        let metadata = parse_metadata(&metadata_json)?;
         if !matches!(item_type, "interview") {
             if let Some(raw) = participants_json {
                 let value: serde_json::Value = serde_json::from_str(raw)
