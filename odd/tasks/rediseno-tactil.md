@@ -17,6 +17,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
   - S6d los demás campos se completan desde Ajustes (investigador, proyecto, archivo/procedencia, derechos, idioma; para el idioma, el de la app). Nunca se inventan descripción ni temas;
   - S6e el contrato `package-v1` no cambia.
 - S7 (textual): «todaví le falta esteticamente y funcionalmente no es 100% responsive y hay funcones no muy bien implementadas , por ejemplo cuando recorto o corrijo la perspetiva tiene que realizarse en el momento sin requerir el botón de editar, lo mismo con girar, al girar el visor se come parte d elso costados  comos e ve en las imegenes, or otro lado los botones cortan los nombres o textos, los iconos de play y stop pausa son medios flojos eteticamente, revizar y afinar el etilo de todo». Lo que muestran las capturas: el editor se superpone con la barra de estado y deja ver la pantalla de abajo; la imagen girada se recorta a los costados; la regla marca 0.0° pero la aguja apunta a −15°; «Girar 90° a la izquierda» se parte en dos líneas; el rol se ve como «Entre»; «Aplicar edición» queda debajo de la barra de navegación; la ficha de la entrevista dice «Entrevista sin título» aunque tiene título y tiene tres cajas anidadas.
+- S8 (textual): «quiero que las primeras pruebas sena con descarga directa del telefono a la PC sin necesidad d epasar por entropia, directa y via google drive, dejemos para lo ultimo ultimo la descarga exportacion desde telefono importacion desde entropia pc con metadatos y toso para le fina final». Decisión del usuario: «Zip legible (Recomendado)».
 
 ## Tasks
 
@@ -31,6 +32,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R6 | Valores por defecto de la ficha | S6 | worker | hecha | c16c075, 15268e4 |
 | R7a | Editor: pantalla completa con márgenes seguros; la imagen girada entra en el marco; regla corregida; recorte, perspectiva y giro se aplican y guardan solos al terminar cada gesto, sin «Aplicar»; «Restablecer» vuelve al original; botones sin textos cortados | S7, S2, S5 | worker | hecha | bb37a0e |
 | R7b | Pasada de estilo y adaptación en toda la app: textos sin cortar, márgenes seguros abajo, sin cajas anidadas, íconos de reproducción nuevos, encabezado de ítem con su título, prueba con letra grande y pantalla angosta | S7, S3, S4 | worker | en curso | — |
+| R8 | Exportación «para la PC»: un zip legible por lote (carpetas por ítem con su título, originales y editadas, audio y `fichas.csv`), para compartir a Drive o guardar en Descargas. El paquete para Lite/Pro queda para el final | S8 | worker | pendiente, después de R7b | — |
 
 ## Log
 
@@ -49,3 +51,4 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 - L13 El usuario mandó 3 capturas del S22 con fallas en el editor y en la ficha de la entrevista (ver S7). Decisión: las ediciones se guardan solas al terminar cada gesto, como una edición nueva; el original no cambia.
 - L14 R7a (`bb37a0e`): el editor es una capa de pantalla completa; la imagen girada entra en el marco; la regla queda centrada; las ediciones se guardan solas al terminar cada gesto, siempre a partir del original, en cola y agrupadas; «Restablecer» borra la edición. Los parámetros de edición van en la tabla `edit_state` (migración v4), que nunca llega al manifiesto. Verificado en el S22, también con fuente a 1.3. Para probar se usó «Foto 22» del usuario; quedó otra vez en el original, pero su revisión subió de 3 a 12.
 - L15 Pedido nuevo (textual): «explorar si el recorte de ruido de margenes y de pespectiva peude hacerce automaticamente en la captura, todo lo que sea un prerpocesameinto básico, lo mismo apra rotacion y inclinacion, que todas las correcciones sean automáticas».
+- L16 Notas del usuario sobre el S22, pasadas a R7b: «en la foto con la que trabajastr dice arria sin titulo y abajo foto 22 [...] el icono de recortar debajo de la miniatura de la foto no tiene sentido [...] revisar todo este tipo de pequeñas incoherencia se incosnistencias».
