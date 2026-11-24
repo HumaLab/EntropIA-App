@@ -25,10 +25,10 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Sacar ML Kit y los comandos de prueba de la fase 0 que ya no se usan; regenerar permisos | S4a | worker | pendiente | — |
-| T2 | `THIRD_PARTY_NOTICES.md` y regla de licencias | S4b | inline | pendiente | — |
-| T3 | Arnés de tests JVM del plugin: `AdtsRecovery`, `EditMath` | S4c | worker | pendiente | — |
-| T4 | GPS precisa en fotos y páginas con el interruptor prendido; sin ubicación con el apagado | S2 | worker | pendiente | — |
+| T1 | Sacar ML Kit y los comandos de prueba de la fase 0 que ya no se usan; regenerar permisos | S4a | worker | hecha y verificada; revisión nativa pendiente (pide consentimiento) | ab61571 |
+| T2 | `THIRD_PARTY_NOTICES.md` y regla de licencias | S4b | inline | hecha | c0f175e |
+| T3 | Arnés de tests JVM del plugin: `AdtsRecovery`, `EditMath` | S4c | worker | hecha: 23 tests JVM | 9b3dfe6 |
+| T4 | GPS precisa en fotos y páginas con el interruptor prendido; sin ubicación con el apagado | S2 | worker | hecha y verificada (falta probar en el S22) | 2112429 |
 | T5 | Espacio libre durante la grabación (detener y avisar con margen) | S5a | worker | pendiente | — |
 | T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | pendiente | — |
 | T7 | Micrófono externo USB o Bluetooth | S5c | worker | pendiente | — |
@@ -41,3 +41,5 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 
 - L1 (pedido original, textual): «mi idea es desarrollar complata la app movil y depsues de que esté completamente desarrollada arrancar con fase 2 de lite y pro, pro ahora solo app movil, te parece??» y luego «vamos con el 1 y 2».
 - L2 Decisiones del usuario: llamadas → «Pausa sola y marca «interrupción» (Recomendado)»; GPS → «Precisa (Recomendado)». Fase 4 y fase 2 quedan para después. `adb` no está instalado en esta máquina: las pruebas en el S22 las hace el usuario.
+- L3 T1: el verificador independiente dio PASS. La revisión nativa quedó «due» (ítem 5) y espera el consentimiento del usuario.
+- L4 T4: el verificador dio FAIL (primera captura sin GPS en `App.svelte`; permiso aceptado ante cualquier error; fix aproximado aceptado; escucha en segundo plano). Corregido y comprobado: 159 tests de vitest y 36 JVM.
