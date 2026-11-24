@@ -29,6 +29,10 @@ import {
   shouldRegisterLowSpaceStop,
   statusErrorText,
   stopReasonMessage,
+  WAVEFORM_BAR_COUNT,
+  WAVEFORM_BAR_MAX,
+  WAVEFORM_BAR_MIN,
+  waveformBars,
   INTERRUPTION_DEDUPE_WINDOW_MS,
   LOW_SPACE_WARNING_MINUTES,
   PAUSE_REASON_INTERRUPTION,
@@ -686,5 +690,40 @@ describe("recover stopped file after a rejected stop (T12, measured duration onl
         `durationMs=${String(durationMs)}`,
       ).toBeNull();
     }
+  });
+});
+
+describe("recording waveform bars (R3 display-only)", () => {
+  it("renders 44 bars by default", () => {
+    expect(WAVEFORM_BAR_COUNT).toBe(44);
+    expect(waveformBars(0.5)).toHaveLength(44);
+  });
+
+  it("is silent at level 0: every bar at the minimum", () => {
+    expect(waveformBars(0)).toEqual(new Array(44).fill(WAVEFORM_BAR_MIN));
+    expect(WAVEFORM_BAR_MIN).toBe(8);
+  });
+
+  it("peaks at full level: center hits the max, edges stay lower", () => {
+    const bars = waveformBars(1);
+    expect(Math.max(...bars)).toBe(WAVEFORM_BAR_MAX);
+    expect(WAVEFORM_BAR_MAX).toBe(100);
+    expect(bars[0]).toBeLessThan(bars[Math.floor(bars.length / 2)]);
+    expect(bars[bars.length - 1]).toBeLessThan(bars[Math.floor(bars.length / 2)]);
+  });
+
+  it("grows monotonically with the level at every position", () => {
+    const low = waveformBars(0.2);
+    const high = waveformBars(0.8);
+    for (let index = 0; index < low.length; index++) {
+      expect(high[index]).toBeGreaterThanOrEqual(low[index]);
+    }
+  });
+
+  it("is deterministic and clamps out-of-range input", () => {
+    expect(waveformBars(0.6)).toEqual(waveformBars(0.6));
+    expect(waveformBars(-2)).toEqual(waveformBars(0));
+    expect(waveformBars(99)).toEqual(waveformBars(1));
+    expect(waveformBars(NaN)).toEqual(waveformBars(0));
   });
 });

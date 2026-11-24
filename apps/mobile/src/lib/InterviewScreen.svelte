@@ -17,6 +17,7 @@
   } from "./capture";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
@@ -44,6 +45,7 @@
     interruptionBanner,
     isResumeBlockedByCall,
     lowSpaceWarningText,
+    waveformBars,
     missingInterruptionMarkers,
     resolveMarkerMs,
     resolveRecoveredStopFile,
@@ -118,6 +120,25 @@
 
   const showMicSelector = $derived(shouldShowInputSelector(inputs));
   const micBuiltinLabel = $derived(s.micBuiltin);
+
+  // R3 display-only: waveform heights from the existing level polls.
+  const bars = $derived(waveformBars(level));
+
+  // R3 display-only: current input for the mic chip (live state wins,
+  // then the pre-recording pick, then the built-in mic).
+  const activeMic = $derived.by(() => {
+    if (recorder.inputDevice?.name) {
+      return {
+        name: recorder.inputDevice.name,
+        bt: recorder.inputDevice.type === "bluetooth",
+      };
+    }
+    if (selectedMicId) {
+      const found = inputs.find((entry) => entry.id === selectedMicId);
+      if (found) return { name: found.name, bt: found.type === "bluetooth" };
+    }
+    return { name: s.micBuiltin, bt: false };
+  });
   const inputFallbackNote = $derived(
     recorder.inputFallback ? inputFallbackMessage(lang) : null,
   );
@@ -751,128 +772,178 @@
   });
 </script>
 
-<div class="interview">
+<div class="iv">
   <p class="meta">
     {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
   {#if loading}
-    <p>{s.loading}</p>
+    <p class="loading" role="status">{s.loading}</p>
+    <div class="skeleton" aria-hidden="true"></div>
   {:else}
     {#if error}
-      <p class="error" role="alert">{error}</p>
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{error}</span>
+      </div>
     {/if}
     {#if downgraded}
-      <p class="notice" role="status">{s.consentDowngraded}</p>
+      <div class="banner banner-info" role="status">
+        <Icon name="info" size={18} /><span>{s.consentDowngraded}</span>
+      </div>
     {/if}
 
     {#if isDenied}
-      <section aria-label={s.consentTitle}>
-        <h3>{s.consentTitle}: {s.denyConsent}</h3>
-        <p>{s.deniedLocked}</p>
-        <p role="note">{s.travelWarning}</p>
+      <section class="iv-card" aria-label={s.consentTitle}>
+        <h3 class="eyebrow">{s.consentTitle}: {s.denyConsent}</h3>
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{s.deniedLocked}</span>
+        </div>
+        <div class="banner banner-warning" role="note">
+          <Icon name="warning" size={18} /><span>{s.travelWarning}</span>
+        </div>
         {#if audioFile}
-          <p>{s.audioLabel}: {formatMarkerMs(audioFile?.durationMs ?? 0)}</p>
+          <p class="meta">{s.audioLabel}: {formatMarkerMs(audioFile?.durationMs ?? 0)}</p>
         {/if}
         {#if confirmDelete}
-          <p>{s.deleteRecordingQuestion}</p>
-          <div class="buttons">
-            <button onclick={() => void removeInterview()} disabled={busy}>{s.confirmDelete}</button>
+          <p><strong>{s.deleteRecordingQuestion}</strong></p>
+          <div class="iv-actions">
+            <button type="button" class="btn btn-danger" onclick={() => void removeInterview()} disabled={busy}>{s.confirmDelete}</button>
             <button
+              type="button"
+              class="btn btn-ghost"
               onclick={() => {
                 confirmDelete = false;
               }}
-              disabled={busy}>{s.keepLocked}</button
-            >
+              disabled={busy}>{s.keepLocked}</button>
           </div>
         {:else}
-          <div class="buttons">
+          <div class="iv-actions">
             <button
+              type="button"
+              class="btn btn-ghost"
               onclick={() => {
                 confirmDelete = true;
               }}
-              disabled={busy}>{s.deleteInterview}</button
-            >
+              disabled={busy}>{s.deleteInterview}</button>
           </div>
         {/if}
       </section>
     {:else if !hasAudio}
       {#if interrupted}
-        <section aria-label={s.consentTitle}>
-          <p class="notice" role="status">{interruptedLabel(interrupted.durationMs, lang)}</p>
-          <p>{s.resumeJoinsNote}</p>
-          <div class="buttons">
-            <button onclick={() => void continueInterrupted()} disabled={busy}>
-              {s.continueRecording}
+        <section class="iv-card" aria-label={s.consentTitle}>
+          <div class="banner banner-info" role="status">
+            <Icon name="info" size={18} /><span>{interruptedLabel(interrupted.durationMs, lang)}</span>
+          </div>
+          <p class="hint">{s.resumeJoinsNote}</p>
+          <div class="iv-actions">
+            <button type="button" class="btn btn-primary" onclick={() => void continueInterrupted()} disabled={busy}>
+              <Icon name="play" size={20} />{s.continueRecording}
             </button>
           </div>
         </section>
       {/if}
 
       {#if recorder.state === "recording" || recorder.state === "paused" || starting}
-        <section aria-label={s.recordInterview}>
-          <p class="state">{stateLabel(recorder.state, starting, lang)} · {formatClock(recorder.elapsedMs)}</p>
-          {#if hasLowSpaceWarning(recorder.estimatedMinutesLeft)}
-            <p class="notice" role="status">
-              {lowSpaceWarningText(recorder.estimatedMinutesLeft ?? 0, lang)}
+        <section class="rec" aria-label={s.recordInterview}>
+          <p class="elapsed" aria-live="off">{formatClock(recorder.elapsedMs)}</p>
+          <p class="elapsed-sub">
+            {#if recorder.state === "recording"}
+              <span class="rec-dot" aria-hidden="true">REC</span>
+            {/if}
+            <span>{stateLabel(recorder.state, starting, lang)} · {s.originalKept}</span>
+          </p>
+          <div class="wave" role="img" aria-label={s.levelLabel}>
+            {#each bars as height, index (index)}
+              <i style={`height: ${height}%`}></i>
+            {/each}
+          </div>
+          {#if consent?.status === "granted"}
+            <p class="consent ok">
+              <Icon name="check" size={16} />
+              <span><strong>{s.consentRecorded}</strong> · {s.consentGrantedNote} {formatClock(consent?.endMs ?? 0)}{#if consent?.markedLater} · {s.markedLaterBadge}{/if}</span>
+            </p>
+          {:else}
+            <p class="consent pending">
+              <Icon name="info" size={16} />
+              <span><strong>{s.consentTitle}</strong> · {allowTranscription ? s.permissionTranscriptionOn : s.permissionTranscriptionOff} · {allowCloud ? s.permissionCloudOn : s.permissionCloudOff}</span>
             </p>
           {/if}
+          {#if hasLowSpaceWarning(recorder.estimatedMinutesLeft)}
+            <div class="banner banner-warning" role="status">
+              <Icon name="warning" size={18} /><span>{lowSpaceWarningText(recorder.estimatedMinutesLeft ?? 0, lang)}</span>
+            </div>
+          {/if}
           {#if interruptionNote}
-            <p class="notice" role="status">{interruptionNote}</p>
+            <div class="banner banner-warning" role="status">
+              <Icon name="warning" size={18} /><span>{interruptionNote}</span>
+              {#if !isResumeBlockedByCall(recorder)}
+                <span class="spacer"></span>
+                <button type="button" class="btn btn-secondary resume-btn" onclick={() => void resume()} disabled={busy || starting}>{s.resumeRecording}</button>
+              {/if}
+            </div>
           {/if}
           {#if inputFallbackNote}
-            <p class="notice" role="status">{inputFallbackNote}</p>
+            <div class="banner banner-warning" role="status">
+              <Icon name="bluetooth" size={18} /><span>{inputFallbackNote}</span>
+            </div>
           {/if}
           {#if inputChangedNote}
-            <p class="notice" role="status">{inputChangedNote}</p>
+            <div class="banner banner-warning" role="status">
+              <Icon name="bluetooth" size={18} /><span>{inputChangedNote}</span>
+            </div>
           {/if}
-          <div class="meter" aria-label={s.levelLabel}>
-            <div class="meter-fill" style={`width: ${Math.round(level * 100)}%`}></div>
-          </div>
-          <div class="buttons">
+          <div class="transport">
             {#if recorder.state === "recording"}
-              <button onclick={() => void pause()} disabled={busy || starting}>{s.pauseRecording}</button>
-            {:else if recorder.state === "paused"}
-              {#if !isResumeBlockedByCall(recorder)}
-                <button onclick={() => void resume()} disabled={busy || starting}>{s.resumeRecording}</button>
-              {/if}
+              <button type="button" class="tbtn" onclick={() => void pause()} disabled={busy || starting} aria-label={s.pauseRecording}><Icon name="pause" size={26} /><span>{s.pauseRecording}</span></button>
+            {:else if recorder.state === "paused" && !interruptionNote}
+              <button type="button" class="tbtn" onclick={() => void resume()} disabled={busy || starting} aria-label={s.resumeRecording}><Icon name="play" size={26} /><span>{s.resumeRecording}</span></button>
             {/if}
-            <button onclick={() => void stop()} disabled={busy || starting}>{s.stopRecording}</button>
+            <button type="button" class="tbtn stop" onclick={() => void stop()} disabled={busy || starting} aria-label={s.stopRecording}><Icon name="stop" size={26} /><span>{s.stopRecording}</span></button>
           </div>
-          <div class="buttons">
+          <div class="field mark-field">
+            <label class="field-label" for="iv-marker">{s.addMarker}</label>
             <input
+              id="iv-marker"
               type="text"
               bind:value={markerText}
               placeholder={s.markerTextPlaceholder}
               maxlength={500}
               disabled={busy}
             />
-            <button onclick={() => void addMarkerNow()} disabled={busy || starting}>{s.addMarker}</button>
+            <button type="button" class="btn btn-primary markbtn" onclick={() => void addMarkerNow()} disabled={busy || starting}><Icon name="flag" size={20} />{s.markMoment}</button>
           </div>
+          {#if item.markers.length > 0}
+            <ul class="marks" aria-label={s.markersTitle}>
+              {#each item.markers as marker (marker.id)}
+                <li><b>{formatMarkerMs(marker.ms)}</b> · {marker.text}</li>
+              {/each}
+            </ul>
+          {/if}
+          <p class="micchip">
+            <Icon name={activeMic.bt ? "bluetooth" : "interview"} size={18} />
+            <span>{s.micLabel}: {activeMic.name}</span>
+          </p>
           {#if consent?.status === "pending"}
-            <div class="buttons">
-              <button onclick={() => void grantDuringRecording()} disabled={busy || starting}>
-                {s.consentRecorded}
+            <div class="consent-actions">
+              <button type="button" class="btn btn-primary" onclick={() => void grantDuringRecording()} disabled={busy || starting}>
+                <Icon name="check" size={20} />{s.consentRecorded}
               </button>
-              <button onclick={() => void deny()} disabled={busy || starting}>{s.denyConsent}</button>
+              <button type="button" class="btn btn-ghost danger-ghost" onclick={() => void deny()} disabled={busy || starting}>
+                <Icon name="close" size={20} />{s.denyConsent}
+              </button>
             </div>
-          {:else}
-            <p>
-              {s.consentGrantedNote} {formatClock(consent?.endMs ?? 0)}
-              {#if consent?.markedLater} · {s.markedLaterBadge}{/if}
-            </p>
           {/if}
         </section>
       {:else if !interrupted}
-        <section aria-label={s.interviewPrevia}>
-          <h3>{s.interviewPrevia}</h3>
+        <section class="iv-card" aria-label={s.interviewPrevia}>
+          <h3 class="eyebrow">{s.interviewPrevia}</h3>
           <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
         </section>
         {#if showMicSelector}
-          <section aria-label={s.micLabel}>
-            <h3>{s.micLabel}</h3>
-            <label>
-              {s.micLabel}
+          <section class="iv-card" aria-label={s.micLabel}>
+            <h3 class="eyebrow">{s.micLabel}</h3>
+            <label class="field">
+              <span class="field-label">{s.micLabel}</span>
               <select
                 value={selectedMicId ?? ""}
                 disabled={busy || starting}
@@ -894,31 +965,32 @@
             </label>
           </section>
         {/if}
-        <section aria-label={s.consentTitle}>
-          <h3>{s.consentTitle}</h3>
+        <section class="iv-card" aria-label={s.consentTitle}>
+          <h3 class="eyebrow">{s.consentTitle}</h3>
           {#if !formulaFromSettings}
             <p class="hint">{s.consentFormulaMissing}</p>
           {/if}
-          <blockquote>{filledFormula}</blockquote>
-          <label class="toggle">
-            <input type="checkbox" bind:checked={allowTranscription} disabled={busy} />
-            {s.consentAllowTranscription}
+          <blockquote class="formula">{filledFormula}</blockquote>
+          <label class="switch-row">
+            <span>{s.consentAllowTranscription}</span>
+            <input type="checkbox" class="switch" bind:checked={allowTranscription} disabled={busy} />
           </label>
-          <label class="toggle">
-            <input type="checkbox" bind:checked={allowCloud} disabled={busy} />
-            {s.consentAllowCloud}
+          <label class="switch-row">
+            <span>{s.consentAllowCloud}</span>
+            <input type="checkbox" class="switch" bind:checked={allowCloud} disabled={busy} />
           </label>
-          <div class="buttons">
-            <button onclick={() => void beginRecording()} disabled={busy}>{s.recordInterview}</button>
-          </div>
         </section>
+        <div class="thumb-zone">
+          <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy}><Icon name="interview" size={20} />{s.startRecording}</button>
+          <p class="thumb-hint">{s.originalKept}</p>
+        </div>
       {/if}
     {:else}
-      <section aria-label={s.audioLabel}>
-        <h3>{s.audioLabel}: {formatMarkerMs(audioFile?.durationMs ?? 0)}</h3>
+      <section class="iv-card player" aria-label={s.audioLabel}>
+        <h3 class="eyebrow">{s.audioLabel} · {formatMarkerMs(audioFile?.durationMs ?? 0)}</h3>
         {#if consent?.status === "pending"}
-          <h4>{s.markLaterTitle}</h4>
-          <p>{s.markLaterHelp}</p>
+          <h4 class="player-sub">{s.markLaterTitle}</h4>
+          <p class="hint">{s.markLaterHelp}</p>
           {#if audioSrc}
             <audio
               bind:this={audioEl}
@@ -927,25 +999,27 @@
               ontimeupdate={onTimeUpdate}
               onended={onPlaybackEnded}
             ></audio>
-            <div class="buttons">
-              <button onclick={() => void togglePlayback()} disabled={busy}>
-                {playing ? s.pausePlayback : s.playConsent}
+            <div class="player-row">
+              <button type="button" class="btn btn-secondary" onclick={() => void togglePlayback()} disabled={busy}>
+                <Icon name={playing ? "pause" : "play"} size={20} />{playing ? s.pausePlayback : s.playConsent}
               </button>
+              <p class="elapsed-small">{s.elapsedLabel}: {formatClock(currentPosMs)}</p>
             </div>
-            <p>{s.elapsedLabel}: {formatClock(currentPosMs)}</p>
           {:else}
-            <p class="error" role="alert">{s.audioPlaybackError}</p>
+            <div class="banner banner-danger" role="alert">
+              <Icon name="warning" size={18} /><span>{s.audioPlaybackError}</span>
+            </div>
           {/if}
-          <label class="toggle">
-            <input type="checkbox" bind:checked={allowTranscription} disabled={busy} />
-            {s.consentAllowTranscription}
+          <label class="switch-row">
+            <span>{s.consentAllowTranscription}</span>
+            <input type="checkbox" class="switch" bind:checked={allowTranscription} disabled={busy} />
           </label>
-          <label class="toggle">
-            <input type="checkbox" bind:checked={allowCloud} disabled={busy} />
-            {s.consentAllowCloud}
+          <label class="switch-row">
+            <span>{s.consentAllowCloud}</span>
+            <input type="checkbox" class="switch" bind:checked={allowCloud} disabled={busy} />
           </label>
-          <label>
-            {s.markedByLabel} ({defaultMarkerName})
+          <label class="field">
+            <span class="field-label">{s.markedByLabel} ({defaultMarkerName})</span>
             <input
               type="text"
               bind:value={markedBy}
@@ -954,40 +1028,43 @@
               disabled={busy}
             />
           </label>
-          <div class="buttons">
-            <button onclick={() => void markHere()} disabled={busy || !markGate.enabled}>
-              {s.markHere}
+          <div class="thumb-zone">
+            <button type="button" class="btn btn-primary" onclick={() => void markHere()} disabled={busy || !markGate.enabled}>
+              <Icon name="flag" size={20} />{s.markHere}
             </button>
           </div>
         {:else}
-          <p>
-            {s.consentRecorded} · {s.consentGrantedNote} {formatMarkerMs(consent?.endMs ?? 0)}
-            {#if consent?.markedLater} · {s.markedLaterBadge}{/if}
-          </p>
-          <p>
+          <div class="banner banner-success" role="status">
+            <Icon name="check" size={18} />
+            <span>
+              {s.consentRecorded} · {s.consentGrantedNote} {formatMarkerMs(consent?.endMs ?? 0)}
+              {#if consent?.markedLater} · {s.markedLaterBadge}{/if}
+            </span>
+          </div>
+          <p class="meta">
             {#if consent?.allowTranscriptionService}{s.permissionTranscriptionOn}{:else}{s.permissionTranscriptionOff}{/if}
             ·
             {#if consent?.allowCloudStorage}{s.permissionCloudOn}{:else}{s.permissionCloudOff}{/if}
           </p>
           {#if consent?.markedLater && consent?.markedBy}
-            <p>{s.markedByNote}: {consent.markedBy}</p>
+            <p class="meta">{s.markedByNote}: {consent.markedBy}</p>
           {/if}
         {/if}
       </section>
-      <section aria-label={s.markersTitle}>
-        <h3>{s.markersTitle}</h3>
+      <section class="iv-card" aria-label={s.markersTitle}>
+        <h3 class="eyebrow">{s.markersTitle}</h3>
         {#if item.markers.length === 0}
-          <p>{s.noMarkers}</p>
+          <p class="empty">{s.noMarkers}</p>
         {:else}
-          <ul>
+          <ul class="list">
             {#each item.markers as marker (marker.id)}
-              <li>{formatMarkerMs(marker.ms)} · {marker.text}</li>
+              <li class="marker-row"><b>{formatMarkerMs(marker.ms)}</b><span>{marker.text}</span></li>
             {/each}
           </ul>
         {/if}
       </section>
-      <section aria-label={s.interviewFinal}>
-        <h3>{s.interviewFinal}</h3>
+      <section class="iv-card" aria-label={s.interviewFinal}>
+        <h3 class="eyebrow">{s.interviewFinal}</h3>
         <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
       </section>
       <ItemDelete
@@ -1002,109 +1079,368 @@
 </div>
 
 <style>
-  .interview {
+  .iv {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--sp-2);
   }
 
-  .meta {
+  .iv-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: var(--r12);
+  }
+
+  .iv-card .eyebrow {
     margin: 0;
-    color: #555;
   }
 
-  h3,
-  h4 {
-    margin: 0.5rem 0 0;
+  .iv-actions {
+    display: grid;
+    gap: var(--sp-2);
+    margin-top: var(--sp-1);
   }
 
-  .buttons {
+  /* ---- recording view (artboard D) ---- */
+  .rec {
+    display: flex;
+    flex-direction: column;
+    padding: var(--sp-2) 0;
+  }
+
+  .elapsed {
+    font-family: var(--serif);
+    font-size: var(--fs-xxl);
+    text-align: center;
+    margin: var(--sp-2) 0 0;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+
+  .elapsed-sub {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    text-align: center;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    margin: var(--sp-1) 0 0;
+  }
+
+  .rec-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-xs);
+    letter-spacing: var(--tracking-caps);
+    text-transform: uppercase;
+    color: var(--danger);
+    font-weight: 700;
+  }
+
+  .rec-dot::before {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--danger);
+    animation: rec-pulse 1.6s infinite;
+  }
+
+  @keyframes rec-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  .wave {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 64px;
+    margin: var(--sp-3) var(--sp-5) 0;
+    justify-content: center;
+  }
+
+  .wave i {
+    width: 5px;
+    border-radius: 3px;
+    background: var(--accent);
+    opacity: 0.85;
+    min-height: 6px;
+    transition: height 0.25s linear;
+  }
+
+  .consent {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    margin: var(--sp-3) 0 0;
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--hair);
+    border-left-width: 4px;
+    border-radius: var(--r8);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-body);
+  }
+
+  .consent.ok {
+    border-color: rgba(121, 195, 159, 0.4);
+    border-left-color: var(--success);
+    background: rgba(121, 195, 159, 0.07);
+  }
+
+  .consent.ok :global(svg) {
+    color: var(--success);
+    flex: none;
+    margin-top: 1px;
+  }
+
+  .consent.pending {
+    border-color: rgba(134, 174, 244, 0.45);
+    border-left-color: var(--info);
+    background: rgba(134, 174, 244, 0.08);
+  }
+
+  .consent.pending :global(svg) {
+    color: var(--info);
+    flex: none;
+    margin-top: 1px;
+  }
+
+  .transport {
+    display: flex;
+    justify-content: center;
+    gap: var(--sp-6);
+    margin-top: var(--sp-4);
+  }
+
+  .tbtn {
+    width: 84px;
+    height: 84px;
+    border-radius: 50%;
+    border: 1px solid var(--hair);
+    background: var(--raised);
+    color: var(--text);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-1);
+    padding: 0;
+  }
+
+  .tbtn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  .tbtn.stop {
+    border-color: rgba(226, 111, 127, 0.5);
+  }
+
+  .mark-field {
+    margin-top: var(--sp-3);
+  }
+
+  .markbtn {
+    width: 100%;
+    min-height: 56px;
+    border-radius: var(--r12);
+    font-size: var(--fs-md);
+  }
+
+  .marks {
+    list-style: none;
+    margin: var(--sp-2) 0 0;
+    padding: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
+    gap: var(--sp-2);
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-  }
-
-  input[type="text"] {
-    padding: 0.5rem;
-    font-size: 1rem;
-    flex: 1 1 10rem;
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    margin-top: 0.5rem;
-  }
-
-  .toggle {
-    flex-direction: row;
+  .marks li {
+    font-size: var(--fs-sm);
+    background: var(--elevated);
+    border: 1px solid var(--hair);
+    border-radius: var(--rfull);
+    padding: var(--sp-2) var(--sp-3);
+    color: var(--secondary);
+    min-height: var(--touch-min);
+    display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--sp-1);
   }
 
-  .toggle input {
-    width: 1.25rem;
-    height: 1.25rem;
+  .marks li b {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
   }
 
-  blockquote {
-    margin: 0.5rem 0;
-    padding: 0.5rem 0.75rem;
-    border-left: 3px solid #888;
-    /* Follow the app's dark theme: a light background with the inherited
-       light text made the formula unreadable. */
-    background: rgba(255, 255, 255, 0.08);
-    color: inherit;
+  .micchip {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: var(--sp-3) 0 0;
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--hair);
+    font-size: var(--fs-sm);
+    color: var(--secondary);
+  }
+
+  .micchip :global(svg) {
+    color: var(--info);
+    flex: none;
+  }
+
+  .consent-actions {
+    display: grid;
+    gap: var(--sp-2);
+    margin-top: var(--sp-3);
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--hair);
+  }
+
+  .consent-actions .btn {
+    width: 100%;
+    min-height: 56px;
+    font-size: var(--fs-md);
+  }
+
+  .danger-ghost {
+    color: var(--danger);
+    border-color: rgba(226, 111, 127, 0.5);
+  }
+
+  .resume-btn {
+    min-height: 44px;
+    flex: none;
+  }
+
+  /* ---- pre-recording: readable quote card + switch rows ---- */
+  .formula {
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+    border-radius: var(--r8);
+    background: var(--raised);
+    border: 1px solid var(--hair);
+    border-left: 4px solid var(--accent);
+    font-family: var(--serif);
+    font-size: var(--fs-md);
+    line-height: var(--lh-body);
     white-space: pre-wrap;
   }
 
-  .error {
-    color: #ff7a7a;
+  .switch-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    min-height: 56px;
+    padding: var(--sp-2) var(--sp-1);
+    border-top: 1px solid var(--hair);
+    font-size: var(--fs-base);
+    cursor: pointer;
   }
 
-  .notice {
-    color: #7ab8ff;
-    font-weight: bold;
+  .switch-row span {
+    flex: 1;
   }
 
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
-  }
-
-  .state {
-    font-size: 1.25rem;
-    font-weight: bold;
+  .switch {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    width: 56px;
+    height: 32px;
     margin: 0;
+    padding: 0;
+    border-radius: var(--rfull);
+    border: 1px solid var(--hair);
+    background: var(--elevated);
+    position: relative;
+    cursor: pointer;
+    transition: background-color var(--dur-fast) ease-out;
   }
 
-  .meter {
-    height: 1rem;
-    background: #ddd;
-    border-radius: 0.5rem;
-    overflow: hidden;
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--secondary);
+    transition: transform var(--dur-fast) ease-out;
   }
 
-  .meter-fill {
-    height: 100%;
-    background: #1b6b2f;
-    transition: width 0.2s linear;
+  .switch:checked {
+    background: var(--accent-soft);
+    border-color: var(--accent);
   }
 
-  ul {
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
+  .switch:checked::after {
+    transform: translateX(24px);
+    background: var(--accent-hover);
+  }
+
+  .switch:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* ---- post-recording: player + marker rows ---- */
+  .player-sub {
+    margin: 0;
+    font-size: var(--fs-base);
+  }
+
+  .player-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+  }
+
+  .elapsed-small {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-base);
+    color: var(--secondary);
+  }
+
+  .marker-row {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-3);
+    min-height: var(--touch-min);
+    padding: var(--sp-2) var(--sp-1);
+  }
+
+  .marker-row b {
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+
+  .marker-row span {
+    color: var(--secondary);
+    overflow-wrap: anywhere;
   }
 
   audio {
     width: 100%;
-    margin-top: 0.5rem;
   }
 </style>

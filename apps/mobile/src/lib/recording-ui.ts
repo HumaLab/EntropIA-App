@@ -489,3 +489,35 @@ export function inputFallbackMessage(lang: Lang = "es"): string {
 export function inputChangedMessage(lang: Lang = "es"): string {
   return stringsFor(lang).micChanged;
 }
+
+/** R3 waveform bar count (artboard D shows 44 bars). */
+export const WAVEFORM_BAR_COUNT = 44;
+
+/** R3 waveform bar bounds (percent of the 64 px wave strip). */
+export const WAVEFORM_BAR_MIN = 8;
+export const WAVEFORM_BAR_MAX = 100;
+
+/**
+ * R3 display-only waveform heights (percent, 8–100) for the recording
+ * view. A deterministic sine envelope (low edges, full center) scaled by
+ * `level` (0–1 from `normalizeLevel`): the live motion comes from the
+ * existing level polls re-rendering, smoothed by a CSS transition, so no
+ * new data source or timer is introduced. Pure: same input → same output.
+ */
+export function waveformBars(
+  level: number,
+  count: number = WAVEFORM_BAR_COUNT,
+): number[] {
+  const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+  const safeCount = Math.max(0, Math.floor(count));
+  const out: number[] = [];
+  for (let index = 0; index < safeCount; index++) {
+    const phase = safeCount <= 1 ? 0 : (index / (safeCount - 1)) * Math.PI;
+    const envelope = 0.35 + 0.65 * Math.sin(phase);
+    const height =
+      WAVEFORM_BAR_MIN +
+      (WAVEFORM_BAR_MAX - WAVEFORM_BAR_MIN) * clamped * envelope;
+    out.push(Math.round(Math.min(WAVEFORM_BAR_MAX, Math.max(WAVEFORM_BAR_MIN, height))));
+  }
+  return out;
+}

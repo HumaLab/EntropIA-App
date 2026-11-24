@@ -730,7 +730,7 @@ button.row:hover:not(:disabled) {
 }
 
 /* ==========================================================================
- * LEGACY COMPAT (R1 only — delete per screen as R2/R3/R4 restyle it)
+ * LEGACY COMPAT (R1 only — delete per screen as R2-R4 restyle it)
  *
  * Screens not yet restyled scope light-theme colors (#555 body text,
  * #1b6b2f ok-green, #7a4a00 warning, #ddd meter track, #ccc hairlines)
@@ -738,7 +738,7 @@ button.row:hover:not(:disabled) {
  * beat plain global selectors on ties, so these overrides use !important
  * to keep the old screens readable until their own task lands.
  * R2 done (badges retired with it): DocumentScreen, PhotoScreen,
- * PageEditor. R3 owns: InterviewScreen. R4 owns: the rest.
+ * PageEditor. R3 done: InterviewScreen. R4 owns: the rest.
  * ========================================================================== */
 .meta,
 .hint {
@@ -751,14 +751,6 @@ button.row:hover:not(:disabled) {
 
 .warning {
   color: var(--warning) !important;
-}
-
-.meter {
-  background: var(--elevated) !important;
-}
-
-.meter-fill {
-  background: var(--success) !important;
 }
 
 fieldset {
