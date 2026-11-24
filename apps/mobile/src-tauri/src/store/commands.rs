@@ -18,12 +18,12 @@ fn err(e: String) -> String {
     e
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_create_batch(app: AppHandle<tauri::Wry>, name: String) -> Result<Batch, String> {
     store(&app).map_err(err)?.create_batch(&name)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_rename_batch(
     app: AppHandle<tauri::Wry>,
     id: String,
@@ -32,17 +32,17 @@ pub fn store_rename_batch(
     store(&app).map_err(err)?.rename_batch(&id, &name)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_list_batches(app: AppHandle<tauri::Wry>) -> Result<Vec<BatchSummary>, String> {
     store(&app).map_err(err)?.list_batches()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_delete_batch(app: AppHandle<tauri::Wry>, id: String) -> Result<(), String> {
     store(&app).map_err(err)?.delete_batch(&id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)]
 pub fn store_create_item(
     app: AppHandle<tauri::Wry>,
@@ -61,12 +61,12 @@ pub fn store_create_item(
     )
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_get_item(app: AppHandle<tauri::Wry>, id: String) -> Result<ItemDetail, String> {
     store(&app).map_err(err)?.get_item(&id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_list_items(
     app: AppHandle<tauri::Wry>,
     batch_id: String,
@@ -74,7 +74,7 @@ pub fn store_list_items(
     store(&app).map_err(err)?.list_items(&batch_id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_update_ficha(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -88,12 +88,12 @@ pub fn store_update_ficha(
     )
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_delete_item(app: AppHandle<tauri::Wry>, item_id: String) -> Result<(), String> {
     store(&app).map_err(err)?.delete_item(&item_id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_add_page(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -102,7 +102,7 @@ pub fn store_add_page(
     store(&app).map_err(err)?.add_page(&item_id, &original_src_path)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_add_edited(
     app: AppHandle<tauri::Wry>,
     page_id: String,
@@ -111,7 +111,7 @@ pub fn store_add_edited(
     store(&app).map_err(err)?.add_edited(&page_id, &edited_src_path)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_reorder_pages(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -120,12 +120,12 @@ pub fn store_reorder_pages(
     store(&app).map_err(err)?.reorder_pages(&item_id, ordered_page_ids)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_delete_page(app: AppHandle<tauri::Wry>, page_id: String) -> Result<(), String> {
     store(&app).map_err(err)?.delete_page(&page_id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_register_file(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -143,7 +143,7 @@ pub fn store_register_file(
     )
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)]
 pub fn store_set_consent(
     app: AppHandle<tauri::Wry>,
@@ -180,7 +180,7 @@ pub fn store_set_consent(
     )
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_add_marker(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -190,7 +190,7 @@ pub fn store_add_marker(
     store(&app).map_err(err)?.add_marker(&item_id, ms, &text)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_list_markers(
     app: AppHandle<tauri::Wry>,
     item_id: String,
@@ -198,7 +198,7 @@ pub fn store_list_markers(
     store(&app).map_err(err)?.list_markers(&item_id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_get_setting(
     app: AppHandle<tauri::Wry>,
     key: String,
@@ -206,7 +206,7 @@ pub fn store_get_setting(
     store(&app).map_err(err)?.get_setting(&key)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_set_setting(
     app: AppHandle<tauri::Wry>,
     key: String,
@@ -215,7 +215,7 @@ pub fn store_set_setting(
     store(&app).map_err(err)?.set_setting(&key, &value)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_record_export(
     app: AppHandle<tauri::Wry>,
     zip_rel_path: String,
@@ -227,7 +227,7 @@ pub fn store_record_export(
         .record_export(&zip_rel_path, &fingerprint, item_ids)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_get_export(
     app: AppHandle<tauri::Wry>,
     export_id: String,
@@ -235,7 +235,7 @@ pub fn store_get_export(
     store(&app).map_err(err)?.get_export(&export_id)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_confirm_receipt(
     app: AppHandle<tauri::Wry>,
     export_id: String,
@@ -244,7 +244,7 @@ pub fn store_confirm_receipt(
     store(&app).map_err(err)?.confirm_receipt(&export_id, &code)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_bulk_delete_candidates(
     app: AppHandle<tauri::Wry>,
     export_id: String,
