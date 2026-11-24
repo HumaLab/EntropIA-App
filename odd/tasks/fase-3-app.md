@@ -28,8 +28,8 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 | T4 | Foto: CameraX, JPEG, ficha | S2d | worker | hecha (falta tocarla en el teléfono) | 0b4db1b |
 | T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | hecha y probada en el S22 | 371e2d6, 8557d75 |
 | T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | hecha y validada con un paquete real del S22 | 0e4420d, cf15ebe |
-| T7 | Borrado con acuse de recibo | S2g | worker | pendiente | — |
-| T8 | Ajustes: fórmula, valores por defecto de la ficha, GPS e idioma `es`/`en` | S2h | worker | pendiente | — |
+| T7 | Borrado con acuse de recibo | S2g | worker | hecha (falta probarla en el teléfono) | e9dfe27 |
+| T8 | Ajustes: fórmula, valores por defecto de la ficha, GPS e idioma `es`/`en` | S2h | worker | hecha; el GPS en las fotos queda como «próximamente» | e9dfe27 |
 | T9 | Prueba manual en el S22 y con Lite/Pro | S3 | usuario | pendiente | — |
 
 ## Log
