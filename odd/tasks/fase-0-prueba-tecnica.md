@@ -41,7 +41,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 | T3 | Android: `tauri android init`, build e instalación en el teléfono por USB | S1, S6, S8a | worker + usuario (teléfono) | hecha: la app corre en el S22 (captura verificada) | 6ac133e |
 | T4 | Grabación larga en un servicio en primer plano, AAC-LC; medir batería y tamaño | S4, S8b | worker (implementación) + usuario (prueba de 2 h) | hecha: 2:00:09 sin cortes, 9 % de batería | 8a9a31f, ea2ae56, b52c76c |
 | T5 | Corte y recuperación: truncado en la última trama, reanudación, pérdida máxima y verificación en Lite y Pro | S8c | worker + usuario | hecha: recuperación, unión y Lite/Pro verificados | 8046bd8, 0da07cb |
-| T6 | Comparación de cámaras con los criterios de S8d | S3, S8d | por definir | pendiente | — |
+| T6 | Comparación de cámaras con los criterios de S8d | S3, S8d | worker + usuario | hecha: medición de las tres cámaras | ad2ca76, b119061 |
 | T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | por definir | pendiente | — |
 | T8 | Compartir y guardar el zip; espacio extra | S2, S8f | por definir | pendiente | — |
 | T9 | Backup automático excluido, probado con `adb shell bmgr` | S8g | inline | hecha: «Backup is not allowed» | ver L19 |
@@ -84,3 +84,9 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
   - 20261124-000611: interrumpida y continuada, con la marca «corte» en 20.459 ms. Archivo unido de 1402 tramas, LC, 48 kHz y mono: `adts-info` da 29.909 ms y el sidecar 29.910 ms (1 ms de redondeo, dentro de la tolerancia de una trama), con 0 bytes sobrantes y 0 descartados.
   - Pendiente de S8c: reproducir el archivo unido en Lite y en Pro y comparar `duration_ms`. Los archivos se borraron del teléfono y de la PC.
 - L24 (textual): «REPETIMOS», «hecho, lo hice deslizando», «confirmado, está igual 49s». Segunda prueba de T5: deslizar desde recientes esta vez sí cerró la app; según el caso, Samsung cierra o no el proceso, y la recuperación funciona en los dos. Archivo unido con la marca «corte» en 38.741 ms: 2341 tramas, LC, 48 kHz, mono, 49.941 ms según `adts-info` y según el sidecar, 0 bytes sobrantes, 0 descartados. El usuario lo importó en Lite y en Pro: los dos lo reproducen entero y muestran 49 s. S8c cumplido; T5 cerrada. El archivo se borró del teléfono; la copia en `~/entropia-prueba-t5/` la borra el usuario.
+- L25 (textual): «funciono todo en modo avion». T6, medición en el S22 de una foto por método, tomada en modo avión desde el primer uso:
+  - CameraX dentro de la app: JPEG, 4080×3060 (12,5 MP), 8,71 MB, EXIF sin GPS.
+  - Cámara del sistema: JPEG, 4000×3000 (12,0 MP), 2,80 MB, EXIF sin GPS.
+  - Escáner de ML Kit: JPEG procesado (recortado y enderezado), 2165×3084 (6,7 MP), 1,35 MB, sin EXIF. No entrega el original.
+  - Los tres funcionaron sin red y ninguno guardó en HEIC. Las fotos se borraron del teléfono y de la PC.
+  - Conclusión para la fase 1: CameraX como cámara principal, porque entrega el original a resolución completa, en JPEG y sin ubicación. El escáner de ML Kit sirve como ayuda para documentos, pero no reemplaza al original. Tope por defecto: la resolución máxima del sensor (12,5 MP en el S22), muy por debajo de los 100 MP del contrato. Pendiente: bajar el peso de CameraX (calidad JPEG ~90) en la fase 3.
