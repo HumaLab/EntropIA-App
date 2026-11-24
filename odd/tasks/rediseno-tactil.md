@@ -24,6 +24,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
   - S9c recorte fino de los bordes que quedan después de corregir la perspectiva, con límites para no comerse texto;
   - S9d en segundo plano después de cada captura, con un aviso «Corrigiendo…» y después «Corregida automáticamente»; el resultado es la versión editada, ajustable en el editor y reversible con «Restablecer»; el original no cambia;
   - S9e interruptor en Ajustes: activado para documentos y desactivado para fotos. Quedan fuera la orientación de 90° o 180° y el realce automático.
+- S10 (textual): «una portada con el logo grande en el centro, arriba el nombre abajo iconos chicos para acceder a foto y grabar comoa cceso directo». Decisión del usuario: las capturas de la portada van al lote «Capturas rápidas» (se crea solo la primera vez), y desde ahí se pueden mover a otro lote o renombrar.
 
 ## Tasks
 
@@ -41,6 +42,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R8 | Exportación «para la PC»: un zip legible por lote (carpetas por ítem con su título, originales y editadas, audio y `fichas.csv`), para compartir a Drive o guardar en Descargas. El paquete para Lite/Pro queda para el final | S8 | worker | hecha | 6d90ce1 |
 | R7c | Correcciones de la revisión de R7a: «Listo» guarda lo pendiente en lugar de descartarlo; una página editada antes de R7a, sin parámetros guardados, no pierde su edición; reintento sin duplicados ni orden invertido; reset en una transacción; borrar \`edit_state\` junto con la página o el ítem | S7, S5 | worker | hecha | 552d279 |
 | R9 | Corrección automática al capturar (perspectiva y recorte, enderezado, bordes) | S9 | worker | hecha (falta probar con capturas reales) | 6ad2552 |
+| R10 | Portada: nombre arriba, logo grande al centro, accesos directos chicos a Foto y Grabar que guardan en «Capturas rápidas»; mover un ítem a otro lote | S10 | worker | pendiente, después del diagnóstico de R9 | — |
 
 ## Log
 
@@ -68,3 +70,4 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 - L22 Revisión nativa de R8: pidió corregir R1-001 (CRITICAL): el zip para la PC incluía, con sufijo, la fecha y el lugar sin confirmar, y la hora de captura. Corregido (`5463695`): esos datos no se exportan; la hora de captura se omite si la fecha no está confirmada; LEEME ya no lista títulos de entrevistas excluidas. Aprobada. Avisos para después: R3-002 (`export_pc_build` es síncrono: un lote grande puede congelar la interfaz), R3-003 (un zip a medias queda en la caché), R3-006 («página» con tilde en los nombres del zip) y R3-001 (mensaje equivocado ante un archivo vacío).
 - L23 El usuario aprobó instalar el APK y la propuesta de corrección automática: «podes avanti».
 - L24 R9 (`6ad2552`): `AutoCorrect.kt` en Kotlin puro: perspectiva con confianza ≥0,60 y área entre 20 y 90 %; enderezado por varianza de perfiles, que exige pico/mediana ≥1,25 y |ángulo| ≥0,5°; recorte de bordes de hasta 8 % por lado, plegado en el cuadrilátero. Corre en segundo plano con un ejecutor propio y se puede cancelar. Se aplica por el mismo camino que el editor (desde el original, más `edit_state`). Ajustes: Documentos activado y Fotos desactivado. 131 tests JVM y 367 de vitest. Los umbrales están calibrados con imágenes sintéticas; hay que mirarlos con capturas reales.
+- L25 El usuario reportó: «saqué una foto despues de poner correccion automática y no corrigió nada». Se diagnostica en solo lectura (base y foto copiadas del teléfono) y se agregan registros \`EntropiaAutoCorrect\` en logcat. Pidió también la portada (S10), con el lote «Capturas rápidas».
