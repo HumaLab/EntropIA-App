@@ -13,6 +13,10 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 - `allow-recovery-report`
 - `allow-resume-interrupted`
 - `allow-capture-camerax`
+- `allow-capture-document-session`
+- `allow-capture-photo`
+- `allow-thumbnail-photo`
+- `allow-edit-photo`
 - `allow-capture-system-camera`
 - `allow-capture-mlkit-scanner`
 - `allow-inspect-photo`
@@ -88,6 +92,32 @@ Denies the capture_camerax command without any pre-configured scope.
 <tr>
 <td>
 
+`capture:allow-capture-document-session`
+
+</td>
+<td>
+
+Enables the capture_document_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-document-session`
+
+</td>
+<td>
+
+Denies the capture_document_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `capture:allow-capture-mlkit-scanner`
 
 </td>
@@ -107,6 +137,32 @@ Enables the capture_mlkit_scanner command without any pre-configured scope.
 <td>
 
 Denies the capture_mlkit_scanner command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-capture-photo`
+
+</td>
+<td>
+
+Enables the capture_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-photo`
+
+</td>
+<td>
+
+Denies the capture_photo command without any pre-configured scope.
 
 </td>
 </tr>
@@ -185,6 +241,32 @@ Enables the delete_test_data command without any pre-configured scope.
 <td>
 
 Denies the delete_test_data command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-edit-photo`
+
+</td>
+<td>
+
+Enables the edit_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-edit-photo`
+
+</td>
+<td>
+
+Denies the edit_photo command without any pre-configured scope.
 
 </td>
 </tr>
@@ -523,6 +605,32 @@ Enables the stop_recording command without any pre-configured scope.
 <td>
 
 Denies the stop_recording command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-thumbnail-photo`
+
+</td>
+<td>
+
+Enables the thumbnail_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-thumbnail-photo`
+
+</td>
+<td>
+
+Denies the thumbnail_photo command without any pre-configured scope.
 
 </td>
 </tr>

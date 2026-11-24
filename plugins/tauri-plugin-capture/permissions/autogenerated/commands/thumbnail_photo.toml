@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-thumbnail-photo"
+description = "Enables the thumbnail_photo command without any pre-configured scope."
+commands.allow = ["thumbnail_photo"]
+
+[[permission]]
+identifier = "deny-thumbnail-photo"
+description = "Denies the thumbnail_photo command without any pre-configured scope."
+commands.deny = ["thumbnail_photo"]

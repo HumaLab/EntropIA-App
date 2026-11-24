@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-capture-document-session"
+description = "Enables the capture_document_session command without any pre-configured scope."
+commands.allow = ["capture_document_session"]
+
+[[permission]]
+identifier = "deny-capture-document-session"
+description = "Denies the capture_document_session command without any pre-configured scope."
+commands.deny = ["capture_document_session"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-edit-photo"
+description = "Enables the edit_photo command without any pre-configured scope."
+commands.allow = ["edit_photo"]
+
+[[permission]]
+identifier = "deny-edit-photo"
+description = "Denies the edit_photo command without any pre-configured scope."
+commands.deny = ["edit_photo"]

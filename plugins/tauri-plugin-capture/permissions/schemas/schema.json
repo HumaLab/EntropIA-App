@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the capture_camerax command without any pre-configured scope."
         },
         {
+          "description": "Enables the capture_document_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-document-session",
+          "markdownDescription": "Enables the capture_document_session command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_document_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-document-session",
+          "markdownDescription": "Denies the capture_document_session command without any pre-configured scope."
+        },
+        {
           "description": "Enables the capture_mlkit_scanner command without any pre-configured scope.",
           "type": "string",
           "const": "allow-capture-mlkit-scanner",
@@ -329,6 +341,18 @@
           "type": "string",
           "const": "deny-capture-mlkit-scanner",
           "markdownDescription": "Denies the capture_mlkit_scanner command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-photo",
+          "markdownDescription": "Enables the capture_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-photo",
+          "markdownDescription": "Denies the capture_photo command without any pre-configured scope."
         },
         {
           "description": "Enables the capture_system_camera command without any pre-configured scope.",
@@ -365,6 +389,18 @@
           "type": "string",
           "const": "deny-delete-test-data",
           "markdownDescription": "Denies the delete_test_data command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the edit_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-edit-photo",
+          "markdownDescription": "Enables the edit_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the edit_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-edit-photo",
+          "markdownDescription": "Denies the edit_photo command without any pre-configured scope."
         },
         {
           "description": "Enables the inspect_photo command without any pre-configured scope.",
@@ -523,10 +559,22 @@
           "markdownDescription": "Denies the stop_recording command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`",
+          "description": "Enables the thumbnail_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-thumbnail-photo",
+          "markdownDescription": "Enables the thumbnail_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the thumbnail_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-thumbnail-photo",
+          "markdownDescription": "Denies the thumbnail_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`"
         }
       ]
     }
