@@ -1,0 +1,37 @@
+# Fase 3: app Android, primera versión
+
+La app de verdad: lotes, documentos, fotos y entrevistas con ficha y consentimiento, exportación del paquete v1 y borrado con acuse de recibo.
+Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato) y `docs/fase-0-resultados.md` (decisiones técnicas). Rama `feat/fase-3-app`, local.
+
+## Specs
+
+- S1 (textual): «seguimos con la fase 3»
+- S2: «Imprescindible» de la Fase 3 de `PLAN.md`, textual:
+  - S2a Lotes: «lista, crear, renombrar y espacio usado.»
+  - S2b Lote: «sus capturas con estado y fecha; botones Documento, Foto y Entrevista; Exportar.»
+  - S2c Documento: «captura de varias páginas con la cámara de la app; recortar, enderezar y rotar cada página; reordenar y borrar páginas; ficha. El original siempre se guarda con sus píxeles sin tocar, y la edición es un archivo aparte. Volver a sacar una página crea una página nueva.»
+  - S2d Foto: «cámara a la resolución definida en la fase 0, en JPEG y sin recorte automático; ficha.»
+  - S2e Entrevista: «ficha previa (participantes, lugar, idioma); consentimiento oral con sus tres estados y sus dos permisos; grabación con tiempo, nivel de audio y pausa, que sigue con la pantalla apagada y sobrevive a un cierre; ficha final.»
+  - S2f Exportar: «resumen, tamaño y huella; comprobar el espacio libre antes de empezar; generar el paquete solo con entrevistas `granted`, cumpliendo los límites del contrato; compartirlo o guardarlo en una carpeta; el zip queda en la app hasta que se confirme el acuse de recibo o el usuario lo borre.»
+  - S2g Borrar: «nunca automático»; recordar qué revisión de cada ítem viajó en qué paquete; acuse de recibo coincidente → borrar todo lo que viajó; no coincidente → cada ítem a mano, con aviso; lo que no viajó nunca entra en un borrado en bloque.
+  - S2h Ajustes: «fórmula de consentimiento; datos por defecto de la ficha y GPS; idioma de la app (`es` y `en`).»
+- S3: «Tests» de la Fase 3 de `PLAN.md` (líneas 491-502).
+- S4: Consentimiento según `PLAN.md` «Consentimiento oral» (puntos 1-10) y `spec/package-v1.md`.
+
+## Tasks
+
+| ID | Qué | Specs | Ruta | Estado | Commit |
+|---|---|---|---|---|---|
+| T1 | Modelo de datos local (SQLite en Rust): lotes, ítems, páginas, archivos, ficha, consentimiento, marcadores, revisiones, exportaciones; comandos | S2a, S2b, S2g | worker | pendiente | — |
+| T2 | Navegación y pantallas de Lotes y Lote; se retiran las secciones de prueba de la fase 0 | S2a, S2b | worker | pendiente | — |
+| T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | pendiente | — |
+| T4 | Foto: CameraX, JPEG, ficha | S2d | worker | pendiente | — |
+| T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | pendiente | — |
+| T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | pendiente | — |
+| T7 | Borrado con acuse de recibo | S2g | worker | pendiente | — |
+| T8 | Ajustes: fórmula, valores por defecto de la ficha, GPS e idioma `es`/`en` | S2h | worker | pendiente | — |
+| T9 | Prueba manual en el S22 y con Lite/Pro | S3 | usuario | pendiente | — |
+
+## Log
+
+- L1 (textual): «seguimos con la fase 3». Viene de la fase 1 cerrada (rama `feat/fase-1-formato-paquete`, 933b19e).
