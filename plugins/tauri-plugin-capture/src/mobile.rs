@@ -168,20 +168,21 @@ impl<R: Runtime> Capture<R> {
         gps_enabled: bool,
         filter: Option<EditFilter>,
     ) -> Result<EditedPhoto> {
-        self.invoke(
-            "editPhoto",
-            serde_json::json!({
-                "srcPath": src_path,
-                "rotationDegrees": rotation_degrees,
-                "straightenDegrees": straighten_degrees,
-                "crop": crop,
-                "quad": quad,
-                "quality": quality,
-                "gpsEnabled": gps_enabled,
-                "filter": filter,
-            }),
-        )
-        .await
+        let mut payload = serde_json::json!({
+            "srcPath": src_path,
+            "rotationDegrees": rotation_degrees,
+            "straightenDegrees": straighten_degrees,
+            "crop": crop,
+            "quad": quad,
+            "quality": quality,
+            "gpsEnabled": gps_enabled,
+        });
+        // Omit `filter` when unset so the native side never sees a JSON null
+        // for it: a missing key means `original`, exactly as before T8.
+        if let Some(filter) = filter {
+            payload["filter"] = serde_json::to_value(filter)?;
+        }
+        self.invoke("editPhoto", payload).await
     }
 
     /// Shares a T6 export package from `cache/export/` (FileProvider).
