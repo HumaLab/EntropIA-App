@@ -7,9 +7,13 @@
     alt: string;
     closeLabel: string;
     onClose: () => void;
+    /** When set, the viewer offers an «Editar» action opening the full
+        editor (the thumbnail rows carry no edit icon of their own). */
+    editLabel?: string | null;
+    onEdit?: (() => void) | null;
   }
 
-  let { src, alt, closeLabel, onClose }: Props = $props();
+  let { src, alt, closeLabel, onClose, editLabel = null, onEdit = null }: Props = $props();
 
   // CSS zoom/pan state; the image file is the ~2048 px native preview.
   let scale = $state(1);
@@ -166,6 +170,14 @@
   <button type="button" class="icon-btn viewer-close" onclick={requestClose} aria-label={closeLabel}>
     <Icon name="close" />
   </button>
+  {#if editLabel && onEdit}
+    {@const edit = onEdit}
+    <div class="viewer-bar">
+      <button type="button" class="btn btn-primary" onclick={() => edit()}>
+        <Icon name="crop" size={20} />{editLabel}
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -201,5 +213,22 @@
   .viewer-close:hover:not(:disabled) {
     background: var(--elevated);
     color: var(--text);
+  }
+
+  /* Bottom action bar: thumb-reach «Editar», clear of the nav bar. */
+  .viewer-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(transparent, rgba(4, 5, 8, 0.9));
+  }
+
+  .viewer-bar .btn {
+    flex: 1;
+    min-height: 56px;
+    font-size: var(--fs-md);
   }
 </style>

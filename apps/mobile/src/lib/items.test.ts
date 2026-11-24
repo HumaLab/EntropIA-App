@@ -4,6 +4,7 @@ import {
   formatItemDate,
   itemStateLabel,
   itemTypeLabel,
+  metadataTitle,
   resolveItemTitle,
 } from "./items";
 
@@ -72,6 +73,19 @@ describe("itemStateLabel", () => {
 
   it("shows nothing for photos", () => {
     expect(itemStateLabel({ itemType: "photo" })).toBeNull();
+  });
+});
+
+describe("metadataTitle", () => {
+  it("reads the ficha title straight from the stored metadata", () => {
+    expect(metadataTitle({ title: "Entrevista 00001" })).toBe("Entrevista 00001");
+  });
+
+  it("returns an empty string when there is no usable title", () => {
+    expect(metadataTitle(null)).toBe("");
+    expect(metadataTitle("Entrevista 00001")).toBe("");
+    expect(metadataTitle({})).toBe("");
+    expect(metadataTitle({ title: 42 })).toBe("");
   });
 });
 

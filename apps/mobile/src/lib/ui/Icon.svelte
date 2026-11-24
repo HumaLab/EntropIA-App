@@ -1,5 +1,9 @@
 <!-- Small inline-SVG icon set from the Archivo nocturno artboard (R1).
-  24x24 stroke icons (currentColor); pause/play/stop glyphs are filled.
+  24x24 stroke icons (currentColor); pause/play/stop/record glyphs are filled.
+  Transport glyphs share one grid: pause bars (4 wide, 3 gap, centered on
+  x=12), stop square (11x11 centered, r=2.5), play triangle (base x=9,
+  apex x=19: the centroid sits just right of center so the triangle reads
+  optically centered), record dot (r=5) in a ring (r=8.75).
   Usage: <Icon name="back" /> — pass title="…" only when the icon alone
   conveys meaning (otherwise it is aria-hidden; label the control). -->
 <script lang="ts">
@@ -21,6 +25,7 @@
     | "pause"
     | "play"
     | "stop"
+    | "record"
     | "dots"
     | "flag"
     | "location"
@@ -48,11 +53,13 @@
     trash:
       '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
     pause:
-      '<rect x="6" y="5" width="4" height="14" rx="1.5" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="currentColor" stroke="none"/>',
-    play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
-    stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
+      '<rect x="6.5" y="5.5" width="4" height="13" rx="1.6" fill="currentColor" stroke="none"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.6" fill="currentColor" stroke="none"/>',
+    play: '<path d="M9 6v12l10-6z" fill="currentColor" stroke="none"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',
+    record:
+      '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.75"/>',
     dots: '<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>',
-    flag: '<path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/>',
+    flag: '<path d="M6.5 21V4"/><path d="M6.5 4.5h11l-2.75 3.75 2.75 3.75h-11"/>',
     location:
       '<path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
     bluetooth: '<path d="M6.5 7l11 10-5.5 4V3L17.5 7l-11 10"/>',

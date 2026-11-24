@@ -56,6 +56,16 @@ export function itemTypeIcon(itemType: string): string {
   }
 }
 
+/** Title string stored in the ficha metadata (`""` when absent or not a string).
+ * Screens read the real title through this helper so the header and the
+ * meta line never fall back to «sin título» while a title exists. */
+export function metadataTitle(metadata: unknown): string {
+  if (typeof metadata !== "object" || metadata === null) return "";
+  if (!("title" in metadata)) return "";
+  const title = (metadata as { title: unknown }).title;
+  return typeof title === "string" ? title : "";
+}
+
 /** Fallback title when the ficha has no title yet. */
 export function defaultItemTitle(itemType: string, lang: Lang = "es"): string {
   if (lang === "en") return `${itemTypeLabel(itemType, lang)} without title`;

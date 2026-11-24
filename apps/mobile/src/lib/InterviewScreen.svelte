@@ -33,7 +33,7 @@
     type InterruptedReport,
   } from "./interview";
   import { recordingStartDateUpdate } from "./defaults";
-  import { formatItemDate, isCancelled, resolveItemTitle } from "./items";
+  import { formatItemDate, isCancelled, itemTypeLabel } from "./items";
   import {
     INPUT_DEVICE_SETTING_KEY,
     STOP_REASON_LOW_SPACE,
@@ -800,8 +800,7 @@
 
 <div class="iv">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
-    {formatItemDate(item.capturedAt)}
+    {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
   </p>
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>
@@ -920,11 +919,11 @@
           {/if}
           <div class="transport">
             {#if recorder.state === "recording"}
-              <button type="button" class="tbtn" onclick={() => void pause()} disabled={busy || starting} aria-label={s.pauseRecording}><Icon name="pause" size={26} /><span>{s.pauseRecording}</span></button>
+              <button type="button" class="tbtn primary" onclick={() => void pause()} disabled={busy || starting} aria-label={s.pauseRecording}><Icon name="pause" size={28} /><span>{s.pauseRecording}</span></button>
             {:else if recorder.state === "paused" && !interruptionNote}
-              <button type="button" class="tbtn" onclick={() => void resume()} disabled={busy || starting} aria-label={s.resumeRecording}><Icon name="play" size={26} /><span>{s.resumeRecording}</span></button>
+              <button type="button" class="tbtn primary" onclick={() => void resume()} disabled={busy || starting} aria-label={s.resumeRecording}><Icon name="play" size={28} /><span>{s.resumeRecording}</span></button>
             {/if}
-            <button type="button" class="tbtn stop" onclick={() => void stop()} disabled={busy || starting} aria-label={s.stopRecording}><Icon name="stop" size={26} /><span>{s.stopRecording}</span></button>
+            <button type="button" class="tbtn stop" onclick={() => void stop()} disabled={busy || starting} aria-label={s.stopRecording}><Icon name="stop" size={28} /><span>{s.stopRecording}</span></button>
           </div>
           <div class="field mark-field">
             <label class="field-label" for="iv-marker">{s.addMarker}</label>
@@ -961,10 +960,7 @@
           {/if}
         </section>
       {:else if !interrupted}
-        <section class="iv-card" aria-label={s.interviewPrevia}>
-          <h3 class="eyebrow">{s.interviewPrevia}</h3>
-          <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
-        </section>
+        <FichaForm item={item} itemType="interview" heading={s.interviewPrevia} onSaved={() => void refresh()} />
         {#if showMicSelector}
           <section class="iv-card" aria-label={s.micLabel}>
             <h3 class="eyebrow">{s.micLabel}</h3>
@@ -1007,7 +1003,7 @@
           </label>
         </section>
         <div class="thumb-zone">
-          <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy}><Icon name="interview" size={20} />{s.startRecording}</button>
+          <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy}><Icon name="record" size={20} />{s.startRecording}</button>
         </div>
       {/if}
     {:else}
@@ -1025,7 +1021,7 @@
               onended={onPlaybackEnded}
             ></audio>
             <div class="player-row">
-              <button type="button" class="btn btn-secondary" onclick={() => void togglePlayback()} disabled={busy}>
+              <button type="button" class="btn btn-primary" onclick={() => void togglePlayback()} disabled={busy}>
                 <Icon name={playing ? "pause" : "play"} size={20} />{playing ? s.pausePlayback : s.playConsent}
               </button>
               <p class="elapsed-small">{s.elapsedLabel}: {formatClock(currentPosMs)}</p>
@@ -1088,10 +1084,7 @@
           </ul>
         {/if}
       </section>
-      <section class="iv-card" aria-label={s.interviewFinal}>
-        <h3 class="eyebrow">{s.interviewFinal}</h3>
-        <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
-      </section>
+      <FichaForm item={item} itemType="interview" heading={s.interviewFinal} onSaved={() => void refresh()} />
       <ItemDelete
         itemId={item.id}
         revision={item.revision}
@@ -1250,8 +1243,10 @@
   }
 
   .tbtn {
-    width: 84px;
-    height: 84px;
+    width: 88px;
+    height: 88px;
+    min-width: 64px;
+    min-height: 64px;
     border-radius: 50%;
     border: 1px solid var(--hair);
     background: var(--raised);
@@ -1265,10 +1260,29 @@
     justify-content: center;
     gap: var(--sp-1);
     padding: 0;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
 
   .tbtn:hover:not(:disabled) {
     border-color: var(--accent);
+  }
+
+  .tbtn:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+
+  /* Hierarchy: the pause/resume action is filled, stop stays an
+     outline so the destructive-adjacent control never shouts first. */
+  .tbtn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #07080c;
+  }
+
+  .tbtn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: transparent;
   }
 
   .tbtn.stop {
@@ -1349,7 +1363,7 @@
   }
 
   .resume-btn {
-    min-height: 44px;
+    min-height: var(--touch-min);
     flex: none;
   }
 

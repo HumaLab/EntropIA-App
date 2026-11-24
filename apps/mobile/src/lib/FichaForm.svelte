@@ -19,10 +19,14 @@
     item: ItemDetail;
     itemType: ItemType;
     onSaved: (detail: ItemDetail) => void;
+    /** Section heading; defaults to the ficha title. Interview screens
+        pass their pre/final heading so the ficha renders once, flat. */
+    heading?: string;
   }
 
-  let { item, itemType, onSaved }: Props = $props();
+  let { item, itemType, onSaved, heading }: Props = $props();
   const s = currentStrings();
+  const title = $derived(heading ?? s.fichaTitle);
 
   const FIELD_LABEL: Record<string, string> = {
     title: s.fieldTitle,
@@ -161,11 +165,11 @@
   }
 </script>
 
-<section class="ficha" aria-label={s.fichaTitle}>
-  <h3 class="eyebrow">{s.fichaTitle}</h3>
+<section class="ficha" aria-label={title}>
+  <h3 class="eyebrow">{title}</h3>
   {#if itemType === "interview"}
-    <fieldset>
-      <legend>{s.participants}</legend>
+    <div class="pgroup" role="group" aria-label={s.participants}>
+      <h4 class="group-title">{s.participants}</h4>
       {#each participants as row, index (index)}
         <div class="participant">
           <div class="field participant-name">
@@ -207,7 +211,7 @@
       >
         <Icon name="plus" size={20} />{s.addParticipant}
       </button>
-    </fieldset>
+    </div>
   {/if}
   {#each FICHA_FIELDS[itemType] as field (field)}
     <div class="field">
@@ -221,7 +225,7 @@
             onclick={() => void confirmField(field)}
             disabled={saving}
           >
-            {s.confirmField}
+            <Icon name="check" size={16} />{s.confirmField}
           </button>
         </span>
       {/if}
@@ -253,37 +257,37 @@
 </section>
 
 <style>
+  /* Flat group: one section heading plus hairline-separated fields.
+     No card, no fieldset: the embedding screen owns the single level. */
   .ficha {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-2);
+    gap: var(--sp-3);
     margin-top: var(--sp-2);
-    padding: var(--sp-3);
-    background: var(--surface);
-    border: 1px solid var(--hair);
-    border-radius: var(--r12);
   }
 
   .ficha .eyebrow {
     margin-top: 0;
+    margin-bottom: 0;
   }
 
-  fieldset {
-    border: 1px solid var(--hair);
-    border-radius: var(--r10);
-    background: var(--raised);
+  .ficha > .field {
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--hair);
+  }
+
+  .pgroup {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-3);
-    padding: var(--sp-3);
-    margin: 0;
+    gap: var(--sp-2);
     min-width: 0;
   }
 
-  legend {
+  .group-title {
+    margin: 0;
+    font-family: var(--sans);
     font-size: var(--fs-base);
     font-weight: 600;
-    padding: 0 var(--sp-2);
   }
 
   /* R6 S6c provisional mark: chip + ≥48px confirm button. */
@@ -308,15 +312,16 @@
 
   .participant {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--sp-2);
     align-items: end;
-    padding-bottom: var(--sp-3);
-    border-bottom: 1px solid var(--hair);
+    padding: var(--sp-2) 0;
+    border-top: 1px solid var(--hair);
   }
 
-  .participant:last-of-type {
-    border-bottom: 0;
-    padding-bottom: 0;
+  .participant:first-of-type {
+    border-top: 0;
+    padding-top: 0;
   }
 
   .participant .field {
@@ -325,11 +330,18 @@
   }
 
   .participant-name {
-    flex: 1 1 auto;
+    flex: 2 1 12rem;
   }
 
+  /* 11rem basis with wrap: side-by-side when it fits, full-width
+     below the name on narrow screens — «Entrevistador/a» never
+     truncates. */
   .participant-role {
-    flex: 0 1 10rem;
+    flex: 1 1 11rem;
+  }
+
+  .participant-role select {
+    width: 100%;
   }
 
   .remove-btn {

@@ -9,7 +9,7 @@
   import { friendlyBackendError } from "./errors";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
-  import { formatItemDate, resolveItemTitle } from "./items";
+  import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
@@ -42,6 +42,9 @@
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
   }
+
+  /** Real ficha title (never «sin título» while one exists). */
+  const title = $derived(resolveItemTitle(item.itemType, metadataTitle(item.metadata), lang));
 
   function original(): FileRow | undefined {
     return item.files.find((file) => file.role === "original");
@@ -123,8 +126,7 @@
 
 <div class="photo">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
-    {formatItemDate(item.capturedAt)}
+    {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
   </p>
   {#if error && !editing}
     <div class="banner banner-danger" role="alert">
@@ -158,7 +160,7 @@
           class="row photo-main"
           onclick={() => (viewerOpen = true)}
           disabled={busy || !(shown && thumbs[shown.relPath])}
-          aria-label={`${resolveItemTitle(item.itemType, null, lang)} · ${s.viewPhoto}`}
+          aria-label={`${title} · ${s.viewPhoto}`}
         >
           <span class="photo-thumb" aria-hidden="true">
             {#if shown && thumbs[shown.relPath]}
@@ -171,26 +173,13 @@
             {/if}
           </span>
           <span class="row-text">
-            <strong>{resolveItemTitle(item.itemType, null, lang)}</strong>
-            <small>{badge}</small>
+            <strong>{title}</strong>
             <span class="chip">
               {#if edited()}<Icon name="check" size={12} />{/if}{badge}
             </span>
           </span>
           <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
-        <div class="row-actions">
-          <button
-            type="button"
-            class="icon-btn"
-            onclick={() => void openEditor()}
-            disabled={busy}
-            aria-label={s.editPage}
-            aria-expanded={editing}
-          >
-            <Icon name="crop" />
-          </button>
-        </div>
         {#if editing}
           {@const originalFile = original()}
           {#if originalFile && storedParams !== undefined}
@@ -231,9 +220,14 @@
     {#if vshown && thumbs[vshown.relPath]}
       <PhotoViewer
         src={thumbs[vshown.relPath]}
-        alt={`${resolveItemTitle(item.itemType, null, lang)} (${edited() ? s.editedBadge : s.originalBadge})`}
+        alt={`${title} (${edited() ? s.editedBadge : s.originalBadge})`}
         closeLabel={s.closeViewer}
         onClose={() => (viewerOpen = false)}
+        editLabel={s.editPage}
+        onEdit={() => {
+          viewerOpen = false;
+          void openEditor();
+        }}
       />
     {/if}
   {/if}

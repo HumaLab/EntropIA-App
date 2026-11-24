@@ -745,10 +745,12 @@
     margin: 0;
     font-size: var(--fs-base);
     text-align: right;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 
   .line {
+    min-width: 0;
     padding: var(--sp-2) var(--sp-1);
   }
 
@@ -793,6 +795,6 @@
 
   .pkg-actions .btn {
     flex: 1;
-    min-width: 12rem;
+    min-width: min(12rem, 100%);
   }
 </style>

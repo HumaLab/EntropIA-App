@@ -102,6 +102,7 @@
 
   .danger-actions .btn {
     flex: 1;
+    min-width: 0;
   }
 
   .danger-ghost {

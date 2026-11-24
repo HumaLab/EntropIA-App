@@ -209,6 +209,20 @@ textarea {
   resize: vertical;
 }
 
+select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+/* Narrow screens: selects take the full row so option text
+   («Entrevistador/a») never truncates inside a cramped column. */
+@media (max-width: 30rem) {
+  select {
+    width: 100%;
+  }
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -233,7 +247,7 @@ label {
     env(safe-area-inset-left, 0px),
     env(safe-area-inset-right, 0px)
   );
-  padding-bottom: calc(var(--touch-min) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--touch-min) * 2 + var(--sp-2) + env(safe-area-inset-bottom, 0px));
   gap: var(--sp-2);
 }
 
@@ -404,12 +418,29 @@ label {
   align-items: center;
   justify-content: center;
   gap: var(--sp-2);
+  min-width: 0;
   min-height: var(--touch-min);
   padding: var(--sp-2) var(--sp-4);
   border-radius: var(--r10);
   font-size: var(--fs-base);
   font-weight: 600;
   text-decoration: none;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.btn > :global(svg) {
+  flex: none;
+}
+
+/* Pressed feedback on every tactile control (instant under
+   prefers-reduced-motion: the motion block below keeps it so). */
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.cap:active:not(:disabled),
+.row:active {
+  transform: scale(0.97);
 }
 
 .btn-primary {
@@ -622,6 +653,9 @@ button.row:hover:not(:disabled) {
   border: 1px solid var(--hair);
   color: var(--secondary);
   white-space: nowrap;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .chip.ok {
@@ -655,6 +689,7 @@ button.row:hover:not(:disabled) {
   border-radius: var(--r12);
   color: var(--text);
   min-height: 96px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -663,6 +698,7 @@ button.row:hover:not(:disabled) {
   font-size: var(--fs-base);
   font-weight: 600;
   padding: var(--sp-2) var(--sp-1);
+  text-align: center;
 }
 
 .cap:hover:not(:disabled) {
@@ -678,6 +714,7 @@ button.row:hover:not(:disabled) {
   font-size: var(--fs-xs);
   color: var(--muted);
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .meter {
@@ -736,6 +773,12 @@ button.row:hover:not(:disabled) {
 .banner svg {
   flex: none;
   margin-top: 1px;
+}
+
+.banner span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .banner-info {
@@ -869,6 +912,8 @@ button.row:hover:not(:disabled) {
 
 .switch-row span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .switch {

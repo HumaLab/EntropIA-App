@@ -10,7 +10,7 @@
   import { friendlyBackendError } from "./errors";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
-  import { formatItemDate, resolveItemTitle } from "./items";
+  import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
@@ -42,7 +42,7 @@
   /** Persisted edit params per page (`undefined` = not fetched yet). */
   let pageParams = $state<Record<string, string | null | undefined>>({});
   let armedDeletePageId = $state<string | null>(null);
-  let viewer = $state<{ src: string; alt: string } | null>(null);
+  let viewer = $state<{ src: string; alt: string; pageId: string } | null>(null);
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -199,8 +199,7 @@
 
 <div class="doc">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
-    {formatItemDate(item.capturedAt)}
+    {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
   </p>
   <button
     type="button"
@@ -239,6 +238,7 @@
               ? (viewer = {
                   src: thumbs[shown.relPath],
                   alt: `${label} (${badge})`,
+                  pageId: page.pageId,
                 })
               : null}
           disabled={busy || !(shown && thumbs[shown.relPath])}
@@ -256,7 +256,6 @@
           </span>
           <span class="row-text">
             <strong>{label}</strong>
-            <small>{badge}</small>
             <span class="chip">
               {#if edited}<Icon name="check" size={12} />{/if}{badge}
             </span>
@@ -264,16 +263,6 @@
           <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
         <div class="row-actions">
-          <button
-            type="button"
-            class="icon-btn"
-            onclick={() => void openEditor(page.pageId)}
-            disabled={busy}
-            aria-label={s.editPage}
-            aria-expanded={editingPageId === page.pageId}
-          >
-            <Icon name="crop" />
-          </button>
           <button
             type="button"
             class="icon-btn move-up"
@@ -373,7 +362,18 @@
     onDeleted={goBatch}
   />
   {#if viewer}
-    <PhotoViewer src={viewer.src} alt={viewer.alt} closeLabel={s.closeViewer} onClose={() => (viewer = null)} />
+    <PhotoViewer
+      src={viewer.src}
+      alt={viewer.alt}
+      closeLabel={s.closeViewer}
+      onClose={() => (viewer = null)}
+      editLabel={s.editPage}
+      onEdit={() => {
+        const id = viewer?.pageId;
+        viewer = null;
+        if (id) void openEditor(id);
+      }}
+    />
   {/if}
 </div>
 
