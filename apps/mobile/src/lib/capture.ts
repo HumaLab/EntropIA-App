@@ -8,6 +8,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 
 export interface DocumentSession {
   paths: string[];
@@ -77,6 +78,16 @@ export function thumbnailPhoto(path: string, maxDimension?: number): Promise<Thu
     path,
     maxDimension: maxDimension ?? null,
   });
+}
+
+/**
+ * Screen-size preview for the item/page view (T3/T4 blur fix): a natively
+ * generated JPEG cached under the same `cacheDir/thumbs` dir, so the
+ * `$APPCACHE/thumbs/**` asset scope keeps working. Lists keep the small
+ * 512 px thumbnails; only the detail view uses this size.
+ */
+export function previewPhoto(path: string): Promise<ThumbnailInfo> {
+  return thumbnailPhoto(path, DETAIL_PREVIEW_MAX_DIMENSION);
 }
 
 /** Native page edit (crop/straighten/rotate) into a NEW JPEG file. */

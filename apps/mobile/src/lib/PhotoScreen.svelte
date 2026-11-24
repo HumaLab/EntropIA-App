@@ -1,10 +1,11 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { capturePhoto, editPhoto, thumbnailPhoto, type EditOptions } from "./capture";
+  import { capturePhoto, editPhoto, previewPhoto, type EditOptions } from "./capture";
   import FichaForm from "./FichaForm.svelte";
   import { currentStrings } from "./i18n";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
+  import PhotoViewer from "./PhotoViewer.svelte";
   import {
     deleteItem,
     registerFile,
@@ -26,6 +27,7 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let editing = $state(false);
+  let viewerOpen = $state(false);
 
   function message(failure: unknown): string {
     if (typeof failure === "string") return failure;
@@ -43,13 +45,14 @@
     return item.files.find((file) => file.role === "edited");
   }
 
+  /** Screen-size (~2048 px) native preview for the item view. */
   async function loadThumbs(): Promise<void> {
     thumbsLoading = true;
     try {
       const entries = await Promise.all(
         item.files.map(async (file) => {
-          const thumb = await thumbnailPhoto(file.relPath);
-          return [file.relPath, convertFileSrc(thumb.path)] as const;
+          const preview = await previewPhoto(file.relPath);
+          return [file.relPath, convertFileSrc(preview.path)] as const;
         }),
       );
       thumbs = Object.fromEntries(entries);
@@ -131,10 +134,12 @@
       <p>{s.thumbnailLoading}</p>
     {/if}
     {#if shown && thumbs[shown.relPath]}
-      <img
-        src={thumbs[shown.relPath]}
-        alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
-      />
+      <button type="button" class="zoom" onclick={() => (viewerOpen = true)} aria-label={s.viewPhoto}>
+        <img
+          src={thumbs[shown.relPath]}
+          alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
+        />
+      </button>
     {/if}
     <p class="badges">
       {#if edited()}
@@ -163,6 +168,17 @@
     {/if}
   {/if}
   <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+  {#if viewerOpen}
+    {@const vshown = edited() ?? original()}
+    {#if vshown && thumbs[vshown.relPath]}
+      <PhotoViewer
+        src={thumbs[vshown.relPath]}
+        alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
+        closeLabel={s.closeViewer}
+        onClose={() => (viewerOpen = false)}
+      />
+    {/if}
+  {/if}
 </div>
 
 <style>
@@ -196,6 +212,18 @@
     max-width: 100%;
     height: auto;
     display: block;
+    margin: 0.25rem 0;
+  }
+
+  .zoom {
+    padding: 0;
+    border: none;
+    background: none;
+    display: block;
+    max-width: 100%;
+  }
+
+  .zoom img {
     margin: 0.25rem 0;
   }
 

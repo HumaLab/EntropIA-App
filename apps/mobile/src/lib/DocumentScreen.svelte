@@ -1,11 +1,12 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { captureDocumentSession, capturePhoto, editPhoto, thumbnailPhoto } from "./capture";
+  import { captureDocumentSession, capturePhoto, editPhoto, previewPhoto } from "./capture";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
   import { currentStrings } from "./i18n";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
+  import PhotoViewer from "./PhotoViewer.svelte";
   import {
     addEdited,
     addPage,
@@ -29,6 +30,7 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
+  let viewer = $state<{ src: string; alt: string } | null>(null);
 
   function message(failure: unknown): string {
     if (typeof failure === "string") return failure;
@@ -48,14 +50,15 @@
     return (edited ?? original)?.relPath ?? null;
   }
 
+  /** Screen-size (~2048 px) native previews for the page view. */
   async function loadThumbs(): Promise<void> {
     thumbsLoading = true;
     try {
       const entries = await Promise.all(
         item.pages.flatMap((page) =>
           page.files.map(async (file) => {
-            const thumb = await thumbnailPhoto(file.relPath);
-            return [file.relPath, convertFileSrc(thumb.path)] as const;
+            const preview = await previewPhoto(file.relPath);
+            return [file.relPath, convertFileSrc(preview.path)] as const;
           }),
         ),
       );
@@ -179,10 +182,21 @@
       <li>
         <p>{pageLabel(index, item.pages.length)}</p>
         {#if shown && thumbs[shown.relPath]}
-          <img
-            src={thumbs[shown.relPath]}
-            alt={`${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`}
-          />
+          <button
+            type="button"
+            class="zoom"
+            onclick={() =>
+              viewer = {
+                src: thumbs[shown.relPath],
+                alt: `${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`,
+              }}
+            aria-label={s.viewPhoto}
+          >
+            <img
+              src={thumbs[shown.relPath]}
+              alt={`${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`}
+            />
+          </button>
         {/if}
         <p class="badges">
           {#if edited}
@@ -227,6 +241,9 @@
     {/each}
   </ol>
   <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
+  {#if viewer}
+    <PhotoViewer src={viewer.src} alt={viewer.alt} closeLabel={s.closeViewer} onClose={() => (viewer = null)} />
+  {/if}
 </div>
 
 <style>
@@ -268,6 +285,18 @@
     max-width: 100%;
     height: auto;
     display: block;
+    margin: 0.25rem 0;
+  }
+
+  .zoom {
+    padding: 0;
+    border: none;
+    background: none;
+    display: block;
+    max-width: 100%;
+  }
+
+  .zoom img {
     margin: 0.25rem 0;
   }
 

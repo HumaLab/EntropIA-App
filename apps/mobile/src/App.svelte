@@ -469,9 +469,11 @@
     min-height: 100vh;
     gap: 0.5rem;
     font-family: system-ui, sans-serif;
-    padding-top: calc(1rem + env(safe-area-inset-top));
+    padding-top: calc(1rem + env(safe-area-inset-top, 0px));
     padding-right: 1rem;
-    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    /* Last content scrolls above the navigation bar: the inset when the
+       WebView reports it, plus a 48 px fallback for Android when it reads 0. */
+    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
     padding-left: 1rem;
   }
 

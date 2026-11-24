@@ -2,11 +2,13 @@ package app.tauri.capture
 
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -14,6 +16,9 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import app.tauri.Logger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -30,6 +35,15 @@ import java.util.Locale
  *
  * Back camera, maximum sensor resolution capped at 100 MP (contract v1),
  * JPEG quality 90 (phase-0 pending item), no location metadata ever.
+ *
+ * What you see is what is saved: both Preview and ImageCapture run at
+ * 4:3 (`AspectRatio.RATIO_4_3`) with `PreviewView.ScaleType.FIT_CENTER`,
+ * so the 20:9 screen letterboxes instead of center-cropping. The saved
+ * file keeps the full-resolution 4:3 sensor frame (never cropped).
+ *
+ * The button bar floats above the system navigation bar and display
+ * cutout through a window-insets listener, on gesture and 3-button
+ * navigation alike.
  */
 class CameraXCaptureActivity : AppCompatActivity() {
   companion object {
@@ -49,10 +63,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var shutter: Button? = null
   private var doneButton: Button? = null
   private var counter: TextView? = null
+  private var bottomBar: View? = null
   private var busy = false
+
+  /** Base offsets (px) before the system-bar / cutout insets are added. */
+  private var buttonBottomMargin = 64
+  private var counterTopMargin = 48
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Draw edge-to-edge (enforced on Android 16): the button bar is
+    // lifted above the navigation bar by the insets listener below.
+    WindowCompat.setDecorFitsSystemWindows(window, false)
     val session = intent.getBooleanExtra(EXTRA_SESSION, false)
     val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
     val outputDir = intent.getStringExtra(EXTRA_OUTPUT_DIR)
@@ -75,6 +97,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
     val root = FrameLayout(this)
     val previewView = PreviewView(this).apply {
+      // Letterbox the 4:3 stream on tall screens: the preview shows
+      // exactly what will be saved, never a center-crop of it.
+      scaleType = PreviewView.ScaleType.FIT_CENTER
       layoutParams = FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.MATCH_PARENT,
         FrameLayout.LayoutParams.MATCH_PARENT
@@ -90,7 +115,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
           FrameLayout.LayoutParams.WRAP_CONTENT
         )
         params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.topMargin = 48
+        params.topMargin = counterTopMargin
         layoutParams = params
       }
       root.addView(counter)
@@ -103,7 +128,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
           FrameLayout.LayoutParams.WRAP_CONTENT
         )
         params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        params.bottomMargin = 64
+        params.bottomMargin = buttonBottomMargin
         layoutParams = params
       }
       shutter = Button(this).apply { text = "Capturar" }
@@ -114,6 +139,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
       row.addView(shutter)
       row.addView(doneButton)
       root.addView(row)
+      bottomBar = row
       shutter?.setOnClickListener { captureSessionPage() }
       doneButton?.setOnClickListener { finishSession() }
     } else {
@@ -124,22 +150,48 @@ class CameraXCaptureActivity : AppCompatActivity() {
           FrameLayout.LayoutParams.WRAP_CONTENT
         )
         params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        params.bottomMargin = 64
+        params.bottomMargin = buttonBottomMargin
         layoutParams = params
       }
+      bottomBar = shutter
       root.addView(shutter)
       shutter?.setOnClickListener { captureSingle(outputPath!!) }
     }
     setContentView(root)
 
+    // Keep CAPTURAR / LISTO above the navigation bar and display
+    // cutout (gesture and 3-button navigation). The insets are added
+    // to the base margins, never consumed, so children still see them.
+    ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      (bottomBar?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+        params.bottomMargin = buttonBottomMargin + bars.bottom
+        params.leftMargin = bars.left
+        params.rightMargin = bars.right
+        bottomBar?.layoutParams = params
+      }
+      (counter?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+        params.topMargin = counterTopMargin + bars.top
+        counter?.layoutParams = params
+      }
+      insets
+    }
+
     val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
     cameraProviderFuture.addListener({
       try {
         val provider = cameraProviderFuture.get()
-        val preview = Preview.Builder().build().also {
+        // WYSIWYG 4:3: the same aspect ratio on Preview and ImageCapture
+        // keeps the full-resolution 4:3 sensor frame in the saved file.
+        val preview = Preview.Builder()
+          .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+          .build().also {
           it.setSurfaceProvider(previewView.surfaceProvider)
         }
         val capture = ImageCapture.Builder()
+          .setTargetAspectRatio(AspectRatio.RATIO_4_3)
           .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
           .setJpegQuality(JPEG_QUALITY)
           .build()
