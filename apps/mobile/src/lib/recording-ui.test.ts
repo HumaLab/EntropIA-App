@@ -20,6 +20,7 @@ import {
   lowSpaceWarningText,
   missingInterruptionMarkers,
   resolveMarkerMs,
+  resolveRecoveredStopFile,
   resolveStart,
   shouldAddInterruptionMarker,
   shouldPoll,
@@ -316,6 +317,59 @@ describe("adopt finished-but-unregistered recording (M1)", () => {
   });
 });
 
+describe("adopt finished-but-unregistered recording (T12, measured duration only)", () => {
+  const recPath = "/data/data/app/files/recordings/20240101-120000-abcd.aac";
+  const finished = {
+    name: "20240101-120000-abcd.aac",
+    status: "finished",
+    durationMs: 56_235,
+  };
+
+  it("adopts a finished entry with its exact measured duration (never 1 ms)", () => {
+    const entry = { ...finished, durationMs: 56_235 };
+    const adopted = findAdoptableFinished(recPath, [entry], null);
+    expect(adopted).not.toBeNull();
+    expect(adopted?.durationMs).toBe(56_235);
+  });
+
+  it("does not adopt when durationMs is missing", () => {
+    const missing = { name: finished.name, status: "finished" };
+    expect(findAdoptableFinished(recPath, [missing], null)).toBeNull();
+    const nulled = { ...finished, durationMs: null as unknown as number };
+    expect(findAdoptableFinished(recPath, [nulled], null)).toBeNull();
+    const undef = { ...finished, durationMs: undefined as unknown as number };
+    expect(findAdoptableFinished(recPath, [undef], null)).toBeNull();
+  });
+
+  it("does not adopt when durationMs is 0 or negative", () => {
+    expect(
+      findAdoptableFinished(recPath, [{ ...finished, durationMs: 0 }], null),
+    ).toBeNull();
+    expect(
+      findAdoptableFinished(recPath, [{ ...finished, durationMs: -5 }], null),
+    ).toBeNull();
+  });
+
+  it("positively requires status finished (rejects every other status)", () => {
+    for (const status of [
+      undefined,
+      null,
+      "",
+      "interrupted",
+      "recording",
+      "paused",
+      "error",
+      "idle",
+    ] as const) {
+      const entry = { ...finished, status: status as unknown as string };
+      expect(
+        findAdoptableFinished(recPath, [entry], null),
+        `status=${String(status)}`,
+      ).toBeNull();
+    }
+  });
+});
+
 describe("interruption marker (S5b)", () => {
   const interrupted: RecordingStatus = {
     state: "paused",
@@ -578,5 +632,59 @@ describe("resume blocked by a live call (B2)", () => {
     expect(
       isResumeBlockedByCall({ state: "recording", elapsedMs: 1, sizeBytes: 1 }),
     ).toBe(false);
+  });
+});
+
+describe("recover stopped file after a rejected stop (T12, measured duration only)", () => {
+  const recPath = "/data/data/app/files/recordings/20240101-120000-abcd.aac";
+  const measured = {
+    name: "20240101-120000-abcd.aac",
+    status: "finished",
+    durationMs: 56_235,
+  };
+
+  it("recovers with the exact measured listing duration (never 1 ms)", () => {
+    expect(resolveRecoveredStopFile(recPath, [measured])).toEqual({
+      path: recPath,
+      durationMs: 56_235,
+    });
+  });
+
+  it("matches by file name, not by full path", () => {
+    expect(resolveRecoveredStopFile("20240101-120000-abcd.aac", [measured])).toEqual({
+      path: "20240101-120000-abcd.aac",
+      durationMs: 56_235,
+    });
+  });
+
+  it("returns null when the listing has no entry for the path", () => {
+    expect(resolveRecoveredStopFile(recPath, [])).toBeNull();
+    expect(
+      resolveRecoveredStopFile(recPath, [{ ...measured, name: "other.aac" }]),
+    ).toBeNull();
+  });
+
+  it("returns null without a saved path", () => {
+    expect(resolveRecoveredStopFile(null, [measured])).toBeNull();
+    expect(resolveRecoveredStopFile(undefined, [measured])).toBeNull();
+    expect(resolveRecoveredStopFile("", [measured])).toBeNull();
+  });
+
+  it("never fabricates: missing/0/negative/NaN duration stays for recovery", () => {
+    // No wall-clock fallback is even accepted: without a measured
+    // duration the file is left for recovery instead of registering a
+    // bogus 1 ms entry.
+    expect(
+      resolveRecoveredStopFile(recPath, [{ name: measured.name, status: "finished" }]),
+    ).toBeNull();
+    for (const durationMs of [0, -5, NaN, null, undefined] as const) {
+      expect(
+        resolveRecoveredStopFile(
+          recPath,
+          [{ ...measured, durationMs: durationMs as unknown as number }],
+        ),
+        `durationMs=${String(durationMs)}`,
+      ).toBeNull();
+    }
   });
 });

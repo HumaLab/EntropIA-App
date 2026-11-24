@@ -223,9 +223,12 @@ export interface FinishedRecordingEntry {
 
 /**
  * S5a M1: file stopped while the screen was gone. Adopt when the saved
- * recording path names a finished (not interrupted) listing entry and the
- * live recorder is not writing it. Interrupted entries keep the
- * «Continuar» flow; live paths are never adopted.
+ * recording path names a finished listing entry with a measured duration
+ * and the live recorder is not writing it. T12: the status must be
+ * positively `"finished"` (every other status keeps its own flow) and
+ * the duration must be measured (>0, straight from the listing's ADTS
+ * frame scan): a missing or 0 duration is never adopted and never
+ * fabricated into 1 ms — it stays for recovery with nothing shown.
  */
 export function findAdoptableFinished(
   recPath: string | null | undefined,
@@ -238,8 +241,39 @@ export function findAdoptableFinished(
   if (!name) return null;
   if (livePath === recPath) return null;
   const found = recordings.find((entry) => entry.name === name) ?? null;
-  if (!found || found.status === "interrupted") return null;
+  if (!found || found.status !== "finished") return null;
+  const duration = found.durationMs ?? 0;
+  if (!Number.isFinite(duration) || Math.floor(duration) < 1) return null;
   return found;
+}
+
+/** Recovered stop file: the kept path plus its measured audio duration. */
+export interface RecoveredStopFile {
+  path: string;
+  durationMs: number;
+}
+
+/**
+ * T12: path of the stopped file when `stopRecording()` rejects, resolved
+ * against the native listing. The duration is the listing's measured ADTS
+ * frame scan only (the native side scans the file itself when the sidecar
+ * lacks it) — there is deliberately no wall-clock `elapsedMs` fallback
+ * and no `Math.max(1, …)` clamp. A missing entry or a missing/0 duration
+ * returns null so `stopAndRegister` rethrows the stop failure and the file
+ * stays for recovery instead of registering a fabricated value.
+ */
+export function resolveRecoveredStopFile(
+  recPath: string | null | undefined,
+  recordings: FinishedRecordingEntry[],
+): RecoveredStopFile | null {
+  if (!recPath) return null;
+  const slash = recPath.lastIndexOf("/");
+  const name = slash >= 0 ? recPath.slice(slash + 1) : recPath;
+  if (!name) return null;
+  const found = recordings.find((entry) => entry.name === name) ?? null;
+  const duration = Math.floor(found?.durationMs ?? 0);
+  if (!Number.isFinite(duration) || duration < 1) return null;
+  return { path: recPath, durationMs: duration };
 }
 
 /** S5a warning while under the threshold; never on unknown room. */

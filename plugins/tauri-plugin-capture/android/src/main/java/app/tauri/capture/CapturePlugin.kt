@@ -409,7 +409,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         entry.put("discardedBytes", session.discardedBytes)
       } else {
         entry.put("status", "finished")
-        entry.put("durationMs", session?.durationMs ?: 0L)
+        // T12 S5a: when the sidecar has no measured duration (missing
+        // or unreadable sidecar), scan the file itself so an adopted
+        // finished-but-unregistered recording registers the audio's own
+        // duration instead of a fabricated 1 ms. A scan that still finds
+        // no frames stays 0 (unknown): the UI does not adopt it.
+        val sidecarDurationMs = session?.durationMs
+        val scannedDurationMs = if ((sidecarDurationMs ?: 0L) > 0L) {
+          0L
+        } else {
+          try {
+            AdtsRecovery.scanFile(file).durationMs
+          } catch (_: Exception) {
+            0L
+          }
+        }
+        entry.put(
+          "durationMs",
+          AdtsRecovery.resolveFinishedDurationMs(sidecarDurationMs, scannedDurationMs)
+        )
         entry.put("discardedBytes", 0L)
         // S5a M1: lets init adopt a finished-but-unregistered file and
         // show the low-space message once.

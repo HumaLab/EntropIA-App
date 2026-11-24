@@ -46,6 +46,7 @@
     lowSpaceWarningText,
     missingInterruptionMarkers,
     resolveMarkerMs,
+    resolveRecoveredStopFile,
     resolveSelectedInput,
     shouldAddInterruptionMarker,
     shouldRegisterLowSpaceStop,
@@ -351,15 +352,17 @@
     return parts[parts.length - 1] ?? path;
   }
 
-  /** Path of the stopped file when `stopRecording()` rejects (R3 keeps it). */
+  /**
+   * Path of the stopped file when `stopRecording()` rejects (R3 keeps it).
+   * T12: measured ADTS duration from the native listing only — no
+   * wall-clock `elapsedMs` fallback, no fabricated 1 ms. Null leaves the
+   * file for recovery (`stopAndRegister` rethrows the stop failure).
+   */
   async function recoverStoppedFile(): Promise<{ path: string; durationMs: number } | null> {
     if (!recPath) return null;
     try {
       const list = await listRecordings();
-      const found = list.find((entry) => entry.name === baseName(recPath as string));
-      const duration = Math.max(1, Math.floor(found?.durationMs ?? recorder.elapsedMs ?? 0));
-      if (duration < 1) return null;
-      return { path: recPath as string, durationMs: duration };
+      return resolveRecoveredStopFile(recPath, list);
     } catch {
       return null;
     }
@@ -695,12 +698,13 @@
         // the finished-but-unregistered file like a normal stop, once; the
         // low-space message shows only for a low_space stop.
         const adoptable = findAdoptableFinished(recPath, list, liveNow?.path ?? null);
-        if (adoptable && recPath) {
+        // T12: the adopted duration is the listing's measured ADTS frame
+        // scan (audio itself, never a fabricated 1 ms). Unknown/0 stays
+        // for recovery with nothing shown.
+        const adoptableDurationMs = Math.floor(adoptable?.durationMs ?? 0);
+        if (adoptable && recPath && adoptableDurationMs >= 1) {
           try {
-            await registerCurrentAudio(
-              recPath,
-              Math.max(1, Math.floor(adoptable.durationMs ?? 0)),
-            );
+            await registerCurrentAudio(recPath, adoptableDurationMs);
             recordedRef = true;
             await refresh();
             if (adoptable.stopReason === STOP_REASON_LOW_SPACE) {

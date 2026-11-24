@@ -51,6 +51,17 @@ internal object AdtsRecovery {
   /** Worst-case loss of a cut at [sampleRate]: at most one partial frame. */
   fun maxLossMs(sampleRate: Int): Long = framesDurationMs(1, sampleRate)
 
+  /**
+   * T12 S5a listing duration for a finished entry: the sidecar duration
+   * wins when measured (>0); otherwise the fresh frame scan of the file
+   * wins (same frames*1024*1000/sampleRate rule as everywhere). 0 means
+   * still unknown: the UI must not adopt (never fabricate 1 ms).
+   */
+  fun resolveFinishedDurationMs(sidecarDurationMs: Long?, scannedDurationMs: Long): Long {
+    if ((sidecarDurationMs ?: 0L) > 0L) return sidecarDurationMs!!
+    return if (scannedDurationMs > 0L) scannedDurationMs else 0L
+  }
+
   internal data class FrameHeader(
     val frameLength: Int,
     val sampleRate: Int,
