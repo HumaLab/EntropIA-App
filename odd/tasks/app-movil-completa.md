@@ -32,7 +32,7 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T5 | Espacio libre durante la grabación (detener y avisar con margen) | S5a | worker | hecha y verificada (falta probar en el S22) | f87cae7 |
 | T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | hecha y verificada (falta probar en el S22) | bdbdaf6 |
 | T7 | Micrófono externo USB o Bluetooth | S5c | worker | hecha y verificada (falta probar en el S22) | 962bd39 |
-| T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | pendiente | — |
+| T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | hecha y verificada (falta probar en el S22) | 841d5af |
 | T9 | Estimación de la proporción en la perspectiva | S6b | worker | pendiente | — |
 | T10 | Sugerencia de esquinas que el usuario confirma | S6c | worker | pendiente | — |
 | T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
@@ -46,3 +46,4 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 - L5 T5: el verificador dio FAIL (un motivo de corte que se quedaba pegado rompía la grabación siguiente; un archivo no registrado si la interfaz no estaba abierta). Corregido; 172 tests.
 - L6 T6: el verificador dio FAIL (la pérdida de foco quedaba trabada; reanudar durante la llamada duplicaba marcadores; el callback de silencio podía tomar la configuración de otra app; marcadores no durables ni sobre la línea unida). Corregido y vuelto a verificar: PASS. Decisión del parent, a revisar por el usuario: **sonar no pausa**; solo pausa cuando la llamada toma el micrófono, así una llamada rechazada o perdida no deja marcador. Los marcadores que exceden el final por hasta 1500 ms se ajustan a `duration_ms`. Pendiente en el dispositivo: si el sistema pide el foco mientras suena (F2).
 - L7 T7: el verificador dio FAIL (al negar el permiso de Bluetooth se volvía a pedir sin fin; se grababa sin esperar la conexión SCO). Corregido y vuelto a verificar: PASS, con tres carreras chicas también corregidas. 68 tests JVM y 202 de vitest.
+- L8 T8: el raster de MakeACopy (Apache-2.0) viene de Sheet (GPL-3.0), del mismo único autor, que lo cede por escrito bajo Apache-2.0 (README de MakeACopy). Se sumó la excepción a la regla 3 y una pantalla de licencias en Ajustes. La migración SQLite pasa a la v2 (columna `files.filter`); `schema_version` del paquete sigue en 1. El verificador dio FAIL (filtro sobre un bitmap inmutable); corregido. Los filtros reducen la versión editada a 24 MP como máximo.
