@@ -17,8 +17,8 @@ import kotlin.math.roundToInt
 /**
  * Pure crop-corner math for the page editor (T3, S2c). No Android
  * dependencies: the executable spec lives in the mirrored Vitest suite
- * (`apps/mobile/src/lib/image-edit.test.ts`) because this repo has no JVM
- * test harness. Keep the two files in sync by hand.
+ * (`apps/mobile/src/lib/image-edit.test.ts`) and in the JVM suite
+ * (`src/test/.../EditMathTest.kt`). Keep the three files in sync by hand.
  *
  * Coordinates are normalized to [0, 1] relative to the source image.
  * A quad winds [topLeft, topRight, bottomRight, bottomLeft].
@@ -84,6 +84,10 @@ object EditMath {
     if (!distinct) return false
     return quadArea(quad) > 1e-6
   }
+
+  /** Clamps a straightening angle to ±[maxDegrees] (ImageEdit straighten bound). */
+  fun clampStraighten(degrees: Double, maxDegrees: Double = 15.0): Double =
+    degrees.coerceIn(-maxDegrees, maxDegrees)
 
   /** Axis-aligned rect to a [TL, TR, BR, BL] quad. */
   fun rectToQuad(x: Double, y: Double, width: Double, height: Double): List<NPoint> {
@@ -181,7 +185,7 @@ object ImageEdit {
         if (rotated !== working) working.recycle()
         working = rotated
       }
-      val straight = straightenDegrees.coerceIn(-MAX_STRAIGHTEN_DEGREES, MAX_STRAIGHTEN_DEGREES)
+      val straight = EditMath.clampStraighten(straightenDegrees, MAX_STRAIGHTEN_DEGREES)
       if (straight != 0.0) {
         val fixed = rotateBitmap(working, straight.toFloat(), Color.WHITE)
         if (fixed !== working) working.recycle()
