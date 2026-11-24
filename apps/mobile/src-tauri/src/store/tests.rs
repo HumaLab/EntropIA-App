@@ -1476,7 +1476,6 @@ fn remove_page_edited_needs_its_page() {
     assert!(f.store.remove_page_edited("pagina-fantasma").is_err());
 }
 
-#[test]
 // R7c R3-007: edit_state rows must die with their page/item/batch — never
 // outlive them as orphans.
 #[test]
@@ -1581,6 +1580,7 @@ fn remove_photo_edited_survives_unlink_failures() {
     assert!(std::path::Path::new(&ed).exists());
 }
 
+#[test]
 fn remove_photo_edited_restores_the_original() {
     let f = Fixture::new();
     let batch = f.batch("caja 12");

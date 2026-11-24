@@ -138,6 +138,8 @@ export class EditAutosaver<T> {
 
   private async flush(): Promise<void> {
     if (this.running) return;
+    // Nothing pending: a no-op, never a «Guardado» for a save that never ran.
+    if (!this.hasPending) return;
     while (this.hasPending) {
       const value = this.pending as T;
       this.pending = null;
