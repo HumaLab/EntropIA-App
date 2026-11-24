@@ -30,7 +30,17 @@
     type InterruptedReport,
   } from "./interview";
   import { formatItemDate, isCancelled, resolveItemTitle } from "./items";
-  import { formatClock, interruptedLabel, stateLabel } from "./recording-ui";
+  import {
+    STOP_REASON_LOW_SPACE,
+    findAdoptableFinished,
+    formatClock,
+    hasLowSpaceWarning,
+    interruptedLabel,
+    lowSpaceWarningText,
+    shouldRegisterLowSpaceStop,
+    stateLabel,
+    stopReasonMessage,
+  } from "./recording-ui";
   import {
     addMarker,
     deleteItem,
@@ -178,6 +188,27 @@
   async function pollStatus(): Promise<void> {
     try {
       const next = await recordingStatus();
+      // S5a B1: register the kept file only when this screen saw the
+      // recorder alive; a stale sticky reason with a fresh start pending
+      // (previous idle) never registers.
+      if (shouldRegisterLowSpaceStop(next, recorder.state)) {
+        starting = false;
+        startAttemptAt = null;
+        stopTimers();
+        recorder = next;
+        let registerFailure: string | null = null;
+        try {
+          await stopAndRegister();
+        } catch (failure) {
+          if (!isCancelled(failure)) registerFailure = failureMessage(failure);
+        }
+        error =
+          registerFailure ??
+          stopReasonMessage(next.stopReason, getLang()) ??
+          "Se detuvo la grabación por falta de espacio";
+        await refresh().catch(() => {});
+        return;
+      }
       recorder = next;
       if (next.state !== "idle") starting = false;
       if (next.state === "idle" && starting && startAttemptAt !== null) {
@@ -475,7 +506,7 @@
     loading = true;
     error = null;
     try {
-      const [formula, version, defaults, batches, savedPath, savedJoin, report] =
+      const [formula, version, defaults, batches, savedPath, savedJoin, report, list] =
         await Promise.all([
           getSetting("consent.formula").catch(() => null),
           getSetting("consent.formula_version").catch(() => null),
@@ -484,6 +515,7 @@
           getSetting(recKey()).catch(() => null),
           getSetting(joinKey()).catch(() => null),
           recoveryReport().catch(() => ({ reports: [] })),
+          listRecordings().catch(() => []),
         ]);
       formulaTemplate = formula ?? "";
       formulaFromSettings = (formula ?? "").trim().length > 0;
@@ -534,6 +566,27 @@
         await refresh();
       }
       if (!audioFile && !entry) {
+        // S5a M1: the auto-stop happened while this screen was gone. Adopt
+        // the finished-but-unregistered file like a normal stop, once; the
+        // low-space message shows only for a low_space stop.
+        const adoptable = findAdoptableFinished(recPath, list, liveNow?.path ?? null);
+        if (adoptable && recPath) {
+          try {
+            await registerCurrentAudio(
+              recPath,
+              Math.max(1, Math.floor(adoptable.durationMs ?? 0)),
+            );
+            recordedRef = true;
+            await refresh();
+            if (adoptable.stopReason === STOP_REASON_LOW_SPACE) {
+              error =
+                stopReasonMessage(adoptable.stopReason, getLang()) ??
+                "Se detuvo la grabación por falta de espacio";
+            }
+          } catch (failure) {
+            if (!isCancelled(failure)) error = failureMessage(failure);
+          }
+        }
         try {
           const live = await recordingStatus();
           recorder = live;
@@ -626,6 +679,11 @@
       {#if recorder.state === "recording" || recorder.state === "paused" || starting}
         <section aria-label={s.recordInterview}>
           <p class="state">{stateLabel(recorder.state, starting, lang)} · {formatClock(recorder.elapsedMs)}</p>
+          {#if hasLowSpaceWarning(recorder.estimatedMinutesLeft)}
+            <p class="notice" role="status">
+              {lowSpaceWarningText(recorder.estimatedMinutesLeft ?? 0, lang)}
+            </p>
+          {/if}
           <div class="meter" aria-label={s.levelLabel}>
             <div class="meter-fill" style={`width: ${Math.round(level * 100)}%`}></div>
           </div>

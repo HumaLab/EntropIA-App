@@ -15,6 +15,12 @@ export interface RecordingStatus {
   elapsedMs: number;
   sizeBytes: number;
   error?: string;
+  /** S5a sticky stop reason (`low_space`) kept until the next start. */
+  stopReason?: string | null;
+  /** S5a free bytes on the recordings volume. */
+  freeBytes?: number | null;
+  /** S5a estimated recording minutes left. */
+  estimatedMinutesLeft?: number | null;
 }
 
 export const START_TIMEOUT_MS = 10_000;
@@ -31,6 +37,12 @@ import type { Lang } from "./i18n";
 
 /** Error shown when a resolved start never leaves idle past the deadline. */
 export const START_LATCH_ERROR = "No se pudo iniciar la grabación; intentá de nuevo";
+
+/** S5a stop reason reported when free space stops a recording. */
+export const STOP_REASON_LOW_SPACE = "low_space";
+
+/** S5a UI warning threshold (mirrors `StorageGuard.LOW_SPACE_WARNING_MINUTES`). */
+export const LOW_SPACE_WARNING_MINUTES = 30;
 
 /** Non-blocking note shown while a resolved start is still idle past the timeout. */
 export const SLOW_START_NOTE = "El servicio está tardando en iniciar…";
@@ -151,6 +163,78 @@ export function canResume(state: RecordingState, busy: boolean): boolean {
 
 export function canStop(state: RecordingState, busy: boolean): boolean {
   return !busy && (state === "recording" || state === "paused");
+}
+
+/** S5a message for a sticky stop reason; null means a normal stop. */
+export function stopReasonMessage(
+  reason: string | null | undefined,
+  lang: Lang = "es",
+): string | null {
+  if (reason !== STOP_REASON_LOW_SPACE) return null;
+  if (lang === "en") return "Recording stopped: storage is almost full";
+  return "Se detuvo la grabación por falta de espacio";
+}
+
+/**
+ * S5a B1 registration guard: register the kept file only when the polled
+ * status itself stopped (`idle` + `low_space`) after this screen saw the
+ * recorder alive (`recording`/`paused`). A stale sticky reason with a
+ * previous `idle` (e.g. a fresh start still pending) never registers, so a
+ * new recording stays tracked instead of erroring on a non-recording.
+ */
+export function shouldRegisterLowSpaceStop(
+  status: Pick<RecordingStatus, "state" | "stopReason">,
+  previousState: RecordingState,
+): boolean {
+  return (
+    status.state === "idle" &&
+    status.stopReason === STOP_REASON_LOW_SPACE &&
+    (previousState === "recording" || previousState === "paused")
+  );
+}
+
+/** S5a M1 adoptable listing entry for init-time registration. */
+export interface FinishedRecordingEntry {
+  name: string;
+  status?: string | null;
+  durationMs?: number | null;
+  stopReason?: string | null;
+}
+
+/**
+ * S5a M1: file stopped while the screen was gone. Adopt when the saved
+ * recording path names a finished (not interrupted) listing entry and the
+ * live recorder is not writing it. Interrupted entries keep the
+ * «Continuar» flow; live paths are never adopted.
+ */
+export function findAdoptableFinished(
+  recPath: string | null | undefined,
+  recordings: FinishedRecordingEntry[],
+  livePath: string | null | undefined,
+): FinishedRecordingEntry | null {
+  if (!recPath) return null;
+  const slash = recPath.lastIndexOf("/");
+  const name = slash >= 0 ? recPath.slice(slash + 1) : recPath;
+  if (!name) return null;
+  if (livePath === recPath) return null;
+  const found = recordings.find((entry) => entry.name === name) ?? null;
+  if (!found || found.status === "interrupted") return null;
+  return found;
+}
+
+/** S5a warning while under the threshold; never on unknown room. */
+export function hasLowSpaceWarning(
+  minutesLeft: number | null | undefined,
+  threshold: number = LOW_SPACE_WARNING_MINUTES,
+): boolean {
+  return typeof minutesLeft === "number" && minutesLeft < threshold;
+}
+
+/** S5a remaining-time warning text in both languages. */
+export function lowSpaceWarningText(minutesLeft: number, lang: Lang = "es"): string {
+  const minutes = Math.max(0, Math.floor(minutesLeft));
+  if (lang === "en") return `Low storage: about ${minutes} min of recording left`;
+  return `Queda poco espacio: unos ${minutes} min de grabación`;
 }
 
 /** Service-side error message, shown only in the error state. */

@@ -81,6 +81,12 @@ export interface CaptureRecordingStatus {
   sizeBytes: number;
   error?: string | null;
   resumeOriginalPath?: string | null;
+  /** S5a sticky stop reason (`low_space`) kept until the next start. */
+  stopReason?: string | null;
+  /** S5a free bytes on the recordings volume. */
+  freeBytes?: number | null;
+  /** S5a estimated recording minutes left. */
+  estimatedMinutesLeft?: number | null;
 }
 
 export interface RecordingStart {
@@ -106,6 +112,8 @@ export interface RecordingInfo {
   status?: string | null;
   durationMs?: number | null;
   discardedBytes?: number | null;
+  /** S5a M1: `"low_space"` when space stopped the recording. */
+  stopReason?: string | null;
 }
 
 export interface RecoveryEntry {

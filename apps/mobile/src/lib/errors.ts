@@ -370,6 +370,14 @@ const KNOWN: Record<string, Entry> = {
     es: "No se pudo mostrar la notificación de grabación.",
     en: "Could not show the recording notification.",
   },
+  "No hay espacio suficiente para grabar": {
+    es: "No hay espacio suficiente para grabar. Liberá espacio e intentá de nuevo.",
+    en: "Not enough free space to record. Free up space and try again.",
+  },
+  "No hay espacio suficiente para continuar la grabación": {
+    es: "No hay espacio suficiente para continuar la grabación. Liberá espacio e intentá de nuevo.",
+    en: "Not enough free space to resume recording. Free up space and try again.",
+  },
   "No hay grabación activa": {
     es: "No hay grabación activa.",
     en: "There is no active recording.",

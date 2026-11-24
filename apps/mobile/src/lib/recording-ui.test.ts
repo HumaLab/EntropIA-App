@@ -12,12 +12,20 @@ import {
   formatClock,
   handleStartPoll,
   handleStartRejection,
+  hasLowSpaceWarning,
   interruptedLabel,
+  lowSpaceWarningText,
   resolveStart,
   shouldPoll,
   stateLabel,
+  findAdoptableFinished,
+  shouldRegisterLowSpaceStop,
   statusErrorText,
+  stopReasonMessage,
+  LOW_SPACE_WARNING_MINUTES,
+  STOP_REASON_LOW_SPACE,
 } from "./recording-ui";
+import type { RecordingStatus } from "./recording-ui";
 
 describe("rejected start (D2)", () => {
   it("clears starting at once, keeps the rejection message, Grabar stays enabled", () => {
@@ -182,5 +190,119 @@ describe("polling", () => {
     expect(shouldPoll("recording", false)).toBe(true);
     expect(shouldPoll("paused", false)).toBe(true);
     expect(shouldPoll("error", false)).toBe(true);
+  });
+});
+
+describe("low-space stop (S5a)", () => {
+  it("reports the low_space reason with the exact es/en message", () => {
+    expect(STOP_REASON_LOW_SPACE).toBe("low_space");
+    expect(stopReasonMessage("low_space", "es")).toBe(
+      "Se detuvo la grabación por falta de espacio",
+    );
+    expect(stopReasonMessage("low_space", "en")).toBe(
+      "Recording stopped: storage is almost full",
+    );
+  });
+
+  it("a normal stop carries no reason message", () => {
+    expect(stopReasonMessage(undefined, "es")).toBeNull();
+    expect(stopReasonMessage(null, "en")).toBeNull();
+    expect(stopReasonMessage("other", "es")).toBeNull();
+  });
+
+  it("warns while under 30 minutes remain, never on unknown", () => {
+    expect(LOW_SPACE_WARNING_MINUTES).toBe(30);
+    expect(hasLowSpaceWarning(29)).toBe(true);
+    expect(hasLowSpaceWarning(0)).toBe(true);
+    expect(hasLowSpaceWarning(30)).toBe(false);
+    expect(hasLowSpaceWarning(120)).toBe(false);
+    expect(hasLowSpaceWarning(null)).toBe(false);
+    expect(hasLowSpaceWarning(undefined)).toBe(false);
+  });
+
+  it("builds the warning text in both languages", () => {
+    expect(lowSpaceWarningText(12, "es")).toContain("12");
+    expect(lowSpaceWarningText(12, "en")).toContain("12");
+    expect(lowSpaceWarningText(12, "es")).not.toBe(lowSpaceWarningText(12, "en"));
+  });
+});
+
+describe("low-space registration guard (B1)", () => {
+  const stopped: RecordingStatus = {
+    state: "idle",
+    elapsedMs: 0,
+    sizeBytes: 0,
+    stopReason: "low_space",
+  };
+
+  it("registers when the previous poll saw recording or paused", () => {
+    expect(shouldRegisterLowSpaceStop(stopped, "recording")).toBe(true);
+    expect(shouldRegisterLowSpaceStop(stopped, "paused")).toBe(true);
+  });
+
+  it("ignores a stale sticky reason while a new start is pending", () => {
+    // Fresh start, service still idle: the sticky reason belongs to the
+    // previous session, so polling must not register a non-recording.
+    expect(shouldRegisterLowSpaceStop(stopped, "idle")).toBe(false);
+    expect(shouldRegisterLowSpaceStop(stopped, "error")).toBe(false);
+  });
+
+  it("ignores other reasons and live states", () => {
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, stopReason: undefined }, "recording"),
+    ).toBe(false);
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, stopReason: null }, "recording"),
+    ).toBe(false);
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, stopReason: "other" }, "recording"),
+    ).toBe(false);
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, state: "recording" }, "recording"),
+    ).toBe(false);
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, state: "paused" }, "paused"),
+    ).toBe(false);
+    expect(
+      shouldRegisterLowSpaceStop({ ...stopped, state: "error" }, "recording"),
+    ).toBe(false);
+  });
+});
+
+describe("adopt finished-but-unregistered recording (M1)", () => {
+  const finished = {
+    name: "20240101-120000-abcd.aac",
+    status: "finished",
+    durationMs: 56_235,
+    stopReason: "low_space" as const,
+  };
+  const recPath = "/data/data/app/files/recordings/20240101-120000-abcd.aac";
+
+  it("adopts the finished entry matching the saved path", () => {
+    expect(findAdoptableFinished(recPath, [finished], null)).toEqual(finished);
+  });
+
+  it("ignores missing paths, other names and empty listings", () => {
+    expect(findAdoptableFinished(null, [finished], null)).toBeNull();
+    expect(findAdoptableFinished(undefined, [finished], null)).toBeNull();
+    expect(findAdoptableFinished(recPath, [], null)).toBeNull();
+    expect(
+      findAdoptableFinished(recPath, [{ ...finished, name: "other.aac" }], null),
+    ).toBeNull();
+  });
+
+  it("leaves interrupted entries to the Continuar flow", () => {
+    expect(
+      findAdoptableFinished(recPath, [{ ...finished, status: "interrupted" }], null),
+    ).toBeNull();
+  });
+
+  it("never adopts the path the live recorder is writing", () => {
+    expect(findAdoptableFinished(recPath, [finished], recPath)).toBeNull();
+  });
+
+  it("adopts a normal finished stop without a reason too", () => {
+    const plain = { ...finished, stopReason: undefined };
+    expect(findAdoptableFinished(recPath, [plain], null)).toEqual(plain);
   });
 });

@@ -22,6 +22,16 @@ pub struct RecordingStatus {
     /// Human-readable failure reason, present only when `state` is `Error`.
     #[serde(default)]
     pub error: Option<String>,
+    /// S5a: sticky stop reason (`"low_space"`) kept after a space stop
+    /// until the next start. Missing on older natives.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    /// S5a: free bytes on the recordings volume. Missing on older natives.
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+    /// S5a: estimated recording minutes left. Missing on older natives.
+    #[serde(default)]
+    pub estimated_minutes_left: Option<u64>,
 }
 
 /// Multi-page CameraX session (T3): every path captured before «Listo».
@@ -141,6 +151,10 @@ pub struct RecordingInfo {
     /// Trailing bytes discarded by truncation (0 when unknown).
     #[serde(default)]
     pub discarded_bytes: Option<u64>,
+    /// S5a: `"low_space"` when space stopped the recording. Missing (None)
+    /// on older natives and on normal stops.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 /// Response envelope for the recording list.
@@ -189,6 +203,9 @@ mod tests {
             elapsed_ms: 3_661_000,
             size_bytes: 58_720,
             error: None,
+            stop_reason: None,
+            free_bytes: None,
+            estimated_minutes_left: None,
         };
         let value = serde_json::to_value(&status).unwrap();
         assert_eq!(value["state"], "paused");
@@ -249,6 +266,30 @@ mod tests {
         assert_eq!(info.status.as_deref(), Some("interrupted"));
         assert_eq!(info.duration_ms, Some(56_235));
         assert_eq!(info.discarded_bytes, Some(20));
+    }
+
+    #[test]
+    fn finished_listing_carries_low_space_stop_reason() {
+        // S5a M1: init adopts finished-but-unregistered files; the reason
+        // tells the UI to show the low-space message once.
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"20240101-120000-abcd.aac","sizeBytes":1024,"modifiedMs":1700000000000,"status":"finished","durationMs":56235,"discardedBytes":0,"stopReason":"low_space"}"#,
+        )
+        .unwrap();
+        assert_eq!(info.status.as_deref(), Some("finished"));
+        assert_eq!(info.stop_reason.as_deref(), Some("low_space"));
+        let value = serde_json::to_value(&info).unwrap();
+        assert_eq!(value["stopReason"], "low_space");
+    }
+
+    #[test]
+    fn listing_without_stop_reason_defaults_to_none() {
+        // Backward compatible: natives without S5a omit the reason.
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"old.aac","sizeBytes":512,"modifiedMs":1700000000000,"status":"finished","durationMs":10,"discardedBytes":0}"#,
+        )
+        .unwrap();
+        assert_eq!(info.stop_reason, None);
     }
 
     #[test]
@@ -330,6 +371,41 @@ mod tests {
         assert!(perm.granted && perm.precise);
         let value = serde_json::to_value(&perm).unwrap();
         assert_eq!(value["precise"], true);
+    }
+
+    #[test]
+    fn status_with_storage_fields_round_trips() {
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000,"stopReason":"low_space","freeBytes":123456,"estimatedMinutesLeft":12}"#,
+        )
+        .unwrap();
+        assert_eq!(status.stop_reason.as_deref(), Some("low_space"));
+        assert_eq!(status.free_bytes, Some(123_456));
+        assert_eq!(status.estimated_minutes_left, Some(12));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["stopReason"], "low_space");
+        assert_eq!(value["freeBytes"], 123_456);
+        assert_eq!(value["estimatedMinutesLeft"], 12);
+    }
+
+    #[test]
+    fn status_without_storage_fields_defaults_to_none() {
+        // Backward compatible: natives without S5a omit the new fields.
+        let status: RecordingStatus =
+            serde_json::from_str(r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000}"#)
+                .unwrap();
+        assert_eq!(status.stop_reason, None);
+        assert_eq!(status.free_bytes, None);
+        assert_eq!(status.estimated_minutes_left, None);
+    }
+
+    #[test]
+    fn normal_stop_still_reports_without_reason() {
+        // A normal user stop carries no stop_reason, before and after S5a.
+        let status: RecordingStatus =
+            serde_json::from_str(r#"{"state":"idle","elapsedMs":0,"sizeBytes":0}"#).unwrap();
+        assert_eq!(status.state, RecordingState::Idle);
+        assert_eq!(status.stop_reason, None);
     }
 
     #[test]

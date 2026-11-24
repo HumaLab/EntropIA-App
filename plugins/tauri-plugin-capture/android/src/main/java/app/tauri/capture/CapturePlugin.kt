@@ -101,6 +101,13 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** S5a instant refusal before the service even launches. */
+  private fun rejectWhenNoRoom(invoke: Invoke, message: String): Boolean {
+    if (StorageGuard.canStart(StorageStat.freeBytes(activity.filesDir))) return false
+    invoke.reject(message)
+    return true
+  }
+
   private fun doStartRecording(invoke: Invoke) {
     val current = RecordingController.status()
     if (current.state == RecordingController.STATE_RECORDING ||
@@ -112,6 +119,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     RecordingController.resetError()
+    if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para grabar")) return
     val file = newOutputFile()
     val intent = Intent(activity, RecordingService::class.java)
       .setAction(RecordingService.ACTION_START)
@@ -198,6 +206,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     if (snap.state == RecordingController.STATE_ERROR && snap.error != null) {
       ret.put("error", snap.error)
     }
+    // S5a: sticky stop reason plus the room/time left for the UI warning.
+    // Unknown room is omitted (null) instead of a bogus number; the UI
+    // treats missing room as no warning. Guards stay fail-open.
+    if (snap.stopReason != null) ret.put("stopReason", snap.stopReason)
+    val free: Long? = if (snap.freeBytes >= 0L) {
+      snap.freeBytes
+    } else {
+      StorageStat.freeBytesOrNull(activity.filesDir)
+    }
+    if (free != null) {
+      ret.put("freeBytes", free)
+      ret.put("estimatedMinutesLeft", StorageGuard.minutesLeft(free))
+    }
     invoke.resolve(ret)
   }
 
@@ -230,6 +251,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         entry.put("status", "finished")
         entry.put("durationMs", session?.durationMs ?: 0L)
         entry.put("discardedBytes", 0L)
+        // S5a M1: lets init adopt a finished-but-unregistered file and
+        // show the low-space message once.
+        if (session != null && session.markers.any { it.label == StorageGuard.STOP_REASON_LOW_SPACE }) {
+          entry.put("stopReason", StorageGuard.STOP_REASON_LOW_SPACE)
+        }
       }
       array.put(entry)
     }
@@ -274,6 +300,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("Ya hay una grabación activa")
         return
       }
+      if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para continuar la grabación")) return
       val original = resolveInRecordings(arg)
       if (original == null || !original.exists()) {
         invoke.reject("No se encontró la grabación")

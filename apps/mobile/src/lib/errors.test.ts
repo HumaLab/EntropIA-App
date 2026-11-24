@@ -33,6 +33,21 @@ describe("friendlyBackendError", () => {
     expect(friendlyBackendError("unsupported on this platform", "en")).toContain("platform");
   });
 
+  it("maps low-space refusals to friendly es/en text", () => {
+    expect(friendlyBackendError("No hay espacio suficiente para grabar", "es")).toContain(
+      "espacio",
+    );
+    expect(friendlyBackendError("No hay espacio suficiente para grabar", "en")).toContain(
+      "space",
+    );
+    expect(
+      friendlyBackendError("No hay espacio suficiente para continuar la grabación", "es"),
+    ).toContain("espacio");
+    expect(
+      friendlyBackendError("No hay espacio suficiente para continuar la grabación", "en"),
+    ).toContain("space");
+  });
+
   it("keeps Error objects and prefixes unknown text with Error:", () => {
     expect(friendlyBackendError(new Error("batch not found"), "es")).toBe(
       "No se encontró el lote.",
