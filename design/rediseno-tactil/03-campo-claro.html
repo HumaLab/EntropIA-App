@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>03 · Campo claro — EntropIA táctil</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#f7f9f8; --surface:#ffffff; --ink:#101814; --muted:#3d4a44;
+  --line:#dfe7e2; --accent:#47776b; --accent-dark:#33564d; --accent-soft:#e3efe9;
+  --danger:#b33741; --danger-soft:#fbe9ea; --warn-bg:#fff4d6; --warn-ink:#5c4413;
+  --r6:6px; --r8:8px; --r10:10px; --r12:12px; --rfull:999px;
+}
+html,body{background:#e9eeec;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink)}
+body{min-width:1760px}
+.stage{width:1760px;height:980px;margin:0 auto;background:#e9eeec;padding:18px 24px 10px;display:flex;flex-direction:column;gap:10px}
+.stage-head{display:flex;align-items:baseline;gap:16px}
+.stage-head h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
+.stage-head p{font-size:14px;color:#3d4a44}
+.phones{display:flex;gap:20px;justify-content:center;align-items:flex-start}
+.unit{display:flex;flex-direction:column;align-items:center;gap:8px}
+.frame{width:390px;height:844px;background:var(--bg);border-radius:44px;border:10px solid #101814;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 18px 40px rgba(16,24,20,.22)}
+.caption{font-size:13px;font-weight:700;color:#22302a;background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 14px}
+.statusbar{height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:12.5px;font-weight:700;background:var(--bg)}
+.gesturebar{flex:0 0 20px;display:flex;align-items:center;justify-content:center;background:var(--bg)}
+.gesturebar i{width:120px;height:5px;border-radius:99px;background:#101814;display:block}
+.screen{flex:1;display:flex;flex-direction:column;overflow:hidden;position:relative}
+button{font:inherit}
+:focus-visible{outline:3px solid #1b5bd7;outline-offset:2px;border-radius:8px}
+.app-head{background:var(--surface);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:10px}
+.brand{display:flex;align-items:center;gap:9px}
+.brand b{font-size:19px;letter-spacing:-.02em}
+.brand small{display:block;font-size:11px;color:var(--muted);font-weight:600}
+.iconbtn{min-width:48px;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer}
+.body{flex:1;overflow:hidden;padding:14px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;border:1px solid transparent;cursor:pointer;font-weight:800}
+.btn-primary{background:var(--accent);color:#fff;min-height:56px;font-size:17px;padding:0 18px}
+.btn-primary:hover{background:var(--accent-dark)}
+.btn-danger{background:var(--danger);color:#fff;min-height:56px;font-size:16px;padding:0 16px}
+.btn-ghost{background:#fff;border-color:var(--line);color:var(--ink);min-height:56px;font-size:16px;padding:0 16px}
+.btn-big{width:100%}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;border-radius:999px;padding:6px 10px;border:1px solid var(--line);background:#eef4f1;color:#23443c}
+.chip.warn{background:var(--warn-bg);border-color:#e3cf8d;color:var(--warn-ink)}
+.chip.ok{background:var(--accent-soft);border-color:#bcd6cb;color:#23443c}
+.chip.danger{background:var(--danger-soft);border-color:#efb9bd;color:#7c232b}
+.bottombar{background:var(--surface);border-top:1px solid var(--line);padding:10px 14px 8px;display:flex;gap:10px}
+.tabbar{background:var(--surface);border-top:1px solid var(--line);display:flex}
+.tabbar a{flex:1;text-decoration:none;color:var(--muted);font-size:12px;font-weight:700;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px 8px;min-height:60px}
+.tabbar a[aria-current="page"]{color:var(--accent-dark)}
+.tabbar a span.i{font-size:21px;line-height:1}
+.fab{position:absolute;right:14px;bottom:96px;background:var(--accent);color:#fff;border:none;border-radius:999px;min-height:56px;padding:0 20px;font-weight:800;font-size:16px;box-shadow:0 10px 22px rgba(51,86,77,.4);cursor:pointer;display:flex;align-items:center;gap:8px}
+.batch{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.thumb{width:58px;height:58px;border-radius:10px;flex:0 0 58px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;color:#fff}
+.batch b{font-size:16px;display:block;line-height:1.2}
+.batch small{font-size:13px;color:var(--muted);font-weight:600}
+.fabmenu{position:absolute;right:14px;bottom:160px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 30px rgba(0,0,0,.2);padding:8px;display:flex;flex-direction:column;gap:8px;width:220px}
+.fabmenu button{display:flex;gap:10px;align-items:center;min-height:56px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:15px;padding:0 12px;cursor:pointer;text-align:left}
+.fabmenu button:hover{background:var(--accent-soft)}
+.toprow{display:flex;align-items:center;gap:10px}
+.backbtn{min-width:48px;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:20px;cursor:pointer}
+.item{display:flex;gap:12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;align-items:center}
+.item .im{width:66px;height:66px;border-radius:8px;flex:0 0 66px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800}
+/* editor */
+.ed-top{background:#fff;border-bottom:1px solid var(--line);padding:8px 12px;display:flex;align-items:center;justify-content:space-between}
+.ed-top .t{font-size:16px;font-weight:800}
+.ed-hint{background:#fff8dd;border-bottom:1px solid #e3cf8d;color:#5c4413;font-size:13px;font-weight:700;padding:8px 12px}
+.ed-photo{position:relative;height:330px;background:#c9d4cf;overflow:hidden;flex:0 0 330px;touch-action:none}
+.ed-photo svg.doc{position:absolute;inset:0;width:100%;height:100%}
+.cropbox{position:absolute;border:2.5px solid #fff;box-shadow:0 0 0 2px var(--accent),0 0 0 999px rgba(10,18,15,.5);touch-action:none}
+.cropbox .grid{position:absolute;inset:0;display:none;pointer-events:none}
+.cropbox.drag .grid{display:block}
+.cropbox .grid:before,.cropbox .grid:after{content:"";position:absolute;background:rgba(255,255,255,.85)}
+.cropbox .grid:before{left:33.3%;right:33.3%;top:0;bottom:0;border-left:1px solid rgba(255,255,255,.85);border-right:1px solid rgba(255,255,255,.85);background:none}
+.cropbox .grid:after{top:33.3%;bottom:33.3%;left:0;right:0;border-top:1px solid rgba(255,255,255,.85);border-bottom:1px solid rgba(255,255,255,.85);background:none}
+.h{position:absolute;width:48px;height:48px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab}
+.h:after{content:"";width:20px;height:20px;background:#fff;border:3px solid var(--accent);border-radius:6px;display:block}
+.h.nw{left:-24px;top:-24px}.h.ne{right:-24px;top:-24px}.h.sw{left:-24px;bottom:-24px}.h.se{right:-24px;bottom:-24px}
+.h.n{left:50%;top:-24px;transform:translateX(-50%)}.h.s{left:50%;bottom:-24px;transform:translateX(-50%)}
+.h.w{left:-24px;top:50%;transform:translateY(-50%)}.h.e{right:-24px;top:50%;transform:translateY(-50%)}
+.pt{position:absolute;width:48px;height:48px;margin:-24px 0 0 -24px;touch-action:none;cursor:grab;display:flex;align-items:center;justify-content:center}
+.pt:after{content:"";width:22px;height:22px;border-radius:50%;background:#fff;border:4px solid #b3541e;display:block;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.loupe{position:absolute;width:110px;height:110px;border-radius:50%;border:3px solid #fff;box-shadow:0 8px 18px rgba(0,0,0,.35);background:#dfe7e2;overflow:hidden;display:none;pointer-events:none;z-index:5}
+.ed-tray{background:#fff;border-top:1px solid var(--line);flex:1;display:flex;flex-direction:column}
+.ed-tabs{display:flex;gap:6px;padding:10px 10px 0}
+.ed-tabs button{flex:1;min-height:60px;border-radius:10px;border:1px solid var(--line);background:#f1f5f3;font-weight:800;font-size:13px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.ed-tabs button[aria-selected="true"]{background:var(--accent-dark);color:#fff;border-color:var(--accent-dark)}
+.ed-panel{padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.presets{display:flex;gap:8px}
+.presets button{flex:1;min-height:48px;border-radius:999px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:14px;cursor:pointer}
+.presets button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+input[type=range].big{width:100%;height:48px;accent-color:var(--accent)}
+.tiles{display:flex;gap:8px}
+.tiles button{flex:1;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;cursor:pointer;padding:0}
+.tiles button[aria-pressed="true"]{border-color:var(--accent)}
+.tiles .pv{height:64px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800}
+.tiles small{display:block;padding:6px;font-weight:800;font-size:13px}
+/* entrevista */
+.timer{font-size:56px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;text-align:center;line-height:1}
+.levels{display:flex;gap:6px;align-items:flex-end;justify-content:center;height:52px}
+.levels i{width:16px;border-radius:5px;background:var(--accent);display:block;animation:eq 1.1s ease-in-out infinite}
+.levels i:nth-child(2n){animation-delay:.15s}.levels i:nth-child(3n){animation-delay:.3s}.levels i:nth-child(4n){animation-delay:.45s}
+@keyframes eq{0%,100%{height:12px}50%{height:44px}}
+.consent{background:var(--accent-soft);border:1px solid #bcd6cb;border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700;color:#23443c;display:flex;gap:10px;align-items:center}
+.callbanner{background:#fff4d6;border:1px solid #e3cf8d;color:#5c4413;border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700}
+.marker{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px}
+.sronly{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.levels i{animation:none}.fab{box-shadow:none}*{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="stage" aria-label="Dirección 03 Campo claro">
+  <div class="stage-head">
+    <h1>03 · Campo claro</h1>
+    <p>Thumb-first y rapidísimo con una mano: luz alta, controles ≥56 px y FAB siempre a tiro. Trueque: máxima legibilidad a pleno sol, menor densidad.</p>
+  </div>
+  <div class="phones">
+
+    <!-- 1 LOTES -->
+    <div class="unit">
+    <section class="frame" aria-label="Teléfono 1: Lotes">
+      <div class="statusbar" aria-hidden="true"><span>9:41</span><span>● ● ●</span></div>
+      <div class="screen">
+        <header class="app-head">
+          <span class="brand" aria-label="EntropIA">
+            <svg width="34" height="34" viewBox="0 0 40 40" role="img" aria-label="Logotipo EntropIA, e minúscula geométrica"><path d="M20 4C10 4 3.5 11 3.5 20S10 36 20 36c1.6 0 3-.3 4.4-.8V22H12v-4.5h16.5v9.2c-2.4 3.4-6 5.6-8.9 6.3 8.3-1.3 14.9-8 14.9-13C34.5 11 27.5 4 20 4Z" fill="#47776b"/><rect x="12" y="17.5" width="12.4" height="4.5" fill="#fff"/></svg>
+            <span><b>EntropIA</b><small>Archivo de campo</small></span>
+          </span>
+          <span style="flex:1"></span>
+          <button class="iconbtn" aria-label="Ajustes">⚙</button>
+        </header>
+        <div class="body" role="list" aria-label="Lotes">
+          <div class="card" style="padding:12px">
+            <label class="sronly" for="q1">Buscar lotes</label>
+            <input id="q1" type="search" placeholder="Buscar lote…" aria-label="Buscar lote" style="width:100%;min-height:52px;border-radius:12px;border:1px solid var(--line);padding:0 14px;font:inherit;font-size:16px">
+          </div>
+          <article class="batch" role="listitem" tabindex="0" aria-label="Lote Archivo General de la Nación caja 12, 14 ítems">
+            <span class="thumb" style="background:#47776b" aria-hidden="true">◧</span>
+            <span><b>Archivo General de la Nación · caja 12</b><small>14 ítems · 182 MB · hace 2 h</small></span>
+          </article>
+          <article class="batch" role="listitem" tabindex="0" aria-label="Lote Barrio Sur entrevistas, 5 ítems">
+            <span class="thumb" style="background:#8a6d2e" aria-hidden="true">◐</span>
+            <span><b>Barrio Sur · entrevistas</b><small>5 ítems · 640 MB · ayer</small></span>
+          </article>
+          <article class="batch" role="listitem" tabindex="0" aria-label="Lote Biblioteca Nacional prensa 1923, 31 ítems">
+            <span class="thumb" style="background:#33564d" aria-hidden="true">▤</span>
+            <span><b>Biblioteca Nacional · prensa 1923</b><small>31 ítems · 1,2 GB · lunes</small></span>
+          </article>
+        </div>
+        <button class="fab" aria-label="Nuevo lote">+ Nuevo lote</button>
+        <nav class="tabbar" aria-label="Navegación principal"><a href="#" aria-current="page"><span class="i">▦</span>Lotes</a><a href="#"><span class="i">◉</span>Capturar</a><a href="#"><span class="i">☰</span>Más</a></nav>
+        <div class="gesturebar" aria-hidden="true"><i></i></div>
+      </div>
+    </section>
+    <span class="caption">1 · Lotes — FAB + Nuevo lote</span>
+    </div>
+
+    <!-- 2 LOTE -->
+    <div class="unit">
+    <section class="frame" aria-label="Teléfono 2: Lote">
+      <div class="statusbar" aria-hidden="true"><span>9:41</span><span>● ● ●</span></div>
+      <div class="screen">
+        <header class="app-head">
+          <button class="backbtn" aria-label="Volver a lotes">←</button>
+          <span><b style="font-size:16px">Barrio Sur · entrevistas</b><br><small style="color:var(--muted);font-weight:600;font-size:12px">5 ítems · 640 MB</small></span>
+        </header>
+        <div class="body">
+          <div class="item"><span class="im" style="background:#e7efe9;color:#23443c" aria-hidden="true">DOC</span><span><b>Acta vecinal.pdf</b><br><span class="chip ok">documento · 3 páginas · editado</span></span></div>
+          <div class="item"><span class="im" style="background:#dfe9ef;color:#23443c" aria-hidden="true">▦</span><span><b>Foto del mural.jpg</b><br><span class="chip">foto · hace 1 h</span></span></div>
+          <div class="item"><span class="im" style="background:#2b3a34;color:#fff" aria-hidden="true">▶</span><span><b>Entrevista a Elena.m4a</b><br><span class="chip ok">♪ entrevista 1 h 04 min · consentimiento otorgado</span></span></div>
+        </div>
+        <div class="fabmenu" role="menu" aria-label="Opciones de captura">
+          <button role="menuitem">▤ Documento</button>
+          <button role="menuitem">◉ Foto</button>
+          <button role="menuitem">♪ Entrevista</button>
+        </div>
+        <button class="fab" aria-expanded="true" aria-label="Capturar, menú abierto">× Capturar</button>
+        <div class="bottombar"><button class="btn btn-primary btn-big" aria-label="Exportar lote">Exportar</button></div>
+        <div class="gesturebar" aria-hidden="true"><i></i></div>
+      </div>
+    </section>
+    <span class="caption">2 · Lote — FAB expandir + Exportar</span>
+    </div>
+
+    <!-- 3 EDITOR -->
+    <div class="unit">
+    <section class="frame" aria-label="Teléfono 3: Editor de página interactivo">
+      <div class="statusbar" aria-hidden="true"><span>9:41</span><span>● ● ●</span></div>
+      <div class="screen">
+        <div class="ed-top"><button class="btn btn-ghost" id="ed-cancel" style="min-height:48px;font-size:15px">Cancelar</button><span class="t">Editor de página</span><button class="btn btn-primary" id="ed-done" style="min-height:48px;font-size:15px">Listo</button></div>
+        <div class="ed-hint" role="status">◇ Esquinas sugeridas: revisalas</div>
+        <div class="ed-photo" id="ed-photo" aria-label="Foto del documento con herramientas táctiles">
+          <svg class="doc" id="docsvg" viewBox="0 0 362 330" aria-hidden="true">
+            <rect width="362" height="330" fill="#b9c6c0"/>
+            <rect x="0" y="250" width="362" height="80" fill="#a7b5af"/>
+            <g id="sheet" transform="rotate(-4 181 150)">
+              <rect x="66" y="18" width="230" height="280" rx="4" fill="#fffdf6" stroke="#8b8b83"/>
+              <g stroke="#5a6a63" stroke-width="2" opacity=".7">
+                <line x1="90" y1="60" x2="270" y2="60"/><line x1="90" y1="86" x2="270" y2="86"/>
+                <line x1="90" y1="112" x2="240" y2="112"/><line x1="90" y1="138" x2="270" y2="138"/>
+                <line x1="90" y1="164" x2="220" y2="164"/><line x1="90" y1="190" x2="270" y2="190"/>
+                <line x1="90" y1="216" x2="250" y2="216"/><line x1="90" y1="242" x2="200" y2="242"/>
+              </g>
+              <rect x="90" y="262" width="80" height="16" rx="8" fill="#47776b" opacity=".25"/>
+            </g>
+          </svg>
+          <div class="cropbox" id="cropbox" style="left:66px;top:28px;width:230px;height:250px" aria-label="Rectángulo de recorte arrastrable">
+            <div class="grid"></div>
+            <span class="h nw" data-h="nw" aria-label="Esquina superior izquierda"></span><span class="h ne" data-h="ne" aria-label="Esquina superior derecha"></span>
+            <span class="h sw" data-h="sw" aria-label="Esquina inferior izquierda"></span><span class="h se" data-h="se" aria-label="Esquina inferior derecha"></span>
+            <span class="h n" data-h="n" aria-label="Borde superior"></span><span class="h s" data-h="s" aria-label="Borde inferior"></span>
+            <span class="h w" data-h="w" aria-label="Borde izquierdo"></span><span class="h e" data-h="e" aria-label="Borde derecho"></span>
+          </div>
+          <svg id="perspsvg" viewBox="0 0 362 330" style="position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none" aria-hidden="true">
+            <polygon id="persppoly" points="66,28 296,28 296,278 66,278" fill="none" stroke="#fff" stroke-width="3"/>
+            <polygon id="persppoly2" points="66,28 296,28 296,278 66,278" fill="rgba(179,84,30,.12)" stroke="#b3541e" stroke-width="2" stroke-dasharray="8 6"/>
+          </svg>
+          <div id="ptlayer" style="position:absolute;inset:0;display:none">
+            <span class="pt" data-p="0" style="left:66px;top:28px" aria-label="Esquina perspectiva 1"></span>
+            <span class="pt" data-p="1" style="left:296px;top:28px" aria-label="Esquina perspectiva 2"></span>
+            <span class="pt" data-p="2" style="left:296px;top:278px" aria-label="Esquina perspectiva 3"></span>
+            <span class="pt" data-p="3" style="left:66px;top:278px" aria-label="Esquina perspectiva 4"></span>
+          </div>
+          <div class="loupe" id="loupe" aria-hidden="true"></div>
+        </div>
+        <div class="ed-tray">
+          <div class="ed-tabs" role="tablist" aria-label="Herramientas">
+            <button role="tab" aria-selected="true" data-tab="crop" id="tab-crop">✂<br>Recortar</button>
+            <button role="tab" aria-selected="false" data-tab="persp" id="tab-persp">◇<br>Perspectiva</button>
+            <button role="tab" aria-selected="false" data-tab="straight" id="tab-straight">〜<br>Enderezar</button>
+            <button role="tab" aria-selected="false" data-tab="filter" id="tab-filter">◐<br>Filtros</button>
+          </div>
+          <div class="ed-panel" id="panel-crop" role="tabpanel" aria-labelledby="tab-crop">
+            <div class="presets" role="group" aria-label="Proporción">
+              <button aria-pressed="true" data-ratio="free">Libre</button>
+              <button aria-pressed="false" data-ratio="a4">Hoja A4</button>
+              <button aria-pressed="false" data-ratio="oficio">Oficio</button>
+            </div>
+            <p style="font-size:13px;color:var(--muted);font-weight:600">Arrastrá esquinas o bordes. La grilla de tercios aparece al arrastrar.</p>
+          </div>
+          <div class="ed-panel" id="panel-persp" role="tabpanel" aria-labelledby="tab-persp" hidden>
+            <p style="font-size:13px;color:var(--muted);font-weight:600">Arrastrá las 4 esquinas naranjas. La lupa sigue tu dedo.</p>
+          </div>
+          <div class="ed-panel" id="panel-straight" role="tabpanel" aria-labelledby="tab-straight" hidden>
+            <label for="rot" style="font-weight:800;font-size:14px">Enderezar: <output id="rotval" for="rot">0°</output></label>
+            <input type="range" class="big" id="rot" min="-15" max="15" step="0.5" value="0" aria-label="Enderezar de menos 15 a más 15 grados">
+            <div style="display:flex;gap:8px"><button class="btn btn-ghost" id="rotL" style="flex:1">⟲ Girar 90°</button><button class="btn btn-ghost" id="rotR" style="flex:1">⟳ Girar 90°</button></div>
+          </div>
+          <div class="ed-panel" id="panel-filter" role="tabpanel" aria-labelledby="tab-filter" hidden>
+            <div class="tiles" role="group" aria-label="Filtros">
+              <button aria-pressed="true" data-f="none"><span class="pv" style="background:#e9e2d2">Aa ▤</span><small>Original</small></button>
+              <button aria-pressed="false" data-f="boost"><span class="pv" style="background:#fffdf6;filter:contrast(1.25) saturate(1.1)">Aa ▤</span><small>Realzado</small></button>
+              <button aria-pressed="false" data-f="bw"><span class="pv" style="background:#fffdf6;filter:grayscale(1) contrast(1.3)">Aa ▤</span><small>Blanco y negro</small></button>
+            </div>
+          </div>
+        </div>
+        <div class="gesturebar" aria-hidden="true"><i></i></div>
+      </div>
+    </section>
+    <span class="caption">3 · Editor — 100% táctil, sin tipeo</span>
+    </div>
+
+    <!-- 4 ENTREVISTA -->
+    <div class="unit">
+    <section class="frame" aria-label="Teléfono 4: Entrevista grabando">
+      <div class="statusbar" aria-hidden="true"><span>9:41</span><span>● REC</span></div>
+      <div class="screen">
+        <header class="app-head"><button class="backbtn" aria-label="Volver">←</button><span><b style="font-size:16px">Entrevista · grabando</b><br><small style="color:var(--danger);font-weight:800;font-size:12px">● GRABANDO</small></span><span style="flex:1"></span><span class="chip">🎧 Auricular Bluetooth</span></header>
+        <div class="body">
+          <p class="timer" id="timer" role="timer" aria-label="Tiempo transcurrido 1 hora 4 minutos 12 segundos">1:04:12</p>
+          <div class="levels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="consent">✓ Consentimiento otorgado · tramo 0:00–0:48</div>
+          <div class="callbanner">⏸ Pausado por una llamada · <button id="resume" class="btn btn-ghost" style="min-height:48px;padding:0 14px;font-size:14px">tocá Reanudar</button></div>
+          <button class="btn btn-ghost btn-big" id="mark" style="border-width:2px">⚑ Marcar momento</button>
+          <div id="markers" aria-live="polite" style="display:flex;flex-direction:column;gap:8px">
+            <div class="marker">⚑ <b>12:10</b> — habla del puerto</div>
+          </div>
+          <div style="flex:1"></div>
+          <div style="display:flex;gap:10px">
+            <button class="btn btn-ghost" id="pause" style="flex:1" aria-pressed="false">⏸ Pausa</button>
+            <button class="btn btn-danger" id="stop" style="flex:1">■ Detener</button>
+          </div>
+        </div>
+        <div class="gesturebar" aria-hidden="true"><i></i></div>
+      </div>
+    </section>
+    <span class="caption">4 · Entrevista — pausa y marcas gigantes</span>
+    </div>
+
+  </div>
+</main>
+<script>
+(function(){
+  "use strict";
+  var photo=document.getElementById('ed-photo'), crop=document.getElementById('cropbox'),
+      loupe=document.getElementById('loupe'), sheet=document.getElementById('sheet'),
+      docsvg=document.getElementById('docsvg'), perspsvg=document.getElementById('perspsvg'),
+      poly=document.getElementById('persppoly'), poly2=document.getElementById('persppoly2'),
+      ptlayer=document.getElementById('ptlayer'), pts=Array.prototype.slice.call(ptlayer.querySelectorAll('.pt')),
+      rot=document.getElementById('rot'), rotval=document.getElementById('rotval'),
+      baseRot=0, ptsPos=[[66,28],[296,28],[296,278],[66,278]], ratio='free';
+  function relPos(e,el){var r=el.getBoundingClientRect();var p=e.touches?e.touches[0]:e;return {x:(p.clientX-r.left)*(el===photo?362/r.width:1),y:(p.clientY-r.top)*(el===photo?330/r.height:1),rx:p.clientX-r.left,ry:p.clientY-r.top,rw:r.width,rh:r.height};}
+  // tabs
+  var tabs=Array.prototype.slice.call(document.querySelectorAll('.ed-tabs button'));
+  function showTab(name){
+    tabs.forEach(function(t){t.setAttribute('aria-selected',t.dataset.tab===name?'true':'false');});
+    ['crop','persp','straight','filter'].forEach(function(n){document.getElementById('panel-'+n).hidden=n!==name;});
+    var isCrop=name==='crop', isPersp=name==='persp';
+    crop.style.display=isCrop?'block':'none';
+    perspsvg.style.display=isPersp?'block':'none';
+    ptlayer.style.display=isPersp?'block':'none';
+  }
+  tabs.forEach(function(t){t.addEventListener('click',function(){showTab(t.dataset.tab);});});
+  // presets
+  var pres=Array.prototype.slice.call(document.querySelectorAll('.presets button'));
+  pres.forEach(function(b){b.addEventListener('click',function(){
+    pres.forEach(function(x){x.setAttribute('aria-pressed','false');});b.setAttribute('aria-pressed','true');ratio=b.dataset.ratio;
+    var rTarget=ratio==='a4'?210/297:ratio==='oficio'?216/330:null;if(!rTarget)return;
+    var pr=photo.getBoundingClientRect(),pw=362,ph=330;
+    var w=parseFloat(crop.style.width)||200,h=w/rTarget;if(h>ph-20){h=ph-20;w=h*rTarget;}
+    crop.style.width=w+'px';crop.style.height=h+'px';
+  });});
+  // crop drag: move body + handles
+  var drag=null;
+  function cropGeom(){return {l:parseFloat(crop.style.left),t:parseFloat(crop.style.top),w:parseFloat(crop.style.width),h:parseFloat(crop.style.height)};}
+  function clampCrop(g){g.l=Math.max(0,Math.min(362-g.w,g.l));g.t=Math.max(0,Math.min(330-g.h,g.t));g.w=Math.max(60,Math.min(362-g.l,g.w));g.h=Math.max(60,Math.min(330-g.t,g.h));return g;}
+  function applyCrop(g){g=clampCrop(g);crop.style.left=g.l+'px';crop.style.top=g.t+'px';crop.style.width=g.w+'px';crop.style.height=g.h+'px';}
+  function onDown(e){
+    var h=e.target.closest?e.target.closest('.h'):null;
+    var p=relPos(e,photo);
+    if(h){drag={mode:h.dataset.h,start:p,g:cropGeom()};}else{drag={mode:'move',start:p,g:cropGeom()};}
+    crop.classList.add('drag');if(e.pointerId!==undefined&&e.target.setPointerCapture){try{e.target.setPointerCapture(e.pointerId)}catch(_){}}
+    e.preventDefault();
+  }
+  function onMove(e){
+    if(!drag)return;var p=relPos(e,photo),dx=p.x-drag.start.x,dy=p.y-drag.start.y,g={l:drag.g.l,t:drag.g.t,w:drag.g.w,h:drag.g.h},m=drag.mode;
+    if(m==='move'){g.l=drag.g.l+dx;g.t=drag.g.t+dy;}
+    else{
+      if(m.indexOf('e')>=0)g.w=drag.g.w+dx;if(m.indexOf('s')>=0)g.h=drag.g.h+dy;
+      if(m.indexOf('w')>=0){g.l=drag.g.l+dx;g.w=drag.g.w-dx;}if(m.indexOf('n')>=0){g.t=drag.g.t+dy;g.h=drag.g.h-dy;}
+    }
+    if(ratio!=='free'&&(m==='se'||m==='nw'||m==='ne'||m==='sw')){
+      var rT=ratio==='a4'?210/297:216/330;g.h=g.w/rT;
+    }
+    applyCrop(g);e.preventDefault();
+  }
+  function onUp(){drag=null;crop.classList.remove('drag');}
+  crop.addEventListener('pointerdown',onDown);photo.addEventListener('pointerdown',function(e){if(e.target===photo||e.target.closest&&e.target.closest('svg.doc'))onDown(e);});
+  window.addEventListener('pointermove',onMove,{passive:false});window.addEventListener('pointerup',onUp);window.addEventListener('pointercancel',onUp);
+  // perspective
+  var pDrag=-1;
+  function drawPoly(){var s=ptsPos.map(function(p){return p[0].toFixed(0)+','+p[1].toFixed(0)}).join(' ');poly.setAttribute('points',s);poly2.setAttribute('points',s);}
+  function showLoupe(x,y){loupe.style.display='block';loupe.style.left=(x-55)+'px';loupe.style.top=(y-120)+'px';
+    loupe.innerHTML='<svg viewBox="'+(ptsPos[pDrag][0]-30)+' '+(ptsPos[pDrag][1]-30)+' 60 60" width="110" height="110"><rect x="-200" y="-200" width="800" height="800" fill="#b9c6c0"/><rect x="66" y="18" width="230" height="280" fill="#fffdf6" stroke="#8b8b83"/><circle cx="'+ptsPos[pDrag][0]+'" cy="'+ptsPos[pDrag][1]+'" r="6" fill="#b3541e"/></svg>';}
+  pts.forEach(function(el){
+    el.addEventListener('pointerdown',function(e){pDrag=+el.dataset.p;el.setPointerCapture&&e.pointerId!==undefined&&tryCatch(el,e);var p=relPos(e,photo);showLoupe(p.rx,p.ry);e.preventDefault();});
+  });
+  function tryCatch(el,e){try{el.setPointerCapture(e.pointerId)}catch(_){}}
+  window.addEventListener('pointermove',function(e){
+    if(pDrag<0)return;var p=relPos(e,photo);
+    ptsPos[pDrag]=[Math.max(0,Math.min(362,p.x)),Math.max(0,Math.min(330,p.y))];
+    pts[pDrag].style.left=ptsPos[pDrag][0]+'px';pts[pDrag].style.top=ptsPos[pDrag][1]+'px';
+    drawPoly();showLoupe(p.rx,p.ry);
+  },{passive:true});
+  window.addEventListener('pointerup',function(){pDrag=-1;loupe.style.display='none';});
+  drawPoly();
+  // straighten
+  var cur=0,extra=0;
+  function applyRot(){docsvg.style.transform='rotate('+(cur+extra)+'deg)';rotval.textContent=(cur+extra).toFixed(cur%1?1:0)+'°';}
+  rot.addEventListener('input',function(){
+    cur=parseFloat(rot.value);
+    if(Math.abs(cur)<1) {cur=0;} // snap
+    applyRot();
+  });
+  rot.addEventListener('change',function(){if(Math.abs(parseFloat(rot.value))<1){rot.value='0';cur=0;applyRot();}});
+  document.getElementById('rotL').addEventListener('click',function(){extra-=90;applyRot();});
+  document.getElementById('rotR').addEventListener('click',function(){extra+=90;applyRot();});
+  // filters
+  var tiles=Array.prototype.slice.call(document.querySelectorAll('.tiles button'));
+  tiles.forEach(function(b){b.addEventListener('click',function(){
+    tiles.forEach(function(x){x.setAttribute('aria-pressed','false');});b.setAttribute('aria-pressed','true');
+    var f=b.dataset.f;docsvg.style.filter=f==='boost'?'contrast(1.25) saturate(1.15) brightness(1.03)':f==='bw'?'grayscale(1) contrast(1.3) brightness(1.05)':'none';
+  });});
+  document.getElementById('ed-done').addEventListener('click',function(){this.textContent='✓ Guardado';var s=this;setTimeout(function(){s.textContent='Listo';},1200);});
+  document.getElementById('ed-cancel').addEventListener('click',function(){showTab('crop');});
+  // entrevista
+  var sec=1*3600+4*60+12,timer=document.getElementById('timer');
+  var reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var paused=false;
+  setInterval(function(){if(paused||reduced&&false)return;if(!paused){sec++;var h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;timer.textContent=h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');}},1000);
+  var marks=document.getElementById('markers'),n=1;
+  document.getElementById('mark').addEventListener('click',function(){
+    n++;var d=document.createElement('div');d.className='marker';
+    var h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;
+    d.innerHTML='⚑ <b>'+h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+'</b> — marca '+n;
+    marks.appendChild(d);
+  });
+  var pauseBtn=document.getElementById('pause');
+  pauseBtn.addEventListener('click',function(){paused=!paused;pauseBtn.setAttribute('aria-pressed',String(paused));pauseBtn.textContent=paused?'▶ Reanudar':'⏸ Pausa';});
+  document.getElementById('resume').addEventListener('click',function(){paused=false;pauseBtn.setAttribute('aria-pressed','false');pauseBtn.textContent='⏸ Pausa';});
+  document.getElementById('stop').addEventListener('click',function(){paused=true;pauseBtn.textContent='▶ Reanudar';this.textContent='■ Detenido';});
+})();
+</script>
+</body>
+</html>

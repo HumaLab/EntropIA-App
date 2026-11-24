@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>01 · Archivo nocturno — EntropIA rediseño táctil</title>
+<style>
+  :root{
+    --bg:#07080c; --ambient:#0a0c11; --surface:#0d1017; --raised:#12151d;
+    --elevated:#171a23; --text:#e2e6ee; --secondary:#a5adbc; --muted:#7d8596;
+    --accent:#9aa4c7; --accent-hover:#b2bbd8; --accent-soft:rgba(154,164,199,.13);
+    --danger:#e26f7f; --success:#79c39f; --warning:#d8ad6a; --info:#86aef4;
+    --hair:rgba(226,230,238,.14);
+    --r6:6px; --r8:8px; --r10:10px; --r12:12px; --rfull:999px;
+    --serif:ui-serif,Georgia,"Times New Roman",serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:var(--sans); background:#e9e6de; color:#23262e;
+    -webkit-font-smoothing:antialiased;
+  }
+  .skip{position:absolute;left:-9999px;top:0;background:#111;color:#fff;padding:12px 16px;z-index:50;border-radius:0 0 8px 0}
+  .skip:focus{left:0}
+  :focus-visible{outline:3px solid #2b3a67;outline-offset:2px;border-radius:6px}
+  .canvas{width:1760px;margin:0 auto;padding:28px 32px 20px}
+  .stage-head{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin:0 4px 18px}
+  .kicker{font-size:12px;letter-spacing:.075em;text-transform:uppercase;color:#6b6f7a;margin:0 0 6px}
+  .stage-head h1{font-family:var(--serif);font-weight:600;font-size:30px;line-height:1.22;margin:0}
+  .tradeoff{font-size:14px;line-height:1.46;color:#4c515c;margin:6px 0 0;max-width:900px}
+  .token-legend{display:flex;gap:8px;list-style:none;margin:0;padding:0;align-items:center}
+  .token-legend li{display:flex;align-items:center;gap:6px;font-size:12px;color:#4c515c;background:#f4f2ec;border:1px solid #d8d4c8;border-radius:var(--rfull);padding:6px 10px;white-space:nowrap}
+  .dot{width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.25);flex:none}
+  .stage{display:flex;gap:24px;justify-content:center;align-items:flex-start}
+  figure.phone-wrap{margin:0}
+  .phone{
+    width:390px;height:844px;background:var(--bg);color:var(--text);
+    border-radius:52px;padding:12px 12px 10px;
+    box-shadow:0 24px 60px rgba(20,22,30,.35),0 2px 0 rgba(255,255,255,.06) inset,0 0 0 2px #2a2d36;
+    display:flex;flex-direction:column;
+  }
+  .phone :focus-visible{outline:3px solid var(--accent-hover);outline-offset:2px}
+  .statusbar{
+    height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;
+    padding:6px 22px 0;font-size:14px;font-weight:600;color:var(--text);
+  }
+  .statusbar .sicons{display:flex;gap:6px;align-items:center;color:var(--text)}
+  .screen{
+    flex:1;background:var(--surface);border-radius:36px;overflow:hidden;position:relative;
+    display:flex;flex-direction:column;min-height:0;
+  }
+  .gesture{flex:none;height:24px;display:flex;align-items:center;justify-content:center}
+  .gesture span{width:134px;height:5px;border-radius:3px;background:rgba(226,230,238,.35)}
+  figcaption{margin-top:10px;max-width:390px}
+  figcaption strong{display:block;font-size:14px;color:#23262e}
+  figcaption span{font-size:12px;line-height:1.46;color:#5b606c}
+
+  /* ---------- shared phone pieces ---------- */
+  .appbar{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
+  .brand{display:flex;align-items:center;gap:10px;min-width:0}
+  .brand-mark{width:34px;height:34px;border-radius:50%;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;flex:none}
+  .brand-mark svg{width:22px;height:22px;color:var(--accent)}
+  .brand strong{font-family:var(--serif);font-size:18px;line-height:1.22;display:block;letter-spacing:.01em}
+  .brand small{font-size:11px;letter-spacing:.075em;text-transform:uppercase;color:var(--muted)}
+  .iconbtn{
+    min-width:48px;min-height:48px;border-radius:var(--r10);border:1px solid transparent;background:transparent;
+    color:var(--secondary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;
+  }
+  .iconbtn:hover{background:var(--accent-soft);color:var(--text)}
+  .iconbtn svg{width:22px;height:22px}
+  .appbar .sp{flex:1}
+  .hello{font-family:var(--serif);font-size:22px;line-height:1.22;margin:2px 16px 2px}
+  .hello small{display:block;font-family:var(--sans);font-size:12px;color:var(--muted);margin-top:4px}
+  .sec-label{font-size:11px;letter-spacing:.075em;text-transform:uppercase;color:var(--muted);margin:14px 16px 6px}
+  .batches{list-style:none;margin:0;padding:0}
+  .batch{
+    width:100%;display:flex;align-items:center;gap:12px;background:transparent;border:0;border-top:1px solid var(--hair);
+    color:var(--text);text-align:left;padding:14px 16px;min-height:76px;cursor:pointer;
+  }
+  .batches li:last-child .batch{border-bottom:1px solid var(--hair)}
+  .batch:hover{background:var(--raised)}
+  .b-dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .b-txt{min-width:0;flex:1}
+  .b-txt strong{display:block;font-size:14px;line-height:1.46;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .b-txt small{font-size:12px;color:var(--muted)}
+  .b-chev{color:var(--muted);font-size:22px;line-height:1;flex:none}
+  .thumb-zone{margin-top:auto;padding:12px 16px 8px;background:linear-gradient(transparent,var(--surface) 30%)}
+  .btn-primary{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:56px;border:0;border-radius:var(--r12);
+    background:var(--accent);color:#07080c;font-size:16px;font-weight:700;cursor:pointer;
+  }
+  .btn-primary:hover{background:var(--accent-hover)}
+  .btn-ghost{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:var(--r12);
+    background:transparent;color:var(--text);border:1px solid rgba(226,230,238,.28);font-size:14px;font-weight:600;cursor:pointer;
+  }
+  .btn-ghost:hover{background:var(--accent-soft)}
+  .thumb-hint{text-align:center;font-size:12px;color:var(--muted);margin:8px 0 2px}
+  .tabbar{display:flex;border-top:1px solid var(--hair);background:var(--ambient)}
+  .tabbar button{
+    flex:1;background:transparent;border:0;color:var(--muted);min-height:60px;font-size:12px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  }
+  .tabbar button svg{width:22px;height:22px}
+  .tabbar button[aria-current="page"]{color:var(--accent)}
+  .tabbar button:hover{color:var(--text)}
+
+  /* screen 2 */
+  .detail-top{display:flex;align-items:center;gap:8px;padding:14px 10px 6px}
+  .detail-title{padding:0 16px 4px}
+  .detail-title h2{font-family:var(--serif);font-size:22px;line-height:1.22;margin:0}
+  .detail-title p{font-size:12px;color:var(--muted);margin:4px 0 0}
+  .meter{height:6px;border-radius:3px;background:var(--elevated);margin:10px 16px 0;overflow:hidden}
+  .meter i{display:block;height:100%;width:9%;background:var(--accent);border-radius:3px}
+  .capture-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;padding:12px 16px 0}
+  .cap{
+    background:var(--raised);border:1px solid var(--hair);border-radius:var(--r12);color:var(--text);
+    min-height:96px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:600;
+  }
+  .cap:hover{border-color:var(--accent);background:var(--elevated)}
+  .cap svg{width:26px;height:26px;color:var(--accent)}
+  .cap small{font-size:11px;color:var(--muted);font-weight:400}
+  .items{list-style:none;margin:6px 0 0;padding:0}
+  .item{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--hair);min-height:76px}
+  .items li:last-child .item{border-bottom:1px solid var(--hair)}
+  .thumb{width:52px;height:52px;border-radius:var(--r8);flex:none;overflow:hidden;background:var(--elevated);border:1px solid var(--hair)}
+  .thumb svg{width:100%;height:100%;display:block}
+  .item-txt{flex:1;min-width:0}
+  .item-txt strong{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-txt small{font-size:12px;color:var(--muted)}
+  .state{display:inline-flex;align-items:center;gap:5px;font-size:11px;margin-top:4px;padding:3px 8px;border-radius:var(--rfull);border:1px solid var(--hair);color:var(--secondary)}
+  .state.ok{color:var(--success);border-color:rgba(121,195,159,.4)}
+  .state .tick{font-weight:700}
+  .detail-foot{margin-top:auto;padding:12px 16px 14px;display:grid;gap:10px}
+
+  /* screen 3 editor */
+  .seg{display:flex;background:var(--ambient);border:1px solid var(--hair);border-radius:var(--rfull);margin:10px 16px 0;padding:4px;gap:4px}
+  .seg button{
+    flex:1;border:0;border-radius:var(--rfull);background:transparent;color:var(--muted);
+    min-height:48px;font-size:14px;font-weight:600;cursor:pointer;
+  }
+  .seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--text);box-shadow:0 0 0 1px rgba(154,164,199,.35) inset}
+  .ed-stage{position:relative;margin:12px 16px 0;height:308px;border-radius:var(--r12);overflow:hidden;background:#101319;border:1px solid var(--hair);touch-action:none}
+  .ed-rot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transition:transform .12s ease-out}
+  .ed-doc{width:78%;height:92%;filter:none}
+  .ed-doc.realzado{filter:contrast(1.12) saturate(1.18) brightness(1.05)}
+  .ed-doc.byn{filter:grayscale(1) contrast(1.1) brightness(1.03)}
+  .shade{position:absolute;background:rgba(4,5,8,.62);pointer-events:none}
+  .shade.hidden{display:none}
+  .crop{position:absolute;border:2px solid var(--accent);border-radius:2px;box-shadow:0 0 0 1px rgba(7,8,12,.6);touch-action:none}
+  .crop.hidden{display:none}
+  .crop .grid{position:absolute;inset:0;opacity:0;transition:opacity .15s;pointer-events:none;
+    background:
+      linear-gradient(rgba(178,187,216,.55) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(178,187,216,.55) 1px,transparent 1px);
+    background-size:33.34% 33.34%;}
+  .ed-stage.dragging .crop .grid{opacity:1}
+  .h{position:absolute;width:48px;height:48px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab}
+  .h i{width:18px;height:18px;border-radius:5px;background:var(--accent);border:2px solid #07080c;box-shadow:0 0 0 1px var(--accent);pointer-events:none}
+  .h.edge i{border-radius:9px}
+  .h[data-h="nw"]{left:-24px;top:-24px}.h[data-h="ne"]{right:-24px;top:-24px}
+  .h[data-h="sw"]{left:-24px;bottom:-24px}.h[data-h="se"]{right:-24px;bottom:-24px}
+  .h[data-h="n"]{left:50%;top:-24px;transform:translateX(-50%)}
+  .h[data-h="s"]{left:50%;bottom:-24px;transform:translateX(-50%)}
+  .h[data-h="w"]{left:-24px;top:50%;transform:translateY(-50%)}
+  .h[data-h="e"]{right:-24px;top:50%;transform:translateY(-50%)}
+  .persp{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+  .persp.hidden{display:none}
+  .persp polygon{fill:rgba(154,164,199,.10);stroke:var(--accent);stroke-width:2}
+  .pp{cursor:grab;touch-action:none}
+  .pp .halo{fill:rgba(154,164,199,.18)}
+  .pp .core{fill:var(--accent);stroke:#07080c;stroke-width:2}
+  .loupe{
+    position:absolute;width:104px;height:104px;border-radius:50%;overflow:hidden;pointer-events:none;
+    border:2px solid var(--accent-hover);background:#0a0c11;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:5;
+  }
+  .loupe.hidden{display:none}
+  .loupe-in{position:absolute;left:0;top:0;width:100%;height:100%}
+  .loupe-in svg{position:absolute;left:0;top:0}
+  .loupe-tx{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:10px;color:#fff;text-shadow:0 1px 3px #000}
+  .loupe-cross{position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);pointer-events:none}
+  .ed-hint{position:absolute;left:10px;bottom:8px;margin:0;font-size:11px;color:#f0e7d2;background:rgba(7,8,12,.72);padding:6px 10px;border-radius:var(--rfull);border:1px solid rgba(216,173,106,.5);pointer-events:none}
+  .ruler-block{padding:10px 16px 0}
+  .ruler-head{display:flex;justify-content:space-between;align-items:baseline}
+  .ruler-head span{font-size:11px;letter-spacing:.075em;text-transform:uppercase;color:var(--muted)}
+  .ruler-head output{font-size:14px;font-variant-numeric:tabular-nums;color:var(--text);font-weight:600}
+  .ruler-head output.snap{color:var(--success)}
+  .ruler{position:relative;height:56px;margin-top:6px;background:var(--ambient);border:1px solid var(--hair);border-radius:var(--r10);overflow:hidden;touch-action:none;cursor:ew-resize}
+  .ticks{position:absolute;top:0;bottom:0;left:50%;width:1500px;display:flex;align-items:flex-end;gap:0}
+  .tick{flex:none;width:8px;text-align:center}
+  .tick i{display:block;width:2px;height:14px;background:#3a4152;margin:0 auto;border-radius:1px}
+  .tick.major i{height:24px;background:var(--accent)}
+  .tick.zero i{height:30px;background:var(--success)}
+  .tick em{display:block;font-style:normal;font-size:9px;color:var(--muted);padding:2px 0 5px}
+  .needle{position:absolute;left:50%;top:6px;bottom:6px;width:2px;background:var(--warning);transform:translateX(-50%)}
+  .needle::before{content:"";position:absolute;top:-2px;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top:7px solid var(--warning)}
+  .rot-row{display:flex;gap:10px;padding:10px 16px 0}
+  .rot-row button{flex:1;min-height:48px;border-radius:var(--r10);border:1px solid var(--hair);background:var(--raised);color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
+  .rot-row button:hover{border-color:var(--accent)}
+  .chips{display:flex;gap:8px;padding:10px 16px 0}
+  .chips button{flex:1;min-height:48px;border-radius:var(--rfull);border:1px solid var(--hair);background:transparent;color:var(--secondary);font-size:13px;font-weight:600;cursor:pointer}
+  .chips button[aria-pressed="true"]{background:var(--accent-soft);color:var(--text);border-color:var(--accent)}
+  .edit-foot{display:flex;gap:10px;padding:10px 16px 4px;margin-top:auto}
+  .edit-foot .btn-primary,.edit-foot .btn-ghost{min-height:52px}
+  .toast{min-height:20px;margin:6px 16px 10px;font-size:12px;color:var(--success)}
+  .s-edit .toast{margin-bottom:12px}
+
+  /* screen 4 */
+  .rec-dot{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.075em;text-transform:uppercase;color:var(--danger);font-weight:700}
+  .rec-dot::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--danger);animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .elapsed{font-family:var(--serif);font-size:30px;text-align:center;margin:8px 0 0;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .elapsed-sub{text-align:center;font-size:12px;color:var(--muted);margin:2px 0 0}
+  .wave{display:flex;align-items:center;gap:3px;height:64px;margin:12px 20px 0;justify-content:center}
+  .wave i{width:5px;border-radius:3px;background:var(--accent);opacity:.85;min-height:6px}
+  .consent{margin:10px 16px 0;padding:10px 12px;border:1px solid rgba(121,195,159,.4);border-left-width:4px;border-left-color:var(--success);border-radius:var(--r8);background:rgba(121,195,159,.07);font-size:12px;line-height:1.46}
+  .consent strong{color:var(--success)}
+  .transport{display:flex;justify-content:center;gap:22px;margin:14px 0 0}
+  .tbtn{width:84px;height:84px;border-radius:50%;border:1px solid var(--hair);background:var(--raised);color:var(--text);font-size:12px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+  .tbtn svg{width:26px;height:26px}
+  .tbtn.stop{border-color:rgba(226,111,127,.5)}
+  .tbtn:hover{border-color:var(--accent)}
+  .markbtn{margin:12px 16px 0;min-height:52px;border-radius:var(--r12);border:1px dashed rgba(154,164,199,.55);background:transparent;color:var(--accent-hover);font-size:14px;font-weight:600;cursor:pointer;width:calc(100% - 32px)}
+  .markbtn:hover{background:var(--accent-soft)}
+  .marks{list-style:none;margin:10px 16px 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+  .marks li{font-size:12px;background:var(--elevated);border:1px solid var(--hair);border-radius:var(--rfull);padding:8px 12px;color:var(--secondary)}
+  .marks li b{color:var(--text);font-variant-numeric:tabular-nums}
+  .micchip{display:flex;align-items:center;gap:8px;margin:10px 16px 0;font-size:12px;color:var(--secondary);border-top:1px solid var(--hair);padding-top:12px}
+  .micchip svg{width:18px;height:18px;color:var(--info);flex:none}
+  .callbanner{margin:10px 16px 0;padding:10px 12px;border-radius:var(--r10);background:rgba(216,173,106,.1);border:1px solid rgba(216,173,106,.45);font-size:12px;color:var(--text);display:flex;gap:8px;align-items:center}
+  .callbanner.hidden{display:none}
+  .callbanner button{margin-left:auto;flex:none;min-height:44px;padding:0 14px;border-radius:var(--r8);border:0;background:var(--warning);color:#1a1408;font-weight:700;font-size:13px;cursor:pointer}
+  .iv-foot{margin-top:auto;padding:10px 16px 14px}
+  .iv-foot .btn-ghost{min-height:52px}
+
+  .foot-note{margin:14px 4px 0;font-size:12px;color:#6b6f7a}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation:none !important;transition:none !important}
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Saltar a los cuatro teléfonos</a>
+<div class="canvas">
+  <header class="stage-head">
+    <div>
+      <p class="kicker">EntropIA · Rediseño táctil · Dirección 01 de 03</p>
+      <h1>01 · Archivo nocturno</h1>
+      <p class="tradeoff">Oscuro editorial con los tokens del escritorio: coherente con EntropIA de escritorio y sereno para trabajo nocturno de archivo; en sol fuerte se lee peor que un tema claro.</p>
+    </div>
+    <ul class="token-legend" aria-label="Tokens usados">
+      <li><span class="dot" style="background:#07080c"></span>bg #07080c</li>
+      <li><span class="dot" style="background:#0d1017"></span>surface #0d1017</li>
+      <li><span class="dot" style="background:#9aa4c7"></span>accent #9aa4c7</li>
+      <li><span class="dot" style="background:#79c39f"></span>ok #79c39f</li>
+      <li>serif títulos · targets ≥ 48 px</li>
+    </ul>
+  </header>
+
+  <main class="stage" id="main" aria-label="Cuatro pantallas de la dirección Archivo nocturno">
+
+    <!-- ============ A · LOTES ============ -->
+    <figure class="phone-wrap">
+      <div class="phone" role="img" aria-label="Pantalla Lotes: lista de lotes y botón Nuevo lote">
+        <div class="statusbar" aria-hidden="true"><span>9:41</span>
+          <span class="sicons"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="4" width="3" height="8" rx="1"/><rect x="10" y="1" width="3" height="11" rx="1"/></svg><svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor"><rect x="1" y="1" width="19" height="10" rx="3"/><rect x="3" y="3" width="12" height="6" rx="1.5" fill="currentColor" stroke="none"/><rect x="21" y="4" width="2" height="4" rx="1" fill="currentColor" stroke="none"/></svg></span>
+        </div>
+        <div class="screen">
+          <header class="appbar">
+            <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor"><path d="M27 17.5H10.4c.6 4.7 3.9 7.4 8.4 7.4 2.9 0 5.3-1.1 6.9-2.9l2.5 2.2c-2.2 2.5-5.5 3.9-9.4 3.9C11.3 28.1 6 23 6 16.4 6 10 11.2 4.9 17.6 4.9c6 0 10.4 4.4 10.4 11l-.2 1.6zm-16.5-3h13.2c-.4-3.6-2.7-6.1-6.1-6.1-3.3 0-6 2.3-7.1 6.1z"/></svg></span>
+            <div class="brand"><div><strong>EntropIA</strong><small>Archivo de campo</small></div></div>
+            <span class="sp"></span>
+            <button class="iconbtn" aria-label="Ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.5a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.5h4l.4-2.5a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.06-.4.1-.8.1-1.2z"/></svg></button>
+          </header>
+          <p class="hello">Buenas noches, Elena<small>3 lotes en este equipo · todo se edita con los dedos</small></p>
+          <h2 class="sec-label">Lotes</h2>
+          <ul class="batches">
+            <li><button class="batch"><span class="b-dot" style="background:#9aa4c7"></span><span class="b-txt"><strong>Archivo General de la Nación · caja 12</strong><small>14 ítems · 182 MB · hace 2 h</small></span><span class="b-chev" aria-hidden="true">›</span></button></li>
+            <li><button class="batch"><span class="b-dot" style="background:#79c39f"></span><span class="b-txt"><strong>Barrio Sur · entrevistas</strong><small>5 ítems · 640 MB · ayer</small></span><span class="b-chev" aria-hidden="true">›</span></button></li>
+            <li><button class="batch"><span class="b-dot" style="background:#d8ad6a"></span><span class="b-txt"><strong>Biblioteca Nacional · prensa 1923</strong><small>31 ítems · 96 MB · hace 3 días</small></span><span class="b-chev" aria-hidden="true">›</span></button></li>
+          </ul>
+          <div class="thumb-zone">
+            <button class="btn-primary"><span aria-hidden="true">＋</span> Nuevo lote</button>
+            <p class="thumb-hint">Al alcance del pulgar · sin formularios largos</p>
+          </div>
+          <nav class="tabbar" aria-label="Principal">
+            <button aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Lotes</button>
+            <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor"/></svg>Capturar</button>
+            <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>Entrevistas</button>
+          </nav>
+        </div>
+        <div class="gesture" aria-hidden="true"><span></span></div>
+      </div>
+      <figcaption><strong>A · Lotes</strong><span>Portada editorial con serif, separadores hairline y acción principal en zona del pulgar (56 px).</span></figcaption>
+    </figure>
+
+    <!-- ============ B · LOTE ============ -->
+    <figure class="phone-wrap">
+      <div class="phone" role="img" aria-label="Pantalla Lote: acciones de captura y lista de ítems">
+        <div class="statusbar" aria-hidden="true"><span>9:41</span>
+          <span class="sicons"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="4" width="3" height="8" rx="1"/><rect x="10" y="1" width="3" height="11" rx="1"/></svg><svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor"><rect x="1" y="1" width="19" height="10" rx="3"/><rect x="3" y="3" width="12" height="6" rx="1.5" fill="currentColor" stroke="none"/><rect x="21" y="4" width="2" height="4" rx="1" fill="currentColor" stroke="none"/></svg></span>
+        </div>
+        <div class="screen">
+          <header class="detail-top">
+            <button class="iconbtn" aria-label="Volver a Lotes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <span class="brand-mark" style="width:30px;height:30px" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor" style="width:19px;height:19px"><path d="M27 17.5H10.4c.6 4.7 3.9 7.4 8.4 7.4 2.9 0 5.3-1.1 6.9-2.9l2.5 2.2c-2.2 2.5-5.5 3.9-9.4 3.9C11.3 28.1 6 23 6 16.4 6 10 11.2 4.9 17.6 4.9c6 0 10.4 4.4 10.4 11l-.2 1.6zm-16.5-3h13.2c-.4-3.6-2.7-6.1-6.1-6.1-3.3 0-6 2.3-7.1 6.1z"/></svg></span>
+            <span style="flex:1"></span>
+            <button class="iconbtn" aria-label="Opciones del lote"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+          </header>
+          <div class="detail-title">
+            <h2>AGN · caja 12</h2>
+            <p>14 ítems · 182 MB de 2 GB en el equipo</p>
+          </div>
+          <div class="meter" role="img" aria-label="Espacio usado: 182 megabytes de 2 gigabytes"><i></i></div>
+          <h3 class="sec-label">Capturar</h3>
+          <div class="capture-row">
+            <button class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Documento<small>3 pág. c/u</small></button>
+            <button class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 7l1.5-2.5h5L16 7"/></svg>Foto<small>con regla</small></button>
+            <button class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Entrevista<small>con permiso</small></button>
+          </div>
+          <h3 class="sec-label">Ítems recientes</h3>
+          <ul class="items">
+            <li><div class="item"><span class="thumb" aria-hidden="true"><svg viewBox="0 0 52 52"><rect width="52" height="52" fill="#171a23"/><rect x="12" y="7" width="28" height="38" rx="2" fill="#e8dfc9" transform="rotate(-4 26 26)"/><path d="M17 18l18-2M17 24l18-2M17 30l12-1" stroke="#8a7a5c" stroke-width="1.6"/></svg></span><span class="item-txt"><strong>Oficio del Cabildo · f. 214</strong><small>documento · 3 páginas</small><br><span class="state">✎ editado</span></span></div></li>
+            <li><div class="item"><span class="thumb" aria-hidden="true"><svg viewBox="0 0 52 52"><rect width="52" height="52" fill="#12151d"/><rect x="6" y="12" width="40" height="28" rx="3" fill="#232a3a"/><circle cx="38" cy="20" r="4" fill="#d8ad6a"/><path d="M6 36l10-9 8 7 7-6 15 8v4H6z" fill="#3c4459"/></svg></span><span class="item-txt"><strong>Sala de lectura · mesa 4</strong><small>foto · ayer 18:20</small></span></div></li>
+            <li><div class="item"><span class="thumb" aria-hidden="true"><svg viewBox="0 0 52 52"><rect width="52" height="52" fill="#12151d"/><path d="M10 30v-8M16 34V18M22 30V22M28 36V16M34 30v-8M40 33V19" stroke="#9aa4c7" stroke-width="3" stroke-linecap="round"/></svg></span><span class="item-txt"><strong>Entrevista a Doña Ramona</strong><small>entrevista · 1 h 04 min</small><br><span class="state ok"><span class="tick" aria-hidden="true">✓</span> consentimiento otorgado</span></span></div></li>
+          </ul>
+          <div class="detail-foot">
+            <button class="btn-ghost">Exportar paquete-v1</button>
+          </div>
+        </div>
+        <div class="gesture" aria-hidden="true"><span></span></div>
+      </div>
+      <figcaption><strong>B · Lote</strong><span>Tres capturas grandes (96 px) y estados con texto además de color: “editado”, “✓ consentimiento otorgado”.</span></figcaption>
+    </figure>
+
+    <!-- ============ C · EDITOR (interactivo) ============ -->
+    <figure class="phone-wrap">
+      <div class="phone">
+        <div class="statusbar" aria-hidden="true"><span>9:41</span>
+          <span class="sicons"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="4" width="3" height="8" rx="1"/><rect x="10" y="1" width="3" height="11" rx="1"/></svg><svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor"><rect x="1" y="1" width="19" height="10" rx="3"/><rect x="3" y="3" width="12" height="6" rx="1.5" fill="currentColor" stroke="none"/><rect x="21" y="4" width="2" height="4" rx="1" fill="currentColor" stroke="none"/></svg></span>
+        </div>
+        <section class="screen s-edit" aria-label="Editor de página interactivo">
+          <header class="detail-top">
+            <button class="iconbtn" aria-label="Volver al lote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <div style="flex:1;min-width:0"><strong style="font-family:var(--serif);font-size:16px;display:block">Editor de página</strong><span style="font-size:11px;color:var(--muted)">página 2 de 3 · el original no cambia</span></div>
+            <button class="iconbtn" id="resetTop" aria-label="Restablecer ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10a8 8 0 1 1 2 6M4 10V4m0 6h6"/></svg></button>
+          </header>
+          <div class="seg" role="group" aria-label="Modo de edición">
+            <button id="segCrop" aria-pressed="true">Recorte</button>
+            <button id="segPersp" aria-pressed="false">Perspectiva</button>
+          </div>
+          <div class="ed-stage" id="edStage">
+            <div class="ed-rot" id="edRot">
+              <svg class="ed-doc" id="edDoc" viewBox="0 0 300 380" role="img" aria-label="Foto del documento sobre mesa de madera">
+                <defs>
+                  <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2018"/><stop offset=".5" stop-color="#241b13"/><stop offset="1" stop-color="#1c150f"/></linearGradient>
+                  <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#efe6cf"/><stop offset="1" stop-color="#ddcfae"/></linearGradient>
+                </defs>
+                <rect x="-40" y="-30" width="380" height="440" fill="url(#wood)"/>
+                <path d="M-40 90 Q80 70 150 95 T340 80 M-40 250 Q90 235 170 255 T340 240" stroke="#171009" stroke-width="3" opacity=".7" fill="none"/>
+                <g transform="rotate(-4 150 190)">
+                  <rect x="45" y="25" width="210" height="330" rx="3" fill="#0d0b08" opacity=".55"/>
+                  <rect x="50" y="20" width="210" height="330" rx="3" fill="url(#paper)"/>
+                  <rect x="50" y="20" width="210" height="330" rx="3" fill="none" stroke="#b7a67f" stroke-width="1.5"/>
+                  <text x="155" y="62" text-anchor="middle" font-family="Georgia,serif" font-size="15" font-style="italic" fill="#4a3f2c">Montevideo, 1829</text>
+                  <path d="M70 78h170M70 92h170" stroke="#4a3f2c" stroke-width="1" opacity=".5"/>
+                  <g stroke="#5c5140" stroke-width="1.6" opacity=".85" fill="none">
+                    <path d="M72 112 q12-10 22 0 t22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 134 q12-10 22 0 t22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 156 q12-10 22 0 t22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 178 q12-10 22 0 t22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 200 q12-10 22 0 t22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 222 q12-10 22 0 t22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 244 q12-10 22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 266 q12-10 22 0 t22 0 t22 0 t22 0"/>
+                    <path d="M72 288 q12-10 22 0 t22 0 t22 0"/>
+                  </g>
+                  <ellipse cx="225" cy="318" rx="26" ry="12" fill="none" stroke="#6b4a2a" stroke-width="1.6" opacity=".8"/>
+                  <path d="M205 318 q10-8 20 0 t20 0" stroke="#6b4a2a" stroke-width="1.4" fill="none" opacity=".8"/>
+                </g>
+              </svg>
+            </div>
+            <div class="shade" id="shT"></div><div class="shade" id="shB"></div>
+            <div class="shade" id="shL"></div><div class="shade" id="shR"></div>
+            <div class="crop" id="cropBox" aria-hidden="true"><div class="grid"></div>
+              <span class="h" data-h="nw" style="touch-action:none"><i></i></span><span class="h" data-h="ne"><i></i></span>
+              <span class="h" data-h="sw"><i></i></span><span class="h" data-h="se"><i></i></span>
+              <span class="h edge" data-h="n"><i></i></span><span class="h edge" data-h="s"><i></i></span>
+              <span class="h edge" data-h="w"><i></i></span><span class="h edge" data-h="e"><i></i></span>
+            </div>
+            <svg class="persp hidden" id="perspSvg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <polygon id="perspPoly" points="" vector-effect="non-scaling-stroke"/>
+              <g id="ppLayer"></g>
+            </svg>
+            <div class="loupe hidden" id="loupe" aria-hidden="true">
+              <div class="loupe-in" id="loupeIn"></div>
+              <svg class="loupe-cross" viewBox="0 0 18 18"><path d="M9 1v16M1 9h16" stroke="#fff" stroke-width="1.6"/></svg>
+              <span class="loupe-tx" id="loupeTx"></span>
+            </div>
+            <p class="ed-hint">Esquinas sugeridas: revisalas</p>
+          </div>
+          <div class="ruler-block">
+            <div class="ruler-head"><span id="rulerLabel">Enderezar · arrastrá</span><output id="angOut" for="ruler" aria-live="polite">0.0°</output></div>
+            <div class="ruler" id="ruler" role="slider" tabindex="0" aria-labelledby="rulerLabel" aria-valuemin="-15" aria-valuemax="15" aria-valuenow="0" aria-valuetext="0.0 grados"><div class="ticks" id="ticks"></div><span class="needle" aria-hidden="true"></span></div>
+          </div>
+          <div class="rot-row">
+            <button id="rotL" aria-label="Girar 90 grados a la izquierda">↺ Girar 90° izq</button>
+            <button id="rotR" aria-label="Girar 90 grados a la derecha">Girar 90° der ↻</button>
+          </div>
+          <div class="chips" role="group" aria-label="Filtro de vista previa">
+            <button aria-pressed="true" data-f="original">Original</button>
+            <button aria-pressed="false" data-f="realzado">Realzado</button>
+            <button aria-pressed="false" data-f="byn">Blanco y negro</button>
+          </div>
+          <div class="edit-foot">
+            <button class="btn-ghost" id="resetBtn">Restablecer</button>
+            <button class="btn-primary" id="applyBtn">Aplicar</button>
+          </div>
+          <p class="toast" id="edToast" role="status" aria-live="polite"></p>
+        </section>
+        <div class="gesture" aria-hidden="true"><span></span></div>
+      </div>
+      <figcaption><strong>C · Editor de página — probalo con el mouse</strong><span>Recorte con 8 manijas, perspectiva con lupa, regla de enderezar con encaje en 0°, giro y filtros. Sin ningún campo numérico.</span></figcaption>
+    </figure>
+
+    <!-- ============ D · ENTREVISTA ============ -->
+    <figure class="phone-wrap">
+      <div class="phone">
+        <div class="statusbar" aria-hidden="true"><span>9:41</span>
+          <span class="sicons"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="4" width="3" height="8" rx="1"/><rect x="10" y="1" width="3" height="11" rx="1"/></svg><svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor"><rect x="1" y="1" width="19" height="10" rx="3"/><rect x="3" y="3" width="12" height="6" rx="1.5" fill="currentColor" stroke="none"/><rect x="21" y="4" width="2" height="4" rx="1" fill="currentColor" stroke="none"/></svg></span>
+        </div>
+        <section class="screen" aria-label="Entrevista grabando">
+          <header class="detail-top">
+            <button class="iconbtn" aria-label="Volver al lote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <div style="flex:1;min-width:0"><strong style="font-family:var(--serif);font-size:16px;display:block">Entrevista · grabando</strong><span style="font-size:11px;color:var(--muted)">Barrio Sur · Ramona C.</span></div>
+            <span class="rec-dot" id="recDot">REC</span>
+          </header>
+          <p class="elapsed" id="ivTime" aria-live="off">1:04:12</p>
+          <p class="elapsed-sub" id="ivState">Grabando · nivel bueno · el original no cambia</p>
+          <div class="wave" id="ivWave" role="img" aria-label="Nivel de audio en vivo"></div>
+          <p class="consent"><strong>✓ Consentimiento: otorgado</strong> · tramo 0:00–0:48<br><span style="color:var(--muted)">Audio + cita con nombre · se puede revocar al detener</span></p>
+          <div class="transport">
+            <button class="tbtn" id="btnPause" aria-label="Pausar grabación"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg><span id="pauseTx">Pausa</span></button>
+            <button class="tbtn stop" id="btnStop" aria-label="Detener y guardar entrevista"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Detener</span></button>
+          </div>
+          <button class="markbtn" id="btnMark">◇ Marcar momento</button>
+          <ul class="marks" id="markList" aria-live="polite" aria-label="Momentos marcados">
+            <li><b>12:10</b> · habla del puerto</li>
+            <li><b>38:44</b> · nombra la copla</li>
+          </ul>
+          <p class="micchip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Micrófono: auricular Bluetooth · batería 80 %</span></p>
+          <div class="callbanner hidden" id="ivBanner" role="status"><span>⏸ Pausado por una llamada · tocá Reanudar</span><button id="btnResume">Reanudar</button></div>
+          <div class="iv-foot"><button class="btn-ghost" id="btnRounds">Ver tramos y permisos</button></div>
+        </section>
+        <div class="gesture" aria-hidden="true"><span></span></div>
+      </div>
+      <figcaption><strong>D · Entrevista · grabando</strong><span>Tiempo grande tabular, onda suave, Pausa/Detener de 84 px y momentos que se agregan con un toque.</span></figcaption>
+    </figure>
+  </main>
+  <p class="foot-note">Dirección 01 · tokens del escritorio EntropIA (bg, surface, accent #9aa4c7, radios 6–12, escala 11–30, interlineados 1.22/1.46, tracking .075em en mayúsculas). Contraste AA · movimiento reducido respetado · sin referencias externas.</p>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- EDITOR ---------- */
+  var stage = document.getElementById("edStage"),
+      rot = document.getElementById("edRot"),
+      doc = document.getElementById("edDoc"),
+      cropBox = document.getElementById("cropBox"),
+      perspSvg = document.getElementById("perspSvg"),
+      poly = document.getElementById("perspPoly"),
+      ppLayer = document.getElementById("ppLayer"),
+      loupe = document.getElementById("loupe"),
+      loupeIn = document.getElementById("loupeIn"),
+      loupeTx = document.getElementById("loupeTx"),
+      segCrop = document.getElementById("segCrop"),
+      segPersp = document.getElementById("segPersp"),
+      shades = { t: document.getElementById("shT"), b: document.getElementById("shB"), l: document.getElementById("shL"), r: document.getElementById("shR") },
+      ruler = document.getElementById("ruler"), ticks = document.getElementById("ticks"),
+      angOut = document.getElementById("angOut"),
+      toast = document.getElementById("edToast");
+
+  var DEF_CROP = { x:.13, y:.10, w:.74, h:.66 };
+  var DEF_PP = [[.22,.14],[.80,.10],[.85,.88],[.16,.84]];
+  var crop = { x:DEF_CROP.x, y:DEF_CROP.y, w:DEF_CROP.w, h:DEF_CROP.h };
+  var pp = DEF_PP.map(function(p){ return [p[0],p[1]]; });
+  var mode = "crop", angle = 0, quarter = 0, filter = "original";
+
+  function say(m){ toast.textContent = m; }
+  function stageRect(){ return stage.getBoundingClientRect(); }
+
+  function paintCrop(){
+    cropBox.style.left = (crop.x*100)+"%"; cropBox.style.top = (crop.y*100)+"%";
+    cropBox.style.width = (crop.w*100)+"%"; cropBox.style.height = (crop.h*100)+"%";
+    var W = stageRect().width, H = stageRect().height;
+    var px = crop.x*W, py = crop.y*H, pw = crop.w*W, ph = crop.h*H;
+    Object.assign(shades.t.style,{left:"0",top:"0",width:"100%",height:py+"px"});
+    Object.assign(shades.b.style,{left:"0",top:(py+ph)+"px",width:"100%",height:Math.max(0,H-py-ph)+"px"});
+    Object.assign(shades.l.style,{left:"0",top:py+"px",width:px+"px",height:ph+"px"});
+    Object.assign(shades.r.style,{left:(px+pw)+"px",top:py+"px",width:Math.max(0,W-px-pw)+"px",height:ph+"px"});
+  }
+  function paintPersp(){
+    poly.setAttribute("points", pp.map(function(p){ return (p[0]*100)+","+(p[1]*100); }).join(" "));
+    var html = "";
+    pp.forEach(function(p, i){
+      var cx = (p[0]*100).toFixed(2), cy = (p[1]*100).toFixed(2);
+      html += '<g class="pp" data-i="' + i + '">' +
+        '<circle class="halo" cx="' + cx + '" cy="' + cy + '" r="7"></circle>' +
+        '<circle class="core" cx="' + cx + '" cy="' + cy + '" r="3.2"></circle>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="10" fill="transparent"></circle></g>';
+    });
+    ppLayer.innerHTML = html;
+  }
+  function paintRot(){
+    rot.style.transform = "rotate("+(quarter*90+angle)+"deg)";
+    var t = angle.toFixed(1)+"°";
+    angOut.textContent = (angle>0?"+":"")+t;
+    angOut.classList.toggle("snap", angle===0);
+    ruler.setAttribute("aria-valuenow", angle.toFixed(1));
+    ruler.setAttribute("aria-valuetext", angle.toFixed(1)+" grados");
+    ticks.style.transform = "translateX("+(-angle*8).toFixed(1)+"px)";
+  }
+  function setMode(m){
+    mode = m;
+    segCrop.setAttribute("aria-pressed", m==="crop");
+    segPersp.setAttribute("aria-pressed", m==="persp");
+    var isCrop = m==="crop";
+    cropBox.classList.toggle("hidden", !isCrop);
+    [shades.t,shades.b,shades.l,shades.r].forEach(function(s){ s.classList.toggle("hidden", !isCrop); });
+    perspSvg.classList.toggle("hidden", isCrop);
+    if(!isCrop){ loupe.classList.add("hidden"); paintPersp(); } else { loupe.classList.add("hidden"); paintCrop(); }
+    say(m==="crop" ? "Modo Recorte · arrastrá las manijas" : "Modo Perspectiva · arrastrá las 4 esquinas");
+  }
+
+  /* crop dragging */
+  var dragH = null, dragStart = null;
+  cropBox.querySelectorAll(".h").forEach(function(el){
+    el.addEventListener("pointerdown", function(e){
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      var r = stageRect();
+      dragH = el.getAttribute("data-h");
+      dragStart = { x:e.clientX/r.width, y:e.clientY/r.height, c:{x:crop.x,y:crop.y,w:crop.w,h:crop.h} };
+      stage.classList.add("dragging");
+    });
+    el.addEventListener("pointermove", function(e){
+      if(!dragH || el.getAttribute("data-h")!==dragH || !dragStart) return;
+      var r = stageRect(), dx=(e.clientX/r.width)-dragStart.x, dy=(e.clientY/r.height)-dragStart.y;
+      var c = dragStart.c, n = {x:c.x,y:c.y,w:c.w,h:c.h}, MIN=.16;
+      function clampX(v){ return Math.min(Math.max(v,.02),.98); } function clampY(v){ return Math.min(Math.max(v,.02),.98); }
+      if(dragH.indexOf("w")>-1){ var nx=clampX(c.x+dx); n.w=Math.max(MIN,c.w+(c.x-nx)); n.x=nx; }
+      if(dragH.indexOf("e")>-1){ n.w=Math.max(MIN,Math.min(c.w+dx,.98-c.x)); }
+      if(dragH.indexOf("n")>-1){ var ny=clampY(c.y+dy); n.h=Math.max(MIN,c.h+(c.y-ny)); n.y=ny; }
+      if(dragH.indexOf("s")>-1){ n.h=Math.max(MIN,Math.min(c.h+dy,.98-c.y)); }
+      if(dragH==="n"){ n.h=Math.max(MIN,Math.min(c.h+dy,.98-c.y)); }
+      crop = n; paintCrop();
+    });
+    function end(){ dragH=null; dragStart=null; stage.classList.remove("dragging"); }
+    el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  });
+
+  /* perspective dragging + loupe */
+  function buildLoupe(){
+    loupeIn.innerHTML = "";
+    var clone = doc.cloneNode(true); clone.removeAttribute("id");
+    var r = stageRect();
+    clone.setAttribute("width", r.width); clone.setAttribute("height", r.height);
+    clone.style.width = r.width+"px"; clone.style.height = r.height+"px";
+    loupeIn.appendChild(clone);
+    loupeIn._w = r.width; loupeIn._h = r.height;
+  }
+  function showLoupe(fx, fy){
+    buildLoupeCache();
+    var r = stageRect(), Z = 2.1, S = 104;
+    var px = fx*r.width, py = fy*r.height;
+    loupe.classList.remove("hidden");
+    var lx = Math.min(Math.max(px+28, 4), r.width-S-4), ly = Math.max(py-120, 4);
+    loupe.style.left = lx+"px"; loupe.style.top = ly+"px";
+    var inner = loupeIn.firstChild;
+    if(inner){
+      inner.style.transform = "scale("+Z+")";
+      inner.style.transformOrigin = "0 0";
+      inner.style.translate = (-(px*Z - S/2))+"px "+(-(py*Z - S/2))+"px";
+    }
+    loupeTx.textContent = "x "+Math.round(fx*100)+" · y "+Math.round(fy*100);
+  }
+  var loupeBuilt = false;
+  function buildLoupeCache(){ if(!loupeBuilt){ buildLoupe(); loupeBuilt = true; } }
+  var hotPp = -1;
+  function movePp(e, i){
+    var r = stageRect();
+    pp[i][0] = Math.min(Math.max((e.clientX-r.left)/r.width,.02),.98);
+    pp[i][1] = Math.min(Math.max((e.clientY-r.top)/r.height,.02),.98);
+    paintPersp();
+    showLoupe(pp[i][0], pp[i][1]);
+  }
+  perspSvg.addEventListener("pointerdown", function(e){
+    var t = e.target;
+    var g = t.closest ? t.closest(".pp") : null;
+    if(!g) return;
+    e.preventDefault();
+    hotPp = +g.getAttribute("data-i");
+    try{ perspSvg.setPointerCapture(e.pointerId); }catch(_){}
+    stage.classList.add("dragging");
+    movePp(e, hotPp);
+  });
+  perspSvg.addEventListener("pointermove", function(e){
+    if(hotPp > -1) movePp(e, hotPp);
+  });
+  function ppDone(){ hotPp = -1; stage.classList.remove("dragging"); loupe.classList.add("hidden"); }
+  perspSvg.addEventListener("pointerup", ppDone);
+  perspSvg.addEventListener("pointercancel", ppDone);
+
+  segCrop.addEventListener("click", function(){ setMode("crop"); });
+  segPersp.addEventListener("click", function(){ setMode("persp"); });
+
+  /* ruler */
+  (function buildTicks(){
+    var html = "";
+    for(var d=-15; d<=15.001; d+=0.5){
+      var near = Math.abs(d) < 0.001, major = near || Math.abs(d%2) < 0.001;
+      html += '<span class="tick'+(major?" major":"")+(near?" zero":"")+'"><i></i>'+(Math.abs(d%5)<0.001?'<em>'+d+'°</em>':"")+'</span>';
+    }
+    ticks.innerHTML = html;
+  })();
+  var rDrag = null;
+  function angleFromEvent(e){
+    var a = rDrag.a0 + (e.clientX - rDrag.x0)/8;
+    return Math.max(-15, Math.min(15, Math.round(a*2)/2));
+  }
+  ruler.addEventListener("pointerdown", function(e){
+    e.preventDefault(); ruler.setPointerCapture(e.pointerId);
+    rDrag = { x0:e.clientX, a0:angle }; stage.classList.add("dragging");
+  });
+  ruler.addEventListener("pointermove", function(e){
+    if(!rDrag) return; angle = angleFromEvent(e); paintRot();
+  });
+  function rEnd(){
+    if(rDrag && Math.abs(angle) < 0.5 && angle !== 0){
+      angle = 0; paintRot();
+      if(!reduced && navigator.vibrate){ try{ navigator.vibrate(8); }catch(_){} }
+      say("Enderezado en 0.0° · encajó al centro");
+    }
+    rDrag = null; stage.classList.remove("dragging");
+  }
+  ruler.addEventListener("pointerup", rEnd); ruler.addEventListener("pointercancel", rEnd);
+  ruler.addEventListener("keydown", function(e){
+    var step = e.shiftKey ? 2 : 0.5, used = true;
+    if(e.key==="ArrowLeft") angle = Math.max(-15, Math.round((angle-step)*2)/2);
+    else if(e.key==="ArrowRight") angle = Math.min(15, Math.round((angle+step)*2)/2);
+    else if(e.key==="Home"){ angle = 0; } else used = false;
+    if(used){ e.preventDefault(); paintRot(); }
+  });
+
+  document.getElementById("rotL").addEventListener("click", function(){ quarter = (quarter+3)%4; paintRot(); say("Girado 90° a la izquierda"); });
+  document.getElementById("rotR").addEventListener("click", function(){ quarter = (quarter+1)%4; paintRot(); say("Girado 90° a la derecha"); });
+
+  document.querySelectorAll(".chips button").forEach(function(b){
+    b.addEventListener("click", function(){
+      document.querySelectorAll(".chips button").forEach(function(o){ o.setAttribute("aria-pressed","false"); });
+      b.setAttribute("aria-pressed","true");
+      doc.classList.remove("realzado","byn");
+      if(b.getAttribute("data-f")==="realzado") doc.classList.add("realzado");
+      if(b.getAttribute("data-f")==="byn") doc.classList.add("byn");
+      say("Filtro: "+b.textContent+" · solo vista previa");
+    });
+  });
+  function resetAll(){
+    crop = { x:DEF_CROP.x, y:DEF_CROP.y, w:DEF_CROP.w, h:DEF_CROP.h };
+    pp = DEF_PP.map(function(p){ return [p[0],p[1]]; });
+    angle = 0; quarter = 0;
+    document.querySelectorAll(".chips button").forEach(function(o){ o.setAttribute("aria-pressed", o.getAttribute("data-f")==="original" ? "true":"false"); });
+    doc.classList.remove("realzado","byn");
+    paintCrop(); paintPersp(); paintRot(); setMode("crop");
+    say("Restablecido · el original no cambió");
+  }
+  document.getElementById("resetBtn").addEventListener("click", resetAll);
+  document.getElementById("resetTop").addEventListener("click", resetAll);
+  document.getElementById("applyBtn").addEventListener("click", function(){ say("Ajustes aplicados · el original no cambió"); });
+
+  paintCrop(); paintPersp(); paintRot();
+
+  /* ---------- ENTREVISTA ---------- */
+  var sec = 3852;
+  var ivTime = document.getElementById("ivTime"), ivState = document.getElementById("ivState"),
+      wave = document.getElementById("ivWave"), btnPause = document.getElementById("btnPause"),
+      pauseTx = document.getElementById("pauseTx"), btnStop = document.getElementById("btnStop"),
+      btnMark = document.getElementById("btnMark"), markList = document.getElementById("markList"),
+      banner = document.getElementById("ivBanner"), recDot = document.getElementById("recDot");
+  var paused = false, stopped = false;
+  var N = 44, bars = [];
+  for(var i=0;i<N;i++){ var b=document.createElement("i"); b.style.height="8px"; wave.appendChild(b); bars.push(b); }
+  var lv = new Array(N).fill(10);
+  function fmt(s){ var h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
+  function fmtShort(s){ var m=Math.floor(s/60), x=s%60; return m+":"+String(x).padStart(2,"0"); }
+  setInterval(function(){ if(!paused && !stopped){ sec++; ivTime.textContent = fmt(sec); } }, 1000);
+  function drawWave(){
+    for(var i=0;i<N;i++){
+      if(!paused && !stopped && !reduced){ lv[i] = Math.max(6, Math.min(60, lv[i] + (Math.random()*22-11))); }
+      bars[i].style.height = (reduced ? 22+10*Math.sin(i/3) : lv[i]).toFixed(0)+"px";
+      bars[i].style.opacity = paused ? .3 : .85;
+    }
+  }
+  drawWave();
+  if(!reduced) setInterval(drawWave, 170);
+  function setPaused(p, why){
+    paused = p;
+    pauseTx.textContent = p ? "Reanudar" : "Pausa";
+    btnPause.setAttribute("aria-label", p ? "Reanudar grabación" : "Pausar grabación");
+    ivState.textContent = stopped ? "Detenida · archivo guardado en el lote" : (p ? "En pausa · nada se pierde" : "Grabando · nivel bueno · el original no cambia");
+    recDot.style.visibility = (p||stopped) ? "hidden" : "visible";
+    banner.classList.toggle("hidden", !p);
+    drawWave();
+  }
+  btnPause.addEventListener("click", function(){ if(!stopped) setPaused(!paused); });
+  document.getElementById("btnResume").addEventListener("click", function(){ setPaused(false); });
+  btnStop.addEventListener("click", function(){
+    stopped = true; setPaused(false);
+    ivState.textContent = "Detenida · "+fmt(sec)+" guardada en el lote";
+    btnMark.disabled = true; btnMark.style.opacity = .45;
+  });
+  var phrases = ["habla del puerto","nombra a la curandera","canta una copla","menciona el censo de 1914","pasa el vendedor — retomar"];
+  var pi = 0;
+  btnMark.addEventListener("click", function(){
+    if(stopped) return;
+    var li = document.createElement("li");
+    var bold = document.createElement("b"); bold.textContent = fmtShort(sec);
+    li.appendChild(bold); li.appendChild(document.createTextNode(" · "+phrases[pi % phrases.length])); pi++;
+    markList.insertBefore(li, markList.firstChild);
+  });
+  document.getElementById("btnRounds").addEventListener("click", function(){
+    ivState.textContent = "Tramos con permiso: 0:00–0:48 con nombre · resto anonimizado";
+  });
+  window.addEventListener("resize", function(){ loupeBuilt = false; paintCrop(); });
+})();
+</script>
+</body>
+</html>

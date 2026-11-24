@@ -1,0 +1,10 @@
+{
+  "title": "EntropIA móvil: rediseño táctil",
+  "brief": "App móvil de captura de campo para historiadores y etnógrafos (lotes, documentos, fotos, entrevistas). Todo se edita con los dedos, sin escribir números; elegante, coherente con EntropIA de escritorio.",
+  "feature": "odd/tasks/rediseno-tactil.md",
+  "artboards": [
+    { "file": "01-archivo-nocturno.html", "title": "Archivo nocturno (oscuro, tokens del escritorio)", "tradeoff": "Coherente con el escritorio y elegante; en sol fuerte se lee peor que un tema claro", "width": 1760, "height": 980 },
+    { "file": "02-papel-de-campo.html", "title": "Papel de campo (claro cálido, serif)", "tradeoff": "Cálido y legible al sol, con identidad de archivo; menos neutro para fotos a color", "width": 1760, "height": 980 },
+    { "file": "03-campo-claro.html", "title": "Campo claro (pulgar primero, barra inferior)", "tradeoff": "Lo más rápido con una mano y al sol; más utilitario y menos editorial", "width": 1760, "height": 980 }
+  ]
+}
