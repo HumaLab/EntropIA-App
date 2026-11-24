@@ -36,7 +36,7 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T9 | Estimación de la proporción en la perspectiva | S6b | worker | hecha: implementada desde el paper de Zhang y He, sin copiar código; todavía no se usa desde la interfaz (no hay editor de 4 esquinas) | 2193f80 |
 | T10 | Editor de 4 esquinas (perspectiva) y sugerencia automática que el usuario confirma | S6c | worker | hecha (falta probar en el S22 con documentos reales) | 5a10dbc |
 | T12 | Adopción de una grabación cortada por espacio: usar la duración medida, nunca 1 ms (aviso T5 R3-4) | S5a | worker | hecha | b6f5cac |
-| T13 | Reanudar tras un corte durante la espera de Bluetooth: no puede informar éxito sin grabar (aviso T7 R3-2) | S5c | worker | pendiente | — |
+| T13 | Reanudar tras un corte durante la espera de Bluetooth: no puede informar éxito sin grabar (aviso T7 R3-2) | S5c | worker | hecha | 26ce0c8 |
 | T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
 
 ## Prueba en el S22 (T11)
@@ -73,3 +73,4 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 - L16 Revisión nativa de T8 (`841d5af`): pidió corregir R3-001 (BLOCKER): un `filter` nulo llegaría a Android como la cadena `"null"`. Comprobado que no se reproduce: `JSObject.getString(key, default)` de Tauri revisa `isNull` y devuelve el valor por defecto. Igual se aplicó una corrección defensiva: `mobile.rs` no manda la clave cuando no hay filtro. Aprobada (`6dee5f8` en el worktree, `032d1d7` en la rama). Aviso: R3-002 (fijar el manifiesto exportado con una prueba de igualdad exacta).
 - L17 El usuario aprobó corregir los avisos T5 R3-4 y T7 R3-2 («si»). Se agregan como T12 y T13.
 - L18 T12: `listRecordings` mide la duración ADTS si el sidecar no la trae; la adopción exige `finished` y una duración medida ≥1. `recoverStoppedFile` tampoco inventa duraciones: sin una medida, deja el archivo para la recuperación. 248 tests de vitest.
+- L19 T13: `ScoWait.canBeginResume` rechaza reanudar mientras dura la espera del Bluetooth, antes de crear el segmento, con «Se está conectando el micrófono; esperá unos segundos y probá de nuevo». Si la carrera llega igual al servicio, borra solo el segmento nuevo y vacío, nunca el original. 249 tests de vitest y 108 JVM.
