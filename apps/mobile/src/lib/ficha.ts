@@ -103,6 +103,46 @@ export function normalizeFicha(input: FichaInput, itemType: ItemType): Normalize
   return { metadata };
 }
 
+/** Capture-sourced ficha fields pending review (R6 S6c). */
+export type ProvisionalField = "date" | "coverage";
+
+export const PROVISIONAL_FIELDS: readonly ProvisionalField[] = ["date", "coverage"];
+
+/**
+ * Parse the stored provisional marks (`ItemDetail.provisionalFields`).
+ * Anything outside `date`/`coverage` is dropped; duplicates collapse.
+ */
+export function parseProvisionalFields(raw: unknown): ProvisionalField[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProvisionalField[] = [];
+  for (const entry of raw) {
+    if ((entry === "date" || entry === "coverage") && !out.includes(entry)) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+/**
+ * Marked fields the user edited since `initial` (trimmed compare, so
+ * whitespace-only touches keep the mark). Editing a marked field
+ * clears it; the caller confirms the rest explicitly.
+ */
+export function editedProvisionalFields(
+  initial: FichaInput,
+  current: FichaInput,
+  marked: readonly string[],
+): ProvisionalField[] {
+  const out: ProvisionalField[] = [];
+  for (const field of PROVISIONAL_FIELDS) {
+    if (!marked.includes(field)) continue;
+    const before = typeof initial[field] === "string" ? (initial[field] as string).trim() : "";
+    const after = typeof current[field] === "string" ? (current[field] as string).trim() : "";
+    if (before !== after) out.push(field);
+  }
+  return out;
+}
+
 export type FichaError =
   | "titleMissing"
   | "titleTooLong"

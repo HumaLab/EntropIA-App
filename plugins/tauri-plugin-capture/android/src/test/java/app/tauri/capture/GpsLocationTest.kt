@@ -153,4 +153,14 @@ class GpsLocationTest {
     assertEquals("2026:11:24", GpsLocation.formatGpsDateStamp(timeMs))
     assertEquals("12/1,0/1,0/1", GpsLocation.formatGpsTimestamp(timeMs))
   }
+
+  @Test
+  fun `coordinate transport uses NaN for a missing fix`() {
+    // R6 S6: the double-array extras carry NaN where a page has no fix;
+    // the plugin maps NaN to null and the UI treats it as no fix.
+    assertTrue(GpsLocation.isFixCoord(-34.90569))
+    assertFalse(GpsLocation.isFixCoord(Double.NaN))
+    assertEquals(-34.90569, GpsLocation.coordOrNaN(-34.90569), 0.0)
+    assertTrue(GpsLocation.coordOrNaN(null).isNaN())
+  }
 }

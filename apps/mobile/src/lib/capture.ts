@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
+import type { Coordinates } from "./gps";
 
 export type CaptureLocation = "written" | "none";
 
@@ -16,12 +17,29 @@ export interface DocumentSession {
   paths: string[];
   /** Per-page location report (`"written" | "none"`), parallel to `paths`. */
   locations?: CaptureLocation[];
+  /**
+   * R6 S6 per-page fix latitude, parallel to `paths` (`null` = no fix).
+   * Missing on older natives; GPS off always yields no fix.
+   */
+  latitudes?: (number | null)[];
+  /** R6 S6 per-page fix longitude, parallel to `paths`. */
+  longitudes?: (number | null)[];
 }
 
 export interface CapturePhotoResult {
   path: string;
   /** `"written"` when the JPEG carries precise GPS, else `"none"`. */
   location?: CaptureLocation;
+  /** R6 S6 fix behind the EXIF write; absent when GPS is off or no fix. */
+  latitude?: number | null;
+  /** R6 S6 fix behind the EXIF write; absent when GPS is off or no fix. */
+  longitude?: number | null;
+}
+
+/** R6 S6 current-fix payload (`current_location`): nulls = no fix. */
+export interface CurrentLocation {
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface LocationPermissionResult {
@@ -245,6 +263,26 @@ export function resumeInterrupted(path: string, inputDeviceId?: string | null): 
  * (only "Sí" persists the switch and reports `precise: true`);
  * pass `false` to clear the native switch without a dialog.
  */
+/**
+ * R6 S6 current GPS fix for interview defaults. Null when GPS is off
+ * or no fix qualifies; never throws (the caller falls back to the
+ * Ajustes place). GPS-off privacy: the caller skips this call entirely
+ * when the setting is off, and the native side returns no fix then.
+ */
+export async function currentLocation(): Promise<Coordinates | null> {
+  try {
+    const raw = await invoke<CurrentLocation>("plugin:capture|current_location", {});
+    const latitude = raw?.latitude;
+    const longitude = raw?.longitude;
+    if (typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude)) {
+      return { latitude, longitude };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function requestLocationPermission(enable?: boolean): Promise<LocationPermissionResult> {
   const payload: { enable?: boolean } = {};
   if (enable !== undefined) payload.enable = enable;

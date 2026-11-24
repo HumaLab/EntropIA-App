@@ -60,6 +60,14 @@ class CameraXCaptureActivity : AppCompatActivity() {
     const val EXTRA_GPS_ENABLED = "gps_enabled"
     const val EXTRA_LOCATION = "location"
     const val EXTRA_LOCATIONS = "locations"
+    // R6 S6 fix coordinates: single-capture `latitude`/`longitude`
+    // doubles (present only when the fix was written), session
+    // `latitudes`/`longitudes` double arrays parallel to `paths`
+    // (`Double.NaN` = no fix, see `GpsLocation`).
+    const val EXTRA_LATITUDE = "latitude"
+    const val EXTRA_LONGITUDE = "longitude"
+    const val EXTRA_LATITUDES = "latitudes"
+    const val EXTRA_LONGITUDES = "longitudes"
 
     /** JPEG quality for every capture (phase-0 pending item: ~90). */
     const val JPEG_QUALITY = 90
@@ -69,6 +77,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var sessionDir: File? = null
   private var sessionPaths: ArrayList<String>? = null
   private var sessionLocations: ArrayList<String>? = null
+  private var sessionLatitudes: ArrayList<Double>? = null
+  private var sessionLongitudes: ArrayList<Double>? = null
   private var gpsEnabled = false
   private var locationManager: LocationManager? = null
   private var locationListener: LocationListener? = null
@@ -106,6 +116,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
       sessionDir = dir
       sessionPaths = arrayListOf()
       sessionLocations = arrayListOf()
+      sessionLatitudes = arrayListOf()
+      sessionLongitudes = arrayListOf()
     } else if (outputPath.isNullOrEmpty()) {
       fail("Falta la ruta de salida")
       return
@@ -376,6 +388,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
           }
           sessionPaths?.add(file.absolutePath)
           sessionLocations?.add(GpsLocation.locationStatus(gpsEnabled, fix, now))
+          // R6 S6: the fix behind the EXIF write (NaN = no fix).
+          sessionLatitudes?.add(GpsLocation.coordOrNaN(fix?.latitude))
+          sessionLongitudes?.add(GpsLocation.coordOrNaN(fix?.longitude))
           val count = sessionPaths?.size ?: 0
           counter?.text = sessionLabel(count)
           doneButton?.text = sessionLabel(count)
@@ -394,11 +409,17 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private fun finishSession() {
     val paths = sessionPaths ?: arrayListOf()
     val locations = sessionLocations ?: arrayListOf()
+    val latitudes = sessionLatitudes ?: arrayListOf()
+    val longitudes = sessionLongitudes ?: arrayListOf()
     sessionPaths = null
     sessionLocations = null
+    sessionLatitudes = null
+    sessionLongitudes = null
     stopLocationUpdates()
     intent.putStringArrayListExtra(EXTRA_OUTPUT_PATHS, ArrayList(paths))
     intent.putStringArrayListExtra(EXTRA_LOCATIONS, ArrayList(locations))
+    intent.putExtra(EXTRA_LATITUDES, latitudes.toDoubleArray())
+    intent.putExtra(EXTRA_LONGITUDES, longitudes.toDoubleArray())
     setResult(RESULT_OK, intent)
     finish()
   }
@@ -424,6 +445,11 @@ class CameraXCaptureActivity : AppCompatActivity() {
             return
           }
           intent.putExtra(EXTRA_LOCATION, GpsLocation.locationStatus(gpsEnabled, fix, now))
+          // R6 S6: the fix behind the EXIF write (absent = no fix).
+          if (fix != null) {
+            intent.putExtra(EXTRA_LATITUDE, fix.latitude)
+            intent.putExtra(EXTRA_LONGITUDE, fix.longitude)
+          }
           stopLocationUpdates()
           setResult(RESULT_OK, intent)
           finish()
@@ -446,6 +472,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }
     sessionPaths = null
     sessionLocations = null
+    sessionLatitudes = null
+    sessionLongitudes = null
     stopLocationUpdates()
     intent.putExtra(EXTRA_ERROR, message)
     setResult(RESULT_CANCELED, intent)
@@ -465,6 +493,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     } finally {
       sessionPaths = null
       sessionLocations = null
+      sessionLatitudes = null
+      sessionLongitudes = null
     }
     super.onDestroy()
   }

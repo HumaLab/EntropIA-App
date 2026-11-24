@@ -88,6 +88,10 @@ const MIGRATION_V2: &str = r#"
 ALTER TABLE files ADD COLUMN filter TEXT NOT NULL DEFAULT 'original';
 "#;
 
+const MIGRATION_V3: &str = r#"
+ALTER TABLE items ADD COLUMN provisional_json TEXT NOT NULL DEFAULT '[]';
+"#;
+
 const SEED_SETTINGS: &[(&str, &str)] = &[
     ("language", "es"),
     ("gps.enabled", "false"),
@@ -157,6 +161,19 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    // v3 (R6 S6c): `items.provisional_json`, the capture-sourced ficha
+    // fields (date/place) pending user review. Old rows default to `[]`
+    // (nothing pending). Same half-applied resume pattern as v2.
+    if version < 3 {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if !has_column(&tx, "items", "provisional_json")? {
+            tx.execute_batch(MIGRATION_V3)
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (3)", [])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -186,11 +203,11 @@ mod tests {
     }
 
     #[test]
-    fn fresh_migrate_reaches_schema_v2_with_filter_column() {
+    fn fresh_migrate_reaches_schema_v3_with_filter_and_provisional_columns() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(files)")
             .unwrap()
@@ -199,6 +216,17 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(cols.contains(&"filter".to_string()), "files cols: {cols:?}");
+        let item_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(items)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            item_cols.contains(&"provisional_json".to_string()),
+            "items cols: {item_cols:?}"
+        );
     }
 
     #[test]
@@ -224,15 +252,22 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 2);
+        assert_eq!(stored_version(&conn).unwrap(), 3);
         let filter: String = conn
             .query_row("SELECT filter FROM files WHERE id = 'f1'", [], |row| {
                 row.get(0)
             })
             .unwrap();
         assert_eq!(filter, "original");
+        // v1 rows gain no provisional marks: nothing pending review.
+        let provisional: String = conn
+            .query_row("SELECT provisional_json FROM items WHERE id = 'i1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(provisional, "[]");
         // migrate() stays idempotent on the migrated database.
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 2);
+        assert_eq!(stored_version(&conn).unwrap(), 3);
     }
 }

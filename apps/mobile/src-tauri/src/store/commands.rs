@@ -51,6 +51,7 @@ pub fn store_create_item(
     captured_at: String,
     metadata_json: String,
     participants_json: Option<String>,
+    provisional_json: Option<String>,
 ) -> Result<ItemDetail, String> {
     store(&app).map_err(err)?.create_item(
         &batch_id,
@@ -58,6 +59,7 @@ pub fn store_create_item(
         &captured_at,
         &metadata_json,
         participants_json.as_deref(),
+        provisional_json.as_deref(),
     )
 }
 
@@ -80,11 +82,13 @@ pub fn store_update_ficha(
     item_id: String,
     metadata_json: Option<String>,
     participants_json: Option<String>,
+    clear_provisional_json: Option<String>,
 ) -> Result<ItemDetail, String> {
     store(&app).map_err(err)?.update_ficha(
         &item_id,
         metadata_json.as_deref(),
         participants_json.as_deref(),
+        clear_provisional_json.as_deref(),
     )
 }
 

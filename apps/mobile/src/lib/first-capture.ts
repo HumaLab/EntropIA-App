@@ -14,7 +14,7 @@ import {
   type CapturePhotoResult,
   type DocumentSession,
 } from "./capture";
-import { parseCaptureLocation } from "./gps";
+import { parseCaptureLocation, photoCoords, sessionCoords, type Coordinates } from "./gps";
 import { loadGpsEnabled } from "./settings";
 
 export interface FirstDocumentDeps {
@@ -32,6 +32,8 @@ export interface FirstDocumentResult {
   gpsEnabled: boolean;
   noFix: boolean;
   session: DocumentSession;
+  /** R6 S6 first usable session fix; null with GPS off or no fix. */
+  coords: Coordinates | null;
 }
 
 export interface FirstPhotoResult {
@@ -39,6 +41,8 @@ export interface FirstPhotoResult {
   gpsEnabled: boolean;
   noFix: boolean;
   photo: CapturePhotoResult;
+  /** R6 S6 photo fix; null with GPS off or no fix. */
+  coords: Coordinates | null;
 }
 
 /** Pure notice rule shared with Document/Photo screens. */
@@ -62,7 +66,7 @@ export async function captureFirstDocument(
     session.paths.some(
       (_, index) => parseCaptureLocation(session, index) === "none",
     );
-  return { paths: session.paths, gpsEnabled, noFix, session };
+  return { paths: session.paths, gpsEnabled, noFix, session, coords: sessionCoords(session, gpsEnabled) };
 }
 
 /** Photo first capture: GPS setting travels, no-fix is reported. */
@@ -77,5 +81,5 @@ export async function captureFirstPhoto(
     gpsEnabled,
     parseCaptureLocation(photo),
   );
-  return { path: photo.path, gpsEnabled, noFix, photo };
+  return { path: photo.path, gpsEnabled, noFix, photo, coords: photoCoords(photo, gpsEnabled) };
 }

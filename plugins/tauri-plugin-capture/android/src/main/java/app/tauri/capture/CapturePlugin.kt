@@ -6,8 +6,10 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.SystemClock
+import org.json.JSONObject
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -605,6 +607,56 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     return ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
   }
 
+  /**
+   * R6 S6 current fix for interview defaults: the freshest usable
+   * last-known fix (GPS + NETWORK, never Play services). Null when the
+   * native GPS switch is off, FINE is missing, or nothing qualifies —
+   * GPS off never yields coordinates.
+   */
+  @Command
+  fun currentLocation(invoke: Invoke) {
+    try {
+      val ret = JSObject()
+      val fix = lastKnownUsableFix()
+      if (fix != null) {
+        ret.put("latitude", fix.latitude)
+        ret.put("longitude", fix.longitude)
+      }
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("currentLocation failed: ${e.message}")
+      invoke.reject("No se pudo leer la ubicación")
+    }
+  }
+
+  private fun lastKnownUsableFix(): GpsLocation.Fix? {
+    try {
+      if (!nativeGpsEnabled() || !fineLocationGranted()) return null
+      val lm = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        ?: return null
+      val fixes = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).map { provider ->
+        try {
+          val last = lm.getLastKnownLocation(provider) ?: return@map null
+          GpsLocation.Fix(
+            latitude = last.latitude,
+            longitude = last.longitude,
+            altitude = if (last.hasAltitude()) last.altitude else null,
+            timestampMs = last.time,
+            provider = last.provider ?: GpsLocation.GPS_PROVIDER,
+            accuracyM = if (last.hasAccuracy()) last.accuracy else null
+          )
+        } catch (_: SecurityException) {
+          null
+        }
+      }
+      return GpsLocation.chooseUsableFix(System.currentTimeMillis(), fixes)
+    } catch (_: SecurityException) {
+      return null
+    } catch (_: Exception) {
+      return null
+    }
+  }
+
   private fun resolveGpsConsent(invoke: Invoke, precise: Boolean) {
     setNativeGpsEnabled(precise)
     val ret = JSObject()
@@ -774,6 +826,32 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       val ret = JSObject()
       ret.put("paths", array)
       ret.put("locations", locations)
+      // R6 S6 fix coordinates, aligned like the locations above (NaN =
+      // no fix becomes null; stale natives omit the arrays entirely).
+      val lats = result.data?.getDoubleArrayExtra(CameraXCaptureActivity.EXTRA_LATITUDES)
+      val lons = result.data?.getDoubleArrayExtra(CameraXCaptureActivity.EXTRA_LONGITUDES)
+      if (reported.size == raw.size && lats != null && lons != null &&
+        lats.size == raw.size && lons.size == raw.size
+      ) {
+        val latitudes = JSArray()
+        val longitudes = JSArray()
+        for (i in raw.indices) {
+          val keep = try {
+            val file = File(raw[i])
+            file.isFile && file.length() > 0L
+          } catch (_: Exception) {
+            false
+          }
+          if (keep) {
+            if (GpsLocation.isFixCoord(lats[i])) latitudes.put(lats[i])
+            else latitudes.put(JSONObject.NULL)
+            if (GpsLocation.isFixCoord(lons[i])) longitudes.put(lons[i])
+            else longitudes.put(JSONObject.NULL)
+          }
+        }
+        ret.put("latitudes", latitudes)
+        ret.put("longitudes", longitudes)
+      }
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("onDocumentSessionResult failed: ${e.message}")
@@ -846,6 +924,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       val ret = JSObject()
       ret.put("path", file.absolutePath)
       ret.put("location", location)
+      // R6 S6 fix behind the EXIF write (absent = no fix, GPS off or
+      // stale natives omit the extras).
+      val lat = result.data?.getDoubleExtra(CameraXCaptureActivity.EXTRA_LATITUDE, Double.NaN)
+        ?: Double.NaN
+      val lon = result.data?.getDoubleExtra(CameraXCaptureActivity.EXTRA_LONGITUDE, Double.NaN)
+        ?: Double.NaN
+      if (GpsLocation.isFixCoord(lat) && GpsLocation.isFixCoord(lon)) {
+        ret.put("latitude", lat)
+        ret.put("longitude", lon)
+      }
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("onPhotoResult failed: ${e.message}")

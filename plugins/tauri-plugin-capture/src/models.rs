@@ -93,12 +93,31 @@ pub struct InputDeviceRef {
 
 /// Multi-page CameraX session (T3): every path captured before «Listo».
 /// T4 S2 GPS: `locations` parallels `paths` (`"written" | "none"` per page).
+/// R6 S6: `latitudes`/`longitudes` parallel `paths` with the fix used for
+/// the EXIF write (`None` when the page carries no fix); the UI formats
+/// them as the default place. GPS off always yields `None`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSession {
     pub paths: Vec<String>,
     #[serde(default)]
     pub locations: Vec<String>,
+    #[serde(default)]
+    pub latitudes: Vec<Option<f64>>,
+    #[serde(default)]
+    pub longitudes: Vec<Option<f64>>,
+}
+
+/// R6 S6 current GPS fix for interview defaults (`current_location`):
+/// `None` when GPS is off or no usable fix is available. The UI never
+/// stores or shows coordinates in that case.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentLocation {
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
 }
 
 /// Precise-location permission request result (T4 S2, Settings GPS switch).
@@ -188,12 +207,18 @@ pub struct SuggestCornersResult {
 /// Result of starting a recording: the file being written.
 /// T4 S2: photo captures reuse this shape with an optional `location`
 /// report (`"written" | "none"`); recordings leave it empty.
+/// R6 S6: photo captures also carry the fix (`latitude`/`longitude`)
+/// used for the EXIF write (`None` when GPS is off or without a fix).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartResult {
     pub path: String,
     #[serde(default)]
     pub location: Option<String>,
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
 }
 
 /// Result of stopping a recording. `duration_ms` counts the ADTS frames
@@ -457,11 +482,46 @@ mod tests {
         let session: DocumentSession =
             serde_json::from_str(r#"{"paths":["/data/a.jpg"]}"#).unwrap();
         assert!(session.locations.is_empty());
+        assert!(session.latitudes.is_empty());
+        assert!(session.longitudes.is_empty());
         let with_gps: DocumentSession = serde_json::from_str(
-            r#"{"paths":["/data/a.jpg"],"locations":["written"]}"#,
+            r#"{"paths":["/data/a.jpg"],"locations":["written"],"latitudes":[-34.90569],"longitudes":[null]}"#,
         )
         .unwrap();
         assert_eq!(with_gps.locations, vec!["written".to_string()]);
+        assert_eq!(with_gps.latitudes, vec![Some(-34.90569)]);
+        assert_eq!(with_gps.longitudes, vec![None]);
+    }
+
+    #[test]
+    fn photo_result_coordinates_default_to_none() {
+        // GPS off (or an older native): no fix travels with the photo.
+        let photo: StartResult =
+            serde_json::from_str(r#"{"path":"/data/p.jpg","location":"none"}"#).unwrap();
+        assert_eq!(photo.latitude, None);
+        assert_eq!(photo.longitude, None);
+        let with_fix: StartResult = serde_json::from_str(
+            r#"{"path":"/data/p.jpg","location":"written","latitude":-34.90569,"longitude":-56.16447}"#,
+        )
+        .unwrap();
+        assert_eq!(with_fix.latitude, Some(-34.90569));
+        assert_eq!(with_fix.longitude, Some(-56.16447));
+    }
+
+    #[test]
+    fn current_location_round_trips_with_missing_fix() {
+        // No fix (GPS off): both stay null, never a fabricated zero.
+        let empty: CurrentLocation = serde_json::from_str(r#"{}"#).unwrap();
+        assert_eq!(empty.latitude, None);
+        assert_eq!(empty.longitude, None);
+        let fix: CurrentLocation = serde_json::from_str(
+            r#"{"latitude":-34.90569,"longitude":-56.16447}"#,
+        )
+        .unwrap();
+        assert_eq!(fix.latitude, Some(-34.90569));
+        assert_eq!(fix.longitude, Some(-56.16447));
+        let value = serde_json::to_value(&fix).unwrap();
+        assert_eq!(value["latitude"], -34.90569);
     }
 
     #[test]

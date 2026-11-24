@@ -2,9 +2,10 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList,
-    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
-    RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice,
+    InputDeviceList, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
+    RecordingList, RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult,
+    TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -139,6 +140,12 @@ impl<R: Runtime> Capture<R> {
         let mut payload = serde_json::json!({});
         if let Some(on) = enable { payload["enable"] = serde_json::json!(on); }
         self.invoke("requestLocationPermission", payload).await
+    }
+
+    /// R6 S6 current GPS fix for interview defaults (nulls when GPS is
+    /// off or nothing qualifies).
+    pub async fn current_location(&self) -> Result<CurrentLocation> {
+        self.invoke("currentLocation", serde_json::json!({})).await
     }
 
     /// Small JPEG thumbnail of a stored photo, written to the cache dir.

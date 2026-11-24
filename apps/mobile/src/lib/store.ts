@@ -84,6 +84,8 @@ export interface ItemDetail {
   capturedAt: string;
   metadata: unknown;
   participants: unknown;
+  /** Capture-sourced fields still pending review (R6 S6c). */
+  provisionalFields: string[];
   deleted: boolean;
   pages: PageDetail[];
   files: FileRow[];
@@ -171,6 +173,8 @@ export function createItem(
   capturedAt: string,
   metadataJson: string,
   participantsJson?: string,
+  /** R6 S6c capture-sourced fields pending review (document/photo only). */
+  provisionalFields?: string[],
 ): Promise<ItemDetail> {
   return invoke<ItemDetail>("store_create_item", {
     batch_id: batchId,
@@ -178,6 +182,7 @@ export function createItem(
     captured_at: capturedAt,
     metadata_json: metadataJson,
     participants_json: participantsJson ?? null,
+    provisional_json: provisionalFields ? JSON.stringify(provisionalFields) : null,
   });
 }
 
@@ -193,11 +198,14 @@ export function updateFicha(
   itemId: string,
   metadataJson?: string,
   participantsJson?: string,
+  /** R6 S6c fields the user confirmed (edited or via «Confirmar»). */
+  clearProvisional?: string[],
 ): Promise<ItemDetail> {
   return invoke<ItemDetail>("store_update_ficha", {
     item_id: itemId,
     metadata_json: metadataJson ?? null,
     participants_json: participantsJson ?? null,
+    clear_provisional_json: clearProvisional ? JSON.stringify(clearProvisional) : null,
   });
 }
 

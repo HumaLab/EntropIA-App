@@ -99,33 +99,89 @@ fn check_metadata(value: &serde_json::Value) -> StoreResult<()> {
     }
 }
 
-/// Spanish default title by item type, used when a capture is created
-/// without one (the UI fills the ficha afterwards).
-fn default_title(item_type: &str) -> &'static str {
+/// R6 S6a title base per item type in the app language at creation
+/// (settings `language`; anything but `en` reads Spanish).
+fn numbered_title_base(item_type: &str, lang: &str) -> &'static str {
+    if lang == "en" {
+        return match item_type {
+            "document" => "Document",
+            "photo" => "Photo",
+            _ => "Interview",
+        };
+    }
     match item_type {
-        "document" => "Documento sin título",
-        "photo" => "Foto sin título",
-        _ => "Entrevista sin título",
+        "document" => "Documento",
+        "photo" => "Foto",
+        _ => "Entrevista",
     }
 }
 
-fn with_default_title(metadata_json: &str, item_type: &str) -> StoreResult<String> {
-    let mut value: serde_json::Value = serde_json::from_str(metadata_json)
-        .map_err(|_| "metadata must be valid JSON".to_string())?;
-    let obj = value
-        .as_object_mut()
-        .ok_or_else(|| "metadata must be a JSON object".to_string())?;
-    let missing = match obj.get("title") {
-        Some(serde_json::Value::String(t)) => t.trim().is_empty(),
-        _ => true,
-    };
-    if missing {
-        obj.insert(
-            "title".to_string(),
-            serde_json::Value::String(default_title(item_type).to_string()),
-        );
+/// R6 S6a per-type counter key: global on the phone, never reused.
+fn title_counter_key(item_type: &str) -> String {
+    format!("title.counter.{item_type}")
+}
+
+/// Only `date`/`coverage` may be provisional (R6 S6c); interviews never
+/// carry marks. Returns the fields sorted and deduplicated.
+fn check_provisional(item_type: &str, fields: &[String]) -> StoreResult<Vec<String>> {
+    let mut clean: Vec<String> = Vec::with_capacity(fields.len());
+    for field in fields {
+        if field != "date" && field != "coverage" {
+            return Err("provisional fields are date|coverage only".to_string());
+        }
+        if !clean.contains(field) {
+            clean.push(field.clone());
+        }
     }
-    Ok(value.to_string())
+    clean.sort();
+    if !clean.is_empty() && item_type == "interview" {
+        return Err("interviews carry no provisional fields".to_string());
+    }
+    Ok(clean)
+}
+
+/// Parses the optional JSON array of provisional fields (`None`/`[]` =
+/// nothing pending review). Anything else is rejected.
+fn parse_provisional(raw: Option<&str>) -> StoreResult<Vec<String>> {
+    match raw {
+        None => Ok(Vec::new()),
+        Some(s) => {
+            let value: serde_json::Value = serde_json::from_str(s)
+                .map_err(|_| "provisional must be a JSON array".to_string())?;
+            let arr = value
+                .as_array()
+                .ok_or_else(|| "provisional must be a JSON array".to_string())?;
+            let mut out = Vec::with_capacity(arr.len());
+            for entry in arr {
+                match entry.as_str() {
+                    Some(field) => out.push(field.to_string()),
+                    None => return Err("provisional must be a JSON array".to_string()),
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Reads the stored provisional marks of one item (lenient: anything
+/// unreadable or outside `date`/`coverage` reads as unmarked).
+fn provisional_of(raw: &str) -> Vec<String> {
+    let value: serde_json::Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = value.as_array() {
+        for entry in arr {
+            if let Some(field @ ("date" | "coverage")) = entry.as_str() {
+                if !out.contains(&field.to_string()) {
+                    out.push(field.to_string());
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn check_participants(value: &serde_json::Value) -> StoreResult<()> {
@@ -457,15 +513,13 @@ impl Store {
         captured_at: &str,
         metadata_json: &str,
         participants_json: Option<&str>,
+        provisional_json: Option<&str>,
     ) -> StoreResult<ItemDetail> {
         if !matches!(item_type, "document" | "photo" | "interview") {
             return Err("type must be document|photo|interview".to_string());
         }
         check_captured_at(captured_at)?;
-        // A new capture starts with a default title so the user can shoot
-        // first and fill the ficha later; the manifest still gets a title.
-        let metadata_json = with_default_title(metadata_json, item_type)?;
-        let metadata = parse_metadata(&metadata_json)?;
+        let provisional = check_provisional(item_type, &parse_provisional(provisional_json)?)?;
         if !matches!(item_type, "interview") {
             if let Some(raw) = participants_json {
                 let value: serde_json::Value = serde_json::from_str(raw)
@@ -480,8 +534,12 @@ impl Store {
         if matches!(item_type, "interview") {
             check_participants(&participants)?;
         }
-        let conn = self.conn.lock().map_err(lock_err)?;
-        let batch: Option<String> = conn
+        // The counter, the insert and the interview consent row move in one
+        // transaction: a numbered title is never assigned twice and a crash
+        // never leaves a consumed number without its item (R6 S6a).
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let batch: Option<String> = tx
             .query_row(
                 "SELECT id FROM batches WHERE id = ?1",
                 rusqlite::params![batch_id],
@@ -492,12 +550,61 @@ impl Store {
         if batch.is_none() {
             return Err("batch not found".to_string());
         }
+        let mut metadata: serde_json::Value = serde_json::from_str(metadata_json)
+            .map_err(|_| "metadata must be valid JSON".to_string())?;
+        let obj = metadata
+            .as_object_mut()
+            .ok_or_else(|| "metadata must be a JSON object".to_string())?;
+        let missing_title = match obj.get("title") {
+            Some(serde_json::Value::String(t)) => t.trim().is_empty(),
+            _ => true,
+        };
+        if missing_title {
+            // A new capture starts with a numbered title so the user can
+            // shoot first and fill the ficha later; the manifest still
+            // gets a title. The per-type counter is global on the phone
+            // and never reused, even when items are deleted.
+            let lang: String = tx
+                .query_row("SELECT value FROM settings WHERE key = 'language'", [], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_else(|| "es".to_string());
+            let key = title_counter_key(item_type);
+            let current: i64 = tx
+                .query_row(
+                    "SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1",
+                    rusqlite::params![key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0);
+            let next = current.max(0) + 1;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![key, next.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+            obj.insert(
+                "title".to_string(),
+                serde_json::Value::String(format!(
+                    "{} {:05}",
+                    numbered_title_base(item_type, &lang),
+                    next
+                )),
+            );
+        }
+        check_metadata(&metadata)?;
         let id = uuid::Uuid::new_v4().to_string();
         let created_at = now_rfc3339();
-        conn.execute(
+        let provisional_json = serde_json::to_string(&provisional).map_err(|e| e.to_string())?;
+        tx.execute(
             "INSERT INTO items (id, batch_id, type, revision, captured_at, metadata_json,
-                                participants_json, deleted, created_at)
-             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, 0, ?7)",
+                                participants_json, provisional_json, deleted, created_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, 0, ?8)",
             rusqlite::params![
                 id,
                 batch_id,
@@ -505,6 +612,7 @@ impl Store {
                 captured_at,
                 metadata.to_string(),
                 participants.to_string(),
+                provisional_json,
                 created_at
             ],
         )
@@ -512,7 +620,7 @@ impl Store {
         if matches!(item_type, "interview") {
             // Snapshot the current consent formula so the package carries the
             // exact text that was read on site, even if Ajustes change later.
-            let formula: String = conn
+            let formula: String = tx
                 .query_row(
                     "SELECT value FROM settings WHERE key = 'consent.formula'",
                     [],
@@ -521,7 +629,7 @@ impl Store {
                 .optional()
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
-            let formula_version: i64 = conn
+            let formula_version: i64 = tx
                 .query_row(
                     "SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'consent.formula_version'",
                     [],
@@ -530,7 +638,7 @@ impl Store {
                 .optional()
                 .map_err(|e| e.to_string())?
                 .unwrap_or(1);
-            conn.execute(
+            tx.execute(
                 "INSERT INTO consent (item_id, status, start_ms, end_ms, marked_later,
                                       marked_by, marked_at, formula, formula_version,
                                       allow_transcription_service, allow_cloud_storage)
@@ -539,6 +647,7 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         }
+        tx.commit().map_err(|e| e.to_string())?;
         drop(conn);
         self.get_item(&id)
     }
@@ -613,16 +722,20 @@ impl Store {
         item_id: &str,
         metadata_json: Option<&str>,
         participants_json: Option<&str>,
+        clear_provisional_json: Option<&str>,
     ) -> StoreResult<ItemDetail> {
-        if metadata_json.is_none() && participants_json.is_none() {
+        if metadata_json.is_none()
+            && participants_json.is_none()
+            && clear_provisional_json.is_none()
+        {
             return Err("nothing to update".to_string());
         }
         let conn = self.conn.lock().map_err(lock_err)?;
-        let (item_type, deleted): (String, i64) = conn
-            .query_row(
-                "SELECT type, deleted FROM items WHERE id = ?1",
+        let (item_type, deleted, stored_metadata, stored_provisional): (String, i64, String, String) =
+            conn.query_row(
+                "SELECT type, deleted, metadata_json, provisional_json FROM items WHERE id = ?1",
                 rusqlite::params![item_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?
@@ -630,11 +743,40 @@ impl Store {
         if deleted != 0 {
             return Err("item is deleted".to_string());
         }
+        let mut provisional = provisional_of(&stored_provisional);
+        // Explicit confirms («Confirmar» without editing): the value stays,
+        // the mark goes (R6 S6c).
+        let clear = check_provisional(&item_type, &parse_provisional(clear_provisional_json)?)?;
         if let Some(raw) = metadata_json {
             let value = parse_metadata(raw)?;
+            // Editing a marked field clears its mark too: compare against
+            // the stored ficha so the UI cannot forget the confirm path.
+            let stored: serde_json::Value = serde_json::from_str(&stored_metadata)
+                .unwrap_or(serde_json::Value::Null);
+            let edited: Vec<String> = provisional
+                .iter()
+                .filter(|field| stored.get(field) != value.get(field))
+                .cloned()
+                .collect();
+            for field in edited.into_iter().chain(clear.clone()) {
+                provisional.retain(|marked| marked != &field);
+            }
+            let provisional_json =
+                serde_json::to_string(&provisional).map_err(|e| e.to_string())?;
             conn.execute(
-                "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
-                rusqlite::params![value.to_string(), item_id],
+                "UPDATE items SET metadata_json = ?1, provisional_json = ?2 WHERE id = ?3",
+                rusqlite::params![value.to_string(), provisional_json, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else if !clear.is_empty() {
+            for field in &clear {
+                provisional.retain(|marked| marked != field);
+            }
+            let provisional_json =
+                serde_json::to_string(&provisional).map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE items SET provisional_json = ?1 WHERE id = ?2",
+                rusqlite::params![provisional_json, item_id],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1514,17 +1656,18 @@ impl Store {
     }
 
     fn get_item_locked(&self, conn: &Connection, id: &str) -> StoreResult<ItemDetail> {
-        let (batch_id, item_type, revision, captured_at, metadata_raw, participants_raw, deleted): (
+        let (batch_id, item_type, revision, captured_at, metadata_raw, participants_raw, provisional_raw, deleted): (
             String,
             String,
             i64,
+            String,
             String,
             String,
             String,
             i64,
         ) = conn
             .query_row(
-                "SELECT batch_id, type, revision, captured_at, metadata_json, participants_json, deleted
+                "SELECT batch_id, type, revision, captured_at, metadata_json, participants_json, provisional_json, deleted
                  FROM items WHERE id = ?1",
                 rusqlite::params![id],
                 |row| {
@@ -1536,6 +1679,7 @@ impl Store {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
+                        row.get(7)?,
                     ))
                 },
             )
@@ -1595,6 +1739,7 @@ impl Store {
             consent,
             markers,
             exportable,
+            provisional_fields: provisional_of(&provisional_raw),
         })
     }
 

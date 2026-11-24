@@ -5,7 +5,9 @@
   import {
     FICHA_FIELDS,
     applyFichaDefaults,
+    editedProvisionalFields,
     normalizeFicha,
+    parseProvisionalFields,
     validateFicha,
     type FichaInput,
     type ItemType,
@@ -70,12 +72,17 @@
   let saving = $state(false);
   let error = $state<string | null>(null);
   let saved = $state(false);
+  // R6 S6c capture-sourced fields pending review (date/place on
+  // documents and photos); `confirmed` stages «Confirmar» taps.
+  const marked: string[] = $derived(parseProvisionalFields(item.provisionalFields));
+  let confirmed = $state<string[]>([]);
 
   // Refresh when another screen saves the same item.
   $effect(() => {
     void item.revision;
     values = initialValues();
     participants = initialParticipants();
+    confirmed = [];
   });
 
   function errorMessage(keys: string[]): string {
@@ -83,6 +90,13 @@
     if (keys.includes("fieldNotForType")) return s.fichaNotForType;
     if (keys.includes("tooManySubjects")) return s.tooManySubjects;
     return s.fichaTooLong;
+  }
+
+  /** «Confirmar» on a marked field: keep the value, clear the mark. */
+  async function confirmField(field: string): Promise<void> {
+    if (!marked.includes(field) || confirmed.includes(field)) return;
+    confirmed = [...confirmed, field];
+    await submitSave();
   }
 
   function participantErrorMessage(keys: string[]): string | null {
@@ -125,7 +139,18 @@
         participantsJson = JSON.stringify(rows);
       }
       const { metadata } = normalizeFicha(merged, itemType);
-      const detail = await updateFicha(item.id, JSON.stringify(metadata), participantsJson);
+      // Editing a marked field clears its mark; «Confirmar» without
+      // editing stages the field explicitly. The store also clears on
+      // value change, so the mark cannot survive a forgotten confirm.
+      const edited = editedProvisionalFields(initialValues(), { ...values }, marked);
+      const clearList = [...new Set([...edited, ...confirmed])];
+      const detail = await updateFicha(
+        item.id,
+        JSON.stringify(metadata),
+        participantsJson,
+        clearList,
+      );
+      confirmed = [];
       saved = true;
       onSaved(detail);
     } catch (failure) {
@@ -187,6 +212,19 @@
   {#each FICHA_FIELDS[itemType] as field (field)}
     <div class="field">
       <label class="field-label" for={`ficha-${item.id}-${field}`}>{FIELD_LABEL[field]}</label>
+      {#if (field === "date" || field === "coverage") && marked.includes(field) && !confirmed.includes(field)}
+        <span class="mark-row">
+          <span class="chip chip-warn"><Icon name="info" size={12} />{s.provisionalChip}</span>
+          <button
+            type="button"
+            class="btn btn-ghost confirm-btn"
+            onclick={() => void confirmField(field)}
+            disabled={saving}
+          >
+            {s.confirmField}
+          </button>
+        </span>
+      {/if}
       {#if field === "description" || field === "rights"}
         <textarea id={`ficha-${item.id}-${field}`} bind:value={values[field]} rows="3" disabled={saving}></textarea>
       {:else}
@@ -246,6 +284,26 @@
     font-size: var(--fs-base);
     font-weight: 600;
     padding: 0 var(--sp-2);
+  }
+
+  /* R6 S6c provisional mark: chip + ≥48px confirm button. */
+  .mark-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    margin-bottom: var(--sp-1);
+  }
+
+  .chip-warn {
+    color: var(--warning);
+    border-color: rgba(216, 173, 106, 0.45);
+  }
+
+  .confirm-btn {
+    min-height: 48px;
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--fs-base);
   }
 
   .participant {

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   FICHA_FIELDS,
   applyFichaDefaults,
+  editedProvisionalFields,
   normalizeFicha,
+  parseProvisionalFields,
   parseSubjects,
   validateFicha,
 } from "./ficha";
@@ -51,6 +53,37 @@ describe("normalizeFicha", () => {
     const out = normalizeFicha({ title: "Mesa", language: "es", source: "caja 3" }, "photo");
     expect(out.metadata).not.toHaveProperty("language");
     expect(out.metadata.source).toBe("caja 3");
+  });
+});
+
+describe("provisional fields (R6 S6c)", () => {
+  it("parses the stored marks, dropping anything outside date/coverage", () => {
+    expect(parseProvisionalFields(["date", "coverage"])).toEqual(["date", "coverage"]);
+    expect(parseProvisionalFields(["coverage", "date", "date", "title"])).toEqual([
+      "coverage",
+      "date",
+    ]);
+    expect(parseProvisionalFields([])).toEqual([]);
+    expect(parseProvisionalFields(null)).toEqual([]);
+    expect(parseProvisionalFields("date")).toEqual([]);
+  });
+
+  it("editing a marked field clears its mark", () => {
+    const initial = { title: "Carta", date: "2026-11-24 17:05", coverage: "AGN" };
+    expect(
+      editedProvisionalFields(initial, { ...initial, date: "1923?" }, ["date", "coverage"]),
+    ).toEqual(["date"]);
+    expect(editedProvisionalFields(initial, { ...initial }, ["date", "coverage"])).toEqual([]);
+  });
+
+  it("ignores whitespace-only edits and unmarked fields", () => {
+    const initial = { title: "Carta", date: "2026-11-24 17:05" };
+    expect(
+      editedProvisionalFields(initial, { ...initial, date: "  2026-11-24 17:05  " }, ["date"]),
+    ).toEqual([]);
+    expect(
+      editedProvisionalFields(initial, { ...initial, title: "Otra" }, ["date"]),
+    ).toEqual([]);
   });
 });
 

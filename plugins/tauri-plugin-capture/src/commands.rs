@@ -1,9 +1,10 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice,
-    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
-    StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto,
+    InputDevice, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
+    RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
+    ThumbnailInfo,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
@@ -94,6 +95,16 @@ pub(crate) async fn request_location_permission<R: Runtime>(
     enable: Option<bool>,
 ) -> Result<LocationPermission> {
     app.capture().request_location_permission(enable).await
+}
+
+/// R6 S6 current GPS fix for interview defaults: the freshest usable
+/// last-known fix, or nulls when GPS is off or nothing qualifies. Never
+/// throws for a missing fix; the UI falls back to the Ajustes place.
+#[command]
+pub(crate) async fn current_location<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<CurrentLocation> {
+    app.capture().current_location().await
 }
 
 /// Small JPEG thumbnail for a stored photo, written to the cache dir (T3).

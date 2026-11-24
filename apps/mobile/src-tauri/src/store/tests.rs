@@ -50,6 +50,7 @@ impl Fixture {
                 "2026-11-23T10:20:00-03:00",
                 r#"{"title":"Carta de 1923"}"#,
                 None,
+                None,
             )
             .unwrap()
             .id
@@ -63,6 +64,7 @@ impl Fixture {
                 "2026-11-23T11:05:00-03:00",
                 r#"{"title":"Entrevista a J. G.","language":"es"}"#,
                 Some(r#"[{"name":"Ana","role":"interviewer"}]"#),
+                None,
             )
             .unwrap()
             .id
@@ -131,7 +133,7 @@ fn revision_bumps_on_every_kind_of_change() {
     // Ficha.
     let d = f
         .store
-        .update_ficha(&doc, Some(r#"{"title":"Carta, rev 2"}"#), None)
+        .update_ficha(&doc, Some(r#"{"title":"Carta, rev 2"}"#), None, None)
         .unwrap();
     assert_eq!(d.revision, 2);
     // Add page (registers its original in the same op: still a single bump).
@@ -437,7 +439,7 @@ fn receipt_confirm_and_bulk_delete_eligibility() {
 
     // Change one item after the export: it drops out of the bulk set.
     f.store
-        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None)
+        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None, None)
         .unwrap();
     // Restrict consent after the export: the interview drops out too.
     f.store
@@ -525,6 +527,7 @@ fn register_file_streams_sha256_and_bytes() {
             "2026-11-23T12:00:00-03:00",
             r#"{"title":"Mesa de trabajo"}"#,
             None,
+            None,
         )
         .unwrap()
         .id;
@@ -545,6 +548,7 @@ fn register_file_streams_sha256_and_bytes() {
             "photo",
             "2026-11-23T12:00:00-03:00",
             r#"{"title":"Otra"}"#,
+            None,
             None,
         )
         .unwrap()
@@ -570,7 +574,7 @@ fn ficha_requires_title_and_valid_json() {
     let batch = f.batch("caja 12");
     assert!(f
         .store
-        .create_item(batch.as_str(), "document", "2026-11-23T10:20:00-03:00", "not json", None)
+        .create_item(batch.as_str(), "document", "2026-11-23T10:20:00-03:00", "not json", None, None)
         .is_err());
     // A new capture without a title gets the default one (the user fills the
     // ficha after shooting); editing the ficha later still requires a title.
@@ -581,6 +585,7 @@ fn ficha_requires_title_and_valid_json() {
             "document",
             "2026-11-23T10:20:00-03:00",
             r#"{"description":"sin título"}"#,
+            None,
             None,
         )
         .is_ok());
@@ -593,22 +598,23 @@ fn ficha_requires_title_and_valid_json() {
             "2026-11-23",
             r#"{"title":"x"}"#,
             None,
+            None,
         )
         .is_err());
     let doc = f.doc(&batch);
     assert!(f
         .store
-        .update_ficha(&doc, Some(r#"{"description":"sigue sin título"}"#), None)
+        .update_ficha(&doc, Some(r#"{"description":"sigue sin título"}"#), None, None)
         .is_err());
     // Participants default to empty and validate roles.
     let iv = f.interview(&batch);
     assert!(f
         .store
-        .update_ficha(&iv, None, Some(r#"[{"name":"X","role":"cameraman"}]"#))
+        .update_ficha(&iv, None, Some(r#"[{"name":"X","role":"cameraman"}]"#), None)
         .is_err());
     let detail = f
         .store
-        .update_ficha(&iv, None, Some(r#"[{"name":"J.","role":"interviewee"}]"#))
+        .update_ficha(&iv, None, Some(r#"[{"name":"J.","role":"interviewee"}]"#), None)
         .unwrap();
     assert_eq!(detail.revision, 2);
 }
@@ -624,6 +630,7 @@ fn photo_items_take_no_pages_and_documents_take_no_loose_files() {
             "photo",
             "2026-11-23T12:00:00-03:00",
             r#"{"title":"F"}"#,
+            None,
             None,
         )
         .unwrap()
@@ -765,6 +772,7 @@ fn photo_edited_replaces_the_single_edited_version() {
             "2026-11-23T12:00:00-03:00",
             r#"{"title":"Mesa de trabajo"}"#,
             None,
+            None,
         )
         .unwrap()
         .id;
@@ -802,25 +810,30 @@ fn batch_names_validate_and_rename_stamps() {
 }
 
 #[test]
-fn new_capture_without_title_gets_default_title() {
+fn new_capture_without_title_gets_numbered_title() {
+    // R6 S6a: untouched or blank titles become `Documento 00001` and
+    // friends; the explicit-title case below keeps its title and takes
+    // no number.
     let f = Fixture::new();
     let batch = f.batch("Caja 1");
     for (kind, expected) in [
-        ("document", "Documento sin título"),
-        ("photo", "Foto sin título"),
+        ("document", "Documento 00001"),
+        ("photo", "Foto 00001"),
+        ("interview", "Entrevista 00001"),
     ] {
         let item = f
             .store
-            .create_item(&batch, kind, "2026-11-24T01:53:00-03:00", "{}", None)
+            .create_item(&batch, kind, "2026-11-24T01:53:00-03:00", "{}", None, None)
             .unwrap();
         let detail = f.store.get_item(&item.id).unwrap();
         assert_eq!(detail.metadata["title"], expected);
+        assert!(detail.provisional_fields.is_empty());
     }
     let blank = f
         .store
-        .create_item(&batch, "document", "2026-11-24T01:53:00-03:00", r#"{"title":"  "}"#, None)
+        .create_item(&batch, "document", "2026-11-24T01:53:00-03:00", r#"{"title":"  "}"#, None, None)
         .unwrap();
-    assert_eq!(f.store.get_item(&blank.id).unwrap().metadata["title"], "Documento sin título");
+    assert_eq!(f.store.get_item(&blank.id).unwrap().metadata["title"], "Documento 00002");
 }
 
 #[test]
@@ -961,7 +974,7 @@ fn bulk_delete_removes_exactly_the_unchanged_exported_set_and_its_zip() {
     f.store.confirm_receipt(&export.id, &export.expected_receipt).unwrap();
     // Change one item and restrict consent after the export: both drop out.
     f.store
-        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None)
+        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None, None)
         .unwrap();
     f.store
         .set_consent(
@@ -1138,4 +1151,169 @@ fn add_edited_rejects_unknown_filter() {
     // A rejected filter stores nothing and bumps no revision.
     assert_eq!(f.store.get_item(&doc).unwrap().revision, rev_before);
     assert!(std::path::Path::new(&ed).exists());
+}
+
+// --- R6 S6a: numbered titles --------------------------------------------
+
+#[test]
+fn numbered_titles_count_per_type_and_never_reuse() {
+    let f = Fixture::new();
+    let batch = f.batch("Caja 1");
+    let at = "2026-11-24T10:00:00-03:00";
+    let d1 = f.store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    let d2 = f.store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    let p1 = f.store.create_item(&batch, "photo", at, "{}", None, None).unwrap();
+    assert_eq!(f.store.get_item(&d1.id).unwrap().metadata["title"], "Documento 00001");
+    assert_eq!(f.store.get_item(&d2.id).unwrap().metadata["title"], "Documento 00002");
+    assert_eq!(f.store.get_item(&p1.id).unwrap().metadata["title"], "Foto 00001");
+    // An explicit title keeps its text and takes no number.
+    let named = f
+        .store
+        .create_item(&batch, "document", at, r#"{"title":"Carta"}"#, None, None)
+        .unwrap();
+    assert_eq!(f.store.get_item(&named.id).unwrap().metadata["title"], "Carta");
+    let d3 = f.store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    assert_eq!(f.store.get_item(&d3.id).unwrap().metadata["title"], "Documento 00003");
+    // Deleting items never reuses numbers.
+    f.store.delete_item(&d1.id).unwrap();
+    f.store.delete_item(&d2.id).unwrap();
+    let d4 = f.store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    assert_eq!(f.store.get_item(&d4.id).unwrap().metadata["title"], "Documento 00004");
+}
+
+#[test]
+fn numbered_titles_follow_the_app_language() {
+    let f = Fixture::new();
+    f.store.set_setting("language", "en").unwrap();
+    let batch = f.batch("Box 1");
+    let at = "2026-11-24T10:00:00-03:00";
+    let d = f.store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    let p = f.store.create_item(&batch, "photo", at, "{}", None, None).unwrap();
+    let i = f.store.create_item(&batch, "interview", at, "{}", None, None).unwrap();
+    assert_eq!(f.store.get_item(&d.id).unwrap().metadata["title"], "Document 00001");
+    assert_eq!(f.store.get_item(&p.id).unwrap().metadata["title"], "Photo 00001");
+    assert_eq!(f.store.get_item(&i.id).unwrap().metadata["title"], "Interview 00001");
+}
+
+#[test]
+fn title_counter_survives_reopen() {
+    // The counter lives in the Rust store (settings rows), so a restart
+    // keeps numbering without reuse.
+    let base = std::env::temp_dir().join(format!(
+        "entropia-counter-test-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let files_dir = base.join("files");
+    let db_path = base.join("store.db");
+    let batch = {
+        let store = Store::open(&db_path, &files_dir).unwrap();
+        let batch = store.create_batch("Caja 1").unwrap().id;
+        let first = store
+            .create_item(&batch, "document", "2026-11-24T10:00:00-03:00", "{}", None, None)
+            .unwrap();
+        assert_eq!(store.get_item(&first.id).unwrap().metadata["title"], "Documento 00001");
+        batch
+    };
+    let store = Store::open(&db_path, &files_dir).unwrap();
+    let second = store
+        .create_item(&batch, "document", "2026-11-24T10:00:00-03:00", "{}", None, None)
+        .unwrap();
+    assert_eq!(store.get_item(&second.id).unwrap().metadata["title"], "Documento 00002");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// --- R6 S6c: provisional marks ------------------------------------------
+
+#[test]
+fn provisional_marks_store_and_clear_on_edit_or_confirm() {
+    let f = Fixture::new();
+    let batch = f.batch("Caja 1");
+    let at = "2026-11-24T10:00:00-03:00";
+    let doc = f
+        .store
+        .create_item(
+            &batch,
+            "document",
+            at,
+            r#"{"title":"Carta","date":"2026-11-24 10:00","coverage":"-34.90, -56.16"}"#,
+            None,
+            Some(r#"["coverage","date"]"#),
+        )
+        .unwrap();
+    // Stored sorted and deduplicated.
+    assert_eq!(
+        f.store.get_item(&doc.id).unwrap().provisional_fields,
+        vec!["coverage".to_string(), "date".to_string()]
+    );
+    // Editing one marked field clears only that mark (and bumps once).
+    let rev_before = f.store.get_item(&doc.id).unwrap().revision;
+    let updated = f
+        .store
+        .update_ficha(
+            &doc.id,
+            Some(r#"{"title":"Carta","date":"1923?","coverage":"-34.90, -56.16"}"#),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated.provisional_fields, vec!["coverage".to_string()]);
+    assert_eq!(updated.revision, rev_before + 1);
+    // Confirming without editing clears the rest, explicitly.
+    let confirmed = f
+        .store
+        .update_ficha(&doc.id, None, None, Some(r#"["coverage"]"#))
+        .unwrap();
+    assert!(confirmed.provisional_fields.is_empty());
+    // Saving identical values without a confirm keeps the marks.
+    let doc2 = f
+        .store
+        .create_item(
+            &batch,
+            "photo",
+            at,
+            r#"{"title":"Foto","date":"2026-11-24 10:00"}"#,
+            None,
+            Some(r#"["date"]"#),
+        )
+        .unwrap();
+    let untouched = f
+        .store
+        .update_ficha(
+            &doc2.id,
+            Some(r#"{"title":"Foto","date":"2026-11-24 10:00"}"#),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(untouched.provisional_fields, vec!["date".to_string()]);
+}
+
+#[test]
+fn provisional_marks_rejected_for_interviews_and_unknown_fields() {
+    let f = Fixture::new();
+    let batch = f.batch("Caja 1");
+    let at = "2026-11-24T10:00:00-03:00";
+    // Interviews are never marked (S6b trusts the recording time/place).
+    assert!(f
+        .store
+        .create_item(&batch, "interview", at, r#"{"title":"E"}"#, None, Some(r#"["date"]"#))
+        .is_err());
+    // Only date/coverage may be marked, as a JSON array.
+    assert!(f
+        .store
+        .create_item(&batch, "document", at, r#"{"title":"D"}"#, None, Some(r#"["title"]"#))
+        .is_err());
+    assert!(f
+        .store
+        .create_item(&batch, "document", at, r#"{"title":"D"}"#, None, Some(r#""date""#))
+        .is_err());
+    // Clearing unknown fields is rejected too.
+    let doc = f
+        .store
+        .create_item(&batch, "document", at, r#"{"title":"D"}"#, None, None)
+        .unwrap();
+    assert!(f.store.update_ficha(&doc.id, None, None, Some(r#"["title"]"#)).is_err());
+    // Nothing to update still errors, even with an empty clear list only.
+    assert!(f.store.update_ficha(&doc.id, None, None, None).is_err());
 }

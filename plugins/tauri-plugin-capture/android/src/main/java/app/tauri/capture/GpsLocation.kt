@@ -25,6 +25,20 @@ object GpsLocation {
   const val LOCATION_WRITTEN = "written"
   const val LOCATION_NONE = "none"
 
+  /**
+   * R6 S6 coordinate transport: a page without a fix travels as
+   * `Double.NaN` in the `latitudes`/`longitudes` double-array extras
+   * (NaN never crosses JSON: the plugin maps it to null, and the UI
+   * treats it as no fix). GPS off always yields no fix.
+   */
+  val NO_FIX_COORD = Double.NaN
+
+  /** Nullable fix component to the double-array transport value. */
+  fun coordOrNaN(value: Double?): Double = value ?: NO_FIX_COORD
+
+  /** True when a transported coordinate is a real fix (not the sentinel). */
+  fun isFixCoord(value: Double): Boolean = !value.isNaN()
+
   data class Fix(
     val latitude: Double,
     val longitude: Double,

@@ -19,7 +19,13 @@
   import TopBar from "./lib/ui/TopBar.svelte";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { friendlyBackendError } from "./lib/errors";
-  import { loadLanguage } from "./lib/settings";
+  import {
+    loadFichaDefaultsForm,
+    loadGpsEnabled,
+    loadLanguage,
+  } from "./lib/settings";
+  import { buildNewItemDefaults } from "./lib/defaults";
+  import { currentLocation } from "./lib/capture";
   import {
     bulkNoticeKey,
     formatBulkDeletedNotice,
@@ -300,22 +306,81 @@
       // camera returned at least one image, so a cancelled shot leaves no
       // empty item behind. The GPS setting travels on this first capture
       // too, and a missing fix shows the same notice as the item screens.
+      // R6 S6: the ficha defaults to the capture date/place plus the
+      // Ajustes defaults; the Rust store numbers the title. GPS off never
+      // yields coordinates (the extractors return null then).
+      const now = new Date();
+      const capturedAt = now.toISOString();
+      const appLang = getLang();
+      const settings = await loadFichaDefaultsForm().catch(() => ({
+        name: "",
+        coverage: "",
+        language: "",
+        source: "",
+        rights: "",
+      }));
       if (itemType === "document") {
         const first = await captureFirstDocument();
         if (first.paths.length === 0) return;
         if (first.noFix) captureNotice = s.gpsNoFixNotice;
-        const item = await createItem(batchId, "document", new Date().toISOString(), "{}");
+        const defaults = buildNewItemDefaults({
+          itemType,
+          now,
+          coords: first.coords,
+          settings,
+          appLang,
+        });
+        const item = await createItem(
+          batchId,
+          "document",
+          capturedAt,
+          JSON.stringify(defaults.metadata),
+          undefined,
+          defaults.provisional,
+        );
         for (const path of first.paths) await addPage(item.id, path);
         go({ screen: "document", itemId: item.id });
       } else if (itemType === "photo") {
         const first = await captureFirstPhoto();
         if (!first.path) return;
         if (first.noFix) captureNotice = s.gpsNoFixNotice;
-        const item = await createItem(batchId, "photo", new Date().toISOString(), "{}");
+        const defaults = buildNewItemDefaults({
+          itemType,
+          now,
+          coords: first.coords,
+          settings,
+          appLang,
+        });
+        const item = await createItem(
+          batchId,
+          "photo",
+          capturedAt,
+          JSON.stringify(defaults.metadata),
+          undefined,
+          defaults.provisional,
+        );
         await registerFile(item.id, "original", first.path);
         go({ screen: "photo", itemId: item.id });
       } else {
-        const item = await createItem(batchId, itemType, new Date().toISOString(), "{}");
+        // Interviews trust the recording time and place (S6b, unmarked):
+        // the fix is read now so the pre-recording ficha already shows it.
+        const gpsEnabled = await loadGpsEnabled().catch(() => false);
+        const coords = gpsEnabled ? await currentLocation() : null;
+        const defaults = buildNewItemDefaults({
+          itemType,
+          now,
+          coords,
+          settings,
+          appLang,
+        });
+        const item = await createItem(
+          batchId,
+          itemType,
+          capturedAt,
+          JSON.stringify(defaults.metadata),
+          defaults.participants.length > 0 ? JSON.stringify(defaults.participants) : undefined,
+          undefined,
+        );
         go({ screen: "interview", itemId: item.id });
       }
     } catch (error) {

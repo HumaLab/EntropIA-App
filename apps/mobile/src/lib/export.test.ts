@@ -9,6 +9,7 @@ import {
   formatBulkDeletedNotice,
   formatFingerprint,
   formatShortDateTime,
+  formatUnreviewedNotice,
   isDoneStale,
   isPackageItemsGone,
   isReceiptCodeValid,
@@ -38,8 +39,30 @@ function planWith(toExport: number, excluded: number): ExportPlan {
     })),
     totalBytes: toExport * 10,
     freeBytes: 1_000_000,
+    unreviewedCount: 0,
   };
 }
+
+describe("formatUnreviewedNotice", () => {
+  it("warns how many items skip unconfirmed fields", () => {
+    expect(formatUnreviewedNotice(3, "es")).toBe(
+      "3 ítems con fecha o lugar sin revisar: no se exportan esos campos",
+    );
+    expect(formatUnreviewedNotice(1, "es")).toBe(
+      "1 ítem con fecha o lugar sin revisar: no se exporta ese campo",
+    );
+    expect(formatUnreviewedNotice(0, "es")).toBe("");
+  });
+
+  it("warns in English when asked", () => {
+    expect(formatUnreviewedNotice(2, "en")).toBe(
+      "2 items with unreviewed date or place: those fields are not exported",
+    );
+    expect(formatUnreviewedNotice(1, "en")).toBe(
+      "1 item with unreviewed date or place: that field is not exported",
+    );
+  });
+});
 
 describe("progressPercent", () => {
   it("maps current/total to 0–100", () => {

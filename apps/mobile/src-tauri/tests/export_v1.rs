@@ -148,6 +148,7 @@ fn seed_store(f: &Fixture) -> (String, String, String, String) {
             "2026-11-23T10:20:00-03:00",
             r#"{"title":"Carta de 1923","date":"1923?"}"#,
             None,
+            None,
         )
         .unwrap();
     let p1 = f.capture("doc-p1.jpg", &jpeg_bytes(8, 8, 0x11));
@@ -166,6 +167,7 @@ fn seed_store(f: &Fixture) -> (String, String, String, String) {
             "2026-11-23T10:20:00-03:00",
             r#"{"title":"Foto del muelle"}"#,
             None,
+            None,
         )
         .unwrap();
     let ph = f.capture("photo.jpg", &jpeg_bytes(8, 8, 0x44));
@@ -182,6 +184,7 @@ fn seed_store(f: &Fixture) -> (String, String, String, String) {
             "2026-11-23T11:05:00-03:00",
             r#"{"title":"Entrevista a J. G.","language":"es"}"#,
             Some(r#"[{"name":"Ana","role":"interviewer"},{"name":"J. G.","role":"interviewee"}]"#),
+            None,
         )
         .unwrap();
     let audio = adts_bytes(10);
@@ -218,6 +221,7 @@ fn seed_store(f: &Fixture) -> (String, String, String, String) {
             "interview",
             "2026-11-23T11:05:00-03:00",
             r#"{"title":"Entrevista pendiente","language":"es"}"#,
+            None,
             None,
         )
         .unwrap();
@@ -408,6 +412,7 @@ fn export_refuses_over_limits() {
             "document",
             "2026-11-23T10:20:00-03:00",
             r#"{"title":"Sin páginas"}"#,
+            None,
             None,
         )
         .unwrap();

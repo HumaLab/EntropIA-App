@@ -15,6 +15,7 @@
     fetchExportPlan,
     formatBulkConfirm,
     formatFingerprint,
+    formatUnreviewedNotice,
     isDoneStale,
     isPackageItemsGone,
     isReceiptCodeValid,
@@ -363,6 +364,11 @@
     <section class="card" aria-label={s.exportTitle}>
       <h3 class="eyebrow">{s.exportTitle}</h3>
       <p class="summary">{exportSummaryLine(p, lang)}</p>
+      {#if p.unreviewedCount > 0}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{formatUnreviewedNotice(p.unreviewedCount, lang)}</span>
+        </div>
+      {/if}
       <dl class="facts">
         <div>
           <dt>{s.exportToExport}</dt>

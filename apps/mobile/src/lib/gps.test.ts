@@ -3,9 +3,12 @@ import {
   buildCapturePhotoArgs,
   buildDocumentSessionArgs,
   buildEditPhotoArgs,
+  formatCoordinates,
   parseCaptureLocation,
   parseLocationPermission,
+  photoCoords,
   resolveGpsToggleAfterPermission,
+  sessionCoords,
 } from "./gps";
 
 describe("gps capture args", () => {
@@ -29,6 +32,44 @@ describe("gps capture args", () => {
     expect(parseCaptureLocation({ locations: ["written", "none"] }, 0)).toBe("written");
     expect(parseCaptureLocation({ locations: ["written", "none"] }, 1)).toBe("none");
     expect(parseCaptureLocation({ locations: [] }, 0)).toBe("none");
+  });
+});
+
+describe("coordinates (R6 S6)", () => {
+  it("formats a fix as lat, lon with 5 decimals", () => {
+    expect(formatCoordinates(-34.90569, -56.16447)).toBe("-34.90569, -56.16447");
+    expect(formatCoordinates(0, 0)).toBe("0.00000, 0.00000");
+  });
+
+  it("rejects non-finite coordinates", () => {
+    expect(formatCoordinates(Number.NaN, -56.16447)).toBeNull();
+    expect(formatCoordinates(-34.9, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(formatCoordinates("x", -56.16447)).toBeNull();
+    expect(formatCoordinates(undefined, undefined)).toBeNull();
+  });
+
+  it("takes the first usable fix of a document session", () => {
+    expect(
+      sessionCoords({ latitudes: [null, -34.90569], longitudes: [null, -56.16447] }, true),
+    ).toEqual({ latitude: -34.90569, longitude: -56.16447 });
+    expect(sessionCoords({ latitudes: [], longitudes: [] }, true)).toBeNull();
+    expect(sessionCoords({}, true)).toBeNull();
+  });
+
+  it("never returns coordinates with GPS off", () => {
+    expect(
+      sessionCoords({ latitudes: [-34.90569], longitudes: [-56.16447] }, false),
+    ).toBeNull();
+    expect(photoCoords({ latitude: -34.90569, longitude: -56.16447 }, false)).toBeNull();
+  });
+
+  it("reads the single photo fix, ignoring garbage", () => {
+    expect(photoCoords({ latitude: -34.90569, longitude: -56.16447 }, true)).toEqual({
+      latitude: -34.90569,
+      longitude: -56.16447,
+    });
+    expect(photoCoords({ latitude: -34.90569 }, true)).toBeNull();
+    expect(photoCoords({}, true)).toBeNull();
   });
 });
 

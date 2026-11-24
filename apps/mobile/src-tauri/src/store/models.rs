@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 /// Current schema version. Migrations in `db.rs` bring older DBs here.
 /// v2 adds `files.filter`: the edited-output filter (`original` by
 /// default, `enhanced` or `bw` for document page edits, T8 S6a).
-pub const SCHEMA_VERSION: i64 = 2;
+/// v3 adds `items.provisional_json`: capture-sourced ficha fields
+/// (date/place) pending user review (R6 S6c).
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted
 /// `item.id` + `revision` list. Serialization (contract): one line per item,
@@ -140,6 +142,9 @@ pub struct ItemDetail {
     pub consent: Option<ConsentState>,
     pub markers: Vec<Marker>,
     pub exportable: bool,
+    /// Capture-sourced ficha fields (`date`/`coverage`) the user has not
+    /// reviewed yet (R6 S6c). Phone-local only: never enters the manifest.
+    pub provisional_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

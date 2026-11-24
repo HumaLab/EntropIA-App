@@ -67,4 +67,47 @@ describe("first capture GPS plumbing (App.svelte regression)", () => {
     expect(shouldShowGpsNoFixNotice(true, "written")).toBe(false);
     expect(shouldShowGpsNoFixNotice(false, "none")).toBe(false);
   });
+
+  it("returns the first session fix as coords, null with GPS off", async () => {
+    const withFix = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession: async (_gps: boolean) => ({
+        paths: ["/a.jpg", "/b.jpg"],
+        locations: ["none", "written"] as ("written" | "none")[],
+        latitudes: [null, -34.90569],
+        longitudes: [null, -56.16447],
+      }),
+    });
+    expect(withFix.coords).toEqual({ latitude: -34.90569, longitude: -56.16447 });
+
+    const gpsOff = await captureFirstDocument({
+      loadGps: async () => false,
+      captureSession: async (_gps: boolean) => ({
+        paths: ["/a.jpg"],
+        locations: ["written"] as ("written" | "none")[],
+        latitudes: [-34.90569],
+        longitudes: [-56.16447],
+      }),
+    });
+    expect(gpsOff.coords).toBeNull();
+  });
+
+  it("returns the photo fix as coords, null without a fix", async () => {
+    const withFix = await captureFirstPhoto({
+      loadGps: async () => true,
+      captureSingle: async (_gps: boolean) => ({
+        path: "/p.jpg",
+        location: "written" as const,
+        latitude: -34.90569,
+        longitude: -56.16447,
+      }),
+    });
+    expect(withFix.coords).toEqual({ latitude: -34.90569, longitude: -56.16447 });
+
+    const noFix = await captureFirstPhoto({
+      loadGps: async () => true,
+      captureSingle: async (_gps: boolean) => ({ path: "/p.jpg", location: "none" as const }),
+    });
+    expect(noFix.coords).toBeNull();
+  });
 });

@@ -28,6 +28,8 @@ export interface ExportPlan {
   excluded: ExportExcluded[];
   totalBytes: number;
   freeBytes: number;
+  /** Items with capture-sourced fields still pending review (R6 S6c). */
+  unreviewedCount: number;
 }
 
 export interface ExportDone {
@@ -78,6 +80,22 @@ export function exportSummaryLine(plan: ExportPlan, lang: Lang = "es"): string {
 /** True when the package can be built (at least one exportable item). */
 export function canBuildPackage(plan: ExportPlan): boolean {
   return plan.toExport.length > 0;
+}
+
+/**
+ * R6 S6c warning for the Export screen: unconfirmed capture values are
+ * omitted from the manifest, so the user sees how many items travel
+ * with missing date/place. Empty when nothing is pending review.
+ */
+export function formatUnreviewedNotice(count: number, lang: Lang = "es"): string {
+  const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  if (safe === 0) return "";
+  if (lang === "en") {
+    if (safe === 1) return "1 item with unreviewed date or place: that field is not exported";
+    return `${safe} items with unreviewed date or place: those fields are not exported`;
+  }
+  if (safe === 1) return "1 ítem con fecha o lugar sin revisar: no se exporta ese campo";
+  return `${safe} ítems con fecha o lugar sin revisar: no se exportan esos campos`;
 }
 
 /**

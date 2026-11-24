@@ -4,9 +4,72 @@
  *
  * The native side never reads the SQLite store: `gpsEnabled` travels
  * as an explicit argument on every capture/edit call.
+ *
+ * R6 S6: captures also report the fix behind the EXIF write so the
+ * ficha can default the place to the capture position. GPS off never
+ * yields coordinates: every extractor returns null then.
  */
 
 export type CaptureLocation = "written" | "none";
+
+/** A usable GPS fix: decimal degrees from the capture result. */
+export interface Coordinates {
+  latitude: number;
+  longitude: number;
+}
+
+/** True for a real fix component; garbage from the bridge is not. */
+function isCoordComponent(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Default place for a fix: `"-34.90569, -56.16447"` (5 decimals).
+ * Null when either component is not a finite number.
+ */
+export function formatCoordinates(latitude: unknown, longitude: unknown): string | null {
+  if (!isCoordComponent(latitude) || !isCoordComponent(longitude)) return null;
+  return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+}
+
+/**
+ * First usable fix of a document session (parallel `latitudes` /
+ * `longitudes`, `null` where a page has no fix). GPS off always reads
+ * null: with GPS off no coordinates are stored or shown.
+ */
+export function sessionCoords(
+  result: { latitudes?: unknown; longitudes?: unknown },
+  gpsEnabled: boolean,
+): Coordinates | null {
+  if (!gpsEnabled) return null;
+  const { latitudes, longitudes } = result;
+  if (!Array.isArray(latitudes) || !Array.isArray(longitudes)) return null;
+  const count = Math.min(latitudes.length, longitudes.length);
+  for (let index = 0; index < count; index++) {
+    const latitude = latitudes[index];
+    const longitude = longitudes[index];
+    if (isCoordComponent(latitude) && isCoordComponent(longitude)) {
+      return { latitude, longitude };
+    }
+  }
+  return null;
+}
+
+/**
+ * Fix of a single photo capture. GPS off always reads null: with GPS
+ * off no coordinates are stored or shown.
+ */
+export function photoCoords(
+  result: { latitude?: unknown; longitude?: unknown },
+  gpsEnabled: boolean,
+): Coordinates | null {
+  if (!gpsEnabled) return null;
+  const { latitude, longitude } = result;
+  if (isCoordComponent(latitude) && isCoordComponent(longitude)) {
+    return { latitude, longitude };
+  }
+  return null;
+}
 
 export interface LocationPermissionResult {
   granted: boolean;

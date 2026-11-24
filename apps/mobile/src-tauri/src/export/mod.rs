@@ -112,6 +112,10 @@ pub struct ExportPlan {
     pub excluded: Vec<ExcludedItem>,
     pub total_bytes: u64,
     pub free_bytes: u64,
+    /// Items in `to_export` with capture-sourced ficha fields still
+    /// pending review (R6 S6c): their marked fields travel as absent.
+    /// The Export screen warns with this count.
+    pub unreviewed_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -185,11 +189,33 @@ struct ExportItemWork {
     item_type: String,
     captured_at: String,
     metadata: serde_json::Value,
+    /// Capture-sourced ficha fields still pending review (R6 S6c).
+    /// They are omitted from the manifest below and never leak as keys.
+    provisional: Vec<String>,
     participants: serde_json::Value,
     consent: Option<crate::store::models::ConsentState>,
     markers: Vec<crate::store::models::Marker>,
     pages: Vec<PageWork>,
     files: Vec<PayloadEntry>,
+}
+
+/// Manifest metadata for one item: unconfirmed capture-sourced fields
+/// (R6 S6c) travel as absent, exactly as if the field were empty. The
+/// store only ever marks `date`/`coverage`; `title` is required by the
+/// contract and is never dropped.
+fn manifest_metadata(
+    metadata: &serde_json::Value,
+    provisional: &[String],
+) -> serde_json::Value {
+    let mut out = metadata.clone();
+    if let Some(obj) = out.as_object_mut() {
+        for field in provisional {
+            if field != "title" {
+                obj.remove(field);
+            }
+        }
+    }
+    out
 }
 
 struct PageWork {
@@ -286,6 +312,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     item_type: detail.item_type.clone(),
                     captured_at: detail.captured_at.clone(),
                     metadata: detail.metadata.clone(),
+                    provisional: detail.provisional_fields.clone(),
                     participants: serde_json::Value::Array(vec![]),
                     consent: None,
                     markers: vec![],
@@ -333,6 +360,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     item_type: detail.item_type.clone(),
                     captured_at: detail.captured_at.clone(),
                     metadata: detail.metadata.clone(),
+                    provisional: detail.provisional_fields.clone(),
                     participants: serde_json::Value::Array(vec![]),
                     consent: None,
                     markers: vec![],
@@ -382,6 +410,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     item_type: detail.item_type.clone(),
                     captured_at: detail.captured_at.clone(),
                     metadata: detail.metadata.clone(),
+                    provisional: detail.provisional_fields.clone(),
                     participants: detail.participants.clone(),
                     consent: detail.consent.clone(),
                     markers: detail.markers.clone(),
@@ -436,7 +465,7 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                     "revision": w.revision,
                     "type": w.item_type,
                     "captured_at": w.captured_at,
-                    "metadata": w.metadata,
+                    "metadata": manifest_metadata(&w.metadata, &w.provisional),
                     "pages": pages,
                 }));
             }
@@ -458,7 +487,7 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                     "revision": w.revision,
                     "type": w.item_type,
                     "captured_at": w.captured_at,
-                    "metadata": w.metadata,
+                    "metadata": manifest_metadata(&w.metadata, &w.provisional),
                     "files": files,
                 }));
             }
@@ -496,7 +525,7 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                     "revision": w.revision,
                     "type": w.item_type,
                     "captured_at": w.captured_at,
-                    "metadata": w.metadata,
+                    "metadata": manifest_metadata(&w.metadata, &w.provisional),
                     "files": files,
                     "consent": consent,
                 });
@@ -549,6 +578,7 @@ pub fn build_plan(store: &Store, batch_id: &str, free_bytes: u64) -> Result<Expo
             bytes,
         });
     }
+    let unreviewed_count = work.iter().filter(|w| !w.provisional.is_empty()).count();
     Ok(ExportPlan {
         batch_id: batch.id.clone(),
         batch_name: batch.name.clone(),
@@ -556,6 +586,7 @@ pub fn build_plan(store: &Store, batch_id: &str, free_bytes: u64) -> Result<Expo
         excluded,
         total_bytes: total,
         free_bytes,
+        unreviewed_count,
     })
 }
 
