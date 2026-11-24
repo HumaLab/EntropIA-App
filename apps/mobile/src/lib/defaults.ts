@@ -62,6 +62,26 @@ function blank(value: string): boolean {
 }
 
 /**
+ * S6b: when the first recording of an interview actually starts, the
+ * ficha date refreshes to the recording start — but only if the user
+ * has not edited it (the date still equals the creation default derived
+ * from `capturedAt`). Returns the new date, or null to keep the current
+ * one (edited, same minute, or unparseable stamps).
+ */
+export function recordingStartDateUpdate(
+  currentDate: string,
+  capturedAtIso: string,
+  recordingStart: Date,
+): string | null {
+  const created = new Date(capturedAtIso);
+  if (Number.isNaN(created.getTime()) || Number.isNaN(recordingStart.getTime())) return null;
+  if (currentDate.trim() !== formatLocalDateTime(created)) return null;
+  const next = formatLocalDateTime(recordingStart);
+  if (next === currentDate.trim()) return null;
+  return next;
+}
+
+/**
  * Defaults for a new item. Documents and photos mark their capture date
  * (always) and capture place (only when a GPS fix backs it) as
  * provisional; interviews trust the recording time and place. Blanks

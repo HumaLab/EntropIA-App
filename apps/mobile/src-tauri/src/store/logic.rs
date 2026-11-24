@@ -121,6 +121,41 @@ fn title_counter_key(item_type: &str) -> String {
     format!("title.counter.{item_type}")
 }
 
+/// True for the store-managed counter keys, which `set_setting` must
+/// refuse (A1): a stray write would restart numbering and duplicate titles.
+fn is_title_counter_key(key: &str) -> bool {
+    key == "title.counter" || key.starts_with("title.counter.")
+}
+
+/// Highest `n` among existing `{base} {n}` titles of one item type
+/// (A1, robust read). Includes deleted tombstones — numbers are never
+/// reused — and user-supplied numbered titles, which count as taken.
+/// The suffix must be pure digits; anything else is not a numbered title.
+fn highest_numbered_title(tx: &rusqlite::Transaction, item_type: &str, base: &str) -> StoreResult<i64> {
+    let prefix = format!("{base} ");
+    let mut stmt = tx
+        .prepare("SELECT metadata_json FROM items WHERE type = ?1")
+        .map_err(|e| e.to_string())?;
+    let raws: Vec<String> = stmt
+        .query_map(rusqlite::params![item_type], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut highest = 0i64;
+    for raw in raws {
+        let number = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|value| value.get("title").and_then(|t| t.as_str()).map(str::to_string))
+            .and_then(|title| title.strip_prefix(&prefix).map(str::to_string))
+            .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|rest| rest.parse::<i64>().ok());
+        if let Some(n) = number {
+            highest = highest.max(n);
+        }
+    }
+    Ok(highest)
+}
+
 /// Only `date`/`coverage` may be provisional (R6 S6c); interviews never
 /// carry marks. Returns the fields sorted and deduplicated.
 fn check_provisional(item_type: &str, fields: &[String]) -> StoreResult<Vec<String>> {
@@ -572,16 +607,25 @@ impl Store {
                 .map_err(|e| e.to_string())?
                 .unwrap_or_else(|| "es".to_string());
             let key = title_counter_key(item_type);
-            let current: i64 = tx
+            // A1 robust read: a non-numeric stored value (legacy/corrupt
+            // row) parses to 0, and the highest existing numbered title
+            // of this type wins over a stale counter either way.
+            let base = numbered_title_base(item_type, &lang);
+            let stored: Option<String> = tx
                 .query_row(
-                    "SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1",
+                    "SELECT value FROM settings WHERE key = ?1",
                     rusqlite::params![key],
                     |row| row.get(0),
                 )
                 .optional()
-                .map_err(|e| e.to_string())?
-                .unwrap_or(0);
-            let next = current.max(0) + 1;
+                .map_err(|e| e.to_string())?;
+            let counter = stored
+                .as_deref()
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+                .unwrap_or(0)
+                .max(0);
+            let existing = highest_numbered_title(&tx, item_type, base)?;
+            let next = counter.max(existing) + 1;
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -590,11 +634,7 @@ impl Store {
             .map_err(|e| e.to_string())?;
             obj.insert(
                 "title".to_string(),
-                serde_json::Value::String(format!(
-                    "{} {:05}",
-                    numbered_title_base(item_type, &lang),
-                    next
-                )),
+                serde_json::Value::String(format!("{} {:05}", base, next)),
             );
         }
         check_metadata(&metadata)?;
@@ -1322,6 +1362,12 @@ impl Store {
     pub fn set_setting(&self, key: &str, value: &str) -> StoreResult<()> {
         if key.trim().is_empty() {
             return Err("setting key must not be empty".to_string());
+        }
+        // A1: the numbered-title counters are managed by the store, in the
+        // same transaction that creates the item. A stray write would
+        // restart numbering and duplicate titles.
+        if is_title_counter_key(key) {
+            return Err("title counters are managed by the store".to_string());
         }
         let conn = self.conn.lock().map_err(lock_err)?;
         conn.execute(

@@ -1196,6 +1196,68 @@ fn numbered_titles_follow_the_app_language() {
 }
 
 #[test]
+fn title_counter_keys_are_rejected_through_set_setting() {
+    // A1: counters live in settings rows but are managed by the store;
+    // a stray write must not restart numbering (duplicates).
+    let f = Fixture::new();
+    assert!(f.store.set_setting("title.counter.document", "99").is_err());
+    assert!(f.store.set_setting("title.counter.photo", "x").is_err());
+    assert!(f.store.set_setting("title.counter", "1").is_err());
+    // Ordinary keys still work, and numbering is unaffected.
+    f.store.set_setting("language", "en").unwrap();
+    let batch = f.batch("Box 1");
+    let d = f
+        .store
+        .create_item(&batch, "document", "2026-11-24T10:00:00-03:00", "{}", None, None)
+        .unwrap();
+    assert_eq!(f.store.get_item(&d.id).unwrap().metadata["title"], "Document 00001");
+}
+
+#[test]
+fn title_counter_recovers_from_corrupt_values_and_existing_titles() {
+    // A1: next = max(stored counter, highest existing numbered title) + 1.
+    // A non-numeric stored value (legacy/corrupt row) never restarts
+    // numbering, and user-supplied numbered titles count too.
+    let base = std::env::temp_dir().join(format!(
+        "entropia-counter-robust-test-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let files_dir = base.join("files");
+    let db_path = base.join("store.db");
+    let at = "2026-11-24T10:00:00-03:00";
+    let batch = {
+        let store = Store::open(&db_path, &files_dir).unwrap();
+        let batch = store.create_batch("Caja 1").unwrap().id;
+        for _ in 0..3 {
+            store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+        }
+        // A user-supplied numbered title counts as taken.
+        store
+            .create_item(&batch, "document", at, r#"{"title":"Documento 00007"}"#, None, None)
+            .unwrap();
+        batch
+    };
+    // Corrupt the stored counter behind the store's back (set_setting
+    // rejects these keys, so only direct SQL or an older build can do it).
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE settings SET value = 'abc' WHERE key = 'title.counter.document'",
+            [],
+        )
+        .unwrap();
+    }
+    let store = Store::open(&db_path, &files_dir).unwrap();
+    let next = store.create_item(&batch, "document", at, "{}", None, None).unwrap();
+    assert_eq!(
+        store.get_item(&next.id).unwrap().metadata["title"],
+        "Documento 00008"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn title_counter_survives_reopen() {
     // The counter lives in the Rust store (settings rows), so a restart
     // keeps numbering without reuse.

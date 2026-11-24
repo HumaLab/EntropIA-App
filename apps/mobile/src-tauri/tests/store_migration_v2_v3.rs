@@ -270,6 +270,28 @@ fn v2_file_database_migrates_with_every_row_intact() {
 }
 
 #[test]
+fn newer_schema_version_is_refused_without_touching_the_file() {
+    // A database migrated by a newer build (version row 4) must not
+    // open here, and the failed open must leave every byte untouched.
+    let db = Db::new("newer");
+    db.seed_v2();
+    db.conn()
+        .execute("INSERT INTO schema_version (version) VALUES (4)", [])
+        .unwrap();
+    assert_eq!(db.versions(), vec![1, 2, 4]);
+    let before = std::fs::read(&db.db_path).unwrap();
+    let err = match Store::open(&db.db_path, &db.files_dir) {
+        Ok(_) => panic!("a newer schema version must be refused"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("newer than supported"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(std::fs::read(&db.db_path).unwrap(), before);
+}
+
+#[test]
 fn half_applied_v3_migration_resumes_instead_of_failing() {
     // Simulates a crash between the v3 ALTER and the version insert: the
     // `provisional_json` column exists but schema_version still says 2.

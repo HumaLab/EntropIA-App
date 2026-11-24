@@ -32,6 +32,7 @@
     normalizeLevel,
     type InterruptedReport,
   } from "./interview";
+  import { recordingStartDateUpdate } from "./defaults";
   import { formatItemDate, isCancelled, resolveItemTitle } from "./items";
   import {
     INPUT_DEVICE_SETTING_KEY,
@@ -65,6 +66,7 @@
     registerFile,
     setConsent,
     setSetting,
+    updateFicha,
     type ItemDetail,
   } from "./store";
 
@@ -430,11 +432,29 @@
     await refresh();
   }
 
+  /**
+   * S6b one-shot: the ficha date is the recording date/time. When the
+   * first recording actually starts, move the creation default to the
+   * real start unless the user already edited the date.
+   */
+  async function refreshRecordingDate(startedAt: Date): Promise<void> {
+    const meta =
+      typeof item.metadata === "object" && item.metadata !== null
+        ? (item.metadata as Record<string, unknown>)
+        : {};
+    const currentDate = typeof meta.date === "string" ? meta.date : "";
+    const next = recordingStartDateUpdate(currentDate, item.capturedAt, startedAt);
+    if (next === null) return;
+    await updateFicha(item.id, JSON.stringify({ ...meta, date: next }));
+    await refresh();
+  }
+
   async function beginRecording(): Promise<void> {
     if (busy || starting) return;
     busy = true;
     error = null;
     try {
+      const startedAt = new Date();
       const started = await startRecording(getLang(), selectedMicId);
       recPath = started.path;
       await setSetting(recKey(), started.path).catch(() => {});
@@ -443,6 +463,12 @@
       startAttemptAt = Date.now();
       trackWhileActive();
       await pollStatus();
+      // A failed date refresh never stops the running recording.
+      try {
+        await refreshRecordingDate(startedAt);
+      } catch (failure) {
+        error = failureMessage(failure);
+      }
     } catch (failure) {
       if (!isCancelled(failure)) error = failureMessage(failure) || s.recordingStartError;
     } finally {

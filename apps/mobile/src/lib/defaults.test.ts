@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildNewItemDefaults, formatLocalDateTime } from "./defaults";
+import {
+  buildNewItemDefaults,
+  formatLocalDateTime,
+  recordingStartDateUpdate,
+} from "./defaults";
 
 function settings(over: Record<string, string> = {}) {
   return {
@@ -134,6 +138,34 @@ describe("buildNewItemDefaults (R6 S6b-S6d)", () => {
     });
     expect(out.metadata.coverage).toBe("AGN");
     expect(out.provisional).toEqual(["date"]);
+  });
+
+  it("refreshes the interview date to the recording start unless edited", () => {
+    // Created 17:05, recording starts 17:09: the untouched default moves.
+    expect(
+      recordingStartDateUpdate(
+        "2026-11-24 17:05",
+        "2026-11-24T17:05:00-03:00",
+        new Date(2026, 10, 24, 17, 9),
+      ),
+    ).toBe("2026-11-24 17:09");
+    // The user edited the date: keep it.
+    expect(
+      recordingStartDateUpdate("1923?", "2026-11-24T17:05:00-03:00", new Date(2026, 10, 24, 17, 9)),
+    ).toBeNull();
+    // Same minute: nothing to change (no pointless revision bump).
+    expect(
+      recordingStartDateUpdate(
+        "2026-11-24 17:05",
+        "2026-11-24T17:05:00-03:00",
+        new Date(2026, 10, 24, 17, 5, 30),
+      ),
+    ).toBeNull();
+    // Unparseable stamps: never touch.
+    expect(recordingStartDateUpdate("2026-11-24 17:05", "not-a-date", new Date())).toBeNull();
+    expect(
+      recordingStartDateUpdate("", "2026-11-24T17:05:00-03:00", new Date(2026, 10, 24, 17, 9)),
+    ).toBeNull();
   });
 
   it("omits empty optionals instead of writing blanks", () => {
