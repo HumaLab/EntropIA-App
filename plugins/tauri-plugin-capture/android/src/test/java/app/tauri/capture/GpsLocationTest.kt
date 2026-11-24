@@ -89,6 +89,18 @@ class GpsLocationTest {
   }
 
   @Test
+  fun `effectiveGps needs requested plus native switch plus fine grant`() {
+    // All 8 combos: off when native off even if requested + granted.
+    for (requested in listOf(false, true)) {
+      for (native in listOf(false, true)) {
+        for (fine in listOf(false, true)) {
+          assertEquals(requested && native && fine, GpsLocation.effectiveGps(requested, native, fine))
+        }
+      }
+    }
+  }
+
+  @Test
   fun `usable fix requires fresh gps or accurate non-gps`() {
     val now = 4_000_000L
     val gpsNoAccuracy = fix(now - 1_000L, "gps")

@@ -241,13 +241,14 @@ export function resumeInterrupted(path: string, inputDeviceId?: string | null): 
 }
 
 /**
- * Request the precise-location runtime permission (Settings GPS switch).
- * Returns `{ granted, precise }`; GPS turns on only when `precise` is true.
- * On desktop/`vite dev` without the native bridge it throws, and the
- * caller treats that as granted so the switch stays usable off-device.
+ * Settings GPS switch: omit `enable` to take the native confirm path
+ * (only "Sí" persists the switch and reports `precise: true`);
+ * pass `false` to clear the native switch without a dialog.
  */
-export function requestLocationPermission(): Promise<LocationPermissionResult> {
-  return invoke<LocationPermissionResult>("plugin:capture|request_location_permission", {});
+export function requestLocationPermission(enable?: boolean): Promise<LocationPermissionResult> {
+  const payload: { enable?: boolean } = {};
+  if (enable !== undefined) payload.enable = enable;
+  return invoke<LocationPermissionResult>("plugin:capture|request_location_permission", payload);
 }
 
 /**

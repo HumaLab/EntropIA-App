@@ -82,7 +82,7 @@ impl<R: Runtime> Capture<R> {
         Self::unsupported().await
     }
 
-    pub async fn request_location_permission(&self) -> Result<LocationPermission> {
+    pub async fn request_location_permission(&self, _enable: Option<bool>) -> Result<LocationPermission> {
         Self::unsupported().await
     }
 

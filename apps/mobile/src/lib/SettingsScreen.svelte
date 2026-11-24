@@ -3,6 +3,7 @@
   import { friendlyBackendError } from "./errors";
   import {
     applyLanguage,
+    disableNativeGps,
     ensurePreciseLocation,
     loadConsentFormula,
     loadFichaDefaultsForm,
@@ -115,6 +116,8 @@
     try {
       const next = !gps;
       if (!next) {
+        // Also clear the native switch: GPS off writes no location (R1 fix).
+        await disableNativeGps();
         await saveGpsEnabled(false);
         gps = false;
         return;

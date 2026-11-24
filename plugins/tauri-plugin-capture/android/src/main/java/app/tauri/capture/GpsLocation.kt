@@ -69,6 +69,12 @@ object GpsLocation {
       .maxByOrNull { it.timestampMs }
   }
 
+  /** Native gate (R1-GPS-BACKEND-BYPASS): collect only when the frontend
+   * asks AND the native switch (confirm dialog) is on AND FINE is granted. */
+  fun effectiveGps(requested: Boolean, nativeEnabled: Boolean, fineGranted: Boolean): Boolean {
+    return requested && nativeEnabled && fineGranted
+  }
+
   /**
    * Whether the capture should carry location: GPS on AND a fresh, precise
    * fix. GPS off (default) never writes, and any location present is stripped.

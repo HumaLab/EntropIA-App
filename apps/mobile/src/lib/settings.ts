@@ -169,18 +169,22 @@ export function isTauriBridgePresent(): boolean {
   }
 }
 
-/**
- * T4 S2: ask the native side for precise location (Settings GPS switch).
- * The dev fallback (granted) applies ONLY when the Tauri bridge is absent
- * (desktop/`vite dev`); any real `invoke` rejection with the bridge present
- * propagates so GPS stays off and Settings shows the error message.
- */
+/** T4 S2: enabling shows the native confirm dialog; only "Sí" reports precise. */
 export async function ensurePreciseLocation(): Promise<LocationPermissionResult> {
   try {
     return await requestLocationPermission();
   } catch (error) {
     if (!isTauriBridgePresent()) return { granted: true, precise: true };
     throw error;
+  }
+}
+
+/** T4 S2 (R1-GPS-BACKEND-BYPASS): clear the native switch (`enable: false`). */
+export async function disableNativeGps(): Promise<void> {
+  try {
+    await requestLocationPermission(false);
+  } catch (error) {
+    if (isTauriBridgePresent()) throw error;
   }
 }
 

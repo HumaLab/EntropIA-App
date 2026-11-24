@@ -7,7 +7,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
-import { ensurePreciseLocation, isTauriBridgePresent } from "./settings";
+import { disableNativeGps, ensurePreciseLocation, isTauriBridgePresent } from "./settings";
+import { resolveGpsToggleAfterPermission } from "./gps";
 
 afterEach(() => {
   invokeMock.mockReset();
@@ -32,5 +33,28 @@ describe("ensurePreciseLocation bridge gating (MEDIUM finding 2)", () => {
       precise: true,
     });
     expect(isTauriBridgePresent()).toBe(false);
+  });
+});
+
+describe("native GPS switch gating (R1-GPS-BACKEND-BYPASS)", () => {
+  it("turning off calls the native disable path (enable: false, no dialog)", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: false });
+    await disableNativeGps();
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|request_location_permission", { enable: false });
+  });
+
+  it("enabling takes the native confirm path and needs precise: true", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: false });
+    const denied = await ensurePreciseLocation();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "plugin:capture|request_location_permission",
+      {},
+    );
+    expect(resolveGpsToggleAfterPermission(true, denied.precise)).toEqual({
+      enabled: false,
+      errorKey: "gpsPermissionDenied",
+    });
   });
 });

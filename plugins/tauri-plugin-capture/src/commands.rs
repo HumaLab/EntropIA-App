@@ -91,8 +91,9 @@ pub(crate) async fn capture_photo<R: Runtime>(
 #[command]
 pub(crate) async fn request_location_permission<R: Runtime>(
     app: AppHandle<R>,
+    enable: Option<bool>,
 ) -> Result<LocationPermission> {
-    app.capture().request_location_permission().await
+    app.capture().request_location_permission(enable).await
 }
 
 /// Small JPEG thumbnail for a stored photo, written to the cache dir (T3).

@@ -135,9 +135,10 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Precise-location runtime permission for the Settings GPS switch.
-    pub async fn request_location_permission(&self) -> Result<LocationPermission> {
-        self.invoke("requestLocationPermission", serde_json::json!({}))
-            .await
+    pub async fn request_location_permission(&self, enable: Option<bool>) -> Result<LocationPermission> {
+        let mut payload = serde_json::json!({});
+        if let Some(on) = enable { payload["enable"] = serde_json::json!(on); }
+        self.invoke("requestLocationPermission", payload).await
     }
 
     /// Small JPEG thumbnail of a stored photo, written to the cache dir.

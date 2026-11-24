@@ -2,6 +2,8 @@ package app.tauri.capture
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -556,21 +558,49 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun readGpsEnabled(invoke: Invoke): Boolean {
-    return try {
+    val requested = try {
       invoke.getArgs().getBoolean("gpsEnabled", false)
     } catch (_: Exception) {
       false
     }
+    return GpsLocation.effectiveGps(requested, nativeGpsEnabled(), fineLocationGranted())
+  }
+
+  /** Native GPS switch (R1-GPS-BACKEND-BYPASS): SharedPreferences, default off. */
+  private fun nativeGpsEnabled(): Boolean {
+    return try { activity.getSharedPreferences("entropia_capture", Context.MODE_PRIVATE).getBoolean("gps_enabled", false) } catch (_: Exception) { false }
+  }
+
+  private fun setNativeGpsEnabled(value: Boolean) {
+    try { activity.getSharedPreferences("entropia_capture", Context.MODE_PRIVATE).edit().putBoolean("gps_enabled", value).apply() } catch (_: Exception) {}
+  }
+
+  private fun fineLocationGranted(): Boolean {
+    return ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun resolveGpsConsent(invoke: Invoke, precise: Boolean) {
+    setNativeGpsEnabled(precise)
+    val ret = JSObject()
+    ret.put("granted", true)
+    ret.put("precise", precise)
+    invoke.resolve(ret)
   }
 
   @Command
   fun requestLocationPermission(invoke: Invoke) {
     try {
-      if (preciseLocationGranted()) {
+      val enable = try { invoke.getArgs().optBoolean("enable", true) } catch (_: Exception) { true }
+      if (!enable) {
+        setNativeGpsEnabled(false)
         val ret = JSObject()
-        ret.put("granted", true)
-        ret.put("precise", true)
+        ret.put("granted", preciseLocationGranted())
+        ret.put("precise", false)
         invoke.resolve(ret)
+        return
+      }
+      if (preciseLocationGranted()) {
+        showGpsConfirmDialog(invoke)
         return
       }
       requestPermissionForAliases(arrayOf("location"), invoke, "onLocationPermissionResult")
@@ -583,17 +613,43 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   @PermissionCallback
   fun onLocationPermissionResult(invoke: Invoke) {
     try {
-      val precise = preciseLocationGranted()
-      val any = precise || ContextCompat.checkSelfPermission(
-        activity,
-        Manifest.permission.ACCESS_COARSE_LOCATION
-      ) == PackageManager.PERMISSION_GRANTED
-      val ret = JSObject()
-      ret.put("granted", any)
-      ret.put("precise", precise)
-      invoke.resolve(ret)
+      if (!preciseLocationGranted()) {
+        setNativeGpsEnabled(false)
+        val any = ContextCompat.checkSelfPermission(
+          activity,
+          Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val ret = JSObject()
+        ret.put("granted", any)
+        ret.put("precise", false)
+        invoke.resolve(ret)
+        return
+      }
+      showGpsConfirmDialog(invoke)
     } catch (e: Exception) {
       Logger.error("onLocationPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo pedir el permiso de ubicación")
+    }
+  }
+
+  private fun showGpsConfirmDialog(invoke: Invoke) {
+    try {
+      activity.runOnUiThread {
+        try {
+          val spanish = java.util.Locale.getDefault().language == "es"
+          AlertDialog.Builder(activity)
+            .setMessage(if (spanish) "¿Guardar la ubicación precisa en las fotos y documentos?" else "Save the precise location in photos and documents?")
+            .setPositiveButton(if (spanish) "Sí" else "Yes") { _, _ -> resolveGpsConsent(invoke, true) }
+            .setNegativeButton("No") { _, _ -> resolveGpsConsent(invoke, false) }
+            .setOnCancelListener { resolveGpsConsent(invoke, false) }
+            .show()
+        } catch (e: Exception) {
+          Logger.error("showGpsConfirmDialog failed: ${e.message}")
+          invoke.reject("No se pudo pedir el permiso de ubicación")
+        }
+      }
+    } catch (e: Exception) {
+      Logger.error("showGpsConfirmDialog failed: ${e.message}")
       invoke.reject("No se pudo pedir el permiso de ubicación")
     }
   }
@@ -813,7 +869,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val rotation = args.optInt("rotationDegrees", 0)
     val straighten = args.optDouble("straightenDegrees", 0.0)
     val quality = args.optInt("quality", ImageEdit.DEFAULT_QUALITY)
-    val gpsEnabled = try { args.getBoolean("gpsEnabled", false) } catch (_: Exception) { false }
+    val requestedGps = try { args.getBoolean("gpsEnabled", false) } catch (_: Exception) { false }
+    val gpsEnabled = GpsLocation.effectiveGps(requestedGps, nativeGpsEnabled(), fineLocationGranted())
     val filterArg = try { args.getString("filter", null) } catch (_: Exception) { null }
     val crop = args.optJSONObject("crop")?.let { obj ->
       ImageEdit.CropRect(
