@@ -3,8 +3,9 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, PhotoList,
-    RecoveryReport, RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult,
-    TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
+    RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingStatus, Result,
+    StartResult, StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport,
+    ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -66,6 +67,11 @@ impl<R: Runtime> Capture<R> {
     /// Returns the current recording status.
     pub async fn recording_status(&self) -> Result<RecordingStatus> {
         self.invoke("getStatus", serde_json::json!({})).await
+    }
+
+    /// Live input level for the recording meter (T5, S2e).
+    pub async fn recording_level(&self) -> Result<RecordingLevel> {
+        self.invoke("getRecordingLevel", serde_json::json!({})).await
     }
 
     /// Lists the finished recordings on disk, newest first.

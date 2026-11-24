@@ -58,6 +58,99 @@ export interface EditOptions {
   quality?: number;
 }
 
+/** Live input state of the foreground interview recorder (T5, S2e). */
+export type RecordingState = "idle" | "recording" | "paused" | "error";
+
+export interface CaptureRecordingStatus {
+  state: RecordingState;
+  path?: string | null;
+  elapsedMs: number;
+  sizeBytes: number;
+  error?: string | null;
+  resumeOriginalPath?: string | null;
+}
+
+export interface RecordingStart {
+  path: string;
+}
+
+export interface RecordingStop {
+  path: string;
+  elapsedMs: number;
+  sizeBytes: number;
+  /** Audio duration counting ADTS frames (store `duration_ms`). */
+  durationMs: number;
+}
+
+export interface RecordingLevel {
+  amplitude: number;
+}
+
+export interface RecordingInfo {
+  name: string;
+  sizeBytes: number;
+  modifiedMs: number;
+  status?: string | null;
+  durationMs?: number | null;
+  discardedBytes?: number | null;
+}
+
+export interface RecoveryEntry {
+  path: string;
+  frames: number;
+  durationMs: number;
+  discardedBytes: number;
+  maxLossMs: number;
+}
+
+/** Starts the foreground interview recorder (AAC-LC in ADTS). */
+export function startRecording(): Promise<RecordingStart> {
+  return invoke<RecordingStart>("plugin:capture|start_recording", {});
+}
+
+/** Pauses the ongoing recording. */
+export function pauseRecording(): Promise<void> {
+  return invoke<void>("plugin:capture|pause_recording", {});
+}
+
+/** Resumes a paused recording. */
+export function resumeRecording(): Promise<void> {
+  return invoke<void>("plugin:capture|resume_recording", {});
+}
+
+/**
+ * Stops the recorder. The returned `durationMs` counts ADTS frames, ready
+ * for `store_register_file` with `role: audio`.
+ */
+export function stopRecording(): Promise<RecordingStop> {
+  return invoke<RecordingStop>("plugin:capture|stop_recording", {});
+}
+
+/** Current recorder state, elapsed time (pauses excluded) and size. */
+export function recordingStatus(): Promise<CaptureRecordingStatus> {
+  return invoke<CaptureRecordingStatus>("plugin:capture|recording_status", {});
+}
+
+/** Live input level (`MediaRecorder.getMaxAmplitude()`, 0-32767). */
+export function recordingLevel(): Promise<RecordingLevel> {
+  return invoke<RecordingLevel>("plugin:capture|recording_level", {});
+}
+
+/** Finished recordings on disk, newest first. */
+export function listRecordings(): Promise<RecordingInfo[]> {
+  return invoke<RecordingInfo[]>("plugin:capture|list_recordings", {});
+}
+
+/** Interrupted recordings recovered on app start. */
+export function recoveryReport(): Promise<{ reports: RecoveryEntry[] }> {
+  return invoke<{ reports: RecoveryEntry[] }>("plugin:capture|recovery_report", {});
+}
+
+/** Continues an interrupted recording, appending to the same file. */
+export function resumeInterrupted(path: string): Promise<RecordingStart> {
+  return invoke<RecordingStart>("plugin:capture|resume_interrupted", { path });
+}
+
 /**
  * Multi-page CameraX session (Documento): captures pages in a row; «Listo»
  * ends the session and returns every captured path (absolute, inside the

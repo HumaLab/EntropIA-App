@@ -22,7 +22,9 @@ import java.io.File
 internal data class FinishedRecording(
   val path: String,
   val elapsedMs: Long,
-  val sizeBytes: Long
+  val sizeBytes: Long,
+  /** Audio duration counting ADTS frames (1024 samples each). */
+  val durationMs: Long
 )
 
 internal data class StatusSnapshot(
@@ -122,6 +124,20 @@ internal object RecordingController {
     val now = SystemClock.elapsedRealtime()
     val frozen = if (state == STATE_PAUSED) pauseStartMs - now else 0L
     return (now - startRealtimeMs - pausedAccumMs + frozen).coerceAtLeast(0L)
+  }
+
+  /**
+   * Live input level for the recording meter (T5, S2e): the maximum
+   * amplitude since the last call (0-32767), 0 while paused or idle.
+   * Never throws: a dead recorder simply reads 0.
+   */
+  @Synchronized
+  fun maxAmplitude(): Int {
+    return try {
+      recorder?.maxAmplitude ?: 0
+    } catch (_: Exception) {
+      0
+    }
   }
 
   @Synchronized
@@ -352,7 +368,12 @@ internal object RecordingController {
       return StopOutcome(null, error)
     }
     val size = fileLength(currentPath)
-    val finished = FinishedRecording(path = currentPath, elapsedMs = elapsed, sizeBytes = size)
+    val finished = FinishedRecording(
+      path = currentPath,
+      elapsedMs = elapsed,
+      sizeBytes = size,
+      durationMs = scan.durationMs
+    )
     SessionStore.write(
       RecordingSession(
         path = currentPath,
@@ -393,7 +414,8 @@ internal object RecordingController {
     val finished = FinishedRecording(
       path = resume.originalPath,
       elapsedMs = resume.joinMs + segmentElapsed,
-      sizeBytes = size
+      sizeBytes = size,
+      durationMs = joinedDurationMs
     )
     val previous = SessionStore.read(resume.originalPath)
     val markers = previous?.markers.orEmpty() + RecordingMarker(resume.joinMs, "corte")

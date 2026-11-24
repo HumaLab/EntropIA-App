@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "resume_recording",
     "stop_recording",
     "recording_status",
+    "recording_level",
     "list_recordings",
     "recovery_report",
     "resume_interrupted",

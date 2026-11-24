@@ -8,6 +8,7 @@
     type FichaInput,
     type ItemType,
   } from "./ficha";
+  import { validateParticipants, type ParticipantRow } from "./interview";
   import { getSetting, updateFicha, type ItemDetail } from "./store";
 
   interface Props {
@@ -48,7 +49,22 @@
     return out;
   }
 
+  /** Participant rows for interviews (names allow pseudonyms). */
+  function initialParticipants(): ParticipantRow[] {
+    if (!Array.isArray(item.participants)) return [];
+    return (item.participants as unknown[])
+      .filter(
+        (entry): entry is { name: unknown; role: unknown } =>
+          typeof entry === "object" && entry !== null,
+      )
+      .map((entry) => ({
+        name: typeof entry.name === "string" ? entry.name : "",
+        role: entry.role === "interviewee" ? "interviewee" : "interviewer",
+      }));
+  }
+
   let values = $state<Record<string, string>>(initialValues());
+  let participants = $state<ParticipantRow[]>(initialParticipants());
   let saving = $state(false);
   let error = $state<string | null>(null);
   let saved = $state(false);
@@ -57,6 +73,7 @@
   $effect(() => {
     void item.revision;
     values = initialValues();
+    participants = initialParticipants();
   });
 
   function errorMessage(keys: string[]): string {
@@ -64,6 +81,13 @@
     if (keys.includes("fieldNotForType")) return s.fichaNotForType;
     if (keys.includes("tooManySubjects")) return s.tooManySubjects;
     return s.fichaTooLong;
+  }
+
+  function participantErrorMessage(keys: string[]): string | null {
+    if (keys.includes("participantNameMissing")) return s.participantNameMissing;
+    if (keys.includes("participantNameTooLong")) return s.participantNameTooLong;
+    if (keys.includes("participantRoleInvalid")) return s.participantRoleInvalid;
+    return null;
   }
 
   async function submitSave(): Promise<void> {
@@ -85,8 +109,21 @@
         error = errorMessage(problems);
         return;
       }
+      let participantsJson: string | undefined;
+      if (itemType === "interview") {
+        const rows = participants.map((row) => ({
+          name: row.name.trim(),
+          role: row.role,
+        }));
+        const participantProblems = validateParticipants(rows);
+        if (participantProblems.length > 0) {
+          error = participantErrorMessage(participantProblems) ?? s.fichaTooLong;
+          return;
+        }
+        participantsJson = JSON.stringify(rows);
+      }
       const { metadata } = normalizeFicha(merged, itemType);
-      const detail = await updateFicha(item.id, JSON.stringify(metadata));
+      const detail = await updateFicha(item.id, JSON.stringify(metadata), participantsJson);
       saved = true;
       onSaved(detail);
     } catch (failure) {
@@ -99,6 +136,40 @@
 
 <section aria-label={s.fichaTitle}>
   <h3>{s.fichaTitle}</h3>
+  {#if itemType === "interview"}
+    <fieldset>
+      <legend>{s.participants}</legend>
+      {#each participants as row, index (index)}
+        <div class="participant">
+          <label>
+            {s.participantName}
+            <input type="text" bind:value={row.name} disabled={saving} />
+          </label>
+          <label>
+            {s.participantRole}
+            <select bind:value={row.role} disabled={saving}>
+              <option value="interviewer">{s.interviewerRole}</option>
+              <option value="interviewee">{s.intervieweeRole}</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            onclick={() => {
+              participants = participants.filter((_, i) => i !== index);
+            }}
+            disabled={saving}>{s.removeParticipant}</button
+          >
+        </div>
+      {/each}
+      <button
+        type="button"
+        onclick={() => {
+          participants = [...participants, { name: "", role: "interviewee" }];
+        }}
+        disabled={saving}>{s.addParticipant}</button
+      >
+    </fieldset>
+  {/if}
   {#each FICHA_FIELDS[itemType] as field (field)}
     <label>
       {FIELD_LABEL[field]}
@@ -137,9 +208,30 @@
   }
 
   input,
-  textarea {
+  textarea,
+  select {
     padding: 0.5rem;
     font-size: 1rem;
+  }
+
+  fieldset {
+    border: 1px solid #ccc;
+    border-radius: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
+  }
+
+  .participant {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: end;
+  }
+
+  .participant label {
+    flex: 1 1 8rem;
   }
 
   button {

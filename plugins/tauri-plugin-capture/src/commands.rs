@@ -2,7 +2,7 @@ use tauri::{AppHandle, Runtime, command};
 
 use crate::{
     CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection,
-    RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult, StopResult,
+    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
     TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
 };
 
@@ -124,6 +124,12 @@ pub(crate) async fn edit_photo<R: Runtime>(
 #[command]
 pub(crate) async fn recording_status<R: Runtime>(app: AppHandle<R>) -> Result<RecordingStatus> {
     app.capture().recording_status().await
+}
+
+/// Live input level for the recording meter (T5, S2e).
+#[command]
+pub(crate) async fn recording_level<R: Runtime>(app: AppHandle<R>) -> Result<RecordingLevel> {
+    app.capture().recording_level().await
 }
 
 /// Generates the deterministic pseudo-random payload for the phase-0

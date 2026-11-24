@@ -11,6 +11,7 @@
     resolveItemTitle,
   } from "./lib/items";
   import DocumentScreen from "./lib/DocumentScreen.svelte";
+  import InterviewScreen from "./lib/InterviewScreen.svelte";
   import PhotoScreen from "./lib/PhotoScreen.svelte";
   import { currentStrings } from "./lib/i18n";
   import { captureDocumentSession, capturePhoto } from "./lib/capture";
@@ -476,7 +477,11 @@
             goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {:else}
-          <p class="placeholder">{s.interviewPlaceholder}</p>
+          <InterviewScreen
+            item={openItem}
+            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
+          />
         {/if}
       {:else}
         <p class="error" role="alert">{s.loadError}</p>

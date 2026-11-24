@@ -9,6 +9,7 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 - `allow-resume-recording`
 - `allow-stop-recording`
 - `allow-recording-status`
+- `allow-recording-level`
 - `allow-list-recordings`
 - `allow-recovery-report`
 - `allow-resume-interrupted`
@@ -397,6 +398,32 @@ Enables the pause_recording command without any pre-configured scope.
 <td>
 
 Denies the pause_recording command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-recording-level`
+
+</td>
+<td>
+
+Enables the recording_level command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-recording-level`
+
+</td>
+<td>
+
+Denies the recording_level command without any pre-configured scope.
 
 </td>
 </tr>

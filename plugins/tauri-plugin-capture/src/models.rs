@@ -127,13 +127,24 @@ pub struct StartResult {
     pub path: String,
 }
 
-/// Result of stopping a recording.
+/// Result of stopping a recording. `duration_ms` counts the ADTS frames
+/// (1024 samples each), so the store can register the audio duration from
+/// the frame line instead of the wall clock (pauses excluded either way).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopResult {
     pub path: String,
     pub elapsed_ms: u64,
     pub size_bytes: u64,
+    pub duration_ms: u64,
+}
+
+/// Live input level from `MediaRecorder.getMaxAmplitude()` (0-32767),
+/// polled ~4×/s for the recording meter. Zero while paused or idle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingLevel {
+    pub amplitude: u32,
 }
 
 /// One finished recording on disk.
@@ -243,6 +254,26 @@ mod tests {
         let back: RecordingStatus = serde_json::from_value(value).unwrap();
         assert_eq!(back.state, RecordingState::Paused);
         assert_eq!(back.path, status.path);
+    }
+
+    #[test]
+    fn stop_result_carries_frame_count_duration() {
+        let stopped: StopResult = serde_json::from_str(
+            r#"{"path":"/data/x.aac","elapsedMs":48200,"sizeBytes":1024,"durationMs":48192}"#,
+        )
+        .unwrap();
+        assert_eq!(stopped.duration_ms, 48_192);
+        let value = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(value["durationMs"], 48_192);
+    }
+
+    #[test]
+    fn recording_level_round_trips() {
+        let level: RecordingLevel =
+            serde_json::from_str(r#"{"amplitude":12345}"#).unwrap();
+        assert_eq!(level.amplitude, 12_345);
+        let value = serde_json::to_value(&level).unwrap();
+        assert_eq!(value["amplitude"], 12_345);
     }
 
     #[test]

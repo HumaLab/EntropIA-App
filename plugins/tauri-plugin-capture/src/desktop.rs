@@ -3,8 +3,8 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, RecoveryReport,
-    RecordingInfo, RecordingStatus, Result, StartResult, StopResult, TestDeleteReport,
-    TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
+    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
+    TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -41,6 +41,10 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn recording_status(&self) -> Result<RecordingStatus> {
+        Self::unsupported().await
+    }
+
+    pub async fn recording_level(&self) -> Result<RecordingLevel> {
         Self::unsupported().await
     }
 

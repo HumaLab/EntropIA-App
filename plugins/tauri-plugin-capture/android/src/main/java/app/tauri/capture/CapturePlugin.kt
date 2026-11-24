@@ -165,7 +165,20 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     ret.put("path", finished.path)
     ret.put("elapsedMs", finished.elapsedMs)
     ret.put("sizeBytes", finished.sizeBytes)
+    ret.put("durationMs", finished.durationMs)
     invoke.resolve(ret)
+  }
+
+  @Command
+  fun getRecordingLevel(invoke: Invoke) {
+    try {
+      val ret = JSObject()
+      ret.put("amplitude", RecordingController.maxAmplitude())
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("getRecordingLevel failed: ${e.message}")
+      invoke.reject("No se pudo leer el nivel de audio")
+    }
   }
 
   @Command
