@@ -6,7 +6,6 @@
   import {
     formatItemDate,
     itemStateLabel,
-    itemTypeIcon,
     itemTypeLabel,
     resolveItemTitle,
   } from "./lib/items";
@@ -15,6 +14,9 @@
   import PhotoScreen from "./lib/PhotoScreen.svelte";
   import ExportScreen from "./lib/ExportScreen.svelte";
   import SettingsScreen from "./lib/SettingsScreen.svelte";
+  import Logo from "./lib/ui/Logo.svelte";
+  import Icon, { type IconName } from "./lib/ui/Icon.svelte";
+  import TopBar from "./lib/ui/TopBar.svelte";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { friendlyBackendError } from "./lib/errors";
   import { loadLanguage } from "./lib/settings";
@@ -51,7 +53,7 @@
     return friendlyBackendError(error, langCur);
   }
 
-  // Displayed under the title. Falls back to a placeholder until the
+  // Displayed in the Lotes header. Falls back to a placeholder until the
   // Tauri bridge answers (e.g. plain `vite dev` without the shell).
   let appVersion = $state("…");
   let route = $state<Route>({ screen: "batches" });
@@ -84,6 +86,16 @@
 
   // Monotonic token so a slow load cannot overwrite a newer route.
   let loadToken = 0;
+
+  // Status dots cycle the artboard accents (accent / ok / warning).
+  const dots = ["var(--accent)", "var(--success)", "var(--warning)"];
+
+  function iconFor(itemType: string): IconName {
+    if (itemType === "document") return "document";
+    if (itemType === "photo") return "photo";
+    if (itemType === "interview") return "interview";
+    return "info";
+  }
 
   function validationMessage(raw: string): string | null {
     const error = validateBatchName(raw);
@@ -330,145 +342,237 @@
 </script>
 
 <main>
-  <h1>{s.appTitle}</h1>
-  <p>{s.versionLabel} {appVersion}</p>
-
   {#key langCur}
   {#if route.screen === "batches"}
-    <section aria-label={s.batches}>
-      <h2>{s.batches}</h2>
-      <form
-        onsubmit={(event) => {
-          event.preventDefault();
-          void submitCreate();
-        }}
-      >
-        <label>
-          {s.batchNamePrompt}
+    <section class="page" aria-label={s.batches}>
+      <header class="brandbar">
+        <span class="brand">
+          <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
+          <span class="brand-text">
+            <strong>{s.appTitle}</strong><small>{s.appTagline}</small>
+          </span>
+        </span>
+        <a class="icon-btn" href={hashFor({ screen: "settings" })} aria-label={s.settings}>
+          <Icon name="settings" />
+        </a>
+      </header>
+      <p class="hello">{s.lotsGreeting}<small>{s.lotsSubtitle}</small></p>
+      <p class="version">{s.versionLabel} {appVersion}</p>
+      <h2 class="eyebrow">{s.batches}</h2>
+      {#if batchesLoading}
+        <p class="loading" role="status">{s.loading}</p>
+      {:else if batchesError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{s.loadError}</span>
+        </div>
+        <button class="btn btn-ghost" onclick={() => void loadBatches()}>{s.retry}</button>
+      {:else}
+        {#if batches.length === 0}
+          <p class="empty">{s.noBatches}</p>
+        {:else}
+          <ul class="list">
+            {#each batches as batch, i (batch.id)}
+              <li>
+                <a class="row" href={hashFor({ screen: "batch", batchId: batch.id })}>
+                  <span
+                    class="b-dot"
+                    style:background={dots[i % dots.length]}
+                    aria-hidden="true"
+                  ></span>
+                  <span class="row-text">
+                    <strong>{batch.name}</strong>
+                    <small>
+                      {batch.itemCount} {s.itemsCount} · {s.spaceUsed}:
+                      {formatSpace(batch.spaceBytes)} · {formatItemDate(batch.createdAt)}
+                    </small>
+                  </span>
+                  <span class="chev" aria-hidden="true"><Icon name="back" /></span>
+                </a>
+                {#if editingId === batch.id}
+                  <form
+                    class="field"
+                    onsubmit={(event) => {
+                      event.preventDefault();
+                      void submitRename(batch.id);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      bind:value={editName}
+                      maxlength={100}
+                      disabled={rowBusy}
+                      aria-label={s.batchNamePrompt}
+                    />
+                    <div class="row-actions">
+                      <button type="submit" class="btn btn-secondary" disabled={rowBusy}>
+                        {s.save}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-ghost"
+                        disabled={rowBusy}
+                        onclick={() => {
+                          editingId = null;
+                          editError = null;
+                        }}
+                      >
+                        {s.cancel}
+                      </button>
+                    </div>
+                  </form>
+                  {#if editError}
+                    <p class="form-error" role="alert">{editError}</p>
+                  {/if}
+                {:else}
+                  <div class="row-actions">
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      onclick={() => beginRename(batch)}
+                      disabled={rowBusy}
+                    >
+                      {s.rename}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      onclick={() => void submitDelete(batch.id)}
+                      disabled={rowBusy || batch.itemCount > 0}
+                      title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
+                    >
+                      {s.delete}
+                    </button>
+                    {#if batch.itemCount > 0}
+                      <span class="hint">{s.deleteBatchDisabled}</span>
+                    {/if}
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <form
+          class="field"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void submitCreate();
+          }}
+        >
+          <label class="field-label" for="new-batch-name">{s.batchNamePrompt}</label>
           <input
+            id="new-batch-name"
             type="text"
             bind:value={newName}
             placeholder={s.batchNamePlaceholder}
             maxlength={100}
             disabled={creating}
           />
-        </label>
-        <button type="submit" disabled={creating}>{s.createBatch}</button>
-      </form>
-      {#if createError}
-        <p class="error" role="alert">{createError}</p>
+          {#if createError}
+            <p class="form-error" role="alert">{createError}</p>
+          {/if}
+          <div class="thumb-zone">
+            <button type="submit" class="btn btn-primary" disabled={creating}>
+              <Icon name="plus" /> {s.newBatch}
+            </button>
+            <p class="thumb-hint">{s.newBatchHint}</p>
+          </div>
+        </form>
       {/if}
-      {#if batchesLoading}
-        <p>{s.loading}</p>
-      {:else if batchesError}
-        <p class="error" role="alert">{s.loadError}</p>
-        <button onclick={() => void loadBatches()}>{s.retry}</button>
-      {:else if batches.length === 0}
-        <p>{s.noBatches}</p>
-      {:else}
-        <ul>
-          {#each batches as batch (batch.id)}
-            <li>
-              <a href={hashFor({ screen: "batch", batchId: batch.id })}>{batch.name}</a>
-              <span> · {formatItemDate(batch.createdAt)}</span>
-              <span> · {batch.itemCount} {s.itemsCount}</span>
-              <span> · {s.spaceUsed}: {formatSpace(batch.spaceBytes)}</span>
-              {#if editingId === batch.id}
-                <form
-                  onsubmit={(event) => {
-                    event.preventDefault();
-                    void submitRename(batch.id);
-                  }}
-                >
-                  <input type="text" bind:value={editName} maxlength={100} disabled={rowBusy} />
-                  <button type="submit" disabled={rowBusy}>{s.save}</button>
-                  <button
-                    type="button"
-                    disabled={rowBusy}
-                    onclick={() => {
-                      editingId = null;
-                      editError = null;
-                    }}>{s.cancel}</button
-                  >
-                </form>
-                {#if editError}
-                  <p class="error" role="alert">{editError}</p>
-                {/if}
-              {:else}
-                <button onclick={() => beginRename(batch)} disabled={rowBusy}>{s.rename}</button>
-                <button
-                  onclick={() => void submitDelete(batch.id)}
-                  disabled={rowBusy || batch.itemCount > 0}
-                  title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
-                >
-                  {s.delete}
-                </button>
-                {#if batch.itemCount > 0}
-                  <span class="hint">{s.deleteBatchDisabled}</span>
-                {/if}
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <p><a href={hashFor({ screen: "settings" })}>{s.settings}</a></p>
     </section>
   {:else if route.screen === "batch" || route.screen === "export"}
-    <section aria-label={s.batch}>
-      <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
+    <section class="page" aria-label={s.batch}>
       {#if batchLoading}
-        <p>{s.loading}</p>
+        <p class="loading" role="status">{s.loading}</p>
       {:else if batchError || !batchDetail}
-        <p class="error" role="alert">{batchError ?? s.loadError}</p>
+        <TopBar
+          backHref={hashFor({ screen: "batches" })}
+          backLabel={s.backToBatches}
+          title={s.batch}
+        />
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{batchError ?? s.loadError}</span>
+        </div>
         <button
+          class="btn btn-ghost"
           onclick={() => {
             if (route.screen === "batch" || route.screen === "export") void loadBatch(route.batchId);
-          }}>{s.retry}</button
+          }}
         >
+          {s.retry}
+        </button>
       {:else if batchDetail}
         {@const detail = batchDetail}
-        <h2>{detail.name}</h2>
-        <p>{s.spaceUsed}: {formatSpace(detail.spaceBytes)}</p>
+        <TopBar
+          backHref={hashFor({ screen: "batches" })}
+          backLabel={s.backToBatches}
+          title={detail.name}
+          subtitle="{detail.itemCount} {s.itemsCount} · {s.spaceUsed}: {formatSpace(
+            detail.spaceBytes,
+          )}"
+        />
         {#if bulkNotice && route.screen === "batch"}
-          <p role="status">
-            {formatBulkDeletedNotice(bulkNotice.count, bulkNotice.packageCreatedAt, langCur)}
-          </p>
-          <button onclick={() => void dismissBulkNotice(detail.id)}>{s.dismiss}</button>
+          <div class="banner banner-info" role="status">
+            <Icon name="info" size={18} />
+            <span>
+              {formatBulkDeletedNotice(bulkNotice.count, bulkNotice.packageCreatedAt, langCur)}
+            </span>
+          </div>
+          <button class="btn btn-ghost" onclick={() => void dismissBulkNotice(detail.id)}>
+            {s.dismiss}
+          </button>
         {/if}
         {#if route.screen === "export"}
           <ExportScreen batchId={detail.id} />
         {:else}
-          <div class="buttons">
+          <h2 class="eyebrow">{s.captureSection}</h2>
+          <div class="capture-row">
             <button
+              type="button"
+              class="cap"
               onclick={() => void submitNewItem(detail.id, "document")}
-              disabled={itemBusy}>{s.newDocument}</button
+              disabled={itemBusy}
             >
+              <Icon name="document" size={26} />{s.newDocument}<small>{s.captureDocSub}</small>
+            </button>
             <button
+              type="button"
+              class="cap"
               onclick={() => void submitNewItem(detail.id, "photo")}
-              disabled={itemBusy}>{s.newPhoto}</button
+              disabled={itemBusy}
             >
+              <Icon name="photo" size={26} />{s.newPhoto}<small>{s.capturePhotoSub}</small>
+            </button>
             <button
+              type="button"
+              class="cap"
               onclick={() => void submitNewItem(detail.id, "interview")}
-              disabled={itemBusy}>{s.newInterview}</button
+              disabled={itemBusy}
             >
-            <button onclick={() => go({ screen: "export", batchId: detail.id })}>
-              {s.export}
+              <Icon name="interview" size={26} />{s.newInterview}<small>
+                {s.captureInterviewSub}
+              </small>
             </button>
           </div>
           {#if batchError}
-            <p class="error" role="alert">{batchError}</p>
+            <div class="banner banner-danger" role="alert">
+              <Icon name="warning" size={18} /><span>{batchError}</span>
+            </div>
           {/if}
           {#if captureNotice}
-            <p class="hint" role="status">{captureNotice}</p>
+            <div class="banner banner-warning" role="status">
+              <Icon name="warning" size={18} /><span>{captureNotice}</span>
+            </div>
           {/if}
+          <h2 class="eyebrow">{s.recentItems}</h2>
           {#if items.length === 0}
-            <p>{s.noItems}</p>
+            <p class="empty">{s.noItems}</p>
           {:else}
-            <ul>
+            <ul class="list">
               {#each items as item (item.id)}
+                {@const state = itemState(item)}
                 <li>
                   <a
-                    class="item-link"
+                    class="row"
                     href={hashFor(
                       item.itemType === "document"
                         ? { screen: "document", itemId: item.id }
@@ -477,23 +581,46 @@
                           : { screen: "interview", itemId: item.id },
                     )}
                   >
-                    <span aria-hidden="true">{itemTypeIcon(item.itemType)}</span>
-                    {itemTypeLabel(item.itemType, langCur)} ·
-                    {resolveItemTitle(item.itemType, item.title, langCur)}
-                    {#if itemState(item)}
-                      · {itemState(item)}
-                    {/if}
-                    · {formatItemDate(item.capturedAt)}
+                    <span class="thumb" aria-hidden="true">
+                      <Icon name={iconFor(item.itemType)} size={24} />
+                    </span>
+                    <span class="row-text">
+                      <strong>
+                        {resolveItemTitle(item.itemType, item.title, langCur)}
+                      </strong>
+                      <small>
+                        {itemTypeLabel(item.itemType, langCur)} ·
+                        {formatItemDate(item.capturedAt)}
+                      </small>
+                      {#if state}
+                        <span class="chip" class:ok={item.consentStatus === "granted"}>
+                          {#if item.consentStatus === "granted"}
+                            <Icon name="check" size={12} />
+                          {/if}
+                          {state}
+                        </span>
+                      {/if}
+                    </span>
                   </a>
                 </li>
               {/each}
             </ul>
           {/if}
+          <div class="thumb-zone">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onclick={() => go({ screen: "export", batchId: detail.id })}
+            >
+              <Icon name="export" /> {s.exportPackage}
+            </button>
+          </div>
         {/if}
       {/if}
     </section>
   {:else if route.screen === "document" || route.screen === "photo" || route.screen === "interview"}
     <section
+      class="page"
       aria-label={route.screen === "document"
         ? s.newDocument
         : route.screen === "photo"
@@ -501,16 +628,12 @@
           : s.newInterview}
     >
       {#if openItemLoading}
-        <p>{s.loading}</p>
+        <p class="loading" role="status">{s.loading}</p>
       {:else if openItem}
-        <p>
-          <a href={hashFor({ screen: "batch", batchId: openItem.batchId })}>
-            {s.backToBatches}
-          </a>
-        </p>
-        <h2>
-          {itemTypeIcon(openItem.itemType)}
-          {resolveItemTitle(
+        <TopBar
+          backHref={hashFor({ screen: "batch", batchId: openItem.batchId })}
+          backLabel={s.backToBatches}
+          title={resolveItemTitle(
             openItem.itemType,
             typeof openItem.metadata === "object" &&
               openItem.metadata !== null &&
@@ -519,7 +642,8 @@
               : "",
             langCur,
           )}
-        </h2>
+          subtitle={itemTypeLabel(openItem.itemType, langCur)}
+        />
         {#if route.screen === "document"}
           <DocumentScreen
             item={openItem}
@@ -540,101 +664,21 @@
           />
         {/if}
       {:else}
-        <p class="error" role="alert">{s.loadError}</p>
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{s.loadError}</span>
+        </div>
         <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
       {/if}
     </section>
   {:else if route.screen === "settings"}
-    <section aria-label={s.settings}>
-      <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
+    <section class="page" aria-label={s.settings}>
+      <TopBar
+        backHref={hashFor({ screen: "batches" })}
+        backLabel={s.backToBatches}
+        title={s.settings}
+      />
       <SettingsScreen />
     </section>
   {/if}
   {/key}
 </main>
-
-<style>
-  main {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-height: 100vh;
-    gap: 0.5rem;
-    font-family: system-ui, sans-serif;
-    padding-top: calc(1rem + env(safe-area-inset-top, 0px));
-    padding-right: 1rem;
-    /* Last content scrolls above the navigation bar: the inset when the
-       WebView reports it, plus a 48 px fallback for Android when it reads 0. */
-    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
-    padding-left: 1rem;
-  }
-
-  h1 {
-    font-size: 2rem;
-    margin: 0;
-  }
-
-  h2 {
-    font-size: 1.25rem;
-    margin: 1rem 0 0;
-  }
-
-  p {
-    margin: 0;
-    color: #555;
-  }
-
-  section {
-    width: min(28rem, 100%);
-  }
-
-  form {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-    align-items: end;
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    flex: 1 1 12rem;
-  }
-
-  input {
-    padding: 0.5rem;
-    font-size: 1rem;
-  }
-
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-  }
-
-  .error {
-    color: #ff7a7a;
-  }
-
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
-  }
-
-  ul {
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
-  }
-
-  li {
-    margin-bottom: 0.5rem;
-  }
-</style>

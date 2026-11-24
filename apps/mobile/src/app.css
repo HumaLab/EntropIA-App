@@ -1,11 +1,771 @@
+/* ==========================================================================
+ * EntropIA · Archivo nocturno — design system (R1, S3/S4)
+ *
+ * Tokens extracted from design/rediseno-tactil/01-archivo-nocturno.html.
+ * Dark color-scheme only. Everything below uses these tokens; later tasks
+ * (R2-R4) restyle the remaining screens on top of them.
+ *
+ * REUSABLE CLASS CATALOG (other screens: reuse these, do not redeclare):
+ *   Layout   .page        centered column, safe-area padding, phone-first
+ *            .topbar       sticky header: back button + title + subtitle
+ *                          + optional actions snippet (see lib/ui/TopBar)
+ *            .brandbar     Lotes-style header: logo + title + actions
+ *            .brand / .brand-mark / .brand-text
+ *            .thumb-zone   bottom-anchored primary-action area (thumb reach)
+ *            .thumb-hint   small muted line under the primary action
+ *   Type     .hello        editorial serif greeting (+ <small> subtitle)
+ *            .eyebrow      11px caps section label (e.g. "Lotes")
+ *            .meta         muted secondary line (space, dates, counts)
+ *            .version      tiny muted version line
+ *            .empty        muted empty-state paragraph
+ *            .loading      status paragraph (role="status" in markup)
+ *            .skeleton     shimmer block for loading placeholders
+ *   Actions  .btn                 base (min-height 48px, radius 10)
+ *            .btn-primary  accent filled, main thumb action (min-h 56 in
+ *                          .thumb-zone via .thumb-zone .btn-primary)
+ *            .btn-secondary raised filled, default <button> look
+ *            .btn-ghost    transparent with hairline border
+ *            .btn-danger   danger-tinted (destructive confirms)
+ *            .icon-btn     48px square icon button (back, settings…)
+ *   Data     .list         reset list with hairline separators
+ *            .row          full-width interactive row (link or button):
+ *                          icon/dot + .row-text + chevron
+ *            .row-text     <strong> title + <small> meta, ellipsis
+ *            .row-actions  secondary per-row buttons (rename/delete…)
+ *            .b-dot        10px status dot in batch rows
+ *            .chev         chevron (render Icon "back" rotated)
+ *            .chip         small state pill with text AND icon
+ *            .chip.ok      granted/positive state (never color-only)
+ *            .thumb        52px rounded media box in item rows
+ *            .cap          big capture action (Documento/Foto/Entrevista)
+ *            .capture-row  3-column grid of .cap
+ *            .meter        thin space meter (+ <i> fill)
+ *   Forms    .field / .field-label / .form-error / .hint
+ *   Feedback .banner (+ .banner-info/.banner-warning/.banner-danger/
+ *              .banner-success) icon + text notice
+ *            .form-error   inline validation message (role="alert")
+ * ========================================================================== */
+
 :root {
-  color-scheme: light dark;
+  /* ---- color ---- */
+  --bg: #07080c;
+  --ambient: #0a0c11;
+  --surface: #0d1017;
+  --raised: #12151d;
+  --elevated: #171a23;
+  --text: #e2e6ee;
+  --secondary: #a5adbc;
+  --muted: #7d8596;
+  --accent: #9aa4c7;
+  --accent-hover: #b2bbd8;
+  --accent-soft: rgba(154, 164, 199, 0.13);
+  --danger: #e26f7f;
+  --success: #79c39f;
+  --warning: #d8ad6a;
+  --info: #86aef4;
+  --hair: rgba(226, 230, 238, 0.14);
+
+  /* ---- radius ---- */
+  --r6: 6px;
+  --r8: 8px;
+  --r10: 10px;
+  --r12: 12px;
+  --rfull: 999px;
+
+  /* ---- spacing (4–32) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---- type scale (11–30) ---- */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 14px;
+  --fs-md: 16px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+  --fs-xxl: 30px;
+  --lh-tight: 1.22;
+  --lh-body: 1.46;
+  --tracking-caps: 0.075em;
+
+  /* ---- motion ---- */
+  --dur-fast: 0.12s;
+  --dur-med: 0.2s;
+
+  /* ---- focus + touch ---- */
+  --focus-ring: 3px solid var(--accent-hover);
+  --touch-min: 48px;
+
+  /* ---- fonts ---- */
+  --serif: ui-serif, Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+
+  color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: var(--fs-base);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--serif);
+  line-height: var(--lh-tight);
+  margin: 0;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent-hover);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--r6);
+}
+
+/* ---- base buttons: every button is thumb-sized and dark by default ---- */
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--hair);
+  border-radius: var(--r10);
+  min-height: var(--touch-min);
+  padding: var(--sp-2) var(--sp-4);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- base inputs ---- */
+input[type="text"],
+input:not([type]),
+textarea,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--ambient);
+  border: 1px solid var(--hair);
+  border-radius: var(--r8);
+  min-height: var(--touch-min);
+  padding: var(--sp-2) var(--sp-3);
+  width: 100%;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+
+textarea {
+  min-height: calc(var(--touch-min) * 2);
+  resize: vertical;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* ---- layout ---- */
+.page {
+  display: flex;
+  flex-direction: column;
+  width: min(28rem, 100%);
+  margin-inline: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--touch-min) + env(safe-area-inset-bottom, 0px));
+  gap: var(--sp-2);
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-top: max(var(--sp-2), env(safe-area-inset-top, 0px));
+  padding-bottom: var(--sp-2);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.topbar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.topbar-text strong {
+  display: block;
+  font-family: var(--serif);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-text small {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+/* Lotes header: brand left, icon actions right */
+.brandbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.brand-text strong {
+  display: block;
+  font-family: var(--serif);
+  font-size: var(--fs-lg);
+  line-height: var(--lh-tight);
+  letter-spacing: 0.01em;
+}
+
+.brand-text small {
+  display: block;
+  font-size: var(--fs-xs);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---- type ---- */
+.hello {
+  font-family: var(--serif);
+  font-size: var(--fs-xl);
+  line-height: var(--lh-tight);
+  margin: var(--sp-1) 0;
+}
+
+.hello small {
+  display: block;
+  font-family: var(--sans);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  color: var(--muted);
+  margin-top: var(--sp-1);
+}
+
+.eyebrow {
+  font-family: var(--sans);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: var(--sp-3) 0 var(--sp-1);
+}
+
+.meta {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.version {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.empty {
+  color: var(--muted);
+  padding: var(--sp-3) 0;
+}
+
+.loading {
+  color: var(--muted);
+}
+
+.skeleton {
+  border-radius: var(--r8);
+  background: linear-gradient(
+    100deg,
+    var(--raised) 40%,
+    var(--elevated) 50%,
+    var(--raised) 60%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-slide 1.4s infinite;
+  min-height: var(--touch-min);
+}
+
+@keyframes skeleton-slide {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ---- buttons ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--touch-min);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r10);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border: 1px solid transparent;
+  color: #07080c;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: transparent;
+}
+
+.btn-secondary {
+  background: var(--raised);
+  border: 1px solid var(--hair);
+  color: var(--text);
+}
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid var(--hair);
+  color: var(--text);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.btn-danger {
+  background: rgba(226, 111, 127, 0.12);
+  border: 1px solid rgba(226, 111, 127, 0.5);
+  color: var(--danger);
+}
+
+.icon-btn {
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r10);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  text-decoration: none;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: transparent;
+}
+
+.thumb-zone {
+  margin-top: auto;
+  padding: var(--sp-3) 0 var(--sp-2);
+  display: grid;
+  gap: var(--sp-2);
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(transparent, var(--bg) 30%);
+}
+
+.thumb-zone .btn-primary {
+  min-height: 56px;
+  border-radius: var(--r12);
+  font-size: var(--fs-md);
+  width: 100%;
+}
+
+.thumb-hint {
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  margin: 0;
+}
+
+/* ---- lists & rows ---- */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list > li {
+  border-top: 1px solid var(--hair);
+}
+
+.list > li:last-child {
+  border-bottom: 1px solid var(--hair);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: 76px;
+  padding: var(--sp-3) var(--sp-1);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  font-weight: inherit;
+}
+
+a.row:hover,
+button.row:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: transparent;
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-text strong {
+  display: block;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-text small {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 0 var(--sp-3);
+}
+
+.b-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.chev {
+  color: var(--muted);
+  display: inline-flex;
+  flex: none;
+}
+
+.chev svg {
+  transform: rotate(180deg);
+}
+
+/* ---- chips, thumbs, capture ---- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  margin-top: var(--sp-1);
+  padding: 3px var(--sp-2);
+  border-radius: var(--rfull);
+  border: 1px solid var(--hair);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.chip.ok {
+  color: var(--success);
+  border-color: rgba(121, 195, 159, 0.4);
+}
+
+.thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r8);
+  flex: none;
+  overflow: hidden;
+  background: var(--elevated);
+  border: 1px solid var(--hair);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.capture-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.cap {
+  background: var(--raised);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+  color: var(--text);
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  padding: var(--sp-2) var(--sp-1);
+}
+
+.cap:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--elevated);
+}
+
+.cap svg {
+  color: var(--accent);
+}
+
+.cap small {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--elevated);
+  overflow: hidden;
+  margin-top: var(--sp-2);
+}
+
+.meter > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+}
+
+/* ---- forms ---- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.field-label {
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.form-error {
+  color: var(--danger);
+  margin: var(--sp-2) 0 0;
+}
+
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* ---- banners: icon + text notices ---- */
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r8);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  border: 1px solid var(--hair);
+  background: var(--raised);
+  color: var(--text);
+  margin-top: var(--sp-2);
+}
+
+.banner svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.banner-info {
+  border-color: rgba(134, 174, 244, 0.45);
+  background: rgba(134, 174, 244, 0.1);
+}
+
+.banner-info svg {
+  color: var(--info);
+}
+
+.banner-warning {
+  border-color: rgba(216, 173, 106, 0.45);
+  background: rgba(216, 173, 106, 0.1);
+}
+
+.banner-warning svg {
+  color: var(--warning);
+}
+
+.banner-danger {
+  border-color: rgba(226, 111, 127, 0.45);
+  background: rgba(226, 111, 127, 0.1);
+}
+
+.banner-danger svg {
+  color: var(--danger);
+}
+
+.banner-success {
+  border-color: rgba(121, 195, 159, 0.45);
+  background: rgba(121, 195, 159, 0.08);
+}
+
+.banner-success svg {
+  color: var(--success);
+}
+
+.banner .spacer {
+  flex: 1;
+}
+
+/* ---- motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+ * LEGACY COMPAT (R1 only — delete per screen as R2/R3/R4 restyle it)
+ *
+ * Screens not yet restyled scope light-theme colors (#555 body text,
+ * #1b6b2f ok-green, #7a4a00 warning, #ddd meter track, #ccc hairlines)
+ * that are unreadable on the dark tokens above. Scoped component styles
+ * beat plain global selectors on ties, so these overrides use !important
+ * to keep the old screens readable until their own task lands.
+ * R2 owns: DocumentScreen, PhotoScreen, PageEditor.
+ * R3 owns: InterviewScreen. R4 owns: the rest.
+ * ========================================================================== */
+.meta,
+.hint,
+.badges {
+  color: var(--muted) !important;
+}
+
+.ok {
+  color: var(--success) !important;
+}
+
+.warning {
+  color: var(--warning) !important;
+}
+
+.meter {
+  background: var(--elevated) !important;
+}
+
+.meter-fill {
+  background: var(--success) !important;
+}
+
+fieldset {
+  border-color: var(--hair) !important;
+}
+
+.packages > li {
+  border-top-color: var(--hair) !important;
 }
