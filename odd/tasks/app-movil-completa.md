@@ -29,8 +29,8 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T2 | `THIRD_PARTY_NOTICES.md` y regla de licencias | S4b | inline | hecha | c0f175e |
 | T3 | Arnés de tests JVM del plugin: `AdtsRecovery`, `EditMath` | S4c | worker | hecha: 23 tests JVM | 9b3dfe6 |
 | T4 | GPS precisa en fotos y páginas con el interruptor prendido; sin ubicación con el apagado | S2 | worker | hecha y verificada (falta probar en el S22) | 2112429 |
-| T5 | Espacio libre durante la grabación (detener y avisar con margen) | S5a | worker | pendiente | — |
-| T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | pendiente | — |
+| T5 | Espacio libre durante la grabación (detener y avisar con margen) | S5a | worker | hecha y verificada (falta probar en el S22) | f87cae7 |
+| T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | hecha y verificada (falta probar en el S22) | bdbdaf6 |
 | T7 | Micrófono externo USB o Bluetooth | S5c | worker | pendiente | — |
 | T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | pendiente | — |
 | T9 | Estimación de la proporción en la perspectiva | S6b | worker | pendiente | — |
@@ -43,3 +43,5 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 - L2 Decisiones del usuario: llamadas → «Pausa sola y marca «interrupción» (Recomendado)»; GPS → «Precisa (Recomendado)». Fase 4 y fase 2 quedan para después. `adb` no está instalado en esta máquina: las pruebas en el S22 las hace el usuario.
 - L3 T1: el verificador independiente dio PASS. La revisión nativa quedó «due» (ítem 5) y espera el consentimiento del usuario.
 - L4 T4: el verificador dio FAIL (primera captura sin GPS en `App.svelte`; permiso aceptado ante cualquier error; fix aproximado aceptado; escucha en segundo plano). Corregido y comprobado: 159 tests de vitest y 36 JVM.
+- L5 T5: el verificador dio FAIL (un motivo de corte que se quedaba pegado rompía la grabación siguiente; un archivo no registrado si la interfaz no estaba abierta). Corregido; 172 tests.
+- L6 T6: el verificador dio FAIL (la pérdida de foco quedaba trabada; reanudar durante la llamada duplicaba marcadores; el callback de silencio podía tomar la configuración de otra app; marcadores no durables ni sobre la línea unida). Corregido y vuelto a verificar: PASS. Decisión del parent, a revisar por el usuario: **sonar no pausa**; solo pausa cuando la llamada toma el micrófono, así una llamada rechazada o perdida no deja marcador. Los marcadores que exceden el final por hasta 1500 ms se ajustan a `duration_ms`. Pendiente en el dispositivo: si el sistema pide el foco mientras suena (F2).
