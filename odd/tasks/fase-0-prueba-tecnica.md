@@ -40,7 +40,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 | T2 | Esqueleto: workspace pnpm y app Tauri 2 + Svelte 5 en `apps/mobile`, que compila en escritorio | S1, S7, S8a | worker | hecha (build, svelte-check, cargo check y clippy pasan; revisión nativa aprobada) | fc80833, 501ea13 |
 | T3 | Android: `tauri android init`, build e instalación en el teléfono por USB | S1, S6, S8a | worker + usuario (teléfono) | hecha: la app corre en el S22 (captura verificada) | 6ac133e |
 | T4 | Grabación larga en un servicio en primer plano, AAC-LC; medir batería y tamaño | S4, S8b | worker (implementación) + usuario (prueba de 2 h) | hecha: 2:00:09 sin cortes, 9 % de batería | 8a9a31f, ea2ae56, b52c76c |
-| T5 | Corte y recuperación: truncado en la última trama, reanudación, pérdida máxima y verificación en Lite y Pro | S8c | por definir | pendiente | — |
+| T5 | Corte y recuperación: truncado en la última trama, reanudación, pérdida máxima y verificación en Lite y Pro | S8c | worker + usuario | hecha: recuperación, unión y Lite/Pro verificados | 8046bd8, 0da07cb |
 | T6 | Comparación de cámaras con los criterios de S8d | S3, S8d | por definir | pendiente | — |
 | T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | por definir | pendiente | — |
 | T8 | Compartir y guardar el zip; espacio extra | S2, S8f | por definir | pendiente | — |
@@ -83,3 +83,4 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
   - 20261124-000454: terminada normal, 883 tramas, 18.837 ms, sin marca de corte. Probablemente el primer intento: deslizar la app desde recientes no mata un servicio en primer plano, así que la grabación siguió y se detuvo a mano.
   - 20261124-000611: interrumpida y continuada, con la marca «corte» en 20.459 ms. Archivo unido de 1402 tramas, LC, 48 kHz y mono: `adts-info` da 29.909 ms y el sidecar 29.910 ms (1 ms de redondeo, dentro de la tolerancia de una trama), con 0 bytes sobrantes y 0 descartados.
   - Pendiente de S8c: reproducir el archivo unido en Lite y en Pro y comparar `duration_ms`. Los archivos se borraron del teléfono y de la PC.
+- L24 (textual): «REPETIMOS», «hecho, lo hice deslizando», «confirmado, está igual 49s». Segunda prueba de T5: deslizar desde recientes esta vez sí cerró la app; según el caso, Samsung cierra o no el proceso, y la recuperación funciona en los dos. Archivo unido con la marca «corte» en 38.741 ms: 2341 tramas, LC, 48 kHz, mono, 49.941 ms según `adts-info` y según el sidecar, 0 bytes sobrantes, 0 descartados. El usuario lo importó en Lite y en Pro: los dos lo reproducen entero y muestran 49 s. S8c cumplido; T5 cerrada. El archivo se borró del teléfono; la copia en `~/entropia-prueba-t5/` la borra el usuario.
