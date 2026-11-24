@@ -20,7 +20,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R1 | Base visual: tokens de «Archivo nocturno» en `app.css`, logo «e» en SVG, encabezado y navegación, botones, filas, chips, foco; pantallas Lotes y Lote (`App.svelte`) | S3, S4 | worker | hecha | 26305c7 |
 | R2 | Editor táctil: caja de recorte con manijas, regla de enderezar, girar 90°, perspectiva con lupa, filtros como chips; sin campos numéricos. Restyle de `DocumentScreen` y `PhotoScreen` | S2-S5 | worker | hecha | 379a986 |
 | R3 | Entrevista: reloj grande, onda de nivel, franja de consentimiento, Pausa y Detener circulares, «Marcar momento», avisos | S3, S4 | worker | hecha | 4f29cfb |
-| R4 | Resto: Exportar, Ajustes, Ficha, borrado y visor de fotos con el mismo sistema | S3, S4 | worker | en curso | — |
+| R4 | Resto: Exportar, Ajustes, Ficha, borrado y visor de fotos con el mismo sistema | S3, S4 | worker | hecha | 68c41fe |
 
 ## Log
 
@@ -31,3 +31,4 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 - L5 R1 (`26305c7`): tokens y clases en `app.css`, `lib/ui/` (Logo, Icon, TopBar), Lotes y Lote rediseñados. Sin barra de espacio del dispositivo ni barra de pestañas: no hay datos ni comportamiento reales que mostrar. El bloque LEGACY COMPAT de `app.css` se borra pantalla por pantalla en R2-R4.
 - L6 R2 (`379a986`): `PageEditor` se reescribió: recorte con 8 manijas y cuerpo arrastrable, perspectiva con lupa, regla de enderezar (−15 a +15°, paso 0,5°, se traba en 0, se maneja con teclado), giro de 90° y filtros como chips. **Sin `type=number`.** Geometría pura en `crop-box.ts` y `straighten-dial.ts`, con 22 tests. Documento y Foto rediseñados; borrar una página pide confirmación dos veces. 271 tests.
 - L7 R3 (`4f29cfb`): Entrevista rediseñada, solo en lo visual: reloj grande, onda de 44 barras, franja de consentimiento, chip de micrófono, avisos con ícono, Pausa y Detener circulares de 84 px, «Marcar momento». La lógica no cambió; pasan 276 tests. Durante una pausa por llamada, Reanudar aparece solo en el aviso.
+- L8 R4 (`68c41fe`): Exportar, Ajustes (GPS como interruptor, idioma segmentado, licencias), Ficha, borrado y visor rediseñados; se borró el bloque LEGACY COMPAT de `app.css`. 276 tests, 0 errores de check. La implementación de 01-archivo-nocturno quedó completa (R1-R4).
