@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import {
+  defaultItemTitle,
+  formatItemDate,
+  itemStateLabel,
+  itemTypeLabel,
+  resolveItemTitle,
+} from "./items";
+
+describe("itemTypeLabel", () => {
+  it("labels the three item types in Spanish", () => {
+    expect(itemTypeLabel("document")).toBe("Documento");
+    expect(itemTypeLabel("photo")).toBe("Foto");
+    expect(itemTypeLabel("interview")).toBe("Entrevista");
+  });
+});
+
+describe("defaultItemTitle and resolveItemTitle", () => {
+  it("has a Spanish default per type", () => {
+    expect(defaultItemTitle("document")).toBe("Documento sin título");
+    expect(defaultItemTitle("photo")).toBe("Foto sin título");
+    expect(defaultItemTitle("interview")).toBe("Entrevista sin título");
+  });
+
+  it("prefers the ficha title and falls back to the default", () => {
+    expect(resolveItemTitle("document", "Carta de 1923")).toBe("Carta de 1923");
+    expect(resolveItemTitle("document", "  ")).toBe("Documento sin título");
+    expect(resolveItemTitle("photo", null)).toBe("Foto sin título");
+    expect(resolveItemTitle("interview", undefined)).toBe("Entrevista sin título");
+  });
+});
+
+describe("itemStateLabel", () => {
+  it("shows the consent state for interviews", () => {
+    expect(itemStateLabel({ itemType: "interview", consentStatus: "pending" })).toBe(
+      "Consentimiento pendiente",
+    );
+    expect(itemStateLabel({ itemType: "interview", consentStatus: "granted" })).toBe(
+      "Consentimiento otorgado",
+    );
+    expect(itemStateLabel({ itemType: "interview", consentStatus: "denied" })).toBe(
+      "Consentimiento denegado",
+    );
+  });
+
+  it("prefers the recording state over consent for interviews", () => {
+    expect(
+      itemStateLabel({ itemType: "interview", consentStatus: "pending", recording: "recording" }),
+    ).toBe("Grabando");
+    expect(
+      itemStateLabel({ itemType: "interview", consentStatus: "granted", recording: "interrupted" }),
+    ).toBe("Interrumpida");
+  });
+
+  it("shows the page count for documents", () => {
+    expect(itemStateLabel({ itemType: "document", pageCount: 1 })).toBe("1 página");
+    expect(itemStateLabel({ itemType: "document", pageCount: 3 })).toBe("3 páginas");
+  });
+
+  it("shows nothing for photos", () => {
+    expect(itemStateLabel({ itemType: "photo" })).toBeNull();
+  });
+});
+
+describe("formatItemDate", () => {
+  it("shows the captured date and time without timezone math", () => {
+    expect(formatItemDate("2026-11-23T10:20:00-03:00")).toBe("2026-11-23 10:20");
+  });
+});

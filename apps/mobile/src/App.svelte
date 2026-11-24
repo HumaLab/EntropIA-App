@@ -1,491 +1,455 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { invoke } from "@tauri-apps/api/core";
+  import { hashFor, parseHash, type Route } from "./lib/router";
+  import { formatSpace, validateBatchName } from "./lib/batches";
   import {
-    SLOW_START_NOTE,
-    START_LATCH_ERROR,
-    beginStart,
-    canPause,
-    canRecord,
-    canResume,
-    canStop,
-    errorText,
-    formatClock,
-    handleStartPoll,
-    handleStartRejection,
-    interruptedLabel,
-    resolveStart,
-    shouldPoll,
-    stateLabel,
-    statusErrorText,
-    type RecordingStatus,
-  } from "./lib/recording-ui";
+    formatItemDate,
+    itemStateLabel,
+    itemTypeIcon,
+    itemTypeLabel,
+    resolveItemTitle,
+  } from "./lib/items";
+  import { currentStrings } from "./lib/i18n";
   import {
-    formatLabel,
-    formatMegapixels,
-    formatResolution,
-    gpsLabel,
-    methodLabel,
-    type PhotoEntry,
-  } from "./lib/photo-ui";
-  import {
-    payloadSummary,
-    saveSummary,
-    zipSummary,
-    type TestPayloadReport,
-    type TestSaveReport,
-    type TestZipReport,
-  } from "./lib/zip-test-ui";
+    createBatch,
+    createItem,
+    deleteBatch,
+    getItem,
+    listBatches,
+    listItems,
+    renameBatch,
+    type BatchSummary,
+    type ItemDetail,
+    type ItemSummary,
+  } from "./lib/store";
 
-  interface StopResult {
-    path: string;
-    elapsedMs: number;
-    sizeBytes: number;
-  }
+  const s = currentStrings();
 
-  interface RecordingEntry {
-    name: string;
-    sizeBytes: number;
-    modifiedMs: number;
-    status?: string;
-    durationMs?: number;
-    discardedBytes?: number;
+  function message(error: unknown): string {
+    if (typeof error === "string") return error;
+    if (error !== null && typeof error === "object" && "message" in error) {
+      return String((error as { message: unknown }).message);
+    }
+    return String(error);
   }
 
   // Displayed under the title. Falls back to a placeholder until the
   // Tauri bridge answers (e.g. plain `vite dev` without the shell).
   let appVersion = $state("…");
-  let status = $state<RecordingStatus>({ state: "idle", elapsedMs: 0, sizeBytes: 0 });
-  let recordings = $state<RecordingEntry[]>([]);
-  let photos = $state<PhotoEntry[]>([]);
-  let errorMessage = $state<string | null>(null);
-  let photoError = $state<string | null>(null);
-  let busy = $state(false);
-  let photoBusy = $state(false);
-  let zipBusy = $state(false);
-  let zipMessage = $state<string | null>(null);
-  let zipError = $state<string | null>(null);
-  // Start lifecycle (see ./lib/recording-ui): set at the tap on «Grabar»
-  // and cleared when the service reports back (recording, paused or error).
-  // The slow-start timeout counts from the command resolve, not the tap, so
-  // a slow first-run permission dialog does not consume it. Past the timeout
-  // polling continues and only a non-blocking note shows.
-  let starting = $state(false);
-  let startResolvedAt = $state<number | null>(null);
-  let slowStart = $state(false);
-  let pollTimer: number | null = null;
-  let serviceError = $derived(statusErrorText(status));
+  let route = $state<Route>({ screen: "batches" });
 
-  function formatMegabytes(bytes: number): string {
-    return `${(bytes / 1048576).toFixed(1)} MB`;
+  // Lotes screen.
+  let batches = $state<BatchSummary[]>([]);
+  let batchesLoading = $state(true);
+  let batchesError = $state<string | null>(null);
+  let newName = $state("");
+  let createError = $state<string | null>(null);
+  let creating = $state(false);
+  let editingId = $state<string | null>(null);
+  let editName = $state("");
+  let editError = $state<string | null>(null);
+  let rowBusy = $state(false);
+
+  // Lote screen.
+  let batchDetail = $state<BatchSummary | null>(null);
+  let items = $state<ItemSummary[]>([]);
+  let pageCounts = $state<Record<string, number>>({});
+  let batchLoading = $state(false);
+  let batchError = $state<string | null>(null);
+  let itemBusy = $state(false);
+
+  // Item placeholder screens.
+  let openItem = $state<ItemDetail | null>(null);
+  let openItemLoading = $state(false);
+
+  // Monotonic token so a slow load cannot overwrite a newer route.
+  let loadToken = 0;
+
+  function validationMessage(raw: string): string | null {
+    const error = validateBatchName(raw);
+    if (error === "empty") return s.batchNameEmpty;
+    if (error === "tooLong") return s.batchNameTooLong;
+    return null;
   }
 
-  async function refreshStatus(): Promise<void> {
+  async function loadBatches(): Promise<void> {
+    const token = ++loadToken;
+    batchesLoading = true;
+    batchesError = null;
     try {
-      status = await invoke<RecordingStatus>("plugin:capture|recording_status");
+      const rows = await listBatches();
+      if (token !== loadToken) return;
+      batches = rows;
     } catch (error) {
-      errorMessage = errorText(error);
-    }
-  }
-
-  async function refreshRecordings(): Promise<void> {
-    try {
-      recordings = await invoke<RecordingEntry[]>("plugin:capture|list_recordings");
-    } catch (error) {
-      errorMessage = errorText(error);
-    }
-  }
-
-  async function refreshPhotos(): Promise<void> {
-    try {
-      photos = await invoke<PhotoEntry[]>("plugin:capture|list_photos");
-    } catch (error) {
-      photoError = errorText(error);
-    }
-  }
-
-  async function capturePhoto(command: string): Promise<void> {
-    if (photoBusy) return;
-    photoBusy = true;
-    photoError = null;
-    try {
-      await invoke(command);
-    } catch (error) {
-      photoError = errorText(error);
+      if (token !== loadToken) return;
+      batchesError = message(error);
     } finally {
-      await refreshPhotos();
-      photoBusy = false;
+      if (token === loadToken) batchesLoading = false;
     }
   }
 
-  async function deletePhotoEntry(entry: PhotoEntry): Promise<void> {
-    if (photoBusy) return;
-    photoBusy = true;
-    photoError = null;
+  async function loadBatch(batchId: string): Promise<void> {
+    const token = ++loadToken;
+    batchLoading = true;
+    batchError = null;
+    batchDetail = null;
+    items = [];
+    pageCounts = {};
     try {
-      await invoke("plugin:capture|delete_photo", { path: entry.path });
+      const [summaries, rows] = await Promise.all([listBatches(), listItems(batchId)]);
+      if (token !== loadToken) return;
+      batchDetail = summaries.find((b) => b.id === batchId) ?? null;
+      items = rows;
+      const documents = rows.filter((item) => item.itemType === "document");
+      const counts = await Promise.all(
+        documents.map(async (item) => {
+          const detail = await getItem(item.id);
+          return [item.id, detail.pages.length] as const;
+        }),
+      );
+      if (token !== loadToken) return;
+      pageCounts = Object.fromEntries(counts);
     } catch (error) {
-      photoError = errorText(error);
+      if (token !== loadToken) return;
+      batchError = message(error);
     } finally {
-      await refreshPhotos();
-      photoBusy = false;
+      if (token === loadToken) batchLoading = false;
     }
   }
 
-  // Zip (prueba): long operations run on a background thread natively and
-  // the invoke resolves when done, so the UI never blocks.
-  async function runZipStep(
-    progress: string,
-    command: string,
-    args: Record<string, unknown>,
-    summarize: (result: never) => string,
+  async function loadItem(itemId: string): Promise<void> {
+    const token = ++loadToken;
+    openItemLoading = true;
+    openItem = null;
+    try {
+      const detail = await getItem(itemId);
+      if (token !== loadToken) return;
+      openItem = detail;
+    } catch {
+      if (token !== loadToken) return;
+      openItem = null;
+    } finally {
+      if (token === loadToken) openItemLoading = false;
+    }
+  }
+
+  function loadRoute(next: Route): void {
+    switch (next.screen) {
+      case "batches":
+        void loadBatches();
+        break;
+      case "batch":
+      case "export":
+        void loadBatch(next.batchId);
+        break;
+      case "document":
+      case "photo":
+      case "interview":
+        void loadItem(next.itemId);
+        break;
+      case "settings":
+        break;
+    }
+  }
+
+  function go(next: Route): void {
+    window.location.hash = hashFor(next);
+  }
+
+  function syncFromHash(): void {
+    route = parseHash(window.location.hash);
+    loadRoute(route);
+  }
+
+  async function submitCreate(): Promise<void> {
+    const invalid = validationMessage(newName);
+    createError = invalid;
+    if (invalid || creating) return;
+    creating = true;
+    try {
+      const batch = await createBatch(newName.trim());
+      newName = "";
+      createError = null;
+      await loadBatches();
+      go({ screen: "batch", batchId: batch.id });
+    } catch (error) {
+      createError = message(error);
+    } finally {
+      creating = false;
+    }
+  }
+
+  function beginRename(batch: BatchSummary): void {
+    editingId = batch.id;
+    editName = batch.name;
+    editError = null;
+  }
+
+  async function submitRename(id: string): Promise<void> {
+    const invalid = validationMessage(editName);
+    editError = invalid;
+    if (invalid || rowBusy) return;
+    rowBusy = true;
+    try {
+      await renameBatch(id, editName.trim());
+      editingId = null;
+      editName = "";
+      await loadBatches();
+    } catch (error) {
+      editError = message(error);
+    } finally {
+      rowBusy = false;
+    }
+  }
+
+  async function submitDelete(id: string): Promise<void> {
+    if (rowBusy) return;
+    rowBusy = true;
+    try {
+      await deleteBatch(id);
+      await loadBatches();
+    } catch (error) {
+      // Surface the failure on the row being deleted.
+      editingId = id;
+      editError = message(error);
+    } finally {
+      rowBusy = false;
+    }
+  }
+
+  async function submitNewItem(
+    batchId: string,
+    itemType: "document" | "photo" | "interview",
   ): Promise<void> {
-    if (zipBusy) return;
-    zipBusy = true;
-    zipError = null;
-    zipMessage = progress;
+    if (itemBusy) return;
+    itemBusy = true;
+    batchError = null;
     try {
-      const result = await invoke<never>(command, args);
-      zipMessage = summarize(result);
+      const item = await createItem(batchId, itemType, new Date().toISOString(), "{}");
+      if (itemType === "document") go({ screen: "document", itemId: item.id });
+      else if (itemType === "photo") go({ screen: "photo", itemId: item.id });
+      else go({ screen: "interview", itemId: item.id });
     } catch (error) {
-      zipError = errorText(error);
+      batchError = message(error);
     } finally {
-      zipBusy = false;
+      itemBusy = false;
     }
   }
 
-  function generatePayload(): Promise<void> {
-    return runZipStep(
-      "Generando datos…",
-      "plugin:capture|make_test_payload",
-      {},
-      (result: TestPayloadReport) => payloadSummary(result),
-    );
-  }
-
-  function buildZip(): Promise<void> {
-    return runZipStep(
-      "Armando zip… (tarda varios minutos)",
-      "plugin:capture|build_test_zip",
-      {},
-      (result: TestZipReport) => zipSummary(result),
-    );
-  }
-
-  function shareZip(): Promise<void> {
-    return runZipStep(
-      "Abriendo la hoja de compartir…",
-      "plugin:capture|share_test_zip",
-      {},
-      () => "Hoja de compartir abierta. El zip temporal se conserva.",
-    );
-  }
-
-  function saveZip(): Promise<void> {
-    return runZipStep(
-      "Elegí la carpeta donde guardar el zip…",
-      "plugin:capture|save_test_zip",
-      {},
-      (result: TestSaveReport) => saveSummary(result),
-    );
-  }
-
-  function deleteTestData(): Promise<void> {
-    return runZipStep(
-      "Borrando datos de prueba…",
-      "plugin:capture|delete_test_data",
-      {},
-      () => "Datos de prueba borrados.",
-    );
-  }
-
-  function startPolling(): void {
-    stopPolling();
-    pollTimer = window.setInterval(() => {
-      void tick();
-    }, 1000);
-  }
-
-  function stopPolling(): void {
-    if (pollTimer !== null) {
-      window.clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  async function tick(): Promise<void> {
-    await refreshStatus();
-    if (starting) {
-      const poll = handleStartPoll(status.state, startResolvedAt, Date.now());
-      starting = poll.starting;
-      if (poll.startTimedOut) {
-        // R3-start-latch: the resolved start never left idle. Clear the
-        // latch, show the error, and allow retry from «Grabar».
-        startResolvedAt = null;
-        slowStart = false;
-        errorMessage = START_LATCH_ERROR;
-        await refreshRecordings();
-      } else {
-        if (!starting) startResolvedAt = null;
-        slowStart = poll.showSlowNote;
-      }
-    } else {
-      slowStart = false;
-    }
-    syncPolling();
-  }
-
-  function syncPolling(): void {
-    if (!shouldPoll(status.state, starting)) {
-      stopPolling();
-    } else if (pollTimer === null) {
-      startPolling();
-    }
-  }
-
-  async function runAction(action: () => Promise<unknown>): Promise<void> {
-    if (busy) return;
-    busy = true;
-    errorMessage = null;
-    try {
-      await action();
-    } catch (error) {
-      errorMessage = errorText(error);
-    } finally {
-      // Always re-read the status, even after a failure: the service may
-      // still be recording behind a rejected promise, and the UI must
-      // never show «Detenida» while the microphone is recording.
-      await refreshStatus();
-      if (starting && status.state !== "idle") {
-        starting = false;
-        startResolvedAt = null;
-        slowStart = false;
-      }
-      syncPolling();
-      if (status.state === "idle" && !starting) {
-        await refreshRecordings();
-      }
-      busy = false;
-    }
-  }
-
-  function startRecording(): Promise<void> {
-    if (busy || starting) return Promise.resolve();
-    beginRemoteStart();
-    // Poll through the permission dialog: the service only reports back
-    // after the start command resolves.
-    startPolling();
-    return runRemoteStart("plugin:capture|start_recording");
-  }
-
-  function resumeInterrupted(entry: RecordingEntry): Promise<void> {
-    if (busy || starting) return Promise.resolve();
-    beginRemoteStart();
-    startPolling();
-    // The continuation is appended to the same file on stop (S8c).
-    return runRemoteStart("plugin:capture|resume_interrupted", { path: entry.name });
-  }
-
-  function beginRemoteStart(): void {
-    const begun = beginStart();
-    starting = begun.starting;
-    startResolvedAt = begun.startResolvedAt;
-    slowStart = false;
-  }
-
-  async function runRemoteStart(command: string, args?: Record<string, unknown>): Promise<void> {
-    busy = true;
-    errorMessage = null;
-    try {
-      await invoke(command, args ?? {});
-      // The slow-start timeout counts from the resolve, not from the tap.
-      startResolvedAt = resolveStart(Date.now()).startResolvedAt;
-    } catch (error) {
-      // A rejection is final: clear `starting` at once and keep the real
-      // message instead of overwriting it with a timeout later.
-      const rejected = handleStartRejection(error);
-      starting = rejected.starting;
-      startResolvedAt = rejected.startResolvedAt;
-      slowStart = false;
-      errorMessage = rejected.message;
-    } finally {
-      // Always re-read the status, even after a failure: the service may
-      // still be recording behind a rejected promise, and the UI must
-      // never show «Detenida» while the microphone is recording.
-      await refreshStatus();
-      if (starting && status.state !== "idle") {
-        starting = false;
-        startResolvedAt = null;
-        slowStart = false;
-      }
-      syncPolling();
-      if (status.state === "idle" && !starting) {
-        await refreshRecordings();
-      }
-      busy = false;
-    }
-  }
-
-  function pauseRecording(): Promise<void> {
-    return runAction(() => invoke("plugin:capture|pause_recording"));
-  }
-
-  function resumeRecording(): Promise<void> {
-    return runAction(() => invoke("plugin:capture|resume_recording"));
-  }
-
-  function stopRecording(): Promise<void> {
-    return runAction(async () => {
-      await invoke<StopResult>("plugin:capture|stop_recording");
+  function itemState(item: ItemSummary): string | null {
+    return itemStateLabel({
+      itemType: item.itemType,
+      consentStatus: item.consentStatus,
+      pageCount: pageCounts[item.id] ?? 0,
     });
   }
 
-  onMount(async () => {
-    try {
-      appVersion = await getVersion();
-    } catch {
-      appVersion = "dev";
+  onMount(() => {
+    async function init(): Promise<void> {
+      try {
+        appVersion = await getVersion();
+      } catch {
+        appVersion = "dev";
+      }
+      syncFromHash();
     }
-    await refreshStatus();
-    await refreshRecordings();
-    await refreshPhotos();
-    syncPolling();
-  });
-
-  onDestroy(() => {
-    stopPolling();
+    void init();
+    window.addEventListener("hashchange", syncFromHash);
+    return () => {
+      window.removeEventListener("hashchange", syncFromHash);
+    };
   });
 </script>
 
 <main>
-  <h1>EntropIA App</h1>
-  <p>Prueba técnica (fase 0)</p>
+  <h1>{s.appTitle}</h1>
   <p>Versión {appVersion}</p>
 
-  <section aria-label="Grabación">
-    <h2>Grabación</h2>
-    <p>Estado: {stateLabel(status.state, starting)} · {formatClock(status.elapsedMs)}</p>
-    <p>Tamaño: {formatMegabytes(status.sizeBytes)}</p>
-    {#if status.path}
-      <p class="path">{status.path}</p>
-    {/if}
-    <div class="buttons">
-      <button onclick={startRecording} disabled={!canRecord(status.state, busy, starting)}>Grabar</button>
-      <button onclick={pauseRecording} disabled={!canPause(status.state, busy)}>Pausar</button>
-      <button onclick={resumeRecording} disabled={!canResume(status.state, busy)}>Reanudar</button>
-      <button onclick={stopRecording} disabled={!canStop(status.state, busy)}>Detener</button>
-    </div>
-    {#if slowStart}
-      <p>{SLOW_START_NOTE}</p>
-    {/if}
-    {#if serviceError}
-      <p class="error" role="alert">{serviceError}</p>
-    {/if}
-    {#if errorMessage}
-      <p class="error" role="alert">{errorMessage}</p>
-    {/if}
-    <h3>Archivos</h3>
-    {#if recordings.length === 0}
-      <p>Todavía no hay grabaciones.</p>
-    {:else}
-      <ul>
-        {#each recordings as entry (entry.name)}
-          <li>
-            {#if entry.status === "interrupted"}
-              {entry.name} · {interruptedLabel(entry.durationMs ?? 0)}
-              <button onclick={() => resumeInterrupted(entry)} disabled={busy || starting}>
-                Continuar
-              </button>
-            {:else}
-              {entry.name} · {formatMegabytes(entry.sizeBytes)}
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </section>
-
-  <section aria-label="Cámara (prueba)">
-    <h2>Cámara (prueba)</h2>
-    <p>Una foto por método para medir los criterios de S8d.</p>
-    <div class="buttons">
-      <button
-        onclick={() => capturePhoto("plugin:capture|capture_camerax")}
-        disabled={photoBusy}
+  {#if route.screen === "batches"}
+    <section aria-label={s.batches}>
+      <h2>{s.batches}</h2>
+      <form
+        onsubmit={(event) => {
+          event.preventDefault();
+          void submitCreate();
+        }}
       >
-        CameraX
-      </button>
-      <button
-        onclick={() => capturePhoto("plugin:capture|capture_system_camera")}
-        disabled={photoBusy}
-      >
-        Cámara del sistema
-      </button>
-      <button
-        onclick={() => capturePhoto("plugin:capture|capture_mlkit_scanner")}
-        disabled={photoBusy}
-      >
-        Escáner ML Kit
-      </button>
-    </div>
-    {#if photoError}
-      <p class="error" role="alert">{photoError}</p>
-    {/if}
-    <h3>Fotos</h3>
-    {#if photos.length === 0}
-      <p>Todavía no hay fotos.</p>
-    {:else}
-      <table>
-        <thead>
-          <tr>
-            <th>Método</th>
-            <th>MB</th>
-            <th>Resolución</th>
-            <th>MP</th>
-            <th>Formato</th>
-            <th>GPS</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each photos as photo (photo.path)}
-            <tr>
-              <td>{methodLabel(photo.method)}</td>
-              <td>{formatMegabytes(photo.sizeBytes)}</td>
-              <td>{formatResolution(photo.width, photo.height)}</td>
-              <td>{formatMegapixels(photo.megapixels)}</td>
-              <td>{formatLabel(photo.format)}</td>
-              <td>GPS: {gpsLabel(photo.hasGps)}</td>
-              <td>
-                <button onclick={() => deletePhotoEntry(photo)} disabled={photoBusy}>
-                  Borrar
+        <label>
+          {s.batchNamePrompt}
+          <input
+            type="text"
+            bind:value={newName}
+            placeholder={s.batchNamePlaceholder}
+            maxlength={100}
+            disabled={creating}
+          />
+        </label>
+        <button type="submit" disabled={creating}>{s.createBatch}</button>
+      </form>
+      {#if createError}
+        <p class="error" role="alert">{createError}</p>
+      {/if}
+      {#if batchesLoading}
+        <p>{s.loading}</p>
+      {:else if batchesError}
+        <p class="error" role="alert">{s.loadError}</p>
+        <button onclick={() => void loadBatches()}>{s.retry}</button>
+      {:else if batches.length === 0}
+        <p>{s.noBatches}</p>
+      {:else}
+        <ul>
+          {#each batches as batch (batch.id)}
+            <li>
+              <a href={hashFor({ screen: "batch", batchId: batch.id })}>{batch.name}</a>
+              <span> · {formatItemDate(batch.createdAt)}</span>
+              <span> · {batch.itemCount} {s.itemsCount}</span>
+              <span> · {s.spaceUsed}: {formatSpace(batch.spaceBytes)}</span>
+              {#if editingId === batch.id}
+                <form
+                  onsubmit={(event) => {
+                    event.preventDefault();
+                    void submitRename(batch.id);
+                  }}
+                >
+                  <input type="text" bind:value={editName} maxlength={100} disabled={rowBusy} />
+                  <button type="submit" disabled={rowBusy}>{s.save}</button>
+                  <button
+                    type="button"
+                    disabled={rowBusy}
+                    onclick={() => {
+                      editingId = null;
+                      editError = null;
+                    }}>{s.cancel}</button
+                  >
+                </form>
+                {#if editError}
+                  <p class="error" role="alert">{editError}</p>
+                {/if}
+              {:else}
+                <button onclick={() => beginRename(batch)} disabled={rowBusy}>{s.rename}</button>
+                <button
+                  onclick={() => void submitDelete(batch.id)}
+                  disabled={rowBusy || batch.itemCount > 0}
+                  title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
+                >
+                  {s.delete}
                 </button>
-              </td>
-            </tr>
+                {#if batch.itemCount > 0}
+                  <span class="hint">{s.deleteBatchDisabled}</span>
+                {/if}
+              {/if}
+            </li>
           {/each}
-        </tbody>
-      </table>
-    {/if}
-  </section>
-
-  <section aria-label="Zip (prueba)">
-    <h2>Zip (prueba)</h2>
-    <p>Zip64 de más de 4 GiB con sha256 por archivo (S8e/S8f). Solo medición, no es la exportación final.</p>
-    <div class="buttons">
-      <button onclick={generatePayload} disabled={zipBusy}>Generar datos (4,5 GB)</button>
-      <button onclick={buildZip} disabled={zipBusy}>Armar zip</button>
-      <button onclick={shareZip} disabled={zipBusy}>Compartir</button>
-      <button onclick={saveZip} disabled={zipBusy}>Guardar en carpeta</button>
-      <button onclick={deleteTestData} disabled={zipBusy}>Borrar datos de prueba</button>
-    </div>
-    {#if zipMessage}
-      <p>{zipMessage}</p>
-    {/if}
-    {#if zipError}
-      <p class="error" role="alert">{zipError}</p>
-    {/if}
-  </section>
+        </ul>
+      {/if}
+      <p><a href={hashFor({ screen: "settings" })}>{s.settings}</a></p>
+    </section>
+  {:else if route.screen === "batch" || route.screen === "export"}
+    <section aria-label={s.batch}>
+      <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
+      {#if batchLoading}
+        <p>{s.loading}</p>
+      {:else if batchError || !batchDetail}
+        <p class="error" role="alert">{batchError ?? s.loadError}</p>
+        <button
+          onclick={() => {
+            if (route.screen === "batch" || route.screen === "export") void loadBatch(route.batchId);
+          }}>{s.retry}</button
+        >
+      {:else if batchDetail}
+        {@const detail = batchDetail}
+        <h2>{detail.name}</h2>
+        <p>{s.spaceUsed}: {formatSpace(detail.spaceBytes)}</p>
+        {#if route.screen === "export"}
+          <p class="placeholder">{s.exportPlaceholder}</p>
+        {:else}
+          <div class="buttons">
+            <button
+              onclick={() => void submitNewItem(detail.id, "document")}
+              disabled={itemBusy}>{s.newDocument}</button
+            >
+            <button
+              onclick={() => void submitNewItem(detail.id, "photo")}
+              disabled={itemBusy}>{s.newPhoto}</button
+            >
+            <button
+              onclick={() => void submitNewItem(detail.id, "interview")}
+              disabled={itemBusy}>{s.newInterview}</button
+            >
+            <button onclick={() => go({ screen: "export", batchId: detail.id })}>
+              {s.export}
+            </button>
+          </div>
+          {#if batchError}
+            <p class="error" role="alert">{batchError}</p>
+          {/if}
+          {#if items.length === 0}
+            <p>{s.noItems}</p>
+          {:else}
+            <ul>
+              {#each items as item (item.id)}
+                <li>
+                  <span aria-hidden="true">{itemTypeIcon(item.itemType)}</span>
+                  {itemTypeLabel(item.itemType)} ·
+                  {resolveItemTitle(item.itemType, item.title)}
+                  {#if itemState(item)}
+                    · {itemState(item)}
+                  {/if}
+                  · {formatItemDate(item.capturedAt)}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+      {/if}
+    </section>
+  {:else if route.screen === "document" || route.screen === "photo" || route.screen === "interview"}
+    <section
+      aria-label={route.screen === "document"
+        ? s.newDocument
+        : route.screen === "photo"
+          ? s.newPhoto
+          : s.newInterview}
+    >
+      {#if openItemLoading}
+        <p>{s.loading}</p>
+      {:else if openItem}
+        <p>
+          <a href={hashFor({ screen: "batch", batchId: openItem.batchId })}>
+            {s.backToBatches}
+          </a>
+        </p>
+        <h2>
+          {itemTypeIcon(openItem.itemType)}
+          {resolveItemTitle(
+            openItem.itemType,
+            typeof openItem.metadata === "object" &&
+              openItem.metadata !== null &&
+              "title" in openItem.metadata
+              ? String((openItem.metadata as { title: unknown }).title ?? "")
+              : "",
+          )}
+        </h2>
+        <p class="placeholder">
+          {route.screen === "document"
+            ? s.documentPlaceholder
+            : route.screen === "photo"
+              ? s.photoPlaceholder
+              : s.interviewPlaceholder}
+        </p>
+      {:else}
+        <p class="error" role="alert">{s.loadError}</p>
+        <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
+      {/if}
+    </section>
+  {:else if route.screen === "settings"}
+    <section aria-label={s.settings}>
+      <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
+      <h2>{s.settings}</h2>
+      <p class="placeholder">{s.settingsPlaceholder}</p>
+    </section>
+  {/if}
 </main>
 
 <style>
@@ -512,11 +476,6 @@
     margin: 1rem 0 0;
   }
 
-  h3 {
-    font-size: 1rem;
-    margin: 1rem 0 0;
-  }
-
   p {
     margin: 0;
     color: #555;
@@ -524,6 +483,26 @@
 
   section {
     width: min(28rem, 100%);
+  }
+
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    align-items: end;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    flex: 1 1 12rem;
+  }
+
+  input {
+    padding: 0.5rem;
+    font-size: 1rem;
   }
 
   .buttons {
@@ -542,27 +521,22 @@
     color: #b00020;
   }
 
-  .path {
-    font-size: 0.8rem;
-    word-break: break-all;
+  .hint {
+    font-size: 0.85rem;
+    color: #555;
+  }
+
+  .placeholder {
+    margin-top: 0.5rem;
+    font-style: italic;
   }
 
   ul {
-    margin: 0.25rem 0;
+    margin: 0.5rem 0;
     padding-left: 1.25rem;
   }
 
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-top: 0.5rem;
-    font-size: 0.9rem;
-  }
-
-  th,
-  td {
-    border: 1px solid #ccc;
-    padding: 0.25rem 0.5rem;
-    text-align: left;
+  li {
+    margin-bottom: 0.5rem;
   }
 </style>

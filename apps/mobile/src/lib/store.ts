@@ -1,0 +1,286 @@
+/**
+ * Typed wrappers over the store Tauri commands (T1, T2). One function per
+ * command, typed results; invoke arg names match the Rust parameter names
+ * (snake_case). Screens call these instead of raw `invoke`.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Batch {
+  id: string;
+  name: string;
+  createdAt: string;
+  renamedAt: string | null;
+}
+
+export interface BatchSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  renamedAt: string | null;
+  itemCount: number;
+  spaceBytes: number;
+}
+
+export interface ItemSummary {
+  id: string;
+  batchId: string;
+  itemType: string;
+  revision: number;
+  capturedAt: string;
+  title: string;
+  consentStatus: string | null;
+  filesBytes: number;
+  exportable: boolean;
+}
+
+export interface FileRow {
+  id: string;
+  pageId: string | null;
+  role: string;
+  relPath: string;
+  sha256: string;
+  bytes: number;
+  durationMs: number | null;
+  createdAt: string;
+}
+
+export interface PageDetail {
+  pageId: string;
+  position: number;
+  createdAt: string;
+  files: FileRow[];
+}
+
+export interface ConsentState {
+  status: string;
+  startMs: number;
+  endMs: number | null;
+  markedLater: boolean;
+  markedBy: string | null;
+  markedAt: string | null;
+  formula: string;
+  formulaVersion: number;
+  allowTranscriptionService: boolean;
+  allowCloudStorage: boolean;
+}
+
+export interface Marker {
+  id: number;
+  ms: number;
+  text: string;
+}
+
+export interface ItemDetail {
+  id: string;
+  batchId: string;
+  itemType: string;
+  revision: number;
+  capturedAt: string;
+  metadata: unknown;
+  participants: unknown;
+  deleted: boolean;
+  pages: PageDetail[];
+  files: FileRow[];
+  consent: ConsentState | null;
+  markers: Marker[];
+  exportable: boolean;
+}
+
+export interface ExportItem {
+  itemId: string;
+  revision: number;
+}
+
+export interface ExportRecord {
+  id: string;
+  createdAt: string;
+  zipRelPath: string;
+  fingerprint: string;
+  expectedReceipt: string;
+  confirmedAt: string | null;
+  items: ExportItem[];
+}
+
+export interface BulkCandidate {
+  itemId: string;
+  revision: number;
+}
+
+export interface ConsentUpdate {
+  status?: string;
+  startMs?: number;
+  endMs?: number;
+  clearEndMs?: boolean;
+  markedLater?: boolean;
+  markedBy?: string;
+  formula?: string;
+  formulaVersion?: number;
+  allowTranscriptionService?: boolean;
+  allowCloudStorage?: boolean;
+  recoveredDurationMs?: number;
+  listenedFully?: boolean;
+}
+
+export function createBatch(name: string): Promise<Batch> {
+  return invoke<Batch>("store_create_batch", { name });
+}
+
+export function renameBatch(id: string, name: string): Promise<Batch> {
+  return invoke<Batch>("store_rename_batch", { id, name });
+}
+
+export function listBatches(): Promise<BatchSummary[]> {
+  return invoke<BatchSummary[]>("store_list_batches");
+}
+
+export function deleteBatch(id: string): Promise<void> {
+  return invoke<void>("store_delete_batch", { id });
+}
+
+export function createItem(
+  batchId: string,
+  itemType: "document" | "photo" | "interview",
+  capturedAt: string,
+  metadataJson: string,
+  participantsJson?: string,
+): Promise<ItemDetail> {
+  return invoke<ItemDetail>("store_create_item", {
+    batch_id: batchId,
+    item_type: itemType,
+    captured_at: capturedAt,
+    metadata_json: metadataJson,
+    participants_json: participantsJson ?? null,
+  });
+}
+
+export function getItem(id: string): Promise<ItemDetail> {
+  return invoke<ItemDetail>("store_get_item", { id });
+}
+
+export function listItems(batchId: string): Promise<ItemSummary[]> {
+  return invoke<ItemSummary[]>("store_list_items", { batch_id: batchId });
+}
+
+export function updateFicha(
+  itemId: string,
+  metadataJson?: string,
+  participantsJson?: string,
+): Promise<ItemDetail> {
+  return invoke<ItemDetail>("store_update_ficha", {
+    item_id: itemId,
+    metadata_json: metadataJson ?? null,
+    participants_json: participantsJson ?? null,
+  });
+}
+
+export function deleteItem(itemId: string): Promise<void> {
+  return invoke<void>("store_delete_item", { item_id: itemId });
+}
+
+export function addPage(itemId: string, originalSrcPath: string): Promise<PageDetail> {
+  return invoke<PageDetail>("store_add_page", {
+    item_id: itemId,
+    original_src_path: originalSrcPath,
+  });
+}
+
+export function addEdited(pageId: string, editedSrcPath: string): Promise<FileRow> {
+  return invoke<FileRow>("store_add_edited", {
+    page_id: pageId,
+    edited_src_path: editedSrcPath,
+  });
+}
+
+export function reorderPages(
+  itemId: string,
+  orderedPageIds: string[],
+): Promise<PageDetail[]> {
+  return invoke<PageDetail[]>("store_reorder_pages", {
+    item_id: itemId,
+    ordered_page_ids: orderedPageIds,
+  });
+}
+
+export function deletePage(pageId: string): Promise<void> {
+  return invoke<void>("store_delete_page", { page_id: pageId });
+}
+
+export function registerFile(
+  itemId: string,
+  role: string,
+  srcPath: string,
+  pageId?: string,
+  durationMs?: number,
+): Promise<FileRow> {
+  return invoke<FileRow>("store_register_file", {
+    item_id: itemId,
+    page_id: pageId ?? null,
+    role,
+    src_path: srcPath,
+    duration_ms: durationMs ?? null,
+  });
+}
+
+export function setConsent(itemId: string, update: ConsentUpdate): Promise<ConsentState> {
+  return invoke<ConsentState>("store_set_consent", {
+    item_id: itemId,
+    status: update.status ?? null,
+    start_ms: update.startMs ?? null,
+    end_ms: update.endMs ?? null,
+    clear_end_ms: update.clearEndMs ?? null,
+    marked_later: update.markedLater ?? null,
+    marked_by: update.markedBy ?? null,
+    formula: update.formula ?? null,
+    formula_version: update.formulaVersion ?? null,
+    allow_transcription_service: update.allowTranscriptionService ?? null,
+    allow_cloud_storage: update.allowCloudStorage ?? null,
+    recovered_duration_ms: update.recoveredDurationMs ?? null,
+    listened_fully: update.listenedFully ?? null,
+  });
+}
+
+export function addMarker(itemId: string, ms: number, text: string): Promise<Marker> {
+  return invoke<Marker>("store_add_marker", { item_id: itemId, ms, text });
+}
+
+export function listMarkers(itemId: string): Promise<Marker[]> {
+  return invoke<Marker[]>("store_list_markers", { item_id: itemId });
+}
+
+export function getSetting(key: string): Promise<string | null> {
+  return invoke<string | null>("store_get_setting", { key });
+}
+
+export function setSetting(key: string, value: string): Promise<void> {
+  return invoke<void>("store_set_setting", { key, value });
+}
+
+export function recordExport(
+  zipRelPath: string,
+  fingerprint: string,
+  itemIds: string[],
+): Promise<ExportRecord> {
+  return invoke<ExportRecord>("store_record_export", {
+    zip_rel_path: zipRelPath,
+    fingerprint,
+    item_ids: itemIds,
+  });
+}
+
+export function getExport(exportId: string): Promise<ExportRecord> {
+  return invoke<ExportRecord>("store_get_export", { export_id: exportId });
+}
+
+export function confirmReceipt(exportId: string, code: string): Promise<ExportRecord> {
+  return invoke<ExportRecord>("store_confirm_receipt", {
+    export_id: exportId,
+    code,
+  });
+}
+
+export function bulkDeleteCandidates(exportId: string): Promise<BulkCandidate[]> {
+  return invoke<BulkCandidate[]>("store_bulk_delete_candidates", {
+    export_id: exportId,
+  });
+}
