@@ -830,15 +830,19 @@
     margin: 0.5rem 0;
     padding: 0.5rem 0.75rem;
     border-left: 3px solid #888;
-    background: #f5f5f5;
+    /* Follow the app's dark theme: a light background with the inherited
+       light text made the formula unreadable. */
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    white-space: pre-wrap;
   }
 
   .error {
-    color: #b00020;
+    color: #ff7a7a;
   }
 
   .notice {
-    color: #0b5fa5;
+    color: #7ab8ff;
     font-weight: bold;
   }
 

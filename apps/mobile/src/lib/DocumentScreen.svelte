@@ -276,7 +276,7 @@
   }
 
   .error {
-    color: #b00020;
+    color: #ff7a7a;
   }
 
   ol {
