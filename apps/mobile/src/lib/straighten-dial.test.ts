@@ -6,6 +6,8 @@ import {
   angleFromDrag,
   clampStraightenAngle,
   formatStraightenAngle,
+  rulerShiftPx,
+  rulerTicksTransform,
   snapStraightenAngle,
 } from "./straighten-dial";
 
@@ -42,6 +44,34 @@ describe("snapStraightenAngle", () => {
   it("leaves larger angles untouched", () => {
     expect(snapStraightenAngle(0.6)).toBe(0.6);
     expect(snapStraightenAngle(-1)).toBe(-1);
+  });
+});
+
+describe("rulerShiftPx", () => {
+  it("centers 0 degrees (no shift under the fixed needle)", () => {
+    expect(rulerShiftPx(0)).toBe(0);
+  });
+
+  it("moves the scale against the drag (positive angle shifts left)", () => {
+    expect(rulerShiftPx(1)).toBe(-PX_PER_DEGREE);
+    expect(rulerShiftPx(-2)).toBe(2 * PX_PER_DEGREE);
+  });
+
+  it("follows the live angle, clamped to the ruler range", () => {
+    expect(rulerShiftPx(99)).toBe(-STRAIGHTEN_MAX * PX_PER_DEGREE);
+    expect(rulerShiftPx(-99)).toBe(-STRAIGHTEN_MIN * PX_PER_DEGREE);
+  });
+});
+
+describe("rulerTicksTransform", () => {
+  it("keeps the strip centered at rest so 0 degrees sits under the needle", () => {
+    const transform = rulerTicksTransform(0);
+    expect(transform).toContain("translateX(-50%)");
+    expect(transform).toContain("0.0px");
+  });
+
+  it("slides the centered strip by the shift", () => {
+    expect(rulerTicksTransform(1)).toContain(`${(-PX_PER_DEGREE).toFixed(1)}px`);
   });
 });
 

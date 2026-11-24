@@ -246,6 +246,50 @@ export function deletePage(pageId: string): Promise<void> {
   return invoke<void>("store_delete_page", { page_id: pageId });
 }
 
+/**
+ * R7a S7 phone-local edit params (rotation/straighten/crop/quad/filter)
+ * for one page (documents) or one photo item. Restores the editor state
+ * on reopen; never enters the export manifest, never bumps the revision.
+ */
+export function setEditState(targetId: string, editJson: string): Promise<void> {
+  return invoke<void>("store_set_edit_state", {
+    target_id: targetId,
+    edit_json: editJson,
+  });
+}
+
+export function getEditState(targetId: string): Promise<string | null> {
+  return invoke<string | null>("store_get_edit_state", {
+    target_id: targetId,
+  });
+}
+
+export function clearEditState(targetId: string): Promise<void> {
+  return invoke<void>("store_clear_edit_state", {
+    target_id: targetId,
+  });
+}
+
+/**
+ * R7a S7 «Restablecer» for a document page: drops the page's edited
+ * file and its stored params, leaving the original untouched. Resolves
+ * `true` when an edited file actually existed.
+ */
+export function removePageEdited(pageId: string): Promise<boolean> {
+  return invoke<boolean>("store_remove_page_edited", {
+    page_id: pageId,
+  });
+}
+
+/**
+ * R7a S7 «Restablecer» for a photo item (item-level edited file).
+ */
+export function removePhotoEdited(itemId: string): Promise<boolean> {
+  return invoke<boolean>("store_remove_photo_edited", {
+    item_id: itemId,
+  });
+}
+
 export function registerFile(
   itemId: string,
   role: string,

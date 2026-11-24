@@ -131,6 +131,49 @@ pub fn store_delete_page(app: AppHandle<tauri::Wry>, page_id: String) -> Result<
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn store_set_edit_state(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+    edit_json: String,
+) -> Result<(), String> {
+    store(&app)
+        .map_err(err)?
+        .set_edit_state(&target_id, &edit_json)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_get_edit_state(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+) -> Result<Option<String>, String> {
+    store(&app).map_err(err)?.get_edit_state(&target_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_clear_edit_state(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+) -> Result<(), String> {
+    store(&app).map_err(err)?.clear_edit_state(&target_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_remove_page_edited(
+    app: AppHandle<tauri::Wry>,
+    page_id: String,
+) -> Result<bool, String> {
+    store(&app).map_err(err)?.remove_page_edited(&page_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_remove_photo_edited(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+) -> Result<bool, String> {
+    store(&app).map_err(err)?.remove_photo_edited(&item_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_register_file(
     app: AppHandle<tauri::Wry>,
     item_id: String,

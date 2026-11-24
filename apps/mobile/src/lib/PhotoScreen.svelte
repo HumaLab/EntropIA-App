@@ -1,6 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { capturePhoto, editPhoto, previewPhoto, type EditOptions } from "./capture";
+  import { capturePhoto, previewPhoto } from "./capture";
+  import type { EditFilter } from "./image-edit";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -12,7 +13,9 @@
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
+    getEditState,
     registerFile,
+    removePhotoEdited,
     type FileRow,
     type ItemDetail,
   } from "./store";
@@ -33,6 +36,8 @@
   let gpsNotice = $state<string | null>(null);
   let editing = $state(false);
   let viewerOpen = $state(false);
+  /** Persisted edit params (`undefined` = not fetched yet). */
+  let storedParams = $state<string | null | undefined>(undefined);
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -89,24 +94,30 @@
     }
   }
 
-  async function applyEdit(options: EditOptions): Promise<void> {
-    const src = edited() ?? original();
-    if (!src) return;
-    busy = true;
-    error = null;
-    gpsNotice = null;
-    try {
-      const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const result = await editPhoto(src.relPath, options, gpsEnabled);
-      // Re-editing replaces the single edited reference (store rule).
-      await registerFile(item.id, "edited", result.path);
-      editing = false;
-      await refresh();
-    } catch (failure) {
-      error = message(failure);
-    } finally {
-      busy = false;
+  /** Open the editor: the persisted params restore its previous state. */
+  async function openEditor(): Promise<void> {
+    editing = !editing;
+    if (editing && storedParams === undefined) {
+      try {
+        storedParams = await getEditState(item.id);
+      } catch {
+        storedParams = null;
+      }
     }
+  }
+
+  /** One autosaved edit: the edited file replaces the single edited
+   reference (store rule); the original is never modified. Photos keep
+   the pre-filter pipeline, so the filter is always `original`. No
+   parent reload here: the overlay stays open across saves and the
+   caller refreshes on close. */
+  async function persistPhotoEdit(editedPath: string, _filter: EditFilter): Promise<void> {
+    await registerFile(item.id, "edited", editedPath);
+  }
+
+  /** «Restablecer»: drop the photo edit and return to the original. */
+  async function resetPhotoEdit(): Promise<boolean> {
+    return removePhotoEdited(item.id);
   }
 </script>
 
@@ -172,9 +183,7 @@
           <button
             type="button"
             class="icon-btn"
-            onclick={() => {
-              editing = !editing;
-            }}
+            onclick={() => void openEditor()}
             disabled={busy}
             aria-label={s.editPage}
             aria-expanded={editing}
@@ -183,17 +192,26 @@
           </button>
         </div>
         {#if editing}
-          {@const editShown = edited() ?? original()}
-          <PageEditor
-            busy={busy}
-            previewSrc={editShown && thumbs[editShown.relPath] ? thumbs[editShown.relPath] : null}
-            hasPriorEdit={edited() != null}
-            error={error}
-            onApply={(options) => void applyEdit(options)}
-            onClose={() => {
-              editing = false;
-            }}
-          />
+          {@const originalFile = original()}
+          {#if originalFile && storedParams !== undefined}
+            <PageEditor
+              targetId={item.id}
+              originalSrcPath={originalFile.relPath}
+              originalPreviewSrc={thumbs[originalFile.relPath] ?? null}
+              initialParamsJson={storedParams}
+              onClose={() => {
+                editing = false;
+                // Drop the cached params so reopening refetches the
+                // stored edit, then show the new badge/revision.
+                storedParams = undefined;
+                void refresh();
+              }}
+              persistEdited={(editedPath, filter) => persistPhotoEdit(editedPath, filter)}
+              removeEdited={() => resetPhotoEdit()}
+            />
+          {:else}
+            <p class="loading" role="status">{s.loading}</p>
+          {/if}
         {/if}
       </li>
     </ul>

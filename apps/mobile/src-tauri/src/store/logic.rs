@@ -1030,6 +1030,155 @@ impl Store {
         Ok(())
     }
 
+    // -- edit state (R7a S7) --------------------------------------------
+    // Phone-local edit params for one page (documents) or one photo item:
+    // the JSON the editor was last saved with, so reopening restores the
+    // rotation, straighten, crop/quad and filter. Never enters the export
+    // manifest, so storing or clearing it never bumps the item revision.
+    pub fn set_edit_state(&self, target_id: &str, edit_json: &str) -> StoreResult<()> {
+        if target_id.trim().is_empty() {
+            return Err("edit state needs its target".to_string());
+        }
+        let parsed: serde_json::Value = serde_json::from_str(edit_json)
+            .map_err(|_| "edit params must be a JSON object".to_string())?;
+        if !parsed.is_object() {
+            return Err("edit params must be a JSON object".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "INSERT INTO edit_state (target_id, edit_json, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(target_id) DO UPDATE SET edit_json = excluded.edit_json,
+             updated_at = excluded.updated_at",
+            rusqlite::params![target_id, edit_json, now_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_edit_state(&self, target_id: &str) -> StoreResult<Option<String>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.query_row(
+            "SELECT edit_json FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![target_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn clear_edit_state(&self, target_id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![target_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// «Restablecer» for a document page: drops the page's edited file
+    /// with its bytes and its stored params, leaving the original
+    /// untouched. Bumps the revision exactly once, and only when an
+    /// edited file actually existed; without one it still clears the
+    /// params and reports `false`.
+    pub fn remove_page_edited(&self, page_id: &str) -> StoreResult<bool> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_id, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
+                 WHERE pages.page_id = ?1",
+                rusqlite::params![page_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "page not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let rels: Vec<String> = conn
+            .prepare("SELECT rel_path FROM files WHERE page_id = ?1 AND role = 'edited'")
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![page_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        for rel in &rels {
+            let abs = self.files_dir.join(rel);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        let removed = conn
+            .execute(
+                "DELETE FROM files WHERE page_id = ?1 AND role = 'edited'",
+                rusqlite::params![page_id],
+            )
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![page_id],
+        )
+        .map_err(|e| e.to_string())?;
+        if removed > 0 {
+            bump_revision(&conn, &item_id)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// «Restablecer» for a photo item: same contract as
+    /// `remove_page_edited`, scoped to the item-level edited file
+    /// (`page_id IS NULL`). Document pages are never touched here.
+    pub fn remove_photo_edited(&self, item_id: &str) -> StoreResult<bool> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let deleted: i64 = conn
+            .query_row(
+                "SELECT deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let rels: Vec<String> = conn
+            .prepare(
+                "SELECT rel_path FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'"
+            )
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![item_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        for rel in &rels {
+            let abs = self.files_dir.join(rel);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        let removed = conn
+            .execute(
+                "DELETE FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'",
+                rusqlite::params![item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        if removed > 0 {
+            bump_revision(&conn, item_id)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     // -- files ----------------------------------------------------------
 
     pub fn register_file(

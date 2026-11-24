@@ -43,6 +43,33 @@ export function angleFromDrag(
   return clampStraightenAngle(roundToStep(base + travel / scale));
 }
 
+/**
+ * Ruler offset (R7a S7): pixels shifting the tick strip so the live
+ * angle sits under the fixed centered needle. Positive angles move the
+ * scale left (negative offset). The strip itself stays centered through
+ * `rulerTicksTransform`, so 0° rests exactly under the needle.
+ */
+export function rulerShiftPx(
+  straighten: number,
+  pxPerDegree: number = PX_PER_DEGREE,
+): number {
+  const scale = Number.isFinite(pxPerDegree) && pxPerDegree > 0 ? pxPerDegree : PX_PER_DEGREE;
+  const shift = -clampStraightenAngle(straighten) * scale;
+  return shift === 0 ? 0 : shift;
+}
+
+/**
+ * CSS transform for the tick strip: first center the strip in the ruler
+ * (`-50%` of its own width puts the 0° tick at the middle), then slide it
+ * by the live shift. Dragging moves the scale under a fixed needle.
+ */
+export function rulerTicksTransform(
+  straighten: number,
+  pxPerDegree: number = PX_PER_DEGREE,
+): string {
+  return `translateX(-50%) translateX(${rulerShiftPx(straighten, pxPerDegree).toFixed(1)}px)`;
+}
+
 /** Snap to 0° when the finger releases inside the snap window. */
 export function snapStraightenAngle(angle: number): number {
   if (!Number.isFinite(angle)) return 0;

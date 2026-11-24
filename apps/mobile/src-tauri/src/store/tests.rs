@@ -1400,3 +1400,118 @@ fn huge_hand_typed_number_does_not_overflow_the_title_counter() {
         .unwrap();
     assert_eq!(f.store.get_item(&next.id).unwrap().metadata["title"], "Documento 00001");
 }
+
+#[test]
+fn edit_state_round_trips_without_touching_the_revision() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let rev = f.store.get_item(&doc).unwrap().revision;
+
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    let params = r#"{"quarterTurns":3,"straighten":-1.5,"filter":"bw"}"#;
+    f.store.set_edit_state(&page.page_id, params).unwrap();
+    assert_eq!(
+        f.store.get_edit_state(&page.page_id).unwrap().as_deref(),
+        Some(params)
+    );
+    // Phone-local UI state: no revision bump.
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
+    f.store.clear_edit_state(&page.page_id).unwrap();
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
+}
+
+#[test]
+fn edit_state_rejects_garbage() {
+    let f = Fixture::new();
+    assert!(f.store.set_edit_state("", r#"{}"#).is_err());
+    assert!(f.store.set_edit_state("pg1", "no-json").is_err());
+    assert!(f.store.set_edit_state("pg1", "[1,2]").is_err());
+    assert_eq!(f.store.get_edit_state("pg1").unwrap(), None);
+}
+
+#[test]
+fn remove_page_edited_restores_the_original() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let ed = f.capture("p-edited.jpg", &[5, 6]);
+    f.store.add_edited(&page.page_id, &ed, Some("bw".to_string())).unwrap();
+    let params = r#"{"quarterTurns":1}"#;
+    f.store.set_edit_state(&page.page_id, params).unwrap();
+    let rev = f.store.get_item(&doc).unwrap().revision;
+
+    assert!(f.store.remove_page_edited(&page.page_id).unwrap());
+    let files = f
+        .store
+        .get_item(&doc)
+        .unwrap()
+        .pages
+        .into_iter()
+        .find(|p| p.page_id == page.page_id)
+        .unwrap()
+        .files;
+    // Only the original survives, untouched; the edited bytes are gone.
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].role, "original");
+    assert!(std::path::Path::new(&orig).exists());
+    assert!(!std::path::Path::new(&ed).exists());
+    // The stored params leave with the edit, in a single revision bump.
+    assert_eq!(f.store.get_edit_state(&page.page_id).unwrap(), None);
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev + 1);
+
+    // Removing again is a no-op success without a revision bump.
+    assert!(!f.store.remove_page_edited(&page.page_id).unwrap());
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev + 1);
+}
+
+#[test]
+fn remove_page_edited_needs_its_page() {
+    let f = Fixture::new();
+    assert!(f.store.remove_page_edited("pagina-fantasma").is_err());
+}
+
+#[test]
+fn remove_photo_edited_restores_the_original() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let photo_id = f
+        .store
+        .create_item(
+            &batch,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"Mesa de trabajo"}"#,
+            None,
+            None,
+        )
+        .unwrap()
+        .id;
+    let orig = f.capture("foto.jpg", &[1, 2, 3]);
+    f.store
+        .register_file(&photo_id, None, "original", &orig, None)
+        .unwrap();
+    let ed = f.capture("foto-edited.jpg", &[4, 5]);
+    f.store
+        .register_file(&photo_id, None, "edited", &ed, None)
+        .unwrap();
+    f.store.set_edit_state(&photo_id, r#"{"quarterTurns":2}"#).unwrap();
+    let rev = f.store.get_item(&photo_id).unwrap().revision;
+
+    assert!(f.store.remove_photo_edited(&photo_id).unwrap());
+    let files = f.store.get_item(&photo_id).unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].role, "original");
+    assert!(std::path::Path::new(&orig).exists());
+    assert!(!std::path::Path::new(&ed).exists());
+    assert_eq!(f.store.get_edit_state(&photo_id).unwrap(), None);
+    assert_eq!(f.store.get_item(&photo_id).unwrap().revision, rev + 1);
+
+    assert!(!f.store.remove_photo_edited(&photo_id).unwrap());
+    assert_eq!(f.store.get_item(&photo_id).unwrap().revision, rev + 1);
+}

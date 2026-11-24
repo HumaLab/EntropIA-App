@@ -1,7 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { captureDocumentSession, capturePhoto, editPhoto, previewPhoto } from "./capture";
-  import { editedFilter } from "./image-edit";
+  import { captureDocumentSession, capturePhoto, previewPhoto } from "./capture";
+  import type { EditFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
@@ -17,11 +17,12 @@
     addEdited,
     addPage,
     deletePage,
+    getEditState,
+    removePageEdited,
     reorderPages,
     type ItemDetail,
     type PageDetail,
   } from "./store";
-  import type { EditOptions } from "./capture";
 
   interface Props {
     item: ItemDetail;
@@ -38,6 +39,8 @@
   let error = $state<string | null>(null);
   let gpsNotice = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
+  /** Persisted edit params per page (`undefined` = not fetched yet). */
+  let pageParams = $state<Record<string, string | null | undefined>>({});
   let armedDeletePageId = $state<string | null>(null);
   let viewer = $state<{ src: string; alt: string } | null>(null);
 
@@ -49,10 +52,10 @@
     return item.pages.map((page) => page.pageId);
   }
 
-  function latestFile(page: PageDetail): string | null {
-    const edited = page.files.find((file) => file.role === "edited");
-    const original = page.files.find((file) => file.role === "original");
-    return (edited ?? original)?.relPath ?? null;
+  /** The ORIGINAL file: every editor save runs from this file, never
+   from a previous edit, so quality never degrades. */
+  function originalFile(page: PageDetail): string | null {
+    return page.files.find((file) => file.role === "original")?.relPath ?? null;
   }
 
   /** Screen-size (~2048 px) native previews for the page view. */
@@ -158,26 +161,38 @@
     }
   }
 
-  async function applyEdit(pageId: string, options: EditOptions): Promise<void> {
-    const page = item.pages.find((entry) => entry.pageId === pageId);
-    const src = page ? latestFile(page) : null;
-    if (!page || !src) return;
-    busy = true;
-    error = null;
-    gpsNotice = null;
-    try {
-      const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const edited = await editPhoto(src, options, gpsEnabled);
-      // Re-editing replaces the page's edited reference (store rule),
-      // keeping the filter that produced it so re-editing shows it.
-      await addEdited(pageId, edited.path, options.filter ?? "original");
+  /** Open the editor: the persisted params restore its previous state. */
+  async function openEditor(pageId: string): Promise<void> {
+    if (editingPageId === pageId) {
       editingPageId = null;
-      await refresh();
-    } catch (failure) {
-      error = message(failure);
-    } finally {
-      busy = false;
+      return;
     }
+    editingPageId = pageId;
+    armedDeletePageId = null;
+    if (pageParams[pageId] === undefined) {
+      try {
+        pageParams[pageId] = await getEditState(pageId);
+      } catch {
+        pageParams[pageId] = null;
+      }
+    }
+  }
+
+  /** One autosaved edit: the edited file replaces the page's single
+   edited reference (store rule); the original is never modified. No
+   parent reload here: the overlay stays open across saves and the
+   caller refreshes on close. */
+  async function persistPageEdit(
+    pageId: string,
+    editedPath: string,
+    filter: EditFilter,
+  ): Promise<void> {
+    await addEdited(pageId, editedPath, filter);
+  }
+
+  /** «Restablecer»: drop the page edit and return to the original. */
+  async function resetPageEdit(pageId: string): Promise<boolean> {
+    return removePageEdited(pageId);
   }
 
 </script>
@@ -252,10 +267,7 @@
           <button
             type="button"
             class="icon-btn"
-            onclick={() => {
-              editingPageId = editingPageId === page.pageId ? null : page.pageId;
-              armedDeletePageId = null;
-            }}
+            onclick={() => void openEditor(page.pageId)}
             disabled={busy}
             aria-label={s.editPage}
             aria-expanded={editingPageId === page.pageId}
@@ -325,20 +337,29 @@
           </div>
         {/if}
         {#if editingPageId === page.pageId}
-          {@const editSrc = latestFile(page)}
-          <PageEditor
-            busy={busy}
-            showFilter
-            initialFilter={editedFilter(page.files)}
-            previewSrc={shown && thumbs[shown.relPath] ? thumbs[shown.relPath] : null}
-            srcPath={editSrc}
-            hasPriorEdit={edited != null}
-            error={error}
-            onApply={(options) => void applyEdit(page.pageId, options)}
-            onClose={() => {
-              editingPageId = null;
-            }}
-          />
+          {@const original = page.files.find((file) => file.role === "original")}
+          {@const storedParams = pageParams[page.pageId]}
+          {#if original && storedParams !== undefined}
+            <PageEditor
+              targetId={page.pageId}
+              originalSrcPath={original.relPath}
+              originalPreviewSrc={thumbs[original.relPath] ?? null}
+              initialParamsJson={storedParams}
+              showFilter
+              onClose={() => {
+                editingPageId = null;
+                // Drop the cached params so reopening refetches the
+                // stored edit, then show the new badge/revision.
+                pageParams[page.pageId] = undefined;
+                void refresh();
+              }}
+              persistEdited={(editedPath, filter) =>
+                persistPageEdit(page.pageId, editedPath, filter)}
+              removeEdited={() => resetPageEdit(page.pageId)}
+            />
+          {:else}
+            <p class="loading" role="status">{s.loading}</p>
+          {/if}
         {/if}
       </li>
     {/each}

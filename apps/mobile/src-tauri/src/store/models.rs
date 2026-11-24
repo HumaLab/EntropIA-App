@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 /// default, `enhanced` or `bw` for document page edits, T8 S6a).
 /// v3 adds `items.provisional_json`: capture-sourced ficha fields
 /// (date/place) pending user review (R6 S6c).
-pub const SCHEMA_VERSION: i64 = 3;
+/// v4 adds `edit_state`: the phone-local edit params (rotation,
+/// straighten, crop/quad, filter) per page or photo item, so reopening
+/// the editor restores its state (R7a S7). Never exported.
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted
 /// `item.id` + `revision` list. Serialization (contract): one line per item,
