@@ -79,47 +79,6 @@ pub struct EditQuad {
     pub bottom_left: EditPoint,
 }
 
-/// One photo saved by the phase-0 camera comparison (S8d).
-///
-/// `method` is the filename prefix (`camerax`, `system` or `mlkit`).
-/// `format` is sniffed from the first bytes: `"jpeg"`, `"heic"` or `"other"`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PhotoInfo {
-    pub name: String,
-    pub path: String,
-    pub method: String,
-    pub size_bytes: u64,
-    pub format: String,
-    pub mime: String,
-    pub width: u32,
-    pub height: u32,
-    pub megapixels: f64,
-    pub has_gps: bool,
-    pub modified_ms: i64,
-}
-
-/// Response envelope for the photo list.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PhotoList {
-    pub photos: Vec<PhotoInfo>,
-}
-
-/// Full inspection of a single photo file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PhotoInspection {
-    pub path: String,
-    pub size_bytes: u64,
-    pub format: String,
-    pub mime: String,
-    pub width: u32,
-    pub height: u32,
-    pub megapixels: f64,
-    pub has_gps: bool,
-}
-
 /// Result of starting a recording: the file being written.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,47 +150,12 @@ pub struct RecoveryReport {
     pub reports: Vec<RecoveryEntry>,
 }
 
-/// Report for the phase-0 Zip64 test payload (S8e): N files of 512 MiB of
-/// deterministic pseudo-random bytes under `filesDir/zip-test/payload/`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestPayloadReport {
-    pub files_count: u32,
-    pub total_bytes: u64,
-    pub elapsed_ms: u64,
-    pub free_before_bytes: u64,
-    pub free_after_bytes: u64,
-}
-
-/// Report for the phase-0 Zip64 test zip (S8e): entries in STORED mode with
-/// a `manifest-sha256.txt` entry, plus the peak Java heap sampled while
-/// streaming so the phone test can show memory stayed flat.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestZipReport {
-    pub entries: u32,
-    pub zip_bytes: u64,
-    pub elapsed_ms: u64,
-    pub peak_heap_bytes: u64,
-    pub free_before_bytes: u64,
-    pub free_after_bytes: u64,
-    pub path: String,
-}
-
-/// Report for saving the test zip through the Storage Access Framework (S8f).
+/// Report for saving a T6 export package through the Storage Access Framework.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestSaveReport {
     pub bytes_written: u64,
     pub elapsed_ms: u64,
-}
-
-/// Report for deleting the phase-0 zip test data.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestDeleteReport {
-    pub deleted_files: u32,
-    pub freed_bytes: u64,
 }
 
 #[cfg(test)]
@@ -347,90 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn photo_inspection_round_trips_through_camel_case_json() {
-        let inspection = PhotoInspection {
-            path: "/data/data/com.entropia.app/files/photos/camerax-20261124-120000-abcd.jpg"
-                .to_string(),
-            size_bytes: 4_210_331,
-            format: "jpeg".to_string(),
-            mime: "image/jpeg".to_string(),
-            width: 4000,
-            height: 3000,
-            megapixels: 12.0,
-            has_gps: false,
-        };
-        let value = serde_json::to_value(&inspection).unwrap();
-        assert_eq!(value["sizeBytes"], 4_210_331);
-        assert_eq!(value["format"], "jpeg");
-        assert_eq!(value["hasGps"], false);
-        let back: PhotoInspection = serde_json::from_value(value).unwrap();
-        assert_eq!(back.path, inspection.path);
-        assert_eq!(back.width, 4000);
-        assert_eq!(back.megapixels, 12.0);
-    }
-
-    #[test]
-    fn photo_info_round_trips_with_method_and_gps() {
-        let info = PhotoInfo {
-            name: "system-20261124-120000-abcd.jpg".to_string(),
-            path: "/data/data/com.entropia.app/files/photos/system-20261124-120000-abcd.jpg"
-                .to_string(),
-            method: "system".to_string(),
-            size_bytes: 1024,
-            format: "heic".to_string(),
-            mime: "image/heic".to_string(),
-            width: 0,
-            height: 0,
-            megapixels: 0.0,
-            has_gps: true,
-            modified_ms: 1_700_000_000_000,
-        };
-        let value = serde_json::to_value(&info).unwrap();
-        assert_eq!(value["method"], "system");
-        assert_eq!(value["modifiedMs"], 1_700_000_000_000i64);
-        let back: PhotoInfo = serde_json::from_value(value).unwrap();
-        assert_eq!(back.name, info.name);
-        assert!(back.has_gps);
-    }
-
-    #[test]
-    fn test_payload_report_round_trips_through_camel_case_json() {
-        let report = TestPayloadReport {
-            files_count: 9,
-            total_bytes: 4_831_838_208,
-            elapsed_ms: 120_000,
-            free_before_bytes: 22_548_578_304,
-            free_after_bytes: 17_716_740_096,
-        };
-        let value = serde_json::to_value(&report).unwrap();
-        assert_eq!(value["filesCount"], 9);
-        assert_eq!(value["totalBytes"], 4_831_838_208u64);
-        assert_eq!(value["freeAfterBytes"], 17_716_740_096u64);
-        let back: TestPayloadReport = serde_json::from_value(value).unwrap();
-        assert_eq!(back.files_count, 9);
-        assert_eq!(back.total_bytes, report.total_bytes);
-    }
-
-    #[test]
-    fn test_zip_report_round_trips_through_camel_case_json() {
-        let report = TestZipReport {
-            entries: 9,
-            zip_bytes: 4_831_966_000,
-            elapsed_ms: 300_000,
-            peak_heap_bytes: 33_554_432,
-            free_before_bytes: 17_716_740_096,
-            free_after_bytes: 12_884_773_696,
-            path: "/data/user/0/com.entropia.app/cache/export/zip-test.zip".to_string(),
-        };
-        let value = serde_json::to_value(&report).unwrap();
-        assert_eq!(value["entries"], 9);
-        assert_eq!(value["peakHeapBytes"], 33_554_432u64);
-        let back: TestZipReport = serde_json::from_value(value).unwrap();
-        assert_eq!(back.entries, 9);
-        assert_eq!(back.path, report.path);
-    }
-
-    #[test]
     fn test_save_report_round_trips_through_camel_case_json() {
         let report = TestSaveReport {
             bytes_written: 4_831_966_000,
@@ -443,16 +283,4 @@ mod tests {
         assert_eq!(back.elapsed_ms, 180_000);
     }
 
-    #[test]
-    fn test_delete_report_round_trips_through_camel_case_json() {
-        let report = TestDeleteReport {
-            deleted_files: 10,
-            freed_bytes: 9_663_804_208,
-        };
-        let value = serde_json::to_value(&report).unwrap();
-        assert_eq!(value["deletedFiles"], 10);
-        assert_eq!(value["freedBytes"], 9_663_804_208u64);
-        let back: TestDeleteReport = serde_json::from_value(value).unwrap();
-        assert_eq!(back.deleted_files, 10);
-    }
 }

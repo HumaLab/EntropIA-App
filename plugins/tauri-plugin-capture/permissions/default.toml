@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison."
+description = "Allows the field-recording commands (long interview recording) and the document/photo capture commands."
 permissions = [
     "allow-start-recording",
     "allow-pause-recording",
@@ -12,21 +12,10 @@ permissions = [
     "allow-list-recordings",
     "allow-recovery-report",
     "allow-resume-interrupted",
-    "allow-capture-camerax",
     "allow-capture-document-session",
     "allow-capture-photo",
     "allow-thumbnail-photo",
     "allow-edit-photo",
-    "allow-capture-system-camera",
-    "allow-capture-mlkit-scanner",
-    "allow-inspect-photo",
-    "allow-list-photos",
-    "allow-delete-photo",
-    "allow-make-test-payload",
-    "allow-build-test-zip",
-    "allow-share-test-zip",
-    "allow-save-test-zip",
-    "allow-delete-test-data",
     "allow-share-export",
     "allow-save-export",
 ]

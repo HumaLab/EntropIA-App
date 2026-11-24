@@ -2,10 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, PhotoList,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingStatus, Result,
-    StartResult, StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport,
-    ThumbnailInfo,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, RecoveryReport, RecordingInfo, RecordingLevel,
+    RecordingList, RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -94,27 +92,6 @@ impl<R: Runtime> Capture<R> {
         .await
     }
 
-    /// Captures one still with the in-app CameraX activity (max back-camera resolution).
-    pub async fn capture_camerax(&self) -> Result<StartResult> {
-        self.invoke("captureCamerax", serde_json::json!({})).await
-    }
-
-    /// Captures one still with the system camera into `filesDir/photos/`.
-    pub async fn capture_system_camera(&self) -> Result<StartResult> {
-        self.invoke("captureSystemCamera", serde_json::json!({})).await
-    }
-
-    /// Scans one page with the ML Kit document scanner (JPEG output).
-    pub async fn capture_mlkit_scanner(&self) -> Result<StartResult> {
-        self.invoke("captureMlkitScanner", serde_json::json!({})).await
-    }
-
-    /// Inspects a photo inside `filesDir/photos/` without decoding it fully.
-    pub async fn inspect_photo(&self, path: &str) -> Result<PhotoInspection> {
-        self.invoke("inspectPhoto", serde_json::json!({ "path": path }))
-            .await
-    }
-
     /// Multi-page CameraX session (T3): captures pages in a row until «Listo».
     pub async fn capture_document_session(&self) -> Result<DocumentSession> {
         self.invoke("captureDocumentSession", serde_json::json!({})).await
@@ -161,51 +138,6 @@ impl<R: Runtime> Capture<R> {
             }),
         )
         .await
-    }
-
-    /// Lists the photos saved by the phase-0 comparison.
-    pub async fn list_photos(&self) -> Result<Vec<PhotoInfo>> {
-        let list: PhotoList = self.invoke("listPhotos", serde_json::json!({})).await?;
-        Ok(list.photos)
-    }
-
-    /// Deletes one photo inside `filesDir/photos/`.
-    pub async fn delete_photo(&self, path: &str) -> Result<()> {
-        let _: serde_json::Value = self
-            .invoke("deletePhoto", serde_json::json!({ "path": path }))
-            .await?;
-        Ok(())
-    }
-
-    /// Generates the Zip64 test payload (S8e). `None` keeps the native
-    /// default (4608 MB, i.e. more than 4 GiB).
-    pub async fn make_test_payload(&self, total_mb: Option<u64>) -> Result<TestPayloadReport> {
-        self.invoke(
-            "makeTestPayload",
-            serde_json::json!({ "totalMb": total_mb }),
-        )
-        .await
-    }
-
-    /// Builds the test zip in STORED mode with `manifest-sha256.txt` (S8e).
-    pub async fn build_test_zip(&self) -> Result<TestZipReport> {
-        self.invoke("buildTestZip", serde_json::json!({})).await
-    }
-
-    /// Opens the Android share sheet for the test zip (S8f).
-    pub async fn share_test_zip(&self) -> Result<()> {
-        let _: serde_json::Value = self.invoke("shareTestZip", serde_json::json!({})).await?;
-        Ok(())
-    }
-
-    /// Saves the test zip through the Storage Access Framework (S8f).
-    pub async fn save_test_zip(&self) -> Result<TestSaveReport> {
-        self.invoke("saveTestZip", serde_json::json!({})).await
-    }
-
-    /// Deletes the Zip64 test data.
-    pub async fn delete_test_data(&self) -> Result<TestDeleteReport> {
-        self.invoke("deleteTestData", serde_json::json!({})).await
     }
 
     /// Shares a T6 export package from `cache/export/` (FileProvider).

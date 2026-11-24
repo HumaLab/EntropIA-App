@@ -1,9 +1,9 @@
-//! Field capture for EntropIA App: long interview recording and camera
-//! comparison (phase 0) on Android.
+//! Field capture for EntropIA App: long interview recording and document /
+//! photo capture on Android.
 //!
 //! On Android the recording commands forward to the Kotlin foreground service
 //! (`RecordingService`, AAC-LC in ADTS) and the photo commands forward to the
-//! Kotlin camera helpers (`CameraX`, system camera, ML Kit document scanner).
+//! Kotlin camera helpers (`CameraXCaptureActivity`, thumbnails, page editor).
 //! On any other target they return an "unsupported on this platform" error
 //! so the desktop build keeps compiling.
 
@@ -22,10 +22,9 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection,
-    PhotoList, RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
-    RecordingState, RecordingStatus, StartResult, StopResult, TestDeleteReport, TestPayloadReport,
-    TestSaveReport, TestZipReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, RecoveryEntry, RecoveryReport,
+    RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus, StartResult,
+    StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -63,17 +62,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::list_recordings,
             commands::recovery_report,
             commands::resume_interrupted,
-            commands::capture_camerax,
-            commands::capture_system_camera,
-            commands::capture_mlkit_scanner,
-            commands::inspect_photo,
-            commands::list_photos,
-            commands::delete_photo,
-            commands::make_test_payload,
-            commands::build_test_zip,
-            commands::share_test_zip,
-            commands::save_test_zip,
-            commands::delete_test_data,
             commands::share_export,
             commands::save_export,
         ])

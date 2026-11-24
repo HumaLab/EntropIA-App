@@ -2,9 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, RecoveryReport,
-    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
-    TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, RecoveryReport, RecordingInfo, RecordingLevel,
+    RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -60,30 +59,6 @@ impl<R: Runtime> Capture<R> {
         Self::unsupported().await
     }
 
-    pub async fn capture_camerax(&self) -> Result<StartResult> {
-        Self::unsupported().await
-    }
-
-    pub async fn capture_system_camera(&self) -> Result<StartResult> {
-        Self::unsupported().await
-    }
-
-    pub async fn capture_mlkit_scanner(&self) -> Result<StartResult> {
-        Self::unsupported().await
-    }
-
-    pub async fn inspect_photo(&self, _path: &str) -> Result<PhotoInspection> {
-        Self::unsupported().await
-    }
-
-    pub async fn list_photos(&self) -> Result<Vec<PhotoInfo>> {
-        Self::unsupported().await
-    }
-
-    pub async fn delete_photo(&self, _path: &str) -> Result<()> {
-        Self::unsupported().await
-    }
-
     pub async fn capture_document_session(&self) -> Result<DocumentSession> {
         Self::unsupported().await
     }
@@ -110,26 +85,6 @@ impl<R: Runtime> Capture<R> {
         _quad: Option<EditQuad>,
         _quality: Option<u8>,
     ) -> Result<EditedPhoto> {
-        Self::unsupported().await
-    }
-
-    pub async fn make_test_payload(&self, _total_mb: Option<u64>) -> Result<TestPayloadReport> {
-        Self::unsupported().await
-    }
-
-    pub async fn build_test_zip(&self) -> Result<TestZipReport> {
-        Self::unsupported().await
-    }
-
-    pub async fn share_test_zip(&self) -> Result<()> {
-        Self::unsupported().await
-    }
-
-    pub async fn save_test_zip(&self) -> Result<TestSaveReport> {
-        Self::unsupported().await
-    }
-
-    pub async fn delete_test_data(&self) -> Result<TestDeleteReport> {
         Self::unsupported().await
     }
 

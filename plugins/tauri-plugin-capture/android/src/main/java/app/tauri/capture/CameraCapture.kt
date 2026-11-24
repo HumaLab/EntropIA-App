@@ -10,11 +10,11 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Photo helpers for the phase-0 camera comparison (S8d).
+ * Photo helpers for the T3 document session and T4 photo item.
  *
  * All photos live in `filesDir/photos/` and never leave the app's private
- * storage. Filenames carry the method prefix (`camerax-`, `system-`,
- * `mlkit-`) so the measurement table can label each row without sidecars.
+ * storage. Document pages use the `doc-` prefix, single photos `photo-`
+ * and editor outputs `edit-`.
  */
 internal object CameraCapture {
   const val PHOTOS_DIR = "photos"
@@ -27,18 +27,6 @@ internal object CameraCapture {
     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
     val short = UUID.randomUUID().toString().substring(0, 8)
     return File(photosDir(activity), "$prefix-$stamp-$short.jpg")
-  }
-
-  fun methodForName(name: String): String {
-    return when {
-      name.startsWith("camerax-") -> "camerax"
-      name.startsWith("doc-") -> "camerax"
-      name.startsWith("photo-") -> "camerax"
-      name.startsWith("edit-") -> "camerax"
-      name.startsWith("system-") -> "system"
-      name.startsWith("mlkit-") -> "mlkit"
-      else -> "other"
-    }
   }
 
   /** Any JPEG directly inside `filesDir/`, never segments or sidecars. */
@@ -121,22 +109,6 @@ internal object CameraCapture {
     }
   }
 
-  /** Only files directly inside `filesDir/photos/`, never outside. */
-  fun resolveInPhotos(activity: Activity, arg: String): File? {
-    return try {
-      val base = photosDir(activity).canonicalPath
-      val candidate = if (File(arg).isAbsolute) File(arg) else File(photosDir(activity), arg)
-      val canonical = candidate.canonicalPath
-      if (!canonical.startsWith(base + File.separator)) return null
-      val file = File(canonical)
-      if (file.name.endsWith(".session.json")) return null
-      if (file.name.endsWith(".segment.aac")) return null
-      file
-    } catch (_: Exception) {
-      null
-    }
-  }
-
   data class Sniffed(val format: String, val mime: String)
 
   /**
@@ -193,19 +165,4 @@ internal object CameraCapture {
     }
   }
 
-  /** True when EXIF carries GPS tags (uses androidx.exifinterface). */
-  fun hasGps(file: File): Boolean {
-    return try {
-      val exif = ExifInterface(file.absolutePath)
-      exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) != null ||
-        exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) != null
-    } catch (_: Exception) {
-      false
-    }
-  }
-
-  fun megapixels(width: Int, height: Int): Double {
-    if (width <= 0 || height <= 0) return 0.0
-    return (width.toDouble() * height.toDouble()) / 1_000_000.0
-  }
 }

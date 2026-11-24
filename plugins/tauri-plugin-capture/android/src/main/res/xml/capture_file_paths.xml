@@ -2,6 +2,5 @@
 <paths>
     <external-path name="my_images" path="." />
     <cache-path name="my_cache_images" path="." />
-    <files-path name="capture_photos" path="photos/" />
     <cache-path name="capture_export" path="export/" />
 </paths>

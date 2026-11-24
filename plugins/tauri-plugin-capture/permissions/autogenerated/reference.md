@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.
+Allows the field-recording commands (long interview recording) and the document/photo capture commands.
 
 #### This default permission set includes the following:
 
@@ -13,21 +13,10 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 - `allow-list-recordings`
 - `allow-recovery-report`
 - `allow-resume-interrupted`
-- `allow-capture-camerax`
 - `allow-capture-document-session`
 - `allow-capture-photo`
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
-- `allow-capture-system-camera`
-- `allow-capture-mlkit-scanner`
-- `allow-inspect-photo`
-- `allow-list-photos`
-- `allow-delete-photo`
-- `allow-make-test-payload`
-- `allow-build-test-zip`
-- `allow-share-test-zip`
-- `allow-save-test-zip`
-- `allow-delete-test-data`
 - `allow-share-export`
 - `allow-save-export`
 
@@ -39,58 +28,6 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 <th>Description</th>
 </tr>
 
-
-<tr>
-<td>
-
-`capture:allow-build-test-zip`
-
-</td>
-<td>
-
-Enables the build_test_zip command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-build-test-zip`
-
-</td>
-<td>
-
-Denies the build_test_zip command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-capture-camerax`
-
-</td>
-<td>
-
-Enables the capture_camerax command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-capture-camerax`
-
-</td>
-<td>
-
-Denies the capture_camerax command without any pre-configured scope.
-
-</td>
-</tr>
 
 <tr>
 <td>
@@ -114,32 +51,6 @@ Enables the capture_document_session command without any pre-configured scope.
 <td>
 
 Denies the capture_document_session command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-capture-mlkit-scanner`
-
-</td>
-<td>
-
-Enables the capture_mlkit_scanner command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-capture-mlkit-scanner`
-
-</td>
-<td>
-
-Denies the capture_mlkit_scanner command without any pre-configured scope.
 
 </td>
 </tr>
@@ -173,84 +84,6 @@ Denies the capture_photo command without any pre-configured scope.
 <tr>
 <td>
 
-`capture:allow-capture-system-camera`
-
-</td>
-<td>
-
-Enables the capture_system_camera command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-capture-system-camera`
-
-</td>
-<td>
-
-Denies the capture_system_camera command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-delete-photo`
-
-</td>
-<td>
-
-Enables the delete_photo command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-delete-photo`
-
-</td>
-<td>
-
-Denies the delete_photo command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-delete-test-data`
-
-</td>
-<td>
-
-Enables the delete_test_data command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-delete-test-data`
-
-</td>
-<td>
-
-Denies the delete_test_data command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `capture:allow-edit-photo`
 
 </td>
@@ -277,58 +110,6 @@ Denies the edit_photo command without any pre-configured scope.
 <tr>
 <td>
 
-`capture:allow-inspect-photo`
-
-</td>
-<td>
-
-Enables the inspect_photo command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-inspect-photo`
-
-</td>
-<td>
-
-Denies the inspect_photo command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-list-photos`
-
-</td>
-<td>
-
-Enables the list_photos command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-list-photos`
-
-</td>
-<td>
-
-Denies the list_photos command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `capture:allow-list-recordings`
 
 </td>
@@ -348,32 +129,6 @@ Enables the list_recordings command without any pre-configured scope.
 <td>
 
 Denies the list_recordings command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-make-test-payload`
-
-</td>
-<td>
-
-Enables the make_test_payload command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-make-test-payload`
-
-</td>
-<td>
-
-Denies the make_test_payload command without any pre-configured scope.
 
 </td>
 </tr>
@@ -563,32 +318,6 @@ Denies the save_export command without any pre-configured scope.
 <tr>
 <td>
 
-`capture:allow-save-test-zip`
-
-</td>
-<td>
-
-Enables the save_test_zip command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-save-test-zip`
-
-</td>
-<td>
-
-Denies the save_test_zip command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `capture:allow-share-export`
 
 </td>
@@ -608,32 +337,6 @@ Enables the share_export command without any pre-configured scope.
 <td>
 
 Denies the share_export command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-share-test-zip`
-
-</td>
-<td>
-
-Enables the share_test_zip command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-share-test-zip`
-
-</td>
-<td>
-
-Denies the share_test_zip command without any pre-configured scope.
 
 </td>
 </tr>
