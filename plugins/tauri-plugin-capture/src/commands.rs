@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, InputDevice,
+    CaptureExt, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice,
     LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
     StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
@@ -108,6 +108,8 @@ pub(crate) async fn thumbnail_photo<R: Runtime>(
 /// Native page editor (T3/T4): crop, straighten and rotate into a new JPEG.
 /// T4 S2: `gps_enabled` travels from Settings; with GPS on the edit keeps
 /// the source location, with GPS off it carries none.
+/// T8 S6a: `filter` (`original | enhanced | bw`, default `original`)
+/// transforms only the edited output, after every geometric step.
 #[allow(clippy::too_many_arguments)]
 #[command]
 pub(crate) async fn edit_photo<R: Runtime>(
@@ -119,6 +121,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
     quad: Option<EditQuad>,
     quality: Option<u8>,
     gps_enabled: Option<bool>,
+    filter: Option<EditFilter>,
 ) -> Result<EditedPhoto> {
     app.capture()
         .edit_photo(
@@ -129,6 +132,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
             quad,
             quality,
             gps_enabled.unwrap_or(false),
+            filter,
         )
         .await
 }

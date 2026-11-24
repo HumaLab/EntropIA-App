@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
+    DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
     RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport,
     ThumbnailInfo,
 };
@@ -104,6 +104,7 @@ impl<R: Runtime> Capture<R> {
         _quad: Option<EditQuad>,
         _quality: Option<u8>,
         _gps_enabled: bool,
+        _filter: Option<EditFilter>,
     ) -> Result<EditedPhoto> {
         Self::unsupported().await
     }

@@ -16,6 +16,7 @@
     type FichaDefaultsForm,
   } from "./settings";
   import { resolveGpsToggleAfterPermission } from "./gps";
+  import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
   const s = currentStrings();
@@ -243,6 +244,19 @@
         <p class="ok">{s.languageSaved}</p>
       {/if}
     </section>
+
+    <section aria-label={s.licensesTitle}>
+      <h3>{s.licensesTitle}</h3>
+      {#each THIRD_PARTY_LICENSES as entry (entry.id)}
+        <h4>{entry.project} · {entry.license}</h4>
+        <p class="hint">{entry.notice}</p>
+        <p class="hint">{entry.repository} · {entry.commit}</p>
+        <details>
+          <summary>{s.licensesShowLicense}</summary>
+          <pre>{APACHE_2_0_TEXT}</pre>
+        </details>
+      {/each}
+    </section>
   {/if}
 </section>
 
@@ -254,6 +268,17 @@
   h3 {
     font-size: 1rem;
     margin: 1rem 0 0;
+  }
+
+  h4 {
+    font-size: 0.95rem;
+    margin: 0.75rem 0 0;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.75rem;
   }
 
   label {

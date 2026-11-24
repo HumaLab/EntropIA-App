@@ -43,6 +43,11 @@ export interface FileRow {
   bytes: number;
   durationMs: number | null;
   createdAt: string;
+  /**
+   * Edited-output filter (T8 S6a): `original` unless the page edit chose
+   * `enhanced` or `bw`. Older rows read `original` via the DB default.
+   */
+  filter: string;
 }
 
 export interface PageDetail {
@@ -207,10 +212,15 @@ export function addPage(itemId: string, originalSrcPath: string): Promise<PageDe
   });
 }
 
-export function addEdited(pageId: string, editedSrcPath: string): Promise<FileRow> {
+export function addEdited(
+  pageId: string,
+  editedSrcPath: string,
+  filter?: "original" | "enhanced" | "bw",
+): Promise<FileRow> {
   return invoke<FileRow>("store_add_edited", {
     page_id: pageId,
     edited_src_path: editedSrcPath,
+    filter: filter ?? null,
   });
 }
 

@@ -151,6 +151,19 @@ const KNOWN: Record<string, Entry> = {
     es: "Rol de archivo inválido.",
     en: "Invalid file role.",
   },
+  "filter must be original|enhanced|bw": {
+    es: "Filtro de edición inválido.",
+    en: "Invalid edit filter.",
+  },
+  // T8 S6a edited-output filter (CapturePlugin/ImageEdit rejections).
+  "Filtro no válido": {
+    es: "Filtro de edición inválido.",
+    en: "Invalid edit filter.",
+  },
+  "No hay memoria suficiente para aplicar el filtro": {
+    es: "No hay memoria suficiente para aplicar el filtro. Probá con una imagen más chica.",
+    en: "Not enough memory to apply the filter. Try a smaller image.",
+  },
   "file not found inside the app files dir": {
     es: "No se encontró el archivo en la app.",
     en: "The file was not found in the app.",

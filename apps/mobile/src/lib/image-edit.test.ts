@@ -88,3 +88,40 @@ describe("rectToQuad and quadArea", () => {
     ).toBe(false);
   });
 });
+
+describe("parseEditFilter", () => {
+  it("defaults missing or unknown values to original", async () => {
+    const { parseEditFilter } = await import("./image-edit");
+    expect(parseEditFilter(null)).toBe("original");
+    expect(parseEditFilter(undefined)).toBe("original");
+    expect(parseEditFilter("sepia")).toBe("original");
+    expect(parseEditFilter("")).toBe("original");
+  });
+
+  it("keeps the documented filter values", async () => {
+    const { parseEditFilter } = await import("./image-edit");
+    expect(parseEditFilter("original")).toBe("original");
+    expect(parseEditFilter("enhanced")).toBe("enhanced");
+    expect(parseEditFilter("bw")).toBe("bw");
+  });
+});
+
+describe("editedFilter", () => {
+  it("reads the persisted filter off the edited file", async () => {
+    const { editedFilter } = await import("./image-edit");
+    expect(
+      editedFilter([
+        { role: "original", filter: "original" },
+        { role: "edited", filter: "bw" },
+      ]),
+    ).toBe("bw");
+    expect(editedFilter([{ role: "edited", filter: "enhanced" }])).toBe("enhanced");
+  });
+
+  it("falls back to original without an edited file", async () => {
+    const { editedFilter } = await import("./image-edit");
+    expect(editedFilter([{ role: "original", filter: "original" }])).toBe("original");
+    expect(editedFilter([])).toBe("original");
+    expect(editedFilter([{ role: "edited", filter: "sepia" }])).toBe("original");
+  });
+});

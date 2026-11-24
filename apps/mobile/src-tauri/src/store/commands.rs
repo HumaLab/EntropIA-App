@@ -107,8 +107,9 @@ pub fn store_add_edited(
     app: AppHandle<tauri::Wry>,
     page_id: String,
     edited_src_path: String,
+    filter: Option<String>,
 ) -> Result<FileRow, String> {
-    store(&app).map_err(err)?.add_edited(&page_id, &edited_src_path)
+    store(&app).map_err(err)?.add_edited(&page_id, &edited_src_path, filter)
 }
 
 #[tauri::command(rename_all = "snake_case")]

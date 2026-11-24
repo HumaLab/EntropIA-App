@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, InputDevice, InputDeviceList,
+    DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList,
     LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
@@ -154,6 +154,7 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Native page editor: crop, straighten and rotate into a new JPEG.
+    /// T8 S6a: `filter` (None = `original`) transforms only the edited output.
     #[allow(clippy::too_many_arguments)]
     pub async fn edit_photo(
         &self,
@@ -164,6 +165,7 @@ impl<R: Runtime> Capture<R> {
         quad: Option<EditQuad>,
         quality: Option<u8>,
         gps_enabled: bool,
+        filter: Option<EditFilter>,
     ) -> Result<EditedPhoto> {
         self.invoke(
             "editPhoto",
@@ -175,6 +177,7 @@ impl<R: Runtime> Capture<R> {
                 "quad": quad,
                 "quality": quality,
                 "gpsEnabled": gps_enabled,
+                "filter": filter,
             }),
         )
         .await

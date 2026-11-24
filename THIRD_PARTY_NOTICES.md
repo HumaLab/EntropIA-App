@@ -6,14 +6,43 @@ EntropIA App is MIT-licensed. This file lists third-party source code copied or 
 
 1. Only copy code whose repository ships a license file with an OSI-approved permissive license: MIT, Apache-2.0, BSD-2-Clause or BSD-3-Clause. A `license` field in `Cargo.toml` or `package.json` without the license text is not enough; such code is treated as all rights reserved and is not copied.
 2. Do not copy or link copyleft code (GPL, AGPL, LGPL) or code under proprietary terms (for example Google ML Kit or Play services).
-3. Take code from its original author. If a project ports code from another project, copy it from the original so the license chain stays clean.
+3. Take code from its original author. If a project ports code from another project, copy it from the original so the license chain stays clean. Exception: when the port and the original are by the same sole copyright holder and that author states in writing that the ported code is contributed under a permissive license, the permissively licensed port may be taken directly — the entry must cite the written grant as evidence.
 4. Apache-2.0 code keeps its license header, gains a notice saying it was modified, and is listed below together with the upstream `NOTICE` file contents, if any.
 5. AI models need the same check: the model card must state a permissive license, and the exact revision and its sha256 are recorded here.
 6. Every entry records the upstream repository, the commit, the license, the copied paths and the local paths.
 
 ## Copied or adapted code
 
-None yet.
+### MakeACopy document raster (`Gray`, `LazyGradients`, `Enhance`, `BlackWhite`)
+
+- Upstream: https://github.com/egdels/makeacopy, commit
+  `a72a7cfd9edeec888f6d02efad4f74790fc80777` (2026-11-20).
+- License: Apache-2.0 (`LICENSE` copied to
+  `plugins/tauri-plugin-capture/android/third_party/makeacopy/LICENSE`).
+- Upstream paths:
+  `app/src/main/java/de/schliweb/makeacopy/utils/image/raster/Gray.java`,
+  `.../raster/LazyGradients.java`, `.../raster/Enhance.java`,
+  `.../raster/BlackWhite.java`.
+- Local paths:
+  `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/raster/Gray.java`,
+  `.../raster/LazyGradients.java`, `.../raster/Enhance.java`,
+  `.../raster/BlackWhite.java` (package renamed to
+  `app.tauri.capture.raster`, noted in each file per Apache-2.0 §4(b)).
+- License chain (rule 3 exception): `Enhance.java` says it is ported
+  from Sheet's `core.image.Enhance`; Sheet
+  (https://github.com/egdels/sheet, GPL-3.0-or-later) is by the same
+  sole author (Christian Kierdorf), and the MakeACopy README
+  (`README.md:384-402` at the pinned commit) states that code ported
+  from Sheet is contributed to MakeACopy by its author under the Apache
+  License 2.0. That written grant is the evidence the exception
+  requires, so the Apache-2.0 grant here is direct from the
+  rightsholder. `BlackWhite` uses `Enhance.flatten` and `Gray.luma`
+  from the same set.
+- Upstream `NOTICE` checked at the pinned commit: its items are OpenCV
+  (no longer used — the raster is plain Java), ONNX Runtime (a build-time
+  submodule only, not used by these files) and Noto fonts (no longer
+  bundled). None applies to the copied files, so no NOTICE text is
+  reproduced beyond this record.
 
 ## Dependencies
 

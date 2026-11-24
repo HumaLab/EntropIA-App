@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 "#;
 
+const MIGRATION_V2: &str = r#"
+ALTER TABLE files ADD COLUMN filter TEXT NOT NULL DEFAULT 'original';
+"#;
+
 const SEED_SETTINGS: &[(&str, &str)] = &[
     ("language", "es"),
     ("gps.enabled", "false"),
@@ -91,6 +95,20 @@ const SEED_SETTINGS: &[(&str, &str)] = &[
     ("consent.formula_version", "1"),
     ("ficha.defaults", "{}"),
 ];
+
+/// True when `table` already has `column` (PRAGMA read; both names are
+/// crate literals, never user input).
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| e.to_string())?;
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(cols.iter().any(|c| c == column))
+}
 
 /// Current schema version stored in the version table (0 = fresh DB).
 pub fn stored_version(conn: &Connection) -> Result<i64, String> {
@@ -125,6 +143,20 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    // v2 (T8 S6a): `files.filter`, the edited-output filter. Old rows
+    // keep the pre-filter pipeline through the `original` default. The
+    // column check resumes a half-applied migration (ALTER through,
+    // version row missing after a crash) instead of failing on it.
+    if version < 2 {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if !has_column(&tx, "files", "filter")? {
+            tx.execute_batch(MIGRATION_V2)
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (2)", [])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -138,4 +170,69 @@ pub fn check_not_newer(conn: &Connection) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v1_conn() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        stored_version(&conn).unwrap();
+        conn.execute_batch(MIGRATION_V1).unwrap();
+        conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .unwrap();
+        conn
+    }
+
+    #[test]
+    fn fresh_migrate_reaches_schema_v2_with_filter_column() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 2);
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(files)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(cols.contains(&"filter".to_string()), "files cols: {cols:?}");
+    }
+
+    #[test]
+    fn v1_database_gains_filter_default_original() {
+        // A v1 database (no filter column) migrates to v2 and the old rows
+        // read back as `original`.
+        let mut conn = v1_conn();
+        conn.execute(
+            "INSERT INTO batches (id, name, created_at) VALUES ('b1', 'caja', '2026-11-24T10:00:00-03:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO items (id, batch_id, type, revision, captured_at, created_at)
+             VALUES ('i1', 'b1', 'document', 1, '2026-11-24T10:00:00-03:00', '2026-11-24T10:00:00-03:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, item_id, role, rel_path, sha256, bytes, created_at)
+             VALUES ('f1', 'i1', 'original', 'p.jpg', 'aa', 3, '2026-11-24T10:00:00-03:00')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 2);
+        let filter: String = conn
+            .query_row("SELECT filter FROM files WHERE id = 'f1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(filter, "original");
+        // migrate() stays idempotent on the migrated database.
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 2);
+    }
 }

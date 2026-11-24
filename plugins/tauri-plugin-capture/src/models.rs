@@ -119,6 +119,18 @@ pub struct ThumbnailInfo {
     pub height: u32,
 }
 
+/// Edited-output filter (T8 S6a): `original` (the default, and the only
+/// option for photos) keeps the pre-filter pipeline; `enhanced` lifts
+/// the paper and the ink; `bw` binarizes. Applies to the edited file
+/// only; the original is never touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditFilter {
+    Original,
+    Enhanced,
+    Bw,
+}
+
 /// Result of the native page editor (T3/T4): a new JPEG file.
 /// T4 S2: `location` reports whether the edit kept GPS (`"written"`) or
 /// carries none. GPS on copies the source location; GPS off strips it.
@@ -388,6 +400,23 @@ mod tests {
         let back: RecoveryReport = serde_json::from_value(value).unwrap();
         assert_eq!(back.reports.len(), 1);
         assert_eq!(back.reports[0].frames, 2636);
+    }
+
+    #[test]
+    fn edit_filter_wire_values_match_documented_contract() {
+        // T8 S6a wire values: `original | enhanced | bw`.
+        assert_eq!(serde_json::to_value(EditFilter::Original).unwrap(), "original");
+        assert_eq!(serde_json::to_value(EditFilter::Enhanced).unwrap(), "enhanced");
+        assert_eq!(serde_json::to_value(EditFilter::Bw).unwrap(), "bw");
+        let back: EditFilter = serde_json::from_str("\"enhanced\"").unwrap();
+        assert_eq!(back, EditFilter::Enhanced);
+    }
+
+    #[test]
+    fn edit_filter_missing_means_original_for_backward_compat() {
+        // Older callers omit the filter: None keeps the pre-filter pipeline.
+        let missing: Option<EditFilter> = serde_json::from_str("null").unwrap();
+        assert_eq!(missing, None);
     }
 
     #[test]

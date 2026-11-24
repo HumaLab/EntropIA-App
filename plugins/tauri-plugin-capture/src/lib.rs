@@ -22,7 +22,7 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef,
+    DocumentSession, EditCrop, EditFilter, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef,
     InputDeviceType, LocationPermission, RecoveryEntry, RecoveryReport, RecordingInfo,
     RecordingLevel, RecordingList, RecordingState, RecordingStatus, StartResult, StopResult,
     TestSaveReport, ThumbnailInfo,

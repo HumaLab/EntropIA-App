@@ -9,7 +9,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Current schema version. Migrations in `db.rs` bring older DBs here.
-pub const SCHEMA_VERSION: i64 = 1;
+/// v2 adds `files.filter`: the edited-output filter (`original` by
+/// default, `enhanced` or `bw` for document page edits, T8 S6a).
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted
 /// `item.id` + `revision` list. Serialization (contract): one line per item,
@@ -94,6 +96,9 @@ pub struct FileRow {
     pub bytes: u64,
     pub duration_ms: Option<i64>,
     pub created_at: String,
+    /// Edited-output filter (T8 S6a): `original` unless the page edit
+    /// chose `enhanced` or `bw`. Originals and audio always read `original`.
+    pub filter: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

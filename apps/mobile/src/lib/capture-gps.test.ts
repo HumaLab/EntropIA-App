@@ -58,6 +58,51 @@ describe("capture GPS argument building (T4 S2)", () => {
       crop: null,
       quad: null,
       quality: null,
+      filter: null,
+      gpsEnabled: false,
+    });
+  });
+
+  it("pins filter=original to the pre-filter pipeline (null on the wire)", async () => {
+    // T8 S6a: omitting the filter must keep sending null so the native
+    // default (`original`) skips every pixel operation.
+    invokeMock.mockResolvedValueOnce({
+      path: "/e.jpg",
+      width: 10,
+      height: 10,
+      bytes: 10,
+      location: "none",
+    });
+    await editPhoto("src.jpg", { rotationDegrees: 90, filter: "original" });
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|edit_photo", {
+      srcPath: "src.jpg",
+      rotationDegrees: 90,
+      straightenDegrees: null,
+      crop: null,
+      quad: null,
+      quality: null,
+      filter: "original",
+      gpsEnabled: false,
+    });
+  });
+
+  it("passes the document filter through to the native edit", async () => {
+    invokeMock.mockResolvedValueOnce({
+      path: "/e.jpg",
+      width: 10,
+      height: 10,
+      bytes: 10,
+      location: "none",
+    });
+    await editPhoto("src.jpg", { filter: "bw" }, false);
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|edit_photo", {
+      srcPath: "src.jpg",
+      rotationDegrees: null,
+      straightenDegrees: null,
+      crop: null,
+      quad: null,
+      quality: null,
+      filter: "bw",
       gpsEnabled: false,
     });
   });

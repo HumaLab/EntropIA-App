@@ -142,7 +142,7 @@ fn revision_bumps_on_every_kind_of_change() {
     assert_eq!(f.store.get_item(&doc).unwrap().revision, 4);
     // Edited version for a page.
     let edited = f.capture("a-edited.jpg", &[7, 8]);
-    f.store.add_edited(&p1.page_id, &edited).unwrap();
+    f.store.add_edited(&p1.page_id, &edited, None).unwrap();
     assert_eq!(f.store.get_item(&doc).unwrap().revision, 5);
     // Reorder.
     let pages = f.store.get_item(&doc).unwrap().pages;
@@ -175,7 +175,7 @@ fn original_is_untouched_by_edited_version() {
     let page = f.store.add_page(&doc, &orig).unwrap();
     let before = page.files.iter().find(|x| x.role == "original").unwrap().clone();
     let ed = f.capture("p-edited.jpg", &[5, 6]);
-    f.store.add_edited(&page.page_id, &ed).unwrap();
+    f.store.add_edited(&page.page_id, &ed, None).unwrap();
     let after = f.store.get_item(&doc).unwrap();
     let page_after = after.pages.iter().find(|p| p.page_id == page.page_id).unwrap();
     let orig_after = page_after.files.iter().find(|x| x.role == "original").unwrap();
@@ -710,7 +710,7 @@ fn reedit_replaces_the_page_edited_reference() {
     let rev_after_page = f.store.get_item(&doc).unwrap().revision;
 
     let ed1 = f.capture("p-edited-1.jpg", &[5, 6]);
-    f.store.add_edited(&page.page_id, &ed1).unwrap();
+    f.store.add_edited(&page.page_id, &ed1, None).unwrap();
     let first = f
         .store
         .get_item(&doc)
@@ -728,7 +728,7 @@ fn reedit_replaces_the_page_edited_reference() {
     // Re-editing creates another edited file and replaces the reference:
     // the manifest keeps only the latest edited per page.
     let ed2 = f.capture("p-edited-2.jpg", &[7, 8, 9]);
-    f.store.add_edited(&page.page_id, &ed2).unwrap();
+    f.store.add_edited(&page.page_id, &ed2, None).unwrap();
     let files = f
         .store
         .get_item(&doc)
@@ -1051,4 +1051,91 @@ fn consent_formula_version_bumps_only_on_change() {
     // Too long is rejected and keeps the stored text.
     assert!(f.store.set_consent_formula(&"x".repeat(2001)).is_err());
     assert_eq!(f.store.get_setting("consent.formula").unwrap().as_deref(), Some("Otra fórmula {proyecto}"));
+}
+
+#[test]
+fn add_edited_defaults_filter_to_original() {
+    // T8 S6a: no filter recorded means the pre-filter pipeline (`original`).
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let ed = f.capture("p-edited.jpg", &[5, 6]);
+    let row = f.store.add_edited(&page.page_id, &ed, None).unwrap();
+    assert_eq!(row.filter, "original");
+    let stored = f
+        .store
+        .get_item(&doc)
+        .unwrap()
+        .pages
+        .into_iter()
+        .find(|p| p.page_id == page.page_id)
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|x| x.role == "edited")
+        .unwrap();
+    assert_eq!(stored.filter, "original");
+}
+
+#[test]
+fn add_edited_persists_filter_and_bumps_revision_once() {
+    // T8 S6a: the filter travels with the page edit and each edit is
+    // exactly one revision bump, as before.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let rev_after_page = f.store.get_item(&doc).unwrap().revision;
+
+    let ed1 = f.capture("p-edited-1.jpg", &[5, 6]);
+    let row1 = f
+        .store
+        .add_edited(&page.page_id, &ed1, Some("bw".to_string()))
+        .unwrap();
+    assert_eq!(row1.filter, "bw");
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev_after_page + 1);
+
+    let ed2 = f.capture("p-edited-2.jpg", &[7, 8, 9]);
+    let row2 = f
+        .store
+        .add_edited(&page.page_id, &ed2, Some("enhanced".to_string()))
+        .unwrap();
+    assert_eq!(row2.filter, "enhanced");
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev_after_page + 2);
+
+    // The manifest keeps only the latest edited per page, with its filter.
+    let files = f
+        .store
+        .get_item(&doc)
+        .unwrap()
+        .pages
+        .into_iter()
+        .find(|p| p.page_id == page.page_id)
+        .unwrap()
+        .files;
+    let edited: Vec<_> = files.iter().filter(|x| x.role == "edited").collect();
+    assert_eq!(edited.len(), 1);
+    assert_eq!(edited[0].filter, "enhanced");
+}
+
+#[test]
+fn add_edited_rejects_unknown_filter() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let rev_before = f.store.get_item(&doc).unwrap().revision;
+    let ed = f.capture("p-edited.jpg", &[5, 6]);
+    let err = f
+        .store
+        .add_edited(&page.page_id, &ed, Some("sepia".to_string()))
+        .unwrap_err();
+    assert!(err.contains("filter must be"), "unexpected error: {err}");
+    // A rejected filter stores nothing and bumps no revision.
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev_before);
+    assert!(std::path::Path::new(&ed).exists());
 }

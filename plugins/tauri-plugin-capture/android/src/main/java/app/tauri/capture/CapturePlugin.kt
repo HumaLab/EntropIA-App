@@ -815,6 +815,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val straighten = args.optDouble("straightenDegrees", 0.0)
     val quality = args.optInt("quality", ImageEdit.DEFAULT_QUALITY)
     val gpsEnabled = try { args.getBoolean("gpsEnabled", false) } catch (_: Exception) { false }
+    val filterArg = try { args.getString("filter", null) } catch (_: Exception) { null }
     val crop = args.optJSONObject("crop")?.let { obj ->
       ImageEdit.CropRect(
         x = obj.optDouble("x", 0.0),
@@ -839,6 +840,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           return@Thread
         }
         val dest = ImageEdit.newEditFile(CameraCapture.photosDir(activity))
+        val filter = try {
+          EditFilter.parse(filterArg)
+        } catch (e: ImageEdit.EditFailure) {
+          invoke.reject(e.message ?: "Filtro no válido")
+          return@Thread
+        }
         val result = ImageEdit.apply(
           src = src,
           dest = dest,
@@ -847,7 +854,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           rotationDegrees = rotation,
           straightenDegrees = straighten,
           quality = quality,
-          preserveGpsFrom = if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) src else null
+          preserveGpsFrom = if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) src else null,
+          filter = filter
         )
         val ret = JSObject()
         ret.put("path", dest.absolutePath)

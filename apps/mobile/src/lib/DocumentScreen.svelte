@@ -1,6 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { captureDocumentSession, capturePhoto, editPhoto, previewPhoto } from "./capture";
+  import { editedFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
@@ -164,8 +165,9 @@
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const edited = await editPhoto(src, options, gpsEnabled);
-      // Re-editing replaces the page's edited reference (store rule).
-      await addEdited(pageId, edited.path);
+      // Re-editing replaces the page's edited reference (store rule),
+      // keeping the filter that produced it so re-editing shows it.
+      await addEdited(pageId, edited.path, options.filter ?? "original");
       editingPageId = null;
       await refresh();
     } catch (failure) {
@@ -251,6 +253,8 @@
         {#if editingPageId === page.pageId}
           <PageEditor
             busy={busy}
+            showFilter
+            initialFilter={editedFilter(page.files)}
             onApply={(options) => void applyEdit(page.pageId, options)}
             onClose={() => {
               editingPageId = null;

@@ -153,7 +153,7 @@ fn seed_store(f: &Fixture) -> (String, String, String, String) {
     let p1 = f.capture("doc-p1.jpg", &jpeg_bytes(8, 8, 0x11));
     let page1 = f.store.add_page(&doc.id, &p1).unwrap();
     let p1e = f.capture("doc-p1-edited.jpg", &jpeg_bytes(8, 8, 0x22));
-    f.store.add_edited(&page1.page_id, &p1e).unwrap();
+    f.store.add_edited(&page1.page_id, &p1e, None).unwrap();
     let p2 = f.capture("doc-p2.jpg", &jpeg_bytes(8, 8, 0x33));
     f.store.add_page(&doc.id, &p2).unwrap();
 

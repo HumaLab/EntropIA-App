@@ -106,3 +106,30 @@ export function rectToQuad(rect: Rect): [Point, Point, Point, Point] {
     { x: rect.x, y: rect.y + rect.height },
   ];
 }
+
+/**
+ * Edited-output filter (T8 S6a): `original` keeps the pre-filter pipeline
+ * (the default, and the only option for photos); `enhanced` lifts the
+ * paper and the ink; `bw` binarizes. Applies to the edited file only.
+ */
+export type EditFilter = "original" | "enhanced" | "bw";
+
+export const EDIT_FILTERS: EditFilter[] = ["original", "enhanced", "bw"];
+
+/** Missing or unknown values fall back to `original` (never a rejection). */
+export function parseEditFilter(value: unknown): EditFilter {
+  if (value === "enhanced" || value === "bw") return value;
+  return "original";
+}
+
+/**
+ * Filter persisted with the page edit: the edited file's filter, or
+ * `original` when there is no edited file yet (or it carries junk).
+ * Re-editing starts from this value so the selector shows the current one.
+ */
+export function editedFilter(
+  files: Array<{ role: string; filter?: string | null }>,
+): EditFilter {
+  const edited = files.find((file) => file.role === "edited");
+  return parseEditFilter(edited?.filter ?? null);
+}

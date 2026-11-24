@@ -63,12 +63,20 @@ export interface EditQuad {
   bottomLeft: EditPoint;
 }
 
+/**
+ * Edited-output filter (T8 S6a): `original` (default) keeps the pre-filter
+ * pipeline; `enhanced` lifts the paper and the ink; `bw` binarizes.
+ * Document pages only; photos always use `original`.
+ */
+export type EditFilter = "original" | "enhanced" | "bw";
+
 export interface EditOptions {
   rotationDegrees?: number;
   straightenDegrees?: number;
   crop?: EditCrop;
   quad?: EditQuad;
   quality?: number;
+  filter?: EditFilter;
 }
 
 /** T7 S5c one recordable input (`list_input_devices`, built-in first). */
@@ -282,10 +290,12 @@ export function previewPhoto(path: string): Promise<ThumbnailInfo> {
 }
 
 /**
- * Native page edit (crop/straighten/rotate) into a NEW JPEG file.
+ * Native page edit (crop/straighten/rotate/filter) into a NEW JPEG file.
  *
  * T4 S2: `gpsEnabled` travels from Settings; with GPS on the edit keeps
  * the source location, with GPS off it carries none.
+ * T8 S6a: `options.filter` transforms only the edited output; omitted
+ * (null on the wire) means `original`, exactly the pre-filter pipeline.
  */
 export function editPhoto(
   srcPath: string,
@@ -299,6 +309,7 @@ export function editPhoto(
     crop: options?.crop ?? null,
     quad: options?.quad ?? null,
     quality: options?.quality ?? null,
+    filter: options?.filter ?? null,
     gpsEnabled,
   });
 }

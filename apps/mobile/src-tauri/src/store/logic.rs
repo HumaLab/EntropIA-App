@@ -72,6 +72,16 @@ fn lock_err(e: impl std::fmt::Display) -> String {
     format!("store lock poisoned: {e}")
 }
 
+/// Edited-output filter (T8 S6a): missing means `original` (the pre-filter
+/// pipeline); anything else unknown is rejected before touching the disk.
+fn normalize_edit_filter(filter: Option<String>) -> StoreResult<String> {
+    match filter {
+        None => Ok("original".to_string()),
+        Some(f) if f == "original" || f == "enhanced" || f == "bw" => Ok(f),
+        _ => Err("filter must be original|enhanced|bw".to_string()),
+    }
+}
+
 /// RFC 3339 with a time zone offset is required (the capture clock stamps it).
 fn check_captured_at(value: &str) -> StoreResult<()> {
     chrono::DateTime::parse_from_rfc3339(value)
@@ -722,7 +732,12 @@ impl Store {
         self.get_page_locked(&conn, &page_id)
     }
 
-    pub fn add_edited(&self, page_id: &str, edited_src_path: &str) -> StoreResult<FileRow> {
+    pub fn add_edited(
+        &self,
+        page_id: &str,
+        edited_src_path: &str,
+        filter: Option<String>,
+    ) -> StoreResult<FileRow> {
         let conn = self.conn.lock().map_err(lock_err)?;
         let (item_id, deleted): (String, i64) = conn
             .query_row(
@@ -737,7 +752,8 @@ impl Store {
         if deleted != 0 {
             return Err("item is deleted".to_string());
         }
-        let row = self.register_edited_locked(&conn, &item_id, page_id, edited_src_path)?;
+        let filter = normalize_edit_filter(filter)?;
+        let row = self.register_edited_locked(&conn, &item_id, page_id, edited_src_path, &filter)?;
         bump_revision(&conn, &item_id)?;
         Ok(row)
     }
@@ -873,13 +889,13 @@ impl Store {
                         let page =
                             page_id.ok_or_else(|| "edited needs its page".to_string())?;
                         self.assert_page_of(&conn, item_id, page)?;
-                        self.register_edited_locked(&conn, item_id, page, src_path)?
+                        self.register_edited_locked(&conn, item_id, page, src_path, "original")?
                     }
                     "photo" => {
                         if page_id.is_some() {
                             return Err("photos take no pages".to_string());
                         }
-                        self.register_edited_locked(&conn, item_id, "", src_path)?
+                        self.register_edited_locked(&conn, item_id, "", src_path, "original")?
                     }
                     _ => return Err("interviews take audio, not edited images".to_string()),
                 }
@@ -1533,7 +1549,7 @@ impl Store {
         let pages = self.list_pages_locked(conn, id)?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at
+                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at, filter
                  FROM files WHERE item_id = ?1 ORDER BY created_at",
             )
             .map_err(|e| e.to_string())?;
@@ -1548,6 +1564,7 @@ impl Store {
                     bytes: row.get::<_, i64>(5)? as u64,
                     duration_ms: row.get(6)?,
                     created_at: row.get(7)?,
+                    filter: row.get(8)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1615,7 +1632,7 @@ impl Store {
             .ok_or_else(|| "page not found".to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at
+                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at, filter
                  FROM files WHERE page_id = ?1 ORDER BY role",
             )
             .map_err(|e| e.to_string())?;
@@ -1630,6 +1647,7 @@ impl Store {
                     bytes: row.get::<_, i64>(5)? as u64,
                     duration_ms: row.get(6)?,
                     created_at: row.get(7)?,
+                    filter: row.get(8)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1759,6 +1777,7 @@ impl Store {
             bytes,
             duration_ms: None,
             created_at: now_rfc3339(),
+            filter: "original".to_string(),
         };
         conn.execute(
             "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
@@ -1774,12 +1793,14 @@ impl Store {
     /// empty). The original row is only read, never written: no command in
     /// this module changes stored bytes. The manifest keeps only the latest
     /// edited per page: superseded edited rows leave with their bytes.
+    /// `filter` is the edited-output filter (T8 S6a: `original` default).
     fn register_edited_locked(
         &self,
         conn: &Connection,
         item_id: &str,
         page_id: &str,
         src_path: &str,
+        filter: &str,
     ) -> StoreResult<FileRow> {
         // Scope predicate: one document page, or the whole photo item.
         let originals: i64 = if page_id.is_empty() {
@@ -1852,11 +1873,12 @@ impl Store {
             bytes,
             duration_ms: None,
             created_at: now_rfc3339(),
+            filter: filter.to_string(),
         };
         conn.execute(
-            "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
-             VALUES (?1, ?2, ?3, 'edited', ?4, ?5, ?6, NULL, ?7)",
-            rusqlite::params![row.id, item_id, row.page_id, row.rel_path, row.sha256, row.bytes as i64, row.created_at],
+            "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at, filter)
+             VALUES (?1, ?2, ?3, 'edited', ?4, ?5, ?6, NULL, ?7, ?8)",
+            rusqlite::params![row.id, item_id, row.page_id, row.rel_path, row.sha256, row.bytes as i64, row.created_at, row.filter],
         )
         .map_err(|e| e.to_string())?;
         Ok(row)
@@ -1890,6 +1912,7 @@ impl Store {
             bytes,
             duration_ms: Some(duration),
             created_at: now_rfc3339(),
+            filter: "original".to_string(),
         };
         conn.execute(
             "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)

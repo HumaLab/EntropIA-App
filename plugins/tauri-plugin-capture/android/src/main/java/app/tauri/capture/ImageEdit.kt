@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
+import app.tauri.capture.raster.BlackWhite
+import app.tauri.capture.raster.Enhance
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -13,6 +15,33 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
+
+/**
+ * Filter for the EDITED output only (T8 S6a): `ORIGINAL` leaves the pixels
+ * exactly as the pre-filter pipeline produced them (the default, and the
+ * only option for photos); `ENHANCED` lifts the paper and the ink;
+ * `BW` binarizes to pure black and white. The original file is never
+ * touched: the filter runs on the edited bitmap before it is encoded.
+ * The wire values are `original | enhanced | bw`.
+ */
+enum class EditFilter(val wire: String, val isOriginal: Boolean) {
+  ORIGINAL("original", true),
+  ENHANCED("enhanced", false),
+  BW("bw", false);
+
+  companion object {
+    /** Missing (null) means ORIGINAL; anything else unknown is rejected. */
+    fun parse(value: String?): EditFilter {
+      if (value == null) return ORIGINAL
+      return when (value) {
+        "original" -> ORIGINAL
+        "enhanced" -> ENHANCED
+        "bw" -> BW
+        else -> throw ImageEdit.EditFailure("Filtro no válido: $value")
+      }
+    }
+  }
+}
 
 /**
  * Pure crop-corner math for the page editor (T3, S2c). No Android
@@ -115,6 +144,22 @@ object ImageEdit {
   const val DEFAULT_QUALITY = 90
   /** Straightening is a small-angle fix; larger turns use rotation. */
   const val MAX_STRAIGHTEN_DEGREES = 15.0
+  /**
+   * Memory cap for the filtered edited output (T8 S6a): filtered pixels
+   * stay at or below 24 MP. Peak Java-heap per pixel is the `int[]`
+   * working copy handed to the raster (4 B) plus the filter scratch
+   * (`Enhance` sharpening: 2 B of luma/blur; `BlackWhite` threshold: 1 B
+   * of luma plus O(width) column sums), so ~6 B/px: 24 MP peaks near
+   * 144 MB on the Java heap. Bitmap pixel memory itself is native: the
+   * input (4 B/px) is released right after `getPixels` copies it out
+   * (unless it is the caller's anchor), and the fresh result costs
+   * another 4 B/px native. Above the cap the bitmap is downscaled before
+   * filtering (still a JPEG `edited` file). An [OutOfMemoryError]
+   * anywhere in the filter path — including the downscale — becomes an
+   * [EditFailure], never a crash or a half-written file: the destination
+   * is only opened for writing after the pixels are final.
+   */
+  const val MAX_FILTER_PIXELS = 24_000_000L
 
   data class CropRect(val x: Double, val y: Double, val width: Double, val height: Double)
   data class Applied(val width: Int, val height: Int, val bytes: Long)
@@ -135,6 +180,9 @@ object ImageEdit {
    * T4 S2 GPS: [preserveGpsFrom] is the source to copy location from when
    * GPS is on (edits keep the original's location, EXIF-only). Null (GPS
    * off, default) strips any location, as before.
+   *
+   * T8 S6a: [filter] transforms only the EDITED output, after every
+   * geometric step; ORIGINAL (default) skips the pixel work entirely.
    */
   @Throws(EditFailure::class)
   fun apply(
@@ -145,7 +193,8 @@ object ImageEdit {
     rotationDegrees: Int = 0,
     straightenDegrees: Double = 0.0,
     quality: Int = DEFAULT_QUALITY,
-    preserveGpsFrom: File? = null
+    preserveGpsFrom: File? = null,
+    filter: EditFilter = EditFilter.ORIGINAL
   ): Applied {
     if (!src.isFile || src.length() == 0L) throw EditFailure("No se encontró la foto")
     val q = quality.coerceIn(1, 100)
@@ -207,6 +256,9 @@ object ImageEdit {
         if (out !== working) working.recycle()
       }
       dest.parentFile?.mkdirs()
+      if (filter != EditFilter.ORIGINAL) {
+        out = applyDocFilter(out, bitmap, filter)
+      }
       dest.outputStream().use { stream ->
         if (!out.compress(Bitmap.CompressFormat.JPEG, q, stream)) {
           throw EditFailure("No se pudo guardar la edición")
@@ -309,6 +361,71 @@ object ImageEdit {
     canvas.drawColor(Color.WHITE)
     canvas.drawBitmap(bitmap, mapped, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
     return out
+  }
+
+  /**
+   * Filtered-output target size (T8 S6a, verification fix B1): pure size
+   * math, JVM-tested in `DocFilterTargetTest`. At or below
+   * [MAX_FILTER_PIXELS] the size is unchanged; above it the bitmap is
+   * scaled down preserving the aspect ratio (never below 1 px per side).
+   */
+  fun filterTargetSize(width: Int, height: Int): Pair<Int, Int> {
+    val pixels = width.toLong() * height
+    if (pixels <= MAX_FILTER_PIXELS) return Pair(width, height)
+    // Truncate, never round: (w*s)*(h*s) <= cap by construction, so the
+    // result always fits the memory budget.
+    val scale = kotlin.math.sqrt(MAX_FILTER_PIXELS.toDouble() / pixels)
+    return Pair(
+      (width * scale).toInt().coerceAtLeast(1),
+      (height * scale).toInt().coerceAtLeast(1)
+    )
+  }
+
+  /**
+   * Edited-output filter (T8 S6a, verification fix B1): the filter never
+   * calls `setPixels` on its input — with normal EXIF orientation the
+   * input IS the immutable decoded bitmap, and mutating it throws
+   * `IllegalStateException`. Instead the pixels are copied out with
+   * `getPixels` (legal on immutable bitmaps), filtered in the `int[]`,
+   * and returned in a fresh mutable bitmap from `Bitmap.createBitmap`,
+   * so the result is always a new bitmap and the input is never written.
+   * [edited] is an intermediate (never the source file); [anchor] is the
+   * bitmap the `finally` block in [apply] owns and recycles, so it is
+   * never recycled here even when it is also the filter input. Returns
+   * the fresh bitmap to encode; every intermediate it supersedes is
+   * recycled unless it is [anchor].
+   */
+  private fun applyDocFilter(edited: Bitmap, anchor: Bitmap, filter: EditFilter): Bitmap {
+    var current = edited
+    try {
+      val (targetW, targetH) = filterTargetSize(current.width, current.height)
+      if (targetW != current.width || targetH != current.height) {
+        val smaller = Bitmap.createScaledBitmap(current, targetW, targetH, true)
+        if (smaller !== current) {
+          if (current !== anchor) current.recycle()
+          current = smaller
+        }
+      }
+      val w = current.width
+      val h = current.height
+      val argb = IntArray(w * h)
+      current.getPixels(argb, 0, w, 0, 0, w, h)
+      if (filter == EditFilter.ORIGINAL) return current
+      // The pixels now live in `argb`: the source bitmap is no longer
+      // needed. Release it before the filter allocates its scratch,
+      // unless the caller still owns it ([anchor] is recycled by the
+      // `finally` block in [apply]).
+      if (current !== anchor) current.recycle()
+      when (filter) {
+        EditFilter.ENHANCED -> Enhance.apply(argb, w, h)
+        EditFilter.BW -> BlackWhite.apply(argb, w, h)
+        EditFilter.ORIGINAL -> throw AssertionError("unreachable")
+      }
+      return Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888)
+    } catch (oom: OutOfMemoryError) {
+      if (current !== edited && current !== anchor && !current.isRecycled) current.recycle()
+      throw EditFailure("No hay memoria suficiente para aplicar el filtro")
+    }
   }
 
   private fun rotateBitmap(bitmap: Bitmap, degrees: Float, fill: Int): Bitmap {
