@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   clampUnit,
+  estimateAspect,
   isValidQuad,
   normalizeRotation,
   orderCorners,
   quadArea,
+  quadTargetSize,
   rectToQuad,
   rotationSteps,
 } from "./image-edit";
@@ -86,6 +88,87 @@ describe("rectToQuad and quadArea", () => {
         { x: 2, y: 1 },
       ]),
     ).toBe(false);
+  });
+});
+
+// T9 S6b: Zhang & He projective aspect (own implementation). Shared
+// fixtures with the JVM EditMathTest (e): same inputs, same results.
+describe("estimateAspect", () => {
+  it("fronto-parallel A4 returns 1/sqrt(2) within 1e-6", () => {
+    const quad = rectToQuad({ x: 0.25, y: 0.1, width: 0.282842712474619, height: 0.4 });
+    const aspect = estimateAspect(quad, 1000, 1000);
+    expect(aspect).not.toBeNull();
+    expect(aspect!).toBeCloseTo(1 / Math.sqrt(2), 6);
+  });
+
+  it("tilted A4 recovers the true ratio within 2%", () => {
+    // Synthetic pinhole: f = image width, pitch 30 deg + yaw 10 deg,
+    // A4 210x297 at z = 1000. Same numbers in the JVM mirror.
+    const quad = [
+      { x: 0.3769475955253341, y: 0.3639262889028854 },
+      { x: 0.5996114437352287, y: 0.35846532218972293 },
+      { x: 0.6102468604828234, y: 0.6219130947237376 },
+      { x: 0.4170650851203298, y: 0.6178395374723953 },
+    ];
+    const aspect = estimateAspect(quad, 1000, 1000);
+    expect(aspect).not.toBeNull();
+    expect(aspect!).toBeCloseTo(210 / 297, 2);
+    // 2% relative check (e): same bound as the JVM test.
+    expect(Math.abs(aspect! - 210 / 297) / (210 / 297)).toBeLessThan(0.02);
+  });
+
+  it("tilted square returns ~1.0", () => {
+    const quad = [
+      { x: 0.38930845989319995, y: 0.41054606444745967 },
+      { x: 0.5962062001406613, y: 0.40721767372062295 },
+      { x: 0.6038528164753653, y: 0.5839273095574754 },
+      { x: 0.41580918041484605, y: 0.5811945600289482 },
+    ];
+    const aspect = estimateAspect(quad, 1000, 1000);
+    expect(aspect).not.toBeNull();
+    expect(aspect!).toBeCloseTo(1, 2);
+  });
+
+  it("degenerate returns null without throwing", () => {
+    const collinear = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.3, y: 0.3 },
+      { x: 0.5, y: 0.5 },
+      { x: 0.7, y: 0.7 },
+    ];
+    expect(estimateAspect(collinear, 1000, 1000)).toBeNull();
+    const tiny = [
+      { x: 0.5, y: 0.5 },
+      { x: 0.5001, y: 0.5 },
+      { x: 0.5001, y: 0.5001 },
+      { x: 0.5, y: 0.5001 },
+    ];
+    expect(estimateAspect(tiny, 1000, 1000)).toBeNull();
+    expect(estimateAspect(collinear, 0, 1000)).toBeNull();
+    expect(estimateAspect([{ x: 0, y: 0 }], 1000, 1000)).toBeNull();
+  });
+});
+
+describe("quadTargetSize", () => {
+  it("fronto-parallel matches the legacy max-edge size (no regression)", () => {
+    const quad = rectToQuad({ x: 0.25, y: 0.1, width: 0.282842712474619, height: 0.4 });
+    expect(quadTargetSize(quad, 1000, 1000)).toEqual({ width: 283, height: 400 });
+  });
+
+  it("tilted keeps the long side and derives the other from the aspect", () => {
+    const quad = [
+      { x: 0.3769475955253341, y: 0.3639262889028854 },
+      { x: 0.5996114437352287, y: 0.35846532218972293 },
+      { x: 0.6102468604828234, y: 0.6219130947237376 },
+      { x: 0.4170650851203298, y: 0.6178395374723953 },
+    ];
+    expect(quadTargetSize(quad, 1000, 1000)).toEqual({ width: 186, height: 264 });
+  });
+
+  it("never exceeds MAX_PIXELS", () => {
+    const quad = rectToQuad({ x: 0, y: 0, width: 1, height: 1 });
+    const { width, height } = quadTargetSize(quad, 15000, 15000);
+    expect(width * height).toBeLessThanOrEqual(100_000_000);
   });
 });
 

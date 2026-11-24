@@ -107,6 +107,143 @@ export function rectToQuad(rect: Rect): [Point, Point, Point, Point] {
   ];
 }
 
+/** Hard cap mirrored from the native `ImageEdit.MAX_PIXELS` (100 MP). */
+export const MAX_PIXELS = 100_000_000;
+
+function edgePx(a: Point, b: Point, imageW: number, imageH: number): number {
+  const dx = (a.x - b.x) * imageW;
+  const dy = (a.y - b.y) * imageH;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * T9 S6b: width/height of the photographed sheet (Zhang & He,
+ * "Whiteboard scanning and image enhancement", 2007, rectangle from a
+ * single view with the principal point at the image center and unknown
+ * focal length). Own implementation from the paper (idea only from
+ * DocuScan's `WarpTarget`, which ports Apache code and is not copied).
+ *
+ * The unit square maps to the centered quad through H = [a b c; d e f;
+ * g h 1]. Orthogonality gives f² = -(a·b + d·e)/(g·h); the aspect is
+ * |K⁻¹h₁| / |K⁻¹h₂|. Returns null when degenerate so the caller falls
+ * back to side lengths: bad input, tiny edges, unsolvable homography,
+ * vanishing at infinity, non-finite, or ratio outside [0.2, 5].
+ * Mirrors `EditMath.estimateAspect` exactly (same order, same epsilons).
+ */
+export function estimateAspect(
+  quad: Point[],
+  imageW: number,
+  imageH: number,
+): number | null {
+  try {
+    if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) return null;
+    const xs = [0, 1, 2, 3].map((i) => quad[i].x * imageW - imageW / 2);
+    const ys = [0, 1, 2, 3].map((i) => quad[i].y * imageH - imageH / 2);
+    const edge = (i: number, j: number): number => {
+      const dx = xs[i] - xs[j];
+      const dy = ys[i] - ys[j];
+      return Math.sqrt(dx * dx + dy * dy);
+    };
+    const top = edge(0, 1);
+    const bot = edge(2, 3);
+    const left = edge(0, 3);
+    const right = edge(1, 2);
+    if (![top, bot, left, right].every((v) => Number.isFinite(v))) return null;
+    const meanW = 0.5 * (top + bot);
+    const meanH = 0.5 * (left + right);
+    if (!Number.isFinite(meanW) || !Number.isFinite(meanH) || meanW < 1 || meanH < 1) {
+      return null;
+    }
+    const [x0, x1, x2, x3] = xs;
+    const [y0, y1, y2, y3] = ys;
+    const dx1 = x2 - x1;
+    const dx2 = x2 - x3;
+    const dy1 = y2 - y1;
+    const dy2 = y2 - y3;
+    const rhsx = x1 + x3 - x0 - x2;
+    const rhsy = y1 + y3 - y0 - y2;
+    const det = dx1 * dy2 - dx2 * dy1;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-9) return null;
+    const g = (rhsx * dy2 - dx2 * rhsy) / det;
+    const h = (dx1 * rhsy - rhsx * dy1) / det;
+    if (!Number.isFinite(g) || !Number.isFinite(h)) return null;
+    if (Math.abs(g) < 1e-9 && Math.abs(h) < 1e-9) {
+      const ratio = meanW / meanH;
+      if (!Number.isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
+      return ratio;
+    }
+    if (Math.abs(g) < 1e-9 || Math.abs(h) < 1e-9) return null;
+    const a = (g + 1) * x1 - x0;
+    const d = (g + 1) * y1 - y0;
+    const b = (h + 1) * x3 - x0;
+    const e = (h + 1) * y3 - y0;
+    if (![a, d, b, e].every((v) => Number.isFinite(v))) return null;
+    const denom = g * h;
+    if (!Number.isFinite(denom) || Math.abs(denom) < 1e-12) return null;
+    const fSq = -(a * b + d * e) / denom;
+    if (!Number.isFinite(fSq) || fSq <= 0) return null;
+    const num = ((a * a + d * d) / fSq) + g * g;
+    const den = ((b * b + e * e) / fSq) + h * h;
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den < 1e-12 || num <= 0) {
+      return null;
+    }
+    const ratio = Math.sqrt(num / den);
+    if (!Number.isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
+    return ratio;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Destination rectangle for a perspective fix (T9 S6b): the longer measured
+ * edge keeps its length, the other derives from `estimateAspect`; a null
+ * estimate falls back to the legacy max-edge size. Never exceeds
+ * `maxPixels`. Mirrors `EditMath.quadTargetSize` exactly.
+ */
+export function quadTargetSize(
+  quad: Point[],
+  imageW: number,
+  imageH: number,
+  maxPixels: number = MAX_PIXELS,
+): { width: number; height: number } {
+  try {
+    if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) {
+      return { width: 1, height: 1 };
+    }
+    const top = edgePx(quad[0], quad[1], imageW, imageH);
+    const bot = edgePx(quad[2], quad[3], imageW, imageH);
+    const left = edgePx(quad[0], quad[3], imageW, imageH);
+    const right = edgePx(quad[1], quad[2], imageW, imageH);
+    if (![top, bot, left, right].every((v) => Number.isFinite(v))) {
+      return { width: 1, height: 1 };
+    }
+    const longPx = Math.max(top, bot, left, right);
+    if (!Number.isFinite(longPx) || longPx < 1) return { width: 1, height: 1 };
+    const aspect = estimateAspect(quad, imageW, imageH);
+    let outW: number;
+    let outH: number;
+    if (aspect === null) {
+      outW = Math.max(1, Math.round(Math.max(top, bot)));
+      outH = Math.max(1, Math.round(Math.max(left, right)));
+    } else if (aspect >= 1) {
+      outW = Math.max(1, Math.round(longPx));
+      outH = Math.max(1, Math.round(longPx / aspect));
+    } else {
+      outH = Math.max(1, Math.round(longPx));
+      outW = Math.max(1, Math.round(longPx * aspect));
+    }
+    if (outW * outH <= maxPixels) return { width: outW, height: outH };
+    const scale = Math.sqrt(maxPixels / (outW * outH));
+    return {
+      width: Math.max(1, Math.round(outW * scale)),
+      height: Math.max(1, Math.round(outH * scale)),
+    };
+  } catch {
+    return { width: 1, height: 1 };
+  }
+}
+
 /**
  * Edited-output filter (T8 S6a): `original` keeps the pre-filter pipeline
  * (the default, and the only option for photos); `enhanced` lifts the

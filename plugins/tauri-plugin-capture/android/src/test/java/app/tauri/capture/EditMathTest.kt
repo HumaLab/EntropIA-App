@@ -2,6 +2,8 @@ package app.tauri.capture
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -129,5 +131,95 @@ class EditMathTest {
     assertEquals(15.0, EditMath.clampStraighten(30.0, ImageEdit.MAX_STRAIGHTEN_DEGREES), 0.0)
     assertEquals(-15.0, EditMath.clampStraighten(-30.0, ImageEdit.MAX_STRAIGHTEN_DEGREES), 0.0)
     assertEquals(15.0, ImageEdit.MAX_STRAIGHTEN_DEGREES, 0.0)
+  }
+
+  // T9 S6b: Zhang & He projective aspect (own implementation, idea only from
+  // DocuScan WarpTarget which ports Apache code and is not copied).
+  // Shared fixtures with apps/mobile/src/lib/image-edit.test.ts (e).
+
+  @Test
+  fun `estimateAspect fronto-parallel A4 returns one over sqrt two`() {
+    val quad = EditMath.rectToQuad(0.25, 0.1, 0.282842712474619, 0.4)
+    val aspect = EditMath.estimateAspect(quad, 1000, 1000)
+    assertNotNull(aspect)
+    assertEquals(1.0 / kotlin.math.sqrt(2.0), aspect!!, 1e-6)
+  }
+
+  @Test
+  fun `estimateAspect tilted A4 recovers true ratio within two percent`() {
+    // Synthetic pinhole: f = image width, pitch 30 deg + yaw 10 deg,
+    // A4 210x297 at z = 1000. Same numbers in the Vitest mirror.
+    val quad = listOf(
+      EditMath.NPoint(0.3769475955253341, 0.3639262889028854),
+      EditMath.NPoint(0.5996114437352287, 0.35846532218972293),
+      EditMath.NPoint(0.6102468604828234, 0.6219130947237376),
+      EditMath.NPoint(0.4170650851203298, 0.6178395374723953)
+    )
+    val aspect = EditMath.estimateAspect(quad, 1000, 1000)
+    assertNotNull(aspect)
+    assertEquals(210.0 / 297.0, aspect!!, 0.02 * (210.0 / 297.0))
+  }
+
+  @Test
+  fun `estimateAspect tilted square returns one`() {
+    val quad = listOf(
+      EditMath.NPoint(0.38930845989319995, 0.41054606444745967),
+      EditMath.NPoint(0.5962062001406613, 0.40721767372062295),
+      EditMath.NPoint(0.6038528164753653, 0.5839273095574754),
+      EditMath.NPoint(0.41580918041484605, 0.5811945600289482)
+    )
+    val aspect = EditMath.estimateAspect(quad, 1000, 1000)
+    assertNotNull(aspect)
+    assertEquals(1.0, aspect!!, 0.02)
+  }
+
+  @Test
+  fun `estimateAspect degenerate returns null without throwing`() {
+    val collinear = listOf(
+      EditMath.NPoint(0.1, 0.1),
+      EditMath.NPoint(0.3, 0.3),
+      EditMath.NPoint(0.5, 0.5),
+      EditMath.NPoint(0.7, 0.7)
+    )
+    assertNull(EditMath.estimateAspect(collinear, 1000, 1000))
+    val tiny = listOf(
+      EditMath.NPoint(0.5, 0.5),
+      EditMath.NPoint(0.5001, 0.5),
+      EditMath.NPoint(0.5001, 0.5001),
+      EditMath.NPoint(0.5, 0.5001)
+    )
+    assertNull(EditMath.estimateAspect(tiny, 1000, 1000))
+    // Never throws: bad sizes and wrong count also give null.
+    assertNull(EditMath.estimateAspect(collinear, 0, 1000))
+    assertNull(EditMath.estimateAspect(listOf(EditMath.NPoint(0.0, 0.0)), 1000, 1000))
+  }
+
+  @Test
+  fun `quadTargetSize fronto-parallel matches legacy max-edge size`() {
+    val quad = EditMath.rectToQuad(0.25, 0.1, 0.282842712474619, 0.4)
+    val (w, h) = EditMath.quadTargetSize(quad, 1000, 1000)
+    assertEquals(283, w)
+    assertEquals(400, h)
+  }
+
+  @Test
+  fun `quadTargetSize tilted keeps long side and derives other from aspect`() {
+    val quad = listOf(
+      EditMath.NPoint(0.3769475955253341, 0.3639262889028854),
+      EditMath.NPoint(0.5996114437352287, 0.35846532218972293),
+      EditMath.NPoint(0.6102468604828234, 0.6219130947237376),
+      EditMath.NPoint(0.4170650851203298, 0.6178395374723953)
+    )
+    val (w, h) = EditMath.quadTargetSize(quad, 1000, 1000)
+    assertEquals(264, h)
+    assertEquals(186, w)
+    assertEquals(210.0 / 297.0, w.toDouble() / h.toDouble(), 0.02)
+  }
+
+  @Test
+  fun `quadTargetSize never exceeds MAX_PIXELS`() {
+    val quad = EditMath.rectToQuad(0.0, 0.0, 1.0, 1.0)
+    val (w, h) = EditMath.quadTargetSize(quad, 15000, 15000)
+    assertTrue(w.toLong() * h <= ImageEdit.MAX_PIXELS)
   }
 }

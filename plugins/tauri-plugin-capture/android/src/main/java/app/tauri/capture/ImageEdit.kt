@@ -15,6 +15,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Filter for the EDITED output only (T8 S6a): `ORIGINAL` leaves the pixels
@@ -126,6 +127,134 @@ object EditMath {
       NPoint(x + width, y + height),
       NPoint(x, y + height)
     )
+  }
+
+  /**
+   * T9 S6b: width/height of the photographed sheet (Zhang & He,
+   * "Whiteboard scanning and image enhancement", 2007, rectangle from a
+   * single view with the principal point at the image center and unknown
+   * focal length). Own implementation from the paper (idea only from
+   * DocuScan's `WarpTarget`, which ports Apache code and is not copied).
+   *
+   * The unit square (0,0)-(1,1) maps to the centered quad through a
+   * homography H = [a b c; d e f; g h 1]. Orthogonality of the sheet
+   * sides gives f² = -(a·b + d·e)/(g·h); the aspect is then
+   * |K⁻¹h₁| / |K⁻¹h₂|. Returns null when the estimate is degenerate so
+   * the caller falls back to side lengths: wrong point count or image
+   * size, tiny edges (< 1 px), an unsolvable homography, a vanishing
+   * point at infinity (f² ≤ 0 or g·h ≈ 0 — the affine case included),
+   * a non-finite value, or a ratio outside [0.2, 5].
+   */
+  fun estimateAspect(quad: List<NPoint>, imageW: Int, imageH: Int): Double? {
+    if (quad.size != 4 || imageW <= 0 || imageH <= 0) return null
+    try {
+      val xs = DoubleArray(4) { quad[it].x * imageW - imageW / 2.0 }
+      val ys = DoubleArray(4) { quad[it].y * imageH - imageH / 2.0 }
+      fun edge(i: Int, j: Int): Double {
+        val dx = xs[i] - xs[j]
+        val dy = ys[i] - ys[j]
+        return sqrt(dx * dx + dy * dy)
+      }
+      val top = edge(0, 1)
+      val bot = edge(2, 3)
+      val left = edge(0, 3)
+      val right = edge(1, 2)
+      if (!top.isFinite() || !bot.isFinite() || !left.isFinite() || !right.isFinite()) return null
+      val meanW = 0.5 * (top + bot)
+      val meanH = 0.5 * (left + right)
+      if (!meanW.isFinite() || !meanH.isFinite() || meanW < 1.0 || meanH < 1.0) return null
+      val x0 = xs[0]; val x1 = xs[1]; val x2 = xs[2]; val x3 = xs[3]
+      val y0 = ys[0]; val y1 = ys[1]; val y2 = ys[2]; val y3 = ys[3]
+      val dx1 = x2 - x1
+      val dx2 = x2 - x3
+      val dy1 = y2 - y1
+      val dy2 = y2 - y3
+      val rhsx = x1 + x3 - x0 - x2
+      val rhsy = y1 + y3 - y0 - y2
+      val det = dx1 * dy2 - dx2 * dy1
+      if (!det.isFinite() || abs(det) < 1e-9) return null
+      val g = (rhsx * dy2 - dx2 * rhsy) / det
+      val h = (dx1 * rhsy - rhsx * dy1) / det
+      if (!g.isFinite() || !h.isFinite()) return null
+      // Affine (both pairs near-parallel): perspective carries no depth,
+      // so the side-length ratio IS the estimate.
+      if (abs(g) < 1e-9 && abs(h) < 1e-9) {
+        val ratio = meanW / meanH
+        if (!ratio.isFinite() || ratio < 0.2 || ratio > 5.0) return null
+        return ratio
+      }
+      // Single vanishing point at infinity: focal length undetermined.
+      if (abs(g) < 1e-9 || abs(h) < 1e-9) return null
+      val a = (g + 1.0) * x1 - x0
+      val d = (g + 1.0) * y1 - y0
+      val b = (h + 1.0) * x3 - x0
+      val e = (h + 1.0) * y3 - y0
+      if (!a.isFinite() || !d.isFinite() || !b.isFinite() || !e.isFinite()) return null
+      val denom = g * h
+      if (!denom.isFinite() || abs(denom) < 1e-12) return null
+      val fSq = -(a * b + d * e) / denom
+      if (!fSq.isFinite() || fSq <= 0.0) return null
+      val num = (a * a + d * d) / fSq + g * g
+      val den = (b * b + e * e) / fSq + h * h
+      if (!num.isFinite() || !den.isFinite() || den < 1e-12 || num <= 0.0) return null
+      val ratio = sqrt(num / den)
+      if (!ratio.isFinite() || ratio < 0.2 || ratio > 5.0) return null
+      return ratio
+    } catch (_: Exception) {
+      return null
+    }
+  }
+
+  /** Edge length in pixels between two normalized corners. */
+  private fun edgePx(a: NPoint, b: NPoint, imageW: Int, imageH: Int): Double {
+    val dx = (a.x - b.x) * imageW
+    val dy = (a.y - b.y) * imageH
+    return sqrt(dx * dx + dy * dy)
+  }
+
+  /** Destination size with the projective aspect (T9 S6b). */
+  fun quadTargetSize(quad: List<NPoint>, imageW: Int, imageH: Int): Pair<Int, Int> =
+    quadTargetSize(quad, imageW, imageH, ImageEdit.MAX_PIXELS)
+
+  /**
+   * Destination rectangle for a perspective fix: the longer measured
+   * edge keeps its length, the other side derives from [estimateAspect];
+   * a degenerate estimate falls back to the legacy max-edge size.
+   * Never exceeds [maxPixels] (scales down preserving the ratio).
+   */
+  fun quadTargetSize(quad: List<NPoint>, imageW: Int, imageH: Int, maxPixels: Long): Pair<Int, Int> {
+    if (quad.size != 4 || imageW <= 0 || imageH <= 0) return Pair(1, 1)
+    try {
+      val top = edgePx(quad[0], quad[1], imageW, imageH)
+      val bot = edgePx(quad[2], quad[3], imageW, imageH)
+      val left = edgePx(quad[0], quad[3], imageW, imageH)
+      val right = edgePx(quad[1], quad[2], imageW, imageH)
+      if (!top.isFinite() || !bot.isFinite() || !left.isFinite() || !right.isFinite()) return Pair(1, 1)
+      val longPx = maxOf(top, bot, left, right)
+      if (!longPx.isFinite() || longPx < 1.0) return Pair(1, 1)
+      val aspect = estimateAspect(quad, imageW, imageH)
+      val outW: Int
+      val outH: Int
+      if (aspect == null) {
+        outW = maxOf(top, bot).roundToInt().coerceAtLeast(1)
+        outH = maxOf(left, right).roundToInt().coerceAtLeast(1)
+      } else if (aspect >= 1.0) {
+        outW = longPx.roundToInt().coerceAtLeast(1)
+        outH = (longPx / aspect).roundToInt().coerceAtLeast(1)
+      } else {
+        outH = longPx.roundToInt().coerceAtLeast(1)
+        outW = (longPx * aspect).roundToInt().coerceAtLeast(1)
+      }
+      val pixels = outW.toLong() * outH
+      if (pixels <= maxPixels) return Pair(outW, outH)
+      val scale = sqrt(maxPixels.toDouble() / pixels)
+      return Pair(
+        (outW * scale).roundToInt().coerceAtLeast(1),
+        (outH * scale).roundToInt().coerceAtLeast(1)
+      )
+    } catch (_: Exception) {
+      return Pair(1, 1)
+    }
   }
 }
 
@@ -320,42 +449,23 @@ object ImageEdit {
   private fun applyQuad(bitmap: Bitmap, quad: List<EditMath.NPoint>): Bitmap {
     val w = bitmap.width.toFloat()
     val h = bitmap.height.toFloat()
-    fun dist(a: EditMath.NPoint, b: EditMath.NPoint): Double {
-      val dx = (a.x - b.x) * w
-      val dy = (a.y - b.y) * h
-      return kotlin.math.sqrt(dx * dx + dy * dy)
-    }
-    val topW = dist(quad[0], quad[1])
-    val botW = dist(quad[3], quad[2])
-    val leftH = dist(quad[0], quad[3])
-    val rightH = dist(quad[1], quad[2])
-    val outW = topW.coerceAtLeast(botW).roundToInt().coerceAtLeast(1)
-    val outH = leftH.coerceAtLeast(rightH).roundToInt().coerceAtLeast(1)
+    // T9 S6b: destination keeps the long measured edge, the other side
+    // derives from the projective aspect (fallback: legacy max edges).
+    val (finalW, finalH) = EditMath.quadTargetSize(quad, bitmap.width, bitmap.height, MAX_PIXELS)
     val srcPts = floatArrayOf(
       (quad[0].x * w).toFloat(), (quad[0].y * h).toFloat(),
       (quad[1].x * w).toFloat(), (quad[1].y * h).toFloat(),
       (quad[2].x * w).toFloat(), (quad[2].y * h).toFloat(),
       (quad[3].x * w).toFloat(), (quad[3].y * h).toFloat()
     )
-    val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
-    val matrix = Matrix()
-    if (!matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) {
-      throw EditFailure("El recorte no es válido")
-    }
-    // Cap the mapped size before rasterizing.
-    val pixels = outW.toLong() * outH
-    val (finalW, finalH) = if (pixels > MAX_PIXELS) {
-      val scale = kotlin.math.sqrt(MAX_PIXELS.toDouble() / pixels)
-      Pair((outW * scale).roundToInt().coerceAtLeast(1), (outH * scale).roundToInt().coerceAtLeast(1))
-    } else {
-      Pair(outW, outH)
-    }
     // Render through an oversized canvas only when shrinking: draw the full
     // quad into the target size in one pass.
     val mapped = Matrix()
-    mapped.setPolyToPoly(srcPts, 0, floatArrayOf(
+    if (!mapped.setPolyToPoly(srcPts, 0, floatArrayOf(
       0f, 0f, finalW.toFloat(), 0f, finalW.toFloat(), finalH.toFloat(), 0f, finalH.toFloat()
-    ), 0, 4)
+    ), 0, 4)) {
+      throw EditFailure("El recorte no es válido")
+    }
     val out = Bitmap.createBitmap(finalW, finalH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     canvas.drawColor(Color.WHITE)
