@@ -303,6 +303,20 @@ el importador/validador, no el schema:
 - Versión futura (`schema_version` mayor) y combinación de revisiones.
 - Salto de entrevistas `pending`/`denied` (no es error).
 
+## Acuse de recibo
+
+Lo calcula Lite/Pro al terminar una importación, y la app calcula el que espera para el paquete que exportó. Si coinciden, todo lo exportado llegó.
+
+1. Tomar los pares `item.id` y `revision` de los ítems **efectivamente importados** (en la app: los exportados en ese paquete).
+2. Ordenarlos por `item.id`, comparando bytes UTF-8.
+3. Escribir una línea por par, `<item.id>:<revision>\n`, con la revisión en decimal y sin ceros a la izquierda.
+4. Calcular el sha256 de esas líneas concatenadas.
+5. El acuse son los primeros 8 caracteres hexadecimales, en minúscula.
+
+Vector de prueba: los pares `a`/1 y `b`/2 dan las líneas `a:1\n` y `b:2\n`, y el acuse `6408fdc5`.
+
+Los ítems que se saltean, por ejemplo una entrevista sin `granted`, no entran en la lista de Lite/Pro. Por eso, si se exportó algo que no llegó, el acuse no coincide.
+
 ## Cómo comparar paquetes
 
 No byte a byte: cambian ids, fechas y metadatos del zip. Se comparan el árbol

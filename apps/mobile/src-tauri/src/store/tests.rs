@@ -1,0 +1,672 @@
+//! Behavior tests for the T1 local data model (RED first, then GREEN).
+//! SQLite runs in memory; captured/zipped bytes live in a temp dir that the
+//! fixture removes on drop.
+
+use super::logic::{ConsentUpdate, Store};
+use super::models::expected_receipt;
+
+struct Fixture {
+    _tmp: std::path::PathBuf,
+    files_dir: std::path::PathBuf,
+    store: Store,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let base = std::env::temp_dir().join(format!(
+            "entropia-store-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let files_dir = base.join("files");
+        std::fs::create_dir_all(&files_dir).unwrap();
+        let store = Store::open_in_memory(&files_dir).unwrap();
+        Fixture {
+            _tmp: base,
+            files_dir,
+            store,
+        }
+    }
+
+    /// Writes bytes under the files dir; returns the absolute path string.
+    fn capture(&self, name: &str, bytes: &[u8]) -> String {
+        let path = self.files_dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, bytes).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    fn batch(&self, name: &str) -> String {
+        self.store.create_batch(name).unwrap().id
+    }
+
+    fn doc(&self, batch_id: &str) -> String {
+        self.store
+            .create_item(
+                batch_id,
+                "document",
+                "2026-11-23T10:20:00-03:00",
+                r#"{"title":"Carta de 1923"}"#,
+                None,
+            )
+            .unwrap()
+            .id
+    }
+
+    fn interview(&self, batch_id: &str) -> String {
+        self.store
+            .create_item(
+                batch_id,
+                "interview",
+                "2026-11-23T11:05:00-03:00",
+                r#"{"title":"Entrevista a J. G.","language":"es"}"#,
+                Some(r#"[{"name":"Ana","role":"interviewer"}]"#),
+            )
+            .unwrap()
+            .id
+    }
+
+    fn consent_grant(&self, item_id: &str, end_ms: i64) {
+        self.store
+            .set_consent(
+                item_id,
+                ConsentUpdate {
+                    status: Some("granted".to_string()),
+                    end_ms: Some(end_ms),
+                    formula: Some(
+                        "Soy Ana, del proyecto Puerto. ¿Aceptás que grabe esta entrevista?"
+                            .to_string(),
+                    ),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self._tmp);
+    }
+}
+
+#[test]
+fn migrations_create_schema_and_seed_settings() {
+    let f = Fixture::new();
+    assert_eq!(f.store.get_setting("language").unwrap().as_deref(), Some("es"));
+    assert_eq!(
+        f.store.get_setting("gps.enabled").unwrap().as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        f.store
+            .get_setting("consent.formula_version")
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+    // Batch round-trip proves the tables exist.
+    let b = f.store.create_batch("Archivo General, caja 12").unwrap();
+    assert_eq!(b.renamed_at, None);
+    assert!(f.store.list_batches().unwrap().len() == 1);
+}
+
+#[test]
+fn item_starts_at_revision_one() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let item = f.doc(&batch);
+    assert_eq!(f.store.get_item(&item).unwrap().revision, 1);
+}
+
+#[test]
+fn revision_bumps_on_every_kind_of_change() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let photo_a = f.capture("a.jpg", &[1, 2, 3]);
+
+    // Ficha.
+    let d = f
+        .store
+        .update_ficha(&doc, Some(r#"{"title":"Carta, rev 2"}"#), None)
+        .unwrap();
+    assert_eq!(d.revision, 2);
+    // Add page (registers its original in the same op: still a single bump).
+    let p1 = f.store.add_page(&doc, &photo_a).unwrap();
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, 3);
+    let photo_b = f.capture("b.jpg", &[4, 5, 6]);
+    f.store.add_page(&doc, &photo_b).unwrap();
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, 4);
+    // Edited version for a page.
+    let edited = f.capture("a-edited.jpg", &[7, 8]);
+    f.store.add_edited(&p1.page_id, &edited).unwrap();
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, 5);
+    // Reorder.
+    let pages = f.store.get_item(&doc).unwrap().pages;
+    let reversed: Vec<String> = pages.iter().rev().map(|p| p.page_id.clone()).collect();
+    f.store.reorder_pages(&doc, reversed).unwrap();
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, 6);
+    // Delete page.
+    f.store.delete_page(&p1.page_id).unwrap();
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, 7);
+
+    // Interview side: consent and markers bump too.
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[9; 64]);
+    f.store
+        .register_file(&iv, None, "audio", &audio, Some(100_000))
+        .unwrap();
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, 2);
+    f.consent_grant(&iv, 48_200);
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, 3);
+    f.store.add_marker(&iv, 612_000 % 100_000, "habla del puerto").unwrap();
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, 4);
+}
+
+#[test]
+fn original_is_untouched_by_edited_version() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let before = page.files.iter().find(|x| x.role == "original").unwrap().clone();
+    let ed = f.capture("p-edited.jpg", &[5, 6]);
+    f.store.add_edited(&page.page_id, &ed).unwrap();
+    let after = f.store.get_item(&doc).unwrap();
+    let page_after = after.pages.iter().find(|p| p.page_id == page.page_id).unwrap();
+    let orig_after = page_after.files.iter().find(|x| x.role == "original").unwrap();
+    assert_eq!(orig_after.sha256, before.sha256);
+    assert_eq!(orig_after.rel_path, before.rel_path);
+    assert_eq!(orig_after.bytes, before.bytes);
+    assert_eq!(page_after.files.len(), 2);
+}
+
+#[test]
+fn audio_is_unique_and_has_no_update_path() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let a1 = f.capture("one.aac", &[1; 32]);
+    let first = f.store.register_file(&iv, None, "audio", &a1, Some(10_000)).unwrap();
+    let a2 = f.capture("two.aac", &[2; 32]);
+    assert!(f
+        .store
+        .register_file(&iv, None, "audio", &a2, Some(10_000))
+        .is_err());
+    let detail = f.store.get_item(&iv).unwrap();
+    assert_eq!(detail.files.len(), 1);
+    assert_eq!(detail.files[0].sha256, first.sha256);
+}
+
+#[test]
+fn reorder_keeps_positions_dense() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let p = f.capture(&format!("p{i}.jpg"), &[i]);
+        ids.push(f.store.add_page(&doc, &p).unwrap().page_id);
+    }
+    let reversed: Vec<String> = ids.iter().rev().cloned().collect();
+    let pages = f.store.reorder_pages(&doc, reversed.clone()).unwrap();
+    assert_eq!(
+        pages.iter().map(|p| p.page_id.clone()).collect::<Vec<_>>(),
+        reversed
+    );
+    assert_eq!(
+        pages.iter().map(|p| p.position).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    // Delete the middle page: positions stay dense.
+    f.store.delete_page(&reversed[1]).unwrap();
+    let rest = f.store.get_item(&doc).unwrap().pages;
+    assert_eq!(rest.len(), 2);
+    assert_eq!(
+        rest.iter().map(|p| p.position).collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    // Reorder with a wrong set fails and changes nothing.
+    assert!(f.store.reorder_pages(&doc, vec![rest[0].page_id.clone()]).is_err());
+    let unchanged = f.store.get_item(&doc).unwrap().pages;
+    assert_eq!(unchanged.len(), 2);
+}
+
+#[test]
+fn consent_pending_granted_denied_flow() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[3; 128]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(100_000)).unwrap();
+
+    // pending is not exportable.
+    assert!(!f.store.get_item(&iv).unwrap().exportable);
+    // Grant needs an end bound inside the audio.
+    assert!(f
+        .store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("granted".to_string()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    assert!(f
+        .store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("granted".to_string()),
+                end_ms: Some(200_000),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    f.consent_grant(&iv, 48_200);
+    let c = f.store.get_item(&iv).unwrap().consent.unwrap();
+    assert_eq!(c.status, "granted");
+    assert!(f.store.get_item(&iv).unwrap().exportable);
+
+    // granted -> pending without a recovered duration is rejected.
+    assert!(f
+        .store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("pending".to_string()),
+                clear_end_ms: true,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    // A cut that kept the consent segment cannot downgrade either.
+    assert!(f
+        .store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("pending".to_string()),
+                clear_end_ms: true,
+                recovered_duration_ms: Some(90_000),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    // A cut that took the segment (end_ms beyond recovered audio) reopens it.
+    f.store.add_marker(&iv, 80_000, "late note").unwrap();
+    f.store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("pending".to_string()),
+                clear_end_ms: true,
+                recovered_duration_ms: Some(30_000),
+                ..Default::default()
+            }
+        )
+        .unwrap();
+    let back = f.store.get_item(&iv).unwrap();
+    let c2 = back.consent.unwrap();
+    assert_eq!(c2.status, "pending");
+    assert_eq!(c2.end_ms, None);
+    assert!(!back.exportable);
+    // Markers past the recovered audio were pruned with notice (gone).
+    assert!(back.markers.iter().all(|m| m.ms <= 30_000));
+}
+
+#[test]
+fn consent_marked_later_requires_listening_and_author() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[4; 64]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
+
+    let late = |listened: Option<bool>, by: Option<&str>| ConsentUpdate {
+        status: Some("granted".to_string()),
+        end_ms: Some(20_000),
+        marked_later: Some(true),
+        marked_by: by.map(|s| s.to_string()),
+        formula: Some("Fórmula leída en la grabación.".to_string()),
+        listened_fully: listened,
+        ..Default::default()
+    };
+    assert!(f.store.set_consent(&iv, late(Some(false), Some("Ana"))).is_err());
+    assert!(f.store.set_consent(&iv, late(Some(true), None)).is_err());
+    assert!(f.store.set_consent(&iv, late(None, Some("Ana"))).is_err());
+    f.store.set_consent(&iv, late(Some(true), Some("Ana"))).unwrap();
+    let c = f.store.get_item(&iv).unwrap().consent.unwrap();
+    assert!(c.marked_later);
+    assert_eq!(c.marked_by.as_deref(), Some("Ana"));
+    assert!(c.marked_at.is_some());
+}
+
+#[test]
+fn consent_denied_is_terminal() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    f.store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("denied".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!f.store.get_item(&iv).unwrap().exportable);
+    assert!(f
+        .store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("granted".to_string()),
+                end_ms: Some(1_000),
+                ..Default::default()
+            }
+        )
+        .is_err());
+}
+
+#[test]
+fn receipt_code_matches_fixed_example_through_store() {
+    // record_export must hash the sorted (id, revision) snapshot exactly like
+    // models::expected_receipt, whose fixed vector is pinned in models tests.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let d1 = f.doc(&batch);
+    let d2 = f.doc(&batch);
+    let rev1 = f.store.get_item(&d1).unwrap().revision;
+    let rev2 = f.store.get_item(&d2).unwrap().revision;
+    let zip = f.capture("exports/lote.zip", &[0; 512]);
+    let rel = zip.strip_prefix(f.files_dir.to_str().unwrap()).unwrap();
+    let rel = rel.trim_start_matches('/').to_string();
+    let export = f
+        .store
+        .record_export(&rel, "01234567", vec![d2.clone(), d1.clone()])
+        .unwrap();
+    assert_eq!(
+        export.expected_receipt,
+        expected_receipt(&[(d1, rev1), (d2, rev2)])
+    );
+    assert_eq!(export.expected_receipt.len(), 8);
+}
+
+#[test]
+fn receipt_confirm_and_bulk_delete_eligibility() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let keep = f.doc(&batch);
+    let changed = f.doc(&batch);
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[5; 64]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
+    f.consent_grant(&iv, 10_000);
+
+    // Pending/denied interviews can never be recorded in an export.
+    let pending_iv = f.interview(&batch);
+    let zip = f.capture("exports/lote.zip", &[1; 256]);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    assert!(f
+        .store
+        .record_export(&rel, "89abcdef", vec![pending_iv.clone()])
+        .is_err());
+
+    let export = f
+        .store
+        .record_export(&rel, "89abcdef", vec![keep.clone(), changed.clone(), iv.clone()])
+        .unwrap();
+    // Nothing is eligible before the receipt is confirmed.
+    assert!(f.store.bulk_delete_candidates(&export.id).unwrap().is_empty());
+    // A wrong code never confirms.
+    assert!(f.store.confirm_receipt(&export.id, "00000000").is_err());
+    assert!(f.store.get_export(&export.id).unwrap().confirmed_at.is_none());
+    let code = export.expected_receipt.clone();
+    f.store.confirm_receipt(&export.id, &code).unwrap();
+
+    // Change one item after the export: it drops out of the bulk set.
+    f.store
+        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None)
+        .unwrap();
+    // Restrict consent after the export: the interview drops out too.
+    f.store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("denied".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let candidates = f.store.bulk_delete_candidates(&export.id).unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].item_id, keep);
+}
+
+#[test]
+fn space_used_includes_export_zips() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let payload = vec![7u8; 1024];
+    let photo = f.capture("p.jpg", &payload);
+    f.store.add_page(&doc, &photo).unwrap();
+    let zip_bytes = vec![8u8; 2048];
+    let zip = f.capture("exports/lote.zip", &zip_bytes);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    f.store.record_export(&rel, "00112233", vec![doc]).unwrap();
+    let batches = f.store.list_batches().unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].item_count, 1);
+    assert_eq!(batches[0].space_bytes, 1024 + 2048);
+}
+
+#[test]
+fn batch_deletes_only_when_empty() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    assert!(f.store.delete_batch(&batch).is_err());
+    f.store.delete_item(&doc).unwrap();
+    f.store.delete_batch(&batch).unwrap();
+    assert!(f.store.list_batches().unwrap().is_empty());
+}
+
+#[test]
+fn delete_item_soft_deletes_and_removes_files() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let photo = f.capture("p.jpg", &[1, 2, 3]);
+    f.store.add_page(&doc, &photo).unwrap();
+    assert!(std::path::Path::new(&photo).exists());
+    f.store.delete_item(&doc).unwrap();
+    // Disk bytes are gone and file rows with them.
+    assert!(!std::path::Path::new(&photo).exists());
+    let gone = f.store.get_item(&doc).unwrap();
+    assert!(gone.deleted);
+    assert!(gone.files.is_empty());
+    assert!(gone.pages.is_empty());
+    assert!(f.store.list_items(&batch).unwrap().is_empty());
+    // A deleted interview is not exportable and cannot be recorded.
+    let zip = f.capture("exports/x.zip", &[9; 16]);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    assert!(f.store.record_export(&rel, "aabbccdd", vec![doc]).is_err());
+}
+
+#[test]
+fn register_file_streams_sha256_and_bytes() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let photo_id = f
+        .store
+        .create_item(
+            &batch,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"Mesa de trabajo"}"#,
+            None,
+        )
+        .unwrap()
+        .id;
+    let content: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
+    let path = f.capture("foto.jpg", &content);
+    let row = f.store.register_file(&photo_id, None, "original", &path, None).unwrap();
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(&content);
+    let expected = digest.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    assert_eq!(row.sha256, expected);
+    assert_eq!(row.bytes, 10_000);
+    // Edited needs its original first; audio does not belong to photos.
+    let other_batch = f.batch("otra");
+    let photo2 = f
+        .store
+        .create_item(
+            &other_batch,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"Otra"}"#,
+            None,
+        )
+        .unwrap()
+        .id;
+    let ed = f.capture("ed.jpg", &[1]);
+    assert!(f.store.register_file(&photo2, None, "edited", &ed, None).is_err());
+    let au = f.capture("au.aac", &[2]);
+    assert!(f.store.register_file(&photo_id, None, "audio", &au, Some(5)).is_err());
+    // duration_ms is audio-only.
+    let doc = f.doc(&batch);
+    let pg = f.capture("pg.jpg", &[3]);
+    let page = f.store.add_page(&doc, &pg).unwrap();
+    let ed2 = f.capture("ed2.jpg", &[4]);
+    assert!(f
+        .store
+        .register_file(&doc, Some(&page.page_id), "original", &ed2, Some(5))
+        .is_err());
+}
+
+#[test]
+fn ficha_requires_title_and_valid_json() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    assert!(f
+        .store
+        .create_item(batch.as_str(), "document", "2026-11-23T10:20:00-03:00", "not json", None)
+        .is_err());
+    assert!(f
+        .store
+        .create_item(
+            batch.as_str(),
+            "document",
+            "2026-11-23T10:20:00-03:00",
+            r#"{"description":"sin título"}"#,
+            None,
+        )
+        .is_err());
+    // captured_at must carry a time zone offset (RFC 3339).
+    assert!(f
+        .store
+        .create_item(
+            batch.as_str(),
+            "document",
+            "2026-11-23",
+            r#"{"title":"x"}"#,
+            None,
+        )
+        .is_err());
+    let doc = f.doc(&batch);
+    assert!(f
+        .store
+        .update_ficha(&doc, Some(r#"{"description":"sigue sin título"}"#), None)
+        .is_err());
+    // Participants default to empty and validate roles.
+    let iv = f.interview(&batch);
+    assert!(f
+        .store
+        .update_ficha(&iv, None, Some(r#"[{"name":"X","role":"cameraman"}]"#))
+        .is_err());
+    let detail = f
+        .store
+        .update_ficha(&iv, None, Some(r#"[{"name":"J.","role":"interviewee"}]"#))
+        .unwrap();
+    assert_eq!(detail.revision, 2);
+}
+
+#[test]
+fn photo_items_take_no_pages_and_documents_take_no_loose_files() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let photo_id = f
+        .store
+        .create_item(
+            &batch,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"F"}"#,
+            None,
+        )
+        .unwrap()
+        .id;
+    let p = f.capture("f.jpg", &[1, 2]);
+    assert!(f.store.add_page(&photo_id, &p).is_err());
+    let doc = f.doc(&batch);
+    let loose = f.capture("loose.jpg", &[3]);
+    assert!(f.store.register_file(&doc, None, "original", &loose, None).is_err());
+}
+
+#[test]
+fn markers_stay_inside_the_audio() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[6; 32]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
+    assert!(f.store.add_marker(&iv, -1, "x").is_err());
+    assert!(f.store.add_marker(&iv, 60_001, "x").is_err());
+    assert!(f.store.add_marker(&iv, 60_000, "corte").unwrap().id > 0);
+    assert_eq!(f.store.list_markers(&iv).unwrap().len(), 1);
+}
+
+#[test]
+fn settings_round_trip() {
+    let f = Fixture::new();
+    assert!(f.store.get_setting("missing.key").unwrap().is_none());
+    f.store.set_setting("language", "en").unwrap();
+    assert_eq!(f.store.get_setting("language").unwrap().as_deref(), Some("en"));
+    f.store.set_setting("gps.enabled", "true").unwrap();
+    assert_eq!(
+        f.store.get_setting("gps.enabled").unwrap().as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn batch_names_validate_and_rename_stamps() {
+    let f = Fixture::new();
+    assert!(f.store.create_batch("").is_err());
+    assert!(f.store.create_batch(&"x".repeat(201)).is_err());
+    let b = f.store.create_batch("caja 12").unwrap();
+    let renamed = f.store.rename_batch(&b.id, "caja 13").unwrap();
+    assert_eq!(renamed.name, "caja 13");
+    assert!(renamed.renamed_at.is_some());
+    assert!(f.store.rename_batch(&b.id, "").is_err());
+}

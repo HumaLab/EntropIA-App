@@ -1,7 +1,51 @@
+use tauri::Manager;
+
+mod store;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_capture::init())
+        .setup(|app| {
+            let app_data = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| e.to_string())
+                .expect("app data dir");
+            let files_dir = app_data.join("files");
+            std::fs::create_dir_all(&files_dir)
+                .map_err(|e| e.to_string())
+                .expect("files dir");
+            let db_path = app_data.join("entropia.db");
+            let store = store::Store::open(&db_path, &files_dir).expect("open store");
+            app.manage(store);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            store::commands::store_create_batch,
+            store::commands::store_rename_batch,
+            store::commands::store_list_batches,
+            store::commands::store_delete_batch,
+            store::commands::store_create_item,
+            store::commands::store_get_item,
+            store::commands::store_list_items,
+            store::commands::store_update_ficha,
+            store::commands::store_delete_item,
+            store::commands::store_add_page,
+            store::commands::store_add_edited,
+            store::commands::store_reorder_pages,
+            store::commands::store_delete_page,
+            store::commands::store_register_file,
+            store::commands::store_set_consent,
+            store::commands::store_add_marker,
+            store::commands::store_list_markers,
+            store::commands::store_get_setting,
+            store::commands::store_set_setting,
+            store::commands::store_record_export,
+            store::commands::store_get_export,
+            store::commands::store_confirm_receipt,
+            store::commands::store_bulk_delete_candidates,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

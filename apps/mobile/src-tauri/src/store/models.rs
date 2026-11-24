@@ -1,0 +1,190 @@
+//! Local data model (T1): batches, items, pages, files, consent,
+//! markers, exports and settings, backed by SQLite in the app data dir.
+//!
+//! Every mutation of an item, its pages, files, ficha, consent or markers
+//! bumps `items.revision` by exactly one, so Lite/Pro can combine revisions.
+//! Originals and audio are immutable: this module exposes no command that
+//! changes the bytes or path of an existing file row.
+
+use serde::{Deserialize, Serialize};
+
+/// Current schema version. Migrations in `db.rs` bring older DBs here.
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Expected receipt code: first 8 hex chars of the sha256 over the sorted
+/// `item.id` + `revision` list. Serialization (contract): one line per item,
+/// `"{id}:{revision}\n"`, sorted by `id` ascending (byte order).
+pub fn expected_receipt(item_revisions: &[(String, i64)]) -> String {
+    let mut sorted = item_revisions.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut joined = String::new();
+    for (id, revision) in &sorted {
+        joined.push_str(id);
+        joined.push(':');
+        joined.push_str(&revision.to_string());
+        joined.push('\n');
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(joined.as_bytes());
+    hex_of(&digest[..])[..8].to_string()
+}
+
+pub(crate) fn hex_of(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Batch {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub renamed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchSummary {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub renamed_at: Option<String>,
+    pub item_count: i64,
+    /// Bytes of non-deleted item files plus any export zips touching the batch.
+    pub space_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSummary {
+    pub id: String,
+    pub batch_id: String,
+    pub item_type: String,
+    pub revision: i64,
+    pub captured_at: String,
+    pub title: String,
+    pub consent_status: Option<String>,
+    pub files_bytes: u64,
+    pub exportable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageDetail {
+    pub page_id: String,
+    pub position: i64,
+    pub created_at: String,
+    pub files: Vec<FileRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRow {
+    pub id: String,
+    pub page_id: Option<String>,
+    pub role: String,
+    pub rel_path: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub duration_ms: Option<i64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentState {
+    pub status: String,
+    pub start_ms: i64,
+    pub end_ms: Option<i64>,
+    pub marked_later: bool,
+    pub marked_by: Option<String>,
+    pub marked_at: Option<String>,
+    pub formula: String,
+    pub formula_version: i64,
+    pub allow_transcription_service: bool,
+    pub allow_cloud_storage: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub id: i64,
+    pub ms: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDetail {
+    pub id: String,
+    pub batch_id: String,
+    pub item_type: String,
+    pub revision: i64,
+    pub captured_at: String,
+    pub metadata: serde_json::Value,
+    pub participants: serde_json::Value,
+    pub deleted: bool,
+    pub pages: Vec<PageDetail>,
+    pub files: Vec<FileRow>,
+    pub consent: Option<ConsentState>,
+    pub markers: Vec<Marker>,
+    pub exportable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRecord {
+    pub id: String,
+    pub created_at: String,
+    pub zip_rel_path: String,
+    pub fingerprint: String,
+    pub expected_receipt: String,
+    pub confirmed_at: Option<String>,
+    pub items: Vec<ExportItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportItem {
+    pub item_id: String,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCandidate {
+    pub item_id: String,
+    pub revision: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_matches_fixed_example() {
+        // `printf 'item-001:3\nitem-002:1\nitem-010:2\n' | sha256sum`
+        // = 4b4303930d833df9549d5c61671661795ad61e9ec073c9627d7888968789ca64
+        let items = vec![
+            ("item-010".to_string(), 2),
+            ("item-001".to_string(), 3),
+            ("item-002".to_string(), 1),
+        ];
+        assert_eq!(expected_receipt(&items), "4b430393");
+    }
+
+    #[test]
+    fn receipt_sorts_by_id() {
+        let a = vec![("b".to_string(), 2), ("a".to_string(), 1)];
+        let b = vec![("a".to_string(), 1), ("b".to_string(), 2)];
+        assert_eq!(expected_receipt(&a), expected_receipt(&b));
+        // `printf 'a:1\nb:2\n' | sha256sum` = 6408fdc5…
+        assert_eq!(expected_receipt(&a), "6408fdc5");
+    }
+}

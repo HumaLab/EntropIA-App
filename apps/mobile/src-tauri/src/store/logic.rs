@@ -1,0 +1,1738 @@
+//! Business logic over the SQLite store (T1). Every public mutation bumps
+//! `items.revision` exactly once. Originals and audio are immutable: there is
+//! deliberately no `update_file` — bytes or path of an existing file row can
+//! only disappear with its page/item.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use rusqlite::{Connection, OptionalExtension};
+
+use super::db;
+use super::models::*;
+
+pub type StoreResult<T> = Result<T, String>;
+
+/// Partial update for `set_consent`. `None` keeps the current value, except
+/// `end_ms`, which needs `clear_end_ms` to be nulled (granted always keeps
+/// one; pending/denied keep none).
+#[derive(Debug, Clone, Default)]
+pub struct ConsentUpdate {
+    pub status: Option<String>,
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub clear_end_ms: bool,
+    pub marked_later: Option<bool>,
+    pub marked_by: Option<String>,
+    pub formula: Option<String>,
+    pub formula_version: Option<i64>,
+    pub allow_transcription_service: Option<bool>,
+    pub allow_cloud_storage: Option<bool>,
+    /// Recovered audio length after a crash. Required to downgrade
+    /// granted → pending (only valid while it cuts the consent segment).
+    pub recovered_duration_ms: Option<i64>,
+    /// The user listened to the whole segment before marking later.
+    pub listened_fully: Option<bool>,
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+    files_dir: PathBuf,
+}
+
+fn now_rfc3339() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+fn lock_err(e: impl std::fmt::Display) -> String {
+    format!("store lock poisoned: {e}")
+}
+
+/// RFC 3339 with a time zone offset is required (the capture clock stamps it).
+fn check_captured_at(value: &str) -> StoreResult<()> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|_| ())
+        .map_err(|_| "captured_at must be RFC 3339 with a time zone offset".to_string())
+}
+
+fn check_metadata(value: &serde_json::Value) -> StoreResult<()> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "metadata must be a JSON object".to_string())?;
+    match obj.get("title") {
+        Some(serde_json::Value::String(t)) if !t.is_empty() && t.chars().count() <= 500 => Ok(()),
+        _ => Err("metadata.title is required (1-500 chars)".to_string()),
+    }
+}
+
+fn check_participants(value: &serde_json::Value) -> StoreResult<()> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "participants must be a JSON array".to_string())?;
+    for p in arr {
+        let name = p
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "participant.name is required".to_string())?;
+        let count = name.chars().count();
+        if !(1..=200).contains(&count) {
+            return Err("participant.name must be 1-200 chars".to_string());
+        }
+        match p.get("role").and_then(|v| v.as_str()) {
+            Some("interviewer") | Some("interviewee") => {}
+            _ => return Err("participant.role must be interviewer|interviewee".to_string()),
+        }
+    }
+    Ok(())
+}
+
+fn parse_metadata(raw: &str) -> StoreResult<serde_json::Value> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| "metadata must be valid JSON".to_string())?;
+    check_metadata(&value)?;
+    Ok(value)
+}
+
+fn parse_participants(raw: Option<&str>) -> StoreResult<serde_json::Value> {
+    match raw {
+        None => Ok(serde_json::Value::Array(vec![])),
+        Some(s) => {
+            let value: serde_json::Value =
+                serde_json::from_str(s).map_err(|_| "participants must be valid JSON".to_string())?;
+            check_participants(&value)?;
+            Ok(value)
+        }
+    }
+}
+
+/// Relative path inside the app files dir. Never absolute, never escaping.
+fn check_rel_path(value: &str) -> StoreResult<()> {
+    if value.is_empty() {
+        return Err("path must not be empty".to_string());
+    }
+    let path = Path::new(value);
+    if path.is_absolute() || value.contains('\\') || value.starts_with('/') {
+        return Err("path must be relative to the app files dir".to_string());
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+    {
+        return Err("path must not escape the app files dir".to_string());
+    }
+    Ok(())
+}
+
+/// Resolves a captured/zip path (absolute or files-dir-relative) to
+/// `(absolute, rel_with_forward_slashes)`, refusing anything outside the
+/// canonical files dir.
+fn resolve_inside(files_dir: &Path, input: &str) -> StoreResult<(PathBuf, String)> {
+    let base = files_dir
+        .canonicalize()
+        .map_err(|e| format!("files dir unavailable: {e}"))?;
+    let candidate = if Path::new(input).is_absolute() {
+        PathBuf::from(input)
+    } else {
+        if input.contains('\\') {
+            return Err("path must be relative to the app files dir".to_string());
+        }
+        base.join(input)
+    };
+    let abs = candidate
+        .canonicalize()
+        .map_err(|_| "file not found inside the app files dir".to_string())?;
+    let rel = abs
+        .strip_prefix(&base)
+        .map_err(|_| "file is outside the app files dir".to_string())?;
+    let rel_str = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/");
+    check_rel_path(&rel_str)?;
+    Ok((abs, rel_str))
+}
+
+/// Streams a file: returns `(sha256 hex, bytes)`. Never loads it whole.
+fn hash_streaming(path: &Path) -> StoreResult<(String, u64)> {
+    use sha2::{Digest, Sha256};
+    let file = File::open(path).map_err(|e| format!("cannot read file: {e}"))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut bytes: u64 = 0;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("cannot read file: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        bytes += n as u64;
+    }
+    Ok((hex_of(&hasher.finalize()), bytes))
+}
+
+fn is_hex8(s: &str) -> bool {
+    s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Store {
+    pub fn open(db_path: &Path, files_dir: &Path) -> StoreResult<Self> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create data dir: {e}"))?;
+        }
+        std::fs::create_dir_all(files_dir)
+            .map_err(|e| format!("cannot create files dir: {e}"))?;
+        let mut conn = Connection::open(db_path).map_err(|e| format!("cannot open db: {e}"))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON")
+            .map_err(|e| e.to_string())?;
+        db::migrate(&mut conn)?;
+        db::check_not_newer(&conn)?;
+        Ok(Store {
+            conn: Mutex::new(conn),
+            files_dir: files_dir.to_path_buf(),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory(files_dir: &Path) -> StoreResult<Self> {
+        std::fs::create_dir_all(files_dir)
+            .map_err(|e| format!("cannot create files dir: {e}"))?;
+        let mut conn = Connection::open_in_memory().map_err(|e| format!("cannot open db: {e}"))?;
+        conn.execute_batch("PRAGMA foreign_keys = ON")
+            .map_err(|e| e.to_string())?;
+        db::migrate(&mut conn)?;
+        Ok(Store {
+            conn: Mutex::new(conn),
+            files_dir: files_dir.to_path_buf(),
+        })
+    }
+
+    // -- batches --------------------------------------------------------
+
+    pub fn create_batch(&self, name: &str) -> StoreResult<Batch> {
+        check_batch_name(name)?;
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let batch = Batch {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            created_at: now_rfc3339(),
+            renamed_at: None,
+        };
+        conn.execute(
+            "INSERT INTO batches (id, name, created_at, renamed_at) VALUES (?1, ?2, ?3, NULL)",
+            rusqlite::params![batch.id, batch.name, batch.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(batch)
+    }
+
+    pub fn rename_batch(&self, id: &str, name: &str) -> StoreResult<Batch> {
+        check_batch_name(name)?;
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let renamed_at = now_rfc3339();
+        let changed = conn
+            .execute(
+                "UPDATE batches SET name = ?1, renamed_at = ?2 WHERE id = ?3",
+                rusqlite::params![name, renamed_at, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("batch not found".to_string());
+        }
+        self.get_batch_locked(&conn, id)
+    }
+
+    pub fn list_batches(&self) -> StoreResult<Vec<BatchSummary>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let mut stmt = conn
+            .prepare("SELECT id, name, created_at, renamed_at FROM batches ORDER BY created_at")
+            .map_err(|e| e.to_string())?;
+        let batches: Vec<Batch> = stmt
+            .query_map([], |row| {
+                Ok(Batch {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    renamed_at: row.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(batches.len());
+        for b in batches {
+            let item_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM items WHERE batch_id = ?1 AND deleted = 0",
+                    rusqlite::params![b.id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let files_bytes: Option<i64> = conn
+                .query_row(
+                    "SELECT SUM(bytes) FROM files JOIN items ON items.id = files.item_id
+                     WHERE items.batch_id = ?1 AND items.deleted = 0",
+                    rusqlite::params![b.id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let mut space = files_bytes.unwrap_or(0).max(0) as u64;
+            // Export zips touching this batch count towards its space, so the
+            // user sees what the batch really pins on disk.
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT e.zip_rel_path FROM exports e
+                     JOIN export_items ei ON ei.export_id = e.id
+                     JOIN items i ON i.id = ei.item_id
+                     WHERE i.batch_id = ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let zips: Vec<String> = stmt
+                .query_map(rusqlite::params![b.id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            for zip in zips {
+                let abs = self.files_dir.join(&zip);
+                if let Ok(meta) = std::fs::metadata(&abs) {
+                    space += meta.len();
+                }
+            }
+            out.push(BatchSummary {
+                id: b.id,
+                name: b.name,
+                created_at: b.created_at,
+                renamed_at: b.renamed_at,
+                item_count,
+                space_bytes: space,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn delete_batch(&self, id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let exists: Option<String> = conn
+            .query_row("SELECT id FROM batches WHERE id = ?1", rusqlite::params![id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err("batch not found".to_string());
+        }
+        let remaining: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM items WHERE batch_id = ?1 AND deleted = 0",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if remaining > 0 {
+            return Err("batch is not empty".to_string());
+        }
+        // Only tombstones remain: purge them (export rows keep their own
+        // history via export_items, which reference item ids as plain text).
+        conn.execute(
+            "DELETE FROM markers WHERE item_id IN (SELECT id FROM items WHERE batch_id = ?1)",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM consent WHERE item_id IN (SELECT id FROM items WHERE batch_id = ?1)",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM items WHERE batch_id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM batches WHERE id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // -- items ----------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_item(
+        &self,
+        batch_id: &str,
+        item_type: &str,
+        captured_at: &str,
+        metadata_json: &str,
+        participants_json: Option<&str>,
+    ) -> StoreResult<ItemDetail> {
+        if !matches!(item_type, "document" | "photo" | "interview") {
+            return Err("type must be document|photo|interview".to_string());
+        }
+        check_captured_at(captured_at)?;
+        let metadata = parse_metadata(metadata_json)?;
+        if !matches!(item_type, "interview") {
+            if let Some(raw) = participants_json {
+                let value: serde_json::Value = serde_json::from_str(raw)
+                    .map_err(|_| "participants must be valid JSON".to_string())?;
+                match value {
+                    serde_json::Value::Array(ref items) if items.is_empty() => {}
+                    _ => return Err("participants are interview-only".to_string()),
+                }
+            }
+        }
+        let participants = parse_participants(participants_json)?;
+        if matches!(item_type, "interview") {
+            check_participants(&participants)?;
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let batch: Option<String> = conn
+            .query_row(
+                "SELECT id FROM batches WHERE id = ?1",
+                rusqlite::params![batch_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if batch.is_none() {
+            return Err("batch not found".to_string());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let created_at = now_rfc3339();
+        conn.execute(
+            "INSERT INTO items (id, batch_id, type, revision, captured_at, metadata_json,
+                                participants_json, deleted, created_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, 0, ?7)",
+            rusqlite::params![
+                id,
+                batch_id,
+                item_type,
+                captured_at,
+                metadata.to_string(),
+                participants.to_string(),
+                created_at
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        if matches!(item_type, "interview") {
+            // Snapshot the current consent formula so the package carries the
+            // exact text that was read on site, even if Ajustes change later.
+            let formula: String = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'consent.formula'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            let formula_version: i64 = conn
+                .query_row(
+                    "SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'consent.formula_version'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(1);
+            conn.execute(
+                "INSERT INTO consent (item_id, status, start_ms, end_ms, marked_later,
+                                      marked_by, marked_at, formula, formula_version,
+                                      allow_transcription_service, allow_cloud_storage)
+                 VALUES (?1, 'pending', 0, NULL, 0, NULL, NULL, ?2, ?3, 0, 0)",
+                rusqlite::params![id, formula, formula_version.max(1)],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        drop(conn);
+        self.get_item(&id)
+    }
+
+    pub fn get_item(&self, id: &str) -> StoreResult<ItemDetail> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        self.get_item_locked(&conn, id)
+    }
+
+    pub fn list_items(&self, batch_id: &str) -> StoreResult<Vec<ItemSummary>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let batch: Option<String> = conn
+            .query_row(
+                "SELECT id FROM batches WHERE id = ?1",
+                rusqlite::params![batch_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if batch.is_none() {
+            return Err("batch not found".to_string());
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, type, revision, captured_at, metadata_json FROM items
+                 WHERE batch_id = ?1 AND deleted = 0 ORDER BY captured_at",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(String, String, i64, String, String)> = stmt
+            .query_map(rusqlite::params![batch_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, item_type, revision, captured_at, metadata_json) in rows {
+            let title = title_of(&metadata_json);
+            let consent_status: Option<String> = conn
+                .query_row(
+                    "SELECT status FROM consent WHERE item_id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let files_bytes: Option<i64> = conn
+                .query_row(
+                    "SELECT SUM(bytes) FROM files WHERE item_id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let exportable = is_exportable(&item_type, consent_status.as_deref());
+            out.push(ItemSummary {
+                id: id.clone(),
+                batch_id: batch_id.to_string(),
+                item_type,
+                revision,
+                captured_at,
+                title,
+                consent_status,
+                files_bytes: files_bytes.unwrap_or(0).max(0) as u64,
+                exportable,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn update_ficha(
+        &self,
+        item_id: &str,
+        metadata_json: Option<&str>,
+        participants_json: Option<&str>,
+    ) -> StoreResult<ItemDetail> {
+        if metadata_json.is_none() && participants_json.is_none() {
+            return Err("nothing to update".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        if let Some(raw) = metadata_json {
+            let value = parse_metadata(raw)?;
+            conn.execute(
+                "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
+                rusqlite::params![value.to_string(), item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if let Some(raw) = participants_json {
+            if !matches!(item_type.as_str(), "interview") {
+                return Err("participants are interview-only".to_string());
+            }
+            let value = parse_participants(Some(raw))?;
+            conn.execute(
+                "UPDATE items SET participants_json = ?1 WHERE id = ?2",
+                rusqlite::params![value.to_string(), item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        bump_revision(&conn, item_id)?;
+        drop(conn);
+        self.get_item(item_id)
+    }
+
+    pub fn delete_item(&self, item_id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let deleted: Option<i64> = conn
+            .query_row(
+                "SELECT deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if deleted.is_none() {
+            return Err("item not found".to_string());
+        }
+        // Remove the bytes from disk (best effort) with their rows.
+        let rels: Vec<String> = conn
+            .prepare("SELECT rel_path FROM files WHERE item_id = ?1")
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![item_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        for rel in &rels {
+            let abs = self.files_dir.join(rel);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        conn.execute("DELETE FROM files WHERE item_id = ?1", rusqlite::params![item_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM pages WHERE item_id = ?1", rusqlite::params![item_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE items SET deleted = 1 WHERE id = ?1",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        bump_revision(&conn, item_id)?;
+        Ok(())
+    }
+
+    // -- pages ----------------------------------------------------------
+
+    pub fn add_page(&self, item_id: &str, original_src_path: &str) -> StoreResult<PageDetail> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        if item_type != "document" {
+            return Err("only documents take pages".to_string());
+        }
+        let position: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pages WHERE item_id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let page_id = uuid::Uuid::new_v4().to_string();
+        let created_at = now_rfc3339();
+        conn.execute(
+            "INSERT INTO pages (page_id, item_id, position, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![page_id, item_id, position, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        self.register_original_locked(&conn, item_id, &page_id, original_src_path, None)?;
+        bump_revision(&conn, item_id)?;
+        self.get_page_locked(&conn, &page_id)
+    }
+
+    pub fn add_edited(&self, page_id: &str, edited_src_path: &str) -> StoreResult<FileRow> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_id, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
+                 WHERE pages.page_id = ?1",
+                rusqlite::params![page_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "page not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let row = self.register_edited_locked(&conn, &item_id, page_id, edited_src_path)?;
+        bump_revision(&conn, &item_id)?;
+        Ok(row)
+    }
+
+    pub fn reorder_pages(
+        &self,
+        item_id: &str,
+        ordered_page_ids: Vec<String>,
+    ) -> StoreResult<Vec<PageDetail>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match exists {
+            None => return Err("item not found".to_string()),
+            Some(1) => return Err("item is deleted".to_string()),
+            _ => {}
+        }
+        let mut stmt = conn
+            .prepare("SELECT page_id FROM pages WHERE item_id = ?1 ORDER BY position")
+            .map_err(|e| e.to_string())?;
+        let current: Vec<String> = stmt
+            .query_map(rusqlite::params![item_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        if current.is_empty() {
+            return Err("item has no pages".to_string());
+        }
+        let current_set: HashSet<&str> = current.iter().map(|s| s.as_str()).collect();
+        let given_set: HashSet<&str> = ordered_page_ids.iter().map(|s| s.as_str()).collect();
+        if current_set != given_set || ordered_page_ids.len() != current.len() {
+            return Err("reorder must list every page exactly once".to_string());
+        }
+        for (position, page_id) in ordered_page_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE pages SET position = ?1 WHERE page_id = ?2",
+                rusqlite::params![position as i64, page_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        bump_revision(&conn, item_id)?;
+        self.list_pages_locked(&conn, item_id)
+    }
+
+    pub fn delete_page(&self, page_id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_id, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT items.id, items.deleted FROM pages JOIN items ON items.id = pages.item_id
+                 WHERE pages.page_id = ?1",
+                rusqlite::params![page_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "page not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let remaining: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pages WHERE item_id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if remaining <= 1 {
+            return Err("a document keeps at least one page".to_string());
+        }
+        self.remove_page_files_locked(&conn, page_id)?;
+        conn.execute("DELETE FROM pages WHERE page_id = ?1", rusqlite::params![page_id])
+            .map_err(|e| e.to_string())?;
+        densify_positions(&conn, &item_id)?;
+        bump_revision(&conn, &item_id)?;
+        Ok(())
+    }
+
+    // -- files ----------------------------------------------------------
+
+    pub fn register_file(
+        &self,
+        item_id: &str,
+        page_id: Option<&str>,
+        role: &str,
+        src_path: &str,
+        duration_ms: Option<i64>,
+    ) -> StoreResult<FileRow> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let row = match role {
+            "original" => {
+                if duration_ms.is_some() {
+                    return Err("duration_ms is audio-only".to_string());
+                }
+                match item_type.as_str() {
+                    "document" => {
+                        let page = page_id.ok_or_else(|| "documents need a page".to_string())?;
+                        self.assert_page_of(&conn, item_id, page)?;
+                        self.register_original_locked(&conn, item_id, page, src_path, duration_ms)?
+                    }
+                    "photo" => {
+                        if page_id.is_some() {
+                            return Err("photos take no pages".to_string());
+                        }
+                        self.register_original_locked(&conn, item_id, "", src_path, duration_ms)?
+                    }
+                    _ => return Err("interviews take audio, not originals".to_string()),
+                }
+            }
+            "edited" => {
+                if duration_ms.is_some() {
+                    return Err("duration_ms is audio-only".to_string());
+                }
+                let page = page_id.ok_or_else(|| "edited needs its page".to_string())?;
+                self.assert_page_of(&conn, item_id, page)?;
+                self.register_edited_locked(&conn, item_id, page, src_path)?
+            }
+            "audio" => {
+                if item_type != "interview" {
+                    return Err("audio is interview-only".to_string());
+                }
+                if page_id.is_some() {
+                    return Err("audio takes no page".to_string());
+                }
+                let duration = duration_ms
+                    .ok_or_else(|| "audio needs duration_ms".to_string())?;
+                if !(1..=86_400_000).contains(&duration) {
+                    return Err("duration_ms must be 1-86400000".to_string());
+                }
+                self.register_audio_locked(&conn, item_id, src_path, duration)?
+            }
+            _ => return Err("role must be original|edited|audio".to_string()),
+        };
+        bump_revision(&conn, item_id)?;
+        Ok(row)
+    }
+
+    // -- consent --------------------------------------------------------
+
+    pub fn set_consent(&self, item_id: &str, upd: ConsentUpdate) -> StoreResult<ConsentState> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if item_type != "interview" {
+            return Err("consent is interview-only".to_string());
+        }
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let current = self.consent_locked(&conn, item_id)?;
+        let new_status = upd.status.clone().unwrap_or_else(|| current.status.clone());
+        if !matches!(new_status.as_str(), "pending" | "granted" | "denied") {
+            return Err("status must be pending|granted|denied".to_string());
+        }
+        if let Some(s) = upd.start_ms {
+            if s < 0 {
+                return Err("start_ms must be >= 0".to_string());
+            }
+        }
+        if let Some(e) = upd.end_ms {
+            if e < 1 {
+                return Err("end_ms must be >= 1".to_string());
+            }
+        }
+        if let Some(v) = upd.formula_version {
+            if v < 1 {
+                return Err("formula_version must be >= 1".to_string());
+            }
+        }
+        let duration = self.audio_duration_locked(&conn, item_id)?;
+
+        let new_start = upd.start_ms.unwrap_or(current.start_ms);
+        let mut new_end = if upd.clear_end_ms {
+            None
+        } else {
+            upd.end_ms.or(current.end_ms)
+        };
+        let new_formula = upd.formula.clone().unwrap_or_else(|| current.formula.clone());
+        let new_version = upd.formula_version.unwrap_or(current.formula_version);
+        let new_transcription =
+            upd.allow_transcription_service.unwrap_or(current.allow_transcription_service);
+        let new_cloud = upd.allow_cloud_storage.unwrap_or(current.allow_cloud_storage);
+
+        let check_bounds = |start: i64, end: i64| -> StoreResult<()> {
+            if start >= end {
+                return Err("consent needs 0 <= start_ms < end_ms".to_string());
+            }
+            if let Some(d) = duration {
+                if end > d {
+                    return Err("consent end_ms is past the recovered audio".to_string());
+                }
+            }
+            Ok(())
+        };
+
+        let (mut marked_later, mut marked_by, mut marked_at): (bool, Option<String>, Option<String>) =
+            (current.marked_later, current.marked_by.clone(), current.marked_at.clone());
+        let mut pruned_markers = false;
+
+        match (current.status.as_str(), new_status.as_str()) {
+            (_, _) if current.status == "denied" && new_status != "denied" => {
+                return Err("denied is terminal: delete the recording".to_string());
+            }
+            ("pending", "granted") => {
+                let end = new_end.ok_or_else(|| "granted needs end_ms".to_string())?;
+                check_bounds(new_start, end)?;
+                if new_formula.trim().is_empty() || new_formula.chars().count() > 2000 {
+                    return Err("granted needs formula text (1-2000 chars)".to_string());
+                }
+                if upd.marked_later.unwrap_or(false) {
+                    if upd.listened_fully != Some(true) {
+                        return Err("marked_later needs the whole segment listened".to_string());
+                    }
+                    let by = upd
+                        .marked_by
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| "marked_later needs marked_by".to_string())?;
+                    marked_later = true;
+                    marked_by = Some(by);
+                    marked_at = Some(now_rfc3339());
+                } else if upd.marked_by.is_some() {
+                    return Err("marked_by only applies to marked_later".to_string());
+                } else {
+                    marked_later = false;
+                    marked_by = None;
+                    marked_at = None;
+                }
+            }
+            ("pending", "pending") => {
+                if upd.marked_later == Some(true) {
+                    return Err("marked_later only applies when granting".to_string());
+                }
+                if let Some(end) = new_end {
+                    check_bounds(new_start, end)?;
+                }
+                if upd.listened_fully.is_some() || upd.marked_by.is_some() {
+                    return Err("marked_* only applies when granting".to_string());
+                }
+            }
+            ("pending", "denied") => {
+                new_end = None;
+                if upd.marked_later == Some(true) {
+                    return Err("marked_later only applies when granting".to_string());
+                }
+                marked_later = false;
+                marked_by = None;
+                marked_at = None;
+            }
+            ("granted", "granted") => {
+                let end = new_end.ok_or_else(|| "granted needs end_ms".to_string())?;
+                check_bounds(new_start, end)?;
+                if upd.marked_later == Some(true) && !current.marked_later {
+                    return Err("marked_later only applies when granting".to_string());
+                }
+                new_end = Some(end);
+            }
+            ("granted", "denied") => {
+                // More restrictive: applies at once.
+                new_end = None;
+            }
+            ("granted", "pending") => {
+                // Crash recovery (PLAN «Consentimiento oral» 5): only while the
+                // recovered audio lost the consent segment.
+                let recovered = upd.recovered_duration_ms.ok_or_else(|| {
+                    "granted returns to pending only past the recovered duration".to_string()
+                })?;
+                let end = current.end_ms.ok_or_else(|| {
+                    "granted returns to pending only past the recovered duration".to_string()
+                })?;
+                if end <= recovered {
+                    return Err(
+                        "granted returns to pending only past the recovered duration".to_string(),
+                    );
+                }
+                if let Some(d) = duration {
+                    if recovered > d {
+                        return Err("recovered duration is past the audio".to_string());
+                    }
+                }
+                new_end = None;
+                marked_later = false;
+                marked_by = None;
+                marked_at = None;
+                conn.execute(
+                    "DELETE FROM markers WHERE item_id = ?1 AND ms > ?2",
+                    rusqlite::params![item_id, recovered],
+                )
+                .map_err(|e| e.to_string())?;
+                pruned_markers = true;
+            }
+            ("denied", "denied") => {
+                new_end = None;
+            }
+            _ => return Err("consent transition not allowed".to_string()),
+        }
+        let _ = pruned_markers;
+
+        conn.execute(
+            "UPDATE consent SET status = ?1, start_ms = ?2, end_ms = ?3, marked_later = ?4,
+                              marked_by = ?5, marked_at = ?6, formula = ?7, formula_version = ?8,
+                              allow_transcription_service = ?9, allow_cloud_storage = ?10
+             WHERE item_id = ?11",
+            rusqlite::params![
+                new_status,
+                new_start,
+                new_end,
+                if marked_later { 1 } else { 0 },
+                marked_by,
+                marked_at,
+                new_formula,
+                new_version,
+                if new_transcription { 1 } else { 0 },
+                if new_cloud { 1 } else { 0 },
+                item_id,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        bump_revision(&conn, item_id)?;
+        self.consent_locked(&conn, item_id)
+    }
+
+    // -- markers --------------------------------------------------------
+
+    pub fn add_marker(&self, item_id: &str, ms: i64, text: &str) -> StoreResult<Marker> {
+        if ms < 0 {
+            return Err("ms must be >= 0".to_string());
+        }
+        let count = text.chars().count();
+        if !(1..=500).contains(&count) {
+            return Err("marker text must be 1-500 chars".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if item_type != "interview" {
+            return Err("markers are interview-only".to_string());
+        }
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        if let Some(d) = self.audio_duration_locked(&conn, item_id)? {
+            if ms > d {
+                return Err("marker ms is past the audio".to_string());
+            }
+        }
+        conn.execute(
+            "INSERT INTO markers (item_id, ms, text) VALUES (?1, ?2, ?3)",
+            rusqlite::params![item_id, ms, text],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = conn.last_insert_rowid();
+        bump_revision(&conn, item_id)?;
+        Ok(Marker { id, ms, text: text.to_string() })
+    }
+
+    pub fn list_markers(&self, item_id: &str) -> StoreResult<Vec<Marker>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let exists: Option<String> = conn
+            .query_row("SELECT id FROM items WHERE id = ?1", rusqlite::params![item_id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err("item not found".to_string());
+        }
+        self.list_markers_locked(&conn, item_id)
+    }
+
+    // -- settings -------------------------------------------------------
+
+    pub fn get_setting(&self, key: &str) -> StoreResult<Option<String>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", rusqlite::params![key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> StoreResult<()> {
+        if key.trim().is_empty() {
+            return Err("setting key must not be empty".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // -- exports --------------------------------------------------------
+
+    pub fn record_export(
+        &self,
+        zip_rel_path: &str,
+        fingerprint: &str,
+        item_ids: Vec<String>,
+    ) -> StoreResult<ExportRecord> {
+        check_rel_path(zip_rel_path)?;
+        if !is_hex8(&fingerprint.to_lowercase()) {
+            return Err("fingerprint must be 8 hex chars".to_string());
+        }
+        if item_ids.is_empty() {
+            return Err("an export carries at least one item".to_string());
+        }
+        let mut unique: Vec<String> = item_ids;
+        unique.sort();
+        unique.dedup();
+        // The zip the exporter just wrote must already sit in the files dir.
+        let zip_abs = self.files_dir.join(zip_rel_path);
+        if !zip_abs.is_file() {
+            return Err("export zip is missing from the app files dir".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let mut snapshot: Vec<(String, i64)> = Vec::with_capacity(unique.len());
+        for item_id in &unique {
+            let row: Option<(String, i64, i64)> = conn
+                .query_row(
+                    "SELECT type, revision, deleted FROM items WHERE id = ?1",
+                    rusqlite::params![item_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let (item_type, revision, deleted) =
+                row.ok_or_else(|| format!("item not found: {item_id}"))?;
+            if deleted != 0 {
+                return Err(format!("item is deleted: {item_id}"));
+            }
+            let consent_status: Option<String> = conn
+                .query_row(
+                    "SELECT status FROM consent WHERE item_id = ?1",
+                    rusqlite::params![item_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if !is_exportable(&item_type, consent_status.as_deref()) {
+                return Err(format!("item is not exportable: {item_id}"));
+            }
+            snapshot.push((item_id.clone(), revision));
+        }
+        let expected = expected_receipt(&snapshot);
+        let id = uuid::Uuid::new_v4().to_string();
+        let created_at = now_rfc3339();
+        conn.execute(
+            "INSERT INTO exports (id, created_at, zip_rel_path, fingerprint, expected_receipt, confirmed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+            rusqlite::params![id, created_at, zip_rel_path, fingerprint.to_lowercase(), expected],
+        )
+        .map_err(|e| e.to_string())?;
+        for (item_id, revision) in &snapshot {
+            conn.execute(
+                "INSERT INTO export_items (export_id, item_id, revision) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id, item_id, revision],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        drop(conn);
+        self.get_export(&id)
+    }
+
+    pub fn get_export(&self, export_id: &str) -> StoreResult<ExportRecord> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        self.get_export_locked(&conn, export_id)
+    }
+
+    pub fn confirm_receipt(&self, export_id: &str, code: &str) -> StoreResult<ExportRecord> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let expected: Option<String> = conn
+            .query_row(
+                "SELECT expected_receipt FROM exports WHERE id = ?1",
+                rusqlite::params![export_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let expected = expected.ok_or_else(|| "export not found".to_string())?;
+        if code.trim().to_lowercase() != expected {
+            return Err("receipt code does not match".to_string());
+        }
+        let confirmed_at = now_rfc3339();
+        conn.execute(
+            "UPDATE exports SET confirmed_at = ?1 WHERE id = ?2",
+            rusqlite::params![confirmed_at, export_id],
+        )
+        .map_err(|e| e.to_string())?;
+        drop(conn);
+        self.get_export(export_id)
+    }
+
+    /// Items that may go in a bulk delete for one export: the export receipt
+    /// was confirmed, the item still sits at the exported revision, it is not
+    /// deleted, and (for interviews) consent is still `granted`. Anything
+    /// else — changed after exporting, never confirmed, pending/denied —
+    /// stays out and is deleted by hand, if at all.
+    pub fn bulk_delete_candidates(&self, export_id: &str) -> StoreResult<Vec<BulkCandidate>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let confirmed: Option<Option<String>> = conn
+            .query_row(
+                "SELECT confirmed_at FROM exports WHERE id = ?1",
+                rusqlite::params![export_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match confirmed {
+            None => return Err("export not found".to_string()),
+            Some(None) => return Ok(vec![]),
+            _ => {}
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT ei.item_id, ei.revision, i.type, i.revision, i.deleted
+                 FROM export_items ei JOIN items i ON i.id = ei.item_id
+                 WHERE ei.export_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(String, i64, String, i64, i64)> = stmt
+            .query_map(rusqlite::params![export_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for (item_id, exported_revision, item_type, current_revision, deleted) in rows {
+            if deleted != 0 || current_revision != exported_revision {
+                continue;
+            }
+            let consent_status: Option<String> = conn
+                .query_row(
+                    "SELECT status FROM consent WHERE item_id = ?1",
+                    rusqlite::params![item_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if !is_exportable(&item_type, consent_status.as_deref()) {
+                continue;
+            }
+            out.push(BulkCandidate {
+                item_id,
+                revision: exported_revision,
+            });
+        }
+        Ok(out)
+    }
+
+    // -- private helpers ------------------------------------------------
+
+    fn get_batch_locked(&self, conn: &Connection, id: &str) -> StoreResult<Batch> {
+        conn.query_row(
+            "SELECT id, name, created_at, renamed_at FROM batches WHERE id = ?1",
+            rusqlite::params![id],
+            |row| {
+                Ok(Batch {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    renamed_at: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "batch not found".to_string())
+    }
+
+    fn get_item_locked(&self, conn: &Connection, id: &str) -> StoreResult<ItemDetail> {
+        let (batch_id, item_type, revision, captured_at, metadata_raw, participants_raw, deleted): (
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            i64,
+        ) = conn
+            .query_row(
+                "SELECT batch_id, type, revision, captured_at, metadata_json, participants_json, deleted
+                 FROM items WHERE id = ?1",
+                rusqlite::params![id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        let metadata: serde_json::Value =
+            serde_json::from_str(&metadata_raw).unwrap_or(serde_json::Value::Null);
+        let participants: serde_json::Value =
+            serde_json::from_str(&participants_raw).unwrap_or(serde_json::Value::Null);
+        let pages = self.list_pages_locked(conn, id)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at
+                 FROM files WHERE item_id = ?1 ORDER BY created_at",
+            )
+            .map_err(|e| e.to_string())?;
+        let files: Vec<FileRow> = stmt
+            .query_map(rusqlite::params![id], |row| {
+                Ok(FileRow {
+                    id: row.get(0)?,
+                    page_id: row.get(1)?,
+                    role: row.get(2)?,
+                    rel_path: row.get(3)?,
+                    sha256: row.get(4)?,
+                    bytes: row.get::<_, i64>(5)? as u64,
+                    duration_ms: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let consent = if item_type == "interview" {
+            Some(self.consent_locked(conn, id)?)
+        } else {
+            None
+        };
+        let markers = self.list_markers_locked(conn, id)?;
+        let exportable = deleted == 0
+            && is_exportable(
+                &item_type,
+                consent.as_ref().map(|c| c.status.as_str()),
+            );
+        Ok(ItemDetail {
+            id: id.to_string(),
+            batch_id,
+            item_type,
+            revision,
+            captured_at,
+            metadata,
+            participants,
+            deleted: deleted != 0,
+            pages,
+            files,
+            consent,
+            markers,
+            exportable,
+        })
+    }
+
+    fn list_pages_locked(&self, conn: &Connection, item_id: &str) -> StoreResult<Vec<PageDetail>> {
+        let mut stmt = conn
+            .prepare("SELECT page_id, position, created_at FROM pages WHERE item_id = ?1 ORDER BY position")
+            .map_err(|e| e.to_string())?;
+        let metas: Vec<(String, i64, String)> = stmt
+            .query_map(rusqlite::params![item_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(metas.len());
+        for (page_id, position, created_at) in metas {
+            out.push(self.get_page_locked(conn, &page_id).map(|mut p| {
+                p.position = position;
+                p.created_at = created_at.clone();
+                p
+            })?);
+        }
+        Ok(out)
+    }
+
+    fn get_page_locked(&self, conn: &Connection, page_id: &str) -> StoreResult<PageDetail> {
+        let (item_id, position, created_at): (String, i64, String) = conn
+            .query_row(
+                "SELECT item_id, position, created_at FROM pages WHERE page_id = ?1",
+                rusqlite::params![page_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "page not found".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at
+                 FROM files WHERE page_id = ?1 ORDER BY role",
+            )
+            .map_err(|e| e.to_string())?;
+        let files: Vec<FileRow> = stmt
+            .query_map(rusqlite::params![page_id], |row| {
+                Ok(FileRow {
+                    id: row.get(0)?,
+                    page_id: row.get(1)?,
+                    role: row.get(2)?,
+                    rel_path: row.get(3)?,
+                    sha256: row.get(4)?,
+                    bytes: row.get::<_, i64>(5)? as u64,
+                    duration_ms: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let _ = item_id;
+        Ok(PageDetail {
+            page_id: page_id.to_string(),
+            position,
+            created_at,
+            files,
+        })
+    }
+
+    fn consent_locked(&self, conn: &Connection, item_id: &str) -> StoreResult<ConsentState> {
+        conn.query_row(
+            "SELECT status, start_ms, end_ms, marked_later, marked_by, marked_at,
+                    formula, formula_version, allow_transcription_service, allow_cloud_storage
+             FROM consent WHERE item_id = ?1",
+            rusqlite::params![item_id],
+            |row| {
+                let marked: i64 = row.get(3)?;
+                let transcription: i64 = row.get(8)?;
+                let cloud: i64 = row.get(9)?;
+                Ok(ConsentState {
+                    status: row.get(0)?,
+                    start_ms: row.get(1)?,
+                    end_ms: row.get(2)?,
+                    marked_later: marked != 0,
+                    marked_by: row.get(4)?,
+                    marked_at: row.get(5)?,
+                    formula: row.get(6)?,
+                    formula_version: row.get(7)?,
+                    allow_transcription_service: transcription != 0,
+                    allow_cloud_storage: cloud != 0,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "consent not found".to_string())
+    }
+
+    fn list_markers_locked(&self, conn: &Connection, item_id: &str) -> StoreResult<Vec<Marker>> {
+        let mut stmt = conn
+            .prepare("SELECT id, ms, text FROM markers WHERE item_id = ?1 ORDER BY ms, id")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<Marker> = stmt
+            .query_map(rusqlite::params![item_id], |row| {
+                Ok(Marker {
+                    id: row.get(0)?,
+                    ms: row.get(1)?,
+                    text: row.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
+    fn audio_duration_locked(&self, conn: &Connection, item_id: &str) -> StoreResult<Option<i64>> {
+        conn.query_row(
+            "SELECT duration_ms FROM files WHERE item_id = ?1 AND role = 'audio'",
+            rusqlite::params![item_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    fn assert_page_of(&self, conn: &Connection, item_id: &str, page_id: &str) -> StoreResult<()> {
+        let owner: Option<String> = conn
+            .query_row(
+                "SELECT item_id FROM pages WHERE page_id = ?1",
+                rusqlite::params![page_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match owner {
+            Some(owner) if owner == item_id => Ok(()),
+            Some(_) => Err("page belongs to another item".to_string()),
+            None => Err("page not found".to_string()),
+        }
+    }
+
+    /// Inserts an `original` row for a document page (or a photo). Hashes the
+    /// captured file by streaming; the file stays where capture left it.
+    fn register_original_locked(
+        &self,
+        conn: &Connection,
+        item_id: &str,
+        page_id: &str,
+        src_path: &str,
+        duration_ms: Option<i64>,
+    ) -> StoreResult<FileRow> {
+        if duration_ms.is_some() {
+            return Err("duration_ms is audio-only".to_string());
+        }
+        let existing: i64 = if page_id.is_empty() {
+            conn.query_row(
+                "SELECT COUNT(*) FROM files WHERE item_id = ?1 AND role = 'original'",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            conn.query_row(
+                "SELECT COUNT(*) FROM files WHERE page_id = ?1 AND role = 'original'",
+                rusqlite::params![page_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?
+        };
+        if existing > 0 {
+            return Err("page already has its original".to_string());
+        }
+        let (abs, rel) = resolve_inside(&self.files_dir, src_path)?;
+        let (sha256, bytes) = hash_streaming(&abs)?;
+        let row = FileRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            page_id: if page_id.is_empty() { None } else { Some(page_id.to_string()) },
+            role: "original".to_string(),
+            rel_path: rel,
+            sha256,
+            bytes,
+            duration_ms: None,
+            created_at: now_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
+             VALUES (?1, ?2, ?3, 'original', ?4, ?5, ?6, NULL, ?7)",
+            rusqlite::params![row.id, item_id, row.page_id, row.rel_path, row.sha256, row.bytes as i64, row.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(row)
+    }
+
+    /// Inserts an `edited` row next to its original. The original row is only
+    /// read, never written: no command in this module changes stored bytes.
+    fn register_edited_locked(
+        &self,
+        conn: &Connection,
+        item_id: &str,
+        page_id: &str,
+        src_path: &str,
+    ) -> StoreResult<FileRow> {
+        let originals: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE page_id = ?1 AND role = 'original'",
+                rusqlite::params![page_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if originals == 0 {
+            return Err("edited needs its original on the same page".to_string());
+        }
+        let edited: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE page_id = ?1 AND role = 'edited'",
+                rusqlite::params![page_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if edited > 0 {
+            return Err("page already has its edited version".to_string());
+        }
+        let (abs, rel) = resolve_inside(&self.files_dir, src_path)?;
+        let (sha256, bytes) = hash_streaming(&abs)?;
+        let row = FileRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            page_id: Some(page_id.to_string()),
+            role: "edited".to_string(),
+            rel_path: rel,
+            sha256,
+            bytes,
+            duration_ms: None,
+            created_at: now_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
+             VALUES (?1, ?2, ?3, 'edited', ?4, ?5, ?6, NULL, ?7)",
+            rusqlite::params![row.id, item_id, row.page_id, row.rel_path, row.sha256, row.bytes as i64, row.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(row)
+    }
+
+    fn register_audio_locked(
+        &self,
+        conn: &Connection,
+        item_id: &str,
+        src_path: &str,
+        duration: i64,
+    ) -> StoreResult<FileRow> {
+        let existing: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE item_id = ?1 AND role = 'audio'",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if existing > 0 {
+            return Err("an interview keeps its single audio file".to_string());
+        }
+        let (abs, rel) = resolve_inside(&self.files_dir, src_path)?;
+        let (sha256, bytes) = hash_streaming(&abs)?;
+        let row = FileRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            page_id: None,
+            role: "audio".to_string(),
+            rel_path: rel,
+            sha256,
+            bytes,
+            duration_ms: Some(duration),
+            created_at: now_rfc3339(),
+        };
+        conn.execute(
+            "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
+             VALUES (?1, ?2, NULL, 'audio', ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![row.id, item_id, row.rel_path, row.sha256, row.bytes as i64, duration, row.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(row)
+    }
+
+    /// Deletes a page's file rows and their bytes (best effort on disk).
+    fn remove_page_files_locked(&self, conn: &Connection, page_id: &str) -> StoreResult<()> {
+        let rels: Vec<String> = conn
+            .prepare("SELECT rel_path FROM files WHERE page_id = ?1")
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![page_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        for rel in &rels {
+            let abs = self.files_dir.join(rel);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        conn.execute("DELETE FROM files WHERE page_id = ?1", rusqlite::params![page_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn get_export_locked(&self, conn: &Connection, export_id: &str) -> StoreResult<ExportRecord> {
+        let (created_at, zip_rel_path, fingerprint, expected_receipt, confirmed_at): (
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+        ) = conn
+            .query_row(
+                "SELECT created_at, zip_rel_path, fingerprint, expected_receipt, confirmed_at
+                 FROM exports WHERE id = ?1",
+                rusqlite::params![export_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "export not found".to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT item_id, revision FROM export_items WHERE export_id = ?1 ORDER BY item_id")
+            .map_err(|e| e.to_string())?;
+        let items: Vec<ExportItem> = stmt
+            .query_map(rusqlite::params![export_id], |row| {
+                Ok(ExportItem {
+                    item_id: row.get(0)?,
+                    revision: row.get(1)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(ExportRecord {
+            id: export_id.to_string(),
+            created_at,
+            zip_rel_path,
+            fingerprint,
+            expected_receipt,
+            confirmed_at,
+            items,
+        })
+    }
+}
+
+fn check_batch_name(name: &str) -> StoreResult<()> {
+    let count = name.chars().count();
+    if name.trim().is_empty() || count > 200 {
+        return Err("batch name must be 1-200 chars".to_string());
+    }
+    Ok(())
+}
+
+fn title_of(metadata_json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(metadata_json)
+        .ok()
+        .and_then(|v| v.get("title").and_then(|t| t.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// Only `granted` interviews (and non-deleted documents/photos) may travel.
+fn is_exportable(item_type: &str, consent_status: Option<&str>) -> bool {
+    match item_type {
+        "interview" => consent_status == Some("granted"),
+        "document" | "photo" => true,
+        _ => false,
+    }
+}
+
+fn bump_revision(conn: &Connection, item_id: &str) -> StoreResult<()> {
+    let changed = conn
+        .execute(
+            "UPDATE items SET revision = revision + 1 WHERE id = ?1",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("item not found".to_string());
+    }
+    Ok(())
+}
+
+fn densify_positions(conn: &Connection, item_id: &str) -> StoreResult<()> {
+    let mut stmt = conn
+        .prepare("SELECT page_id FROM pages WHERE item_id = ?1 ORDER BY position")
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<String> = stmt
+        .query_map(rusqlite::params![item_id], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    for (position, page_id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE pages SET position = ?1 WHERE page_id = ?2",
+            rusqlite::params![position as i64, page_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
