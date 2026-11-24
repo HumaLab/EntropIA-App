@@ -375,6 +375,237 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  // ------------------------------------------------------------------
+  // T3 Documento / T4 Foto: multi-page session, single photo, thumbnails
+  // and the native page editor. Captures are JPEG quality 90, back camera,
+  // max sensor resolution capped at 100 MP, no location metadata. Edits
+  // always produce a NEW file; originals are only read, never written.
+  // ------------------------------------------------------------------
+
+  @Command
+  fun captureDocumentSession(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onDocumentSessionPermissionResult")
+        return
+      }
+      doCaptureDocumentSession(invoke)
+    } catch (e: Exception) {
+      Logger.error("captureDocumentSession failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @PermissionCallback
+  fun onDocumentSessionPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCaptureDocumentSession(invoke)
+    } catch (e: Exception) {
+      Logger.error("onDocumentSessionPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private fun doCaptureDocumentSession(invoke: Invoke) {
+    val dir = CameraCapture.photosDir(activity)
+    val intent = Intent(activity, CameraXCaptureActivity::class.java)
+      .putExtra(CameraXCaptureActivity.EXTRA_SESSION, true)
+      .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_DIR, dir.absolutePath)
+    startActivityForResult(invoke, intent, "onDocumentSessionResult")
+  }
+
+  @ActivityCallback
+  fun onDocumentSessionResult(invoke: Invoke, result: ActivityResult) {
+    try {
+      if (result.resultCode != Activity.RESULT_OK) {
+        val err = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_ERROR)
+        invoke.reject(err ?: "Captura cancelada")
+        return
+      }
+      val raw = result.data?.getStringArrayListExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATHS)
+        .orEmpty()
+      val kept = raw.filter { path ->
+        try {
+          val file = File(path)
+          file.isFile && file.length() > 0L
+        } catch (_: Exception) {
+          false
+        }
+      }
+      if (kept.isEmpty()) {
+        invoke.reject("No se capturó ninguna página")
+        return
+      }
+      val array = JSArray()
+      for (path in kept) array.put(path)
+      val ret = JSObject()
+      ret.put("paths", array)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onDocumentSessionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private var pendingPhotoFile: String? = null
+
+  @Command
+  fun capturePhoto(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onPhotoPermissionResult")
+        return
+      }
+      doCapturePhoto(invoke)
+    } catch (e: Exception) {
+      Logger.error("capturePhoto failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @PermissionCallback
+  fun onPhotoPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCapturePhoto(invoke)
+    } catch (e: Exception) {
+      Logger.error("onPhotoPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private fun doCapturePhoto(invoke: Invoke) {
+    val file = CameraCapture.newPhotoFile(activity, "photo")
+    pendingPhotoFile = file.absolutePath
+    val intent = Intent(activity, CameraXCaptureActivity::class.java)
+      .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATH, file.absolutePath)
+    startActivityForResult(invoke, intent, "onPhotoResult")
+  }
+
+  @ActivityCallback
+  fun onPhotoResult(invoke: Invoke, result: ActivityResult) {
+    val path = pendingPhotoFile
+    pendingPhotoFile = null
+    try {
+      if (result.resultCode != Activity.RESULT_OK || path == null) {
+        if (path != null) try { File(path).delete() } catch (_: Exception) {}
+        val err = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_ERROR)
+        invoke.reject(err ?: "Captura cancelada")
+        return
+      }
+      val file = File(path)
+      if (!file.exists() || file.length() == 0L) {
+        try { file.delete() } catch (_: Exception) {}
+        invoke.reject("No se pudo tomar la foto")
+        return
+      }
+      val ret = JSObject()
+      ret.put("path", file.absolutePath)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onPhotoResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @Command
+  fun thumbnailPhoto(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val arg = args.getString("path", null)
+    if (arg.isNullOrEmpty()) {
+      invoke.reject("Falta la ruta de la foto")
+      return
+    }
+    val maxDim = if (args.isNull("maxDimension")) Thumbnails.DEFAULT_MAX_DIMENSION
+      else args.optInt("maxDimension", Thumbnails.DEFAULT_MAX_DIMENSION)
+    Thread {
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, arg)
+        if (src == null) {
+          invoke.reject("No se encontró la foto")
+          return@Thread
+        }
+        val thumb = Thumbnails.make(src, activity.cacheDir, maxDim)
+        val ret = JSObject()
+        ret.put("path", thumb.file.absolutePath)
+        ret.put("width", thumb.width)
+        ret.put("height", thumb.height)
+        invoke.resolve(ret)
+      } catch (e: ImageEdit.EditFailure) {
+        invoke.reject(e.message ?: "No se pudo generar la miniatura")
+      } catch (e: Exception) {
+        Logger.error("thumbnailPhoto failed: ${e.message}")
+        invoke.reject("No se pudo generar la miniatura")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  @Command
+  fun editPhoto(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val srcArg = args.getString("srcPath", null)
+    if (srcArg.isNullOrEmpty()) {
+      invoke.reject("Falta la ruta de la foto")
+      return
+    }
+    val rotation = args.optInt("rotationDegrees", 0)
+    val straighten = args.optDouble("straightenDegrees", 0.0)
+    val quality = args.optInt("quality", ImageEdit.DEFAULT_QUALITY)
+    val crop = args.optJSONObject("crop")?.let { obj ->
+      ImageEdit.CropRect(
+        x = obj.optDouble("x", 0.0),
+        y = obj.optDouble("y", 0.0),
+        width = obj.optDouble("width", 0.0),
+        height = obj.optDouble("height", 0.0)
+      )
+    }
+    val quad = args.optJSONObject("quad")?.let { obj ->
+      fun point(key: String): EditMath.NPoint? {
+        val nested = obj.optJSONObject(key) ?: return null
+        return EditMath.NPoint(nested.optDouble("x", -1.0), nested.optDouble("y", -1.0))
+      }
+      val points = listOfNotNull(point("topLeft"), point("topRight"), point("bottomRight"), point("bottomLeft"))
+      if (points.size != 4) null else points
+    }
+    Thread {
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, srcArg)
+        if (src == null) {
+          invoke.reject("No se encontró la foto")
+          return@Thread
+        }
+        val dest = ImageEdit.newEditFile(CameraCapture.photosDir(activity))
+        val result = ImageEdit.apply(
+          src = src,
+          dest = dest,
+          crop = crop,
+          quad = quad,
+          rotationDegrees = rotation,
+          straightenDegrees = straighten,
+          quality = quality
+        )
+        val ret = JSObject()
+        ret.put("path", dest.absolutePath)
+        ret.put("width", result.width)
+        ret.put("height", result.height)
+        ret.put("bytes", result.bytes)
+        invoke.resolve(ret)
+      } catch (e: ImageEdit.EditFailure) {
+        invoke.reject(e.message ?: "No se pudo editar la foto")
+      } catch (e: Exception) {
+        Logger.error("editPhoto failed: ${e.message}")
+        invoke.reject("No se pudo editar la foto")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
   @Command
   fun captureSystemCamera(invoke: Invoke) {
     try {

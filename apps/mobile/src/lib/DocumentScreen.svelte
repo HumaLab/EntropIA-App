@@ -1,0 +1,279 @@
+<script lang="ts">
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { captureDocumentSession, capturePhoto, editPhoto, thumbnailPhoto } from "./capture";
+  import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
+  import FichaForm from "./FichaForm.svelte";
+  import { currentStrings } from "./i18n";
+  import { formatItemDate, resolveItemTitle } from "./items";
+  import PageEditor from "./PageEditor.svelte";
+  import {
+    addEdited,
+    addPage,
+    deletePage,
+    reorderPages,
+    type ItemDetail,
+    type PageDetail,
+  } from "./store";
+  import type { EditOptions } from "./capture";
+
+  interface Props {
+    item: ItemDetail;
+    refresh: () => Promise<void>;
+  }
+
+  let { item, refresh }: Props = $props();
+  const s = currentStrings();
+
+  let thumbs = $state<Record<string, string>>({});
+  let thumbsLoading = $state(false);
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+  let editingPageId = $state<string | null>(null);
+
+  function message(failure: unknown): string {
+    if (typeof failure === "string") return failure;
+    if (failure !== null && typeof failure === "object" && "message" in failure) {
+      return String((failure as { message: unknown }).message);
+    }
+    return String(failure);
+  }
+
+  function pageIds(): string[] {
+    return item.pages.map((page) => page.pageId);
+  }
+
+  function latestFile(page: PageDetail): string | null {
+    const edited = page.files.find((file) => file.role === "edited");
+    const original = page.files.find((file) => file.role === "original");
+    return (edited ?? original)?.relPath ?? null;
+  }
+
+  async function loadThumbs(): Promise<void> {
+    thumbsLoading = true;
+    try {
+      const entries = await Promise.all(
+        item.pages.flatMap((page) =>
+          page.files.map(async (file) => {
+            const thumb = await thumbnailPhoto(file.relPath);
+            return [file.relPath, convertFileSrc(thumb.path)] as const;
+          }),
+        ),
+      );
+      thumbs = Object.fromEntries(entries);
+    } catch {
+      thumbs = {};
+    } finally {
+      thumbsLoading = false;
+    }
+  }
+
+  $effect(() => {
+    void item.revision;
+    void loadThumbs();
+  });
+
+  async function capturePages(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      const session = await captureDocumentSession();
+      for (const path of session.paths) {
+        await addPage(item.id, path);
+      }
+      await refresh();
+    } catch (failure) {
+      error = message(failure) || s.captureError;
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** «Volver a sacar» creates a NEW page; the original is never replaced. */
+  async function retakePage(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      const photo = await capturePhoto();
+      await addPage(item.id, photo.path);
+      await refresh();
+    } catch (failure) {
+      error = message(failure) || s.captureError;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function move(pageId: string, direction: -1 | 1): Promise<void> {
+    if (busy) return;
+    const ordered = movePage(pageIds(), pageId, direction);
+    if (validateReorder(pageIds(), ordered) !== null) return;
+    busy = true;
+    error = null;
+    try {
+      await reorderPages(item.id, ordered);
+      await refresh();
+    } catch (failure) {
+      error = message(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function removePage(pageId: string): Promise<void> {
+    if (busy || item.pages.length <= 1) return;
+    busy = true;
+    error = null;
+    try {
+      await deletePage(pageId);
+      if (editingPageId === pageId) editingPageId = null;
+      await refresh();
+    } catch (failure) {
+      error = message(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function applyEdit(pageId: string, options: EditOptions): Promise<void> {
+    const page = item.pages.find((entry) => entry.pageId === pageId);
+    const src = page ? latestFile(page) : null;
+    if (!page || !src) return;
+    busy = true;
+    error = null;
+    try {
+      const edited = await editPhoto(src, options);
+      // Re-editing replaces the page's edited reference (store rule).
+      await addEdited(pageId, edited.path);
+      editingPageId = null;
+      await refresh();
+    } catch (failure) {
+      error = message(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
+</script>
+
+<div class="doc">
+  <p class="meta">
+    {resolveItemTitle(item.itemType, null)} · {s.revisionLabel} {item.revision} ·
+    {formatItemDate(item.capturedAt)}
+  </p>
+  <div class="buttons">
+    <button onclick={() => void capturePages()} disabled={busy}>{s.capturePages}</button>
+  </div>
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+  {#if thumbsLoading}
+    <p>{s.thumbnailLoading}</p>
+  {/if}
+  <ol>
+    {#each item.pages as page, index (page.pageId)}
+      {@const edited = page.files.find((file) => file.role === "edited")}
+      {@const original = page.files.find((file) => file.role === "original")}
+      {@const shown = edited ?? original}
+      <li>
+        <p>{pageLabel(index, item.pages.length)}</p>
+        {#if shown && thumbs[shown.relPath]}
+          <img
+            src={thumbs[shown.relPath]}
+            alt={`${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`}
+          />
+        {/if}
+        <p class="badges">
+          {#if edited}
+            <span>{s.editedBadge}</span>
+          {:else}
+            <span>{s.originalBadge}</span>
+          {/if}
+        </p>
+        <div class="buttons">
+          <button
+            onclick={() => void move(page.pageId, -1)}
+            disabled={busy || !canMoveUp(pageIds(), page.pageId)}>{s.moveUp}</button
+          >
+          <button
+            onclick={() => void move(page.pageId, 1)}
+            disabled={busy || !canMoveDown(pageIds(), page.pageId)}>{s.moveDown}</button
+          >
+          <button
+            onclick={() => void removePage(page.pageId)}
+            disabled={busy || item.pages.length <= 1}
+            title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
+            >{s.deletePage}</button
+          >
+          <button onclick={() => void retakePage()} disabled={busy}>{s.retakePage}</button>
+          <button
+            onclick={() => {
+              editingPageId = editingPageId === page.pageId ? null : page.pageId;
+            }}
+            disabled={busy}>{s.editPage}</button
+          >
+        </div>
+        {#if editingPageId === page.pageId}
+          <PageEditor
+            busy={busy}
+            onApply={(options) => void applyEdit(page.pageId, options)}
+            onClose={() => {
+              editingPageId = null;
+            }}
+          />
+        {/if}
+      </li>
+    {/each}
+  </ol>
+  <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
+</div>
+
+<style>
+  .doc {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .meta {
+    margin: 0;
+    color: #555;
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+  }
+
+  .error {
+    color: #b00020;
+  }
+
+  ol {
+    margin: 0.5rem 0;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0.25rem 0;
+  }
+
+  .badges {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #555;
+  }
+</style>

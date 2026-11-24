@@ -2,9 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    PhotoInfo, PhotoInspection, PhotoList, RecoveryReport, RecordingInfo, RecordingList,
-    RecordingStatus, Result, StartResult, StopResult, TestDeleteReport, TestPayloadReport,
-    TestSaveReport, TestZipReport,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, PhotoList,
+    RecoveryReport, RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult,
+    TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -107,6 +107,54 @@ impl<R: Runtime> Capture<R> {
     pub async fn inspect_photo(&self, path: &str) -> Result<PhotoInspection> {
         self.invoke("inspectPhoto", serde_json::json!({ "path": path }))
             .await
+    }
+
+    /// Multi-page CameraX session (T3): captures pages in a row until «Listo».
+    pub async fn capture_document_session(&self) -> Result<DocumentSession> {
+        self.invoke("captureDocumentSession", serde_json::json!({})).await
+    }
+
+    /// One CameraX still for a Foto item (T4).
+    pub async fn capture_photo(&self) -> Result<StartResult> {
+        self.invoke("capturePhoto", serde_json::json!({})).await
+    }
+
+    /// Small JPEG thumbnail of a stored photo, written to the cache dir.
+    pub async fn thumbnail_photo(
+        &self,
+        path: &str,
+        max_dimension: Option<u32>,
+    ) -> Result<ThumbnailInfo> {
+        self.invoke(
+            "thumbnailPhoto",
+            serde_json::json!({ "path": path, "maxDimension": max_dimension }),
+        )
+        .await
+    }
+
+    /// Native page editor: crop, straighten and rotate into a new JPEG.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn edit_photo(
+        &self,
+        src_path: &str,
+        rotation_degrees: Option<i32>,
+        straighten_degrees: Option<f64>,
+        crop: Option<EditCrop>,
+        quad: Option<EditQuad>,
+        quality: Option<u8>,
+    ) -> Result<EditedPhoto> {
+        self.invoke(
+            "editPhoto",
+            serde_json::json!({
+                "srcPath": src_path,
+                "rotationDegrees": rotation_degrees,
+                "straightenDegrees": straighten_degrees,
+                "crop": crop,
+                "quad": quad,
+                "quality": quality,
+            }),
+        )
+        .await
     }
 
     /// Lists the photos saved by the phase-0 comparison.

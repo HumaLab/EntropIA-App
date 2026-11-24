@@ -23,6 +23,12 @@ describe("method label", () => {
     expect(methodFromName("mlkit-20261124-120000-abcd.jpg")).toBe("mlkit");
     expect(methodFromName("random.jpg")).toBe("other");
   });
+
+  it("maps T3/T4 captures and edits to CameraX", () => {
+    expect(methodFromName("doc-20261124-120000-001.jpg")).toBe("camerax");
+    expect(methodFromName("photo-20261124-120000-abcd.jpg")).toBe("camerax");
+    expect(methodFromName("edit-20261124-120000-abc123.jpg")).toBe("camerax");
+  });
 });
 
 describe("photo formatting", () => {

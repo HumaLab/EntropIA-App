@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -14,29 +16,60 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import app.tauri.Logger
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Minimal in-app CameraX capture for the phase-0 measurement (S8d).
+ * In-app CameraX capture (T3, S2c/S2d).
  *
- * Shows a preview with a shutter button, takes one still with the back
- * camera at maximum resolution and writes it as JPEG to the path given in
- * [EXTRA_OUTPUT_PATH]. No location metadata is ever attached.
+ * Single still (T4): [EXTRA_OUTPUT_PATH] receives one JPEG.
+ * Document session (T3): [EXTRA_SESSION] with [EXTRA_OUTPUT_DIR] captures
+ * pages in a row; «Listo» ends the session and [EXTRA_OUTPUT_PATHS] returns
+ * every captured path. Cancelling a session deletes its files.
+ *
+ * Back camera, maximum sensor resolution capped at 100 MP (contract v1),
+ * JPEG quality 90 (phase-0 pending item), no location metadata ever.
  */
 class CameraXCaptureActivity : AppCompatActivity() {
   companion object {
     const val EXTRA_OUTPUT_PATH = "output_path"
+    const val EXTRA_OUTPUT_PATHS = "output_paths"
+    const val EXTRA_OUTPUT_DIR = "output_dir"
+    const val EXTRA_SESSION = "session"
     const val EXTRA_ERROR = "error"
+
+    /** JPEG quality for every capture (phase-0 pending item: ~90). */
+    const val JPEG_QUALITY = 90
   }
 
   private var imageCapture: ImageCapture? = null
+  private var sessionDir: File? = null
+  private var sessionPaths: ArrayList<String>? = null
+  private var shutter: Button? = null
+  private var doneButton: Button? = null
+  private var counter: TextView? = null
+  private var busy = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val session = intent.getBooleanExtra(EXTRA_SESSION, false)
     val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
-    if (outputPath.isNullOrEmpty()) {
-      intent.putExtra(EXTRA_ERROR, "Falta la ruta de salida")
-      setResult(RESULT_CANCELED, intent)
-      finish()
+    val outputDir = intent.getStringExtra(EXTRA_OUTPUT_DIR)
+    if (session) {
+      if (outputDir.isNullOrEmpty()) {
+        fail("Falta la carpeta de salida")
+        return
+      }
+      val dir = File(outputDir)
+      if (!dir.isDirectory && !dir.mkdirs()) {
+        fail("No se pudo crear la carpeta de salida")
+        return
+      }
+      sessionDir = dir
+      sessionPaths = arrayListOf()
+    } else if (outputPath.isNullOrEmpty()) {
+      fail("Falta la ruta de salida")
       return
     }
 
@@ -47,18 +80,56 @@ class CameraXCaptureActivity : AppCompatActivity() {
         FrameLayout.LayoutParams.MATCH_PARENT
       )
     }
-    val shutter = Button(this).apply {
-      text = "Capturar"
-      val params = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.WRAP_CONTENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT
-      )
-      params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-      params.bottomMargin = 64
-      layoutParams = params
-    }
     root.addView(previewView)
-    root.addView(shutter)
+
+    if (session) {
+      counter = TextView(this).apply {
+        text = sessionLabel(0)
+        val params = FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        params.topMargin = 48
+        layoutParams = params
+      }
+      root.addView(counter)
+
+      val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        val params = FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.bottomMargin = 64
+        layoutParams = params
+      }
+      shutter = Button(this).apply { text = "Capturar" }
+      doneButton = Button(this).apply {
+        text = sessionLabel(0)
+        isEnabled = false
+      }
+      row.addView(shutter)
+      row.addView(doneButton)
+      root.addView(row)
+      shutter?.setOnClickListener { captureSessionPage() }
+      doneButton?.setOnClickListener { finishSession() }
+    } else {
+      shutter = Button(this).apply {
+        text = "Capturar"
+        val params = FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        params.bottomMargin = 64
+        layoutParams = params
+      }
+      root.addView(shutter)
+      shutter?.setOnClickListener { captureSingle(outputPath!!) }
+    }
     setContentView(root)
 
     val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
@@ -70,6 +141,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
         }
         val capture = ImageCapture.Builder()
           .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+          .setJpegQuality(JPEG_QUALITY)
           .build()
         imageCapture = capture
         provider.unbindAll()
@@ -81,39 +153,125 @@ class CameraXCaptureActivity : AppCompatActivity() {
         )
       } catch (e: Exception) {
         Logger.error("CameraX bind failed: ${e.message}")
-        intent.putExtra(EXTRA_ERROR, "No se pudo iniciar la cámara")
-        setResult(RESULT_CANCELED, intent)
-        finish()
+        fail("No se pudo iniciar la cámara")
       }
     }, ContextCompat.getMainExecutor(this))
+  }
 
-    shutter.setOnClickListener {
-      shutter.isEnabled = false
-      val capture = imageCapture
-      if (capture == null) {
-        intent.putExtra(EXTRA_ERROR, "Cámara no lista")
-        setResult(RESULT_CANCELED, intent)
-        finish()
-        return@setOnClickListener
-      }
-      val output = ImageCapture.OutputFileOptions.Builder(File(outputPath)).build()
-      capture.takePicture(
-        output,
-        ContextCompat.getMainExecutor(this),
-        object : ImageCapture.OnImageSavedCallback {
-          override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-            setResult(RESULT_OK, intent)
-            finish()
-          }
+  private fun sessionLabel(count: Int): String = "Listo ($count)"
 
-          override fun onError(exception: ImageCaptureException) {
-            Logger.error("CameraX capture failed: ${exception.message}")
-            intent.putExtra(EXTRA_ERROR, "No se pudo tomar la foto")
-            setResult(RESULT_CANCELED, intent)
-            finish()
-          }
-        }
-      )
+  private fun nextSessionFile(): File {
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    val n = (sessionPaths?.size ?: 0) + 1
+    return File(sessionDir, "doc-$stamp-${n.toString().padStart(3, '0')}.jpg")
+  }
+
+  private fun setBusy(value: Boolean) {
+    busy = value
+    shutter?.isEnabled = !value
+    doneButton?.isEnabled = !value && (sessionPaths?.isNotEmpty() == true)
+  }
+
+  private fun captureSessionPage() {
+    if (busy) return
+    val capture = imageCapture
+    if (capture == null) {
+      fail("Cámara no lista")
+      return
     }
+    setBusy(true)
+    val file = nextSessionFile()
+    val output = ImageCapture.OutputFileOptions.Builder(file).build()
+    capture.takePicture(
+      output,
+      ContextCompat.getMainExecutor(this),
+      object : ImageCapture.OnImageSavedCallback {
+        override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+          if (!CameraCapture.postProcessCapture(file)) {
+            try { file.delete() } catch (_: Exception) {}
+            Logger.error("CameraX session page failed post-processing")
+            setBusy(false)
+            return
+          }
+          sessionPaths?.add(file.absolutePath)
+          val count = sessionPaths?.size ?: 0
+          counter?.text = sessionLabel(count)
+          doneButton?.text = sessionLabel(count)
+          setBusy(false)
+        }
+
+        override fun onError(exception: ImageCaptureException) {
+          Logger.error("CameraX capture failed: ${exception.message}")
+          try { file.delete() } catch (_: Exception) {}
+          setBusy(false)
+        }
+      }
+    )
+  }
+
+  private fun finishSession() {
+    val paths = sessionPaths ?: arrayListOf()
+    sessionPaths = null
+    intent.putStringArrayListExtra(EXTRA_OUTPUT_PATHS, ArrayList(paths))
+    setResult(RESULT_OK, intent)
+    finish()
+  }
+
+  private fun captureSingle(outputPath: String) {
+    if (busy) return
+    val capture = imageCapture
+    if (capture == null) {
+      fail("Cámara no lista")
+      return
+    }
+    setBusy(true)
+    val output = ImageCapture.OutputFileOptions.Builder(File(outputPath)).build()
+    capture.takePicture(
+      output,
+      ContextCompat.getMainExecutor(this),
+      object : ImageCapture.OnImageSavedCallback {
+        override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+          if (!CameraCapture.postProcessCapture(File(outputPath))) {
+            fail("No se pudo tomar la foto")
+            return
+          }
+          setResult(RESULT_OK, intent)
+          finish()
+        }
+
+        override fun onError(exception: ImageCaptureException) {
+          Logger.error("CameraX capture failed: ${exception.message}")
+          fail("No se pudo tomar la foto")
+        }
+      }
+    )
+  }
+
+  private fun fail(message: String) {
+    try {
+      sessionPaths?.forEach { path ->
+        try { File(path).delete() } catch (_: Exception) {}
+      }
+    } catch (_: Exception) {
+    }
+    sessionPaths = null
+    intent.putExtra(EXTRA_ERROR, message)
+    setResult(RESULT_CANCELED, intent)
+    finish()
+  }
+
+  override fun onDestroy() {
+    // A session only survives through «Listo» or a single capture: both
+    // null the pending list first. Anything still pending here (back press
+    // before «Listo») leaves no files behind.
+    try {
+      sessionPaths?.forEach { path ->
+        try { File(path).delete() } catch (_: Exception) {}
+      }
+    } catch (_: Exception) {
+    } finally {
+      sessionPaths = null
+    }
+    super.onDestroy()
   }
 }

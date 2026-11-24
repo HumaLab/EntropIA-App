@@ -1,8 +1,9 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, PhotoInfo, PhotoInspection, RecoveryReport, RecordingInfo, RecordingStatus, Result,
-    StartResult, StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport,
+    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection,
+    RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult, StopResult,
+    TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
 };
 
 #[command]
@@ -69,6 +70,55 @@ pub(crate) async fn list_photos<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Pho
 #[command]
 pub(crate) async fn delete_photo<R: Runtime>(app: AppHandle<R>, path: String) -> Result<()> {
     app.capture().delete_photo(&path).await
+}
+
+/// Multi-page CameraX session (T3, S2c): captures pages in a row; «Listo»
+/// ends the session and returns every captured path.
+#[command]
+pub(crate) async fn capture_document_session<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<DocumentSession> {
+    app.capture().capture_document_session().await
+}
+
+/// One CameraX still for a Foto item (T4, S2d): JPEG, no automatic crop.
+#[command]
+pub(crate) async fn capture_photo<R: Runtime>(app: AppHandle<R>) -> Result<StartResult> {
+    app.capture().capture_photo().await
+}
+
+/// Small JPEG thumbnail for a stored photo, written to the cache dir (T3).
+#[command]
+pub(crate) async fn thumbnail_photo<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    max_dimension: Option<u32>,
+) -> Result<ThumbnailInfo> {
+    app.capture().thumbnail_photo(&path, max_dimension).await
+}
+
+/// Native page editor (T3/T4): crop, straighten and rotate into a new JPEG.
+#[allow(clippy::too_many_arguments)]
+#[command]
+pub(crate) async fn edit_photo<R: Runtime>(
+    app: AppHandle<R>,
+    src_path: String,
+    rotation_degrees: Option<i32>,
+    straighten_degrees: Option<f64>,
+    crop: Option<EditCrop>,
+    quad: Option<EditQuad>,
+    quality: Option<u8>,
+) -> Result<EditedPhoto> {
+    app.capture()
+        .edit_photo(
+            &src_path,
+            rotation_degrees,
+            straighten_degrees,
+            crop,
+            quad,
+            quality,
+        )
+        .await
 }
 
 #[command]

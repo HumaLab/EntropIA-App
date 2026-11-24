@@ -34,9 +34,13 @@ export function methodLabel(method: string): string {
   }
 }
 
-/** Same derivation from a filename (`camerax-…`, `system-…`, `mlkit-…`). */
+/** Same derivation from a filename (`camerax-…`, `system-…`, `mlkit-…`).
+ * T3/T4 captures (`doc-…`, `photo-…`, `edit-…`) also come from CameraX. */
 export function methodFromName(name: string): string {
   if (name.startsWith("camerax-")) return "camerax";
+  if (name.startsWith("doc-")) return "camerax";
+  if (name.startsWith("photo-")) return "camerax";
+  if (name.startsWith("edit-")) return "camerax";
   if (name.startsWith("system-")) return "system";
   if (name.startsWith("mlkit-")) return "mlkit";
   return "other";

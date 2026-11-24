@@ -783,9 +783,21 @@ impl Store {
                 if duration_ms.is_some() {
                     return Err("duration_ms is audio-only".to_string());
                 }
-                let page = page_id.ok_or_else(|| "edited needs its page".to_string())?;
-                self.assert_page_of(&conn, item_id, page)?;
-                self.register_edited_locked(&conn, item_id, page, src_path)?
+                match item_type.as_str() {
+                    "document" => {
+                        let page =
+                            page_id.ok_or_else(|| "edited needs its page".to_string())?;
+                        self.assert_page_of(&conn, item_id, page)?;
+                        self.register_edited_locked(&conn, item_id, page, src_path)?
+                    }
+                    "photo" => {
+                        if page_id.is_some() {
+                            return Err("photos take no pages".to_string());
+                        }
+                        self.register_edited_locked(&conn, item_id, "", src_path)?
+                    }
+                    _ => return Err("interviews take audio, not edited images".to_string()),
+                }
             }
             "audio" => {
                 if item_type != "interview" {
@@ -1530,8 +1542,11 @@ impl Store {
         Ok(row)
     }
 
-    /// Inserts an `edited` row next to its original. The original row is only
-    /// read, never written: no command in this module changes stored bytes.
+    /// Inserts an `edited` row next to its original, replacing any previous
+    /// edited version of the same page (or of the photo when `page_id` is
+    /// empty). The original row is only read, never written: no command in
+    /// this module changes stored bytes. The manifest keeps only the latest
+    /// edited per page: superseded edited rows leave with their bytes.
     fn register_edited_locked(
         &self,
         conn: &Connection,
@@ -1539,31 +1554,71 @@ impl Store {
         page_id: &str,
         src_path: &str,
     ) -> StoreResult<FileRow> {
-        let originals: i64 = conn
-            .query_row(
+        // Scope predicate: one document page, or the whole photo item.
+        let originals: i64 = if page_id.is_empty() {
+            conn.query_row(
+                "SELECT COUNT(*) FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'original'",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            conn.query_row(
                 "SELECT COUNT(*) FROM files WHERE page_id = ?1 AND role = 'original'",
                 rusqlite::params![page_id],
                 |row| row.get(0),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        };
         if originals == 0 {
             return Err("edited needs its original on the same page".to_string());
         }
-        let edited: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM files WHERE page_id = ?1 AND role = 'edited'",
-                rusqlite::params![page_id],
-                |row| row.get(0),
+        // Drop the superseded edited version, if any, with its bytes.
+        let old_rels: Vec<String> = if page_id.is_empty() {
+            conn.prepare(
+                "SELECT rel_path FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'",
+            )
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![item_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?
+        } else {
+            conn.prepare("SELECT rel_path FROM files WHERE page_id = ?1 AND role = 'edited'")
+                .map_err(|e| e.to_string())?
+                .query_map(rusqlite::params![page_id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for rel in &old_rels {
+            let abs = self.files_dir.join(rel);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        if page_id.is_empty() {
+            conn.execute(
+                "DELETE FROM files WHERE item_id = ?1 AND page_id IS NULL AND role = 'edited'",
+                rusqlite::params![item_id],
             )
             .map_err(|e| e.to_string())?;
-        if edited > 0 {
-            return Err("page already has its edited version".to_string());
+        } else {
+            conn.execute(
+                "DELETE FROM files WHERE page_id = ?1 AND role = 'edited'",
+                rusqlite::params![page_id],
+            )
+            .map_err(|e| e.to_string())?;
         }
         let (abs, rel) = resolve_inside(&self.files_dir, src_path)?;
         let (sha256, bytes) = hash_streaming(&abs)?;
         let row = FileRow {
             id: uuid::Uuid::new_v4().to_string(),
-            page_id: Some(page_id.to_string()),
+            page_id: if page_id.is_empty() {
+                None
+            } else {
+                Some(page_id.to_string())
+            },
             role: "edited".to_string(),
             rel_path: rel,
             sha256,

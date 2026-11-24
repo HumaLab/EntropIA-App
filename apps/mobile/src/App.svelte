@@ -10,6 +10,8 @@
     itemTypeLabel,
     resolveItemTitle,
   } from "./lib/items";
+  import DocumentScreen from "./lib/DocumentScreen.svelte";
+  import PhotoScreen from "./lib/PhotoScreen.svelte";
   import { currentStrings } from "./lib/i18n";
   import {
     createBatch,
@@ -431,13 +433,20 @@
               : "",
           )}
         </h2>
-        <p class="placeholder">
-          {route.screen === "document"
-            ? s.documentPlaceholder
-            : route.screen === "photo"
-              ? s.photoPlaceholder
-              : s.interviewPlaceholder}
-        </p>
+        {#if route.screen === "document"}
+          <DocumentScreen
+            item={openItem}
+            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+          />
+        {:else if route.screen === "photo"}
+          <PhotoScreen
+            item={openItem}
+            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
+          />
+        {:else}
+          <p class="placeholder">{s.interviewPlaceholder}</p>
+        {/if}
       {:else}
         <p class="error" role="alert">{s.loadError}</p>
         <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>

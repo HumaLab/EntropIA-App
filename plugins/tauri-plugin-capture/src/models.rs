@@ -24,6 +24,61 @@ pub struct RecordingStatus {
     pub error: Option<String>,
 }
 
+/// Multi-page CameraX session (T3): every path captured before «Listo».
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSession {
+    pub paths: Vec<String>,
+}
+
+/// Small JPEG thumbnail generated on the native side (T3/T4). The UI
+/// shows these; full images never cross the bridge.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailInfo {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Result of the native page editor (T3/T4): a new JPEG file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditedPhoto {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+/// Normalized axis-aligned crop (`[0, 1]` relative to the source image).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditCrop {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// One normalized corner of a perspective quad.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Four corners winding [topLeft, topRight, bottomRight, bottomLeft].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditQuad {
+    pub top_left: EditPoint,
+    pub top_right: EditPoint,
+    pub bottom_right: EditPoint,
+    pub bottom_left: EditPoint,
+}
+
 /// One photo saved by the phase-0 camera comparison (S8d).
 ///
 /// `method` is the filename prefix (`camerax`, `system` or `mlkit`).

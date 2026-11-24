@@ -2,8 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    PhotoInfo, PhotoInspection, RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult,
-    StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport, TestZipReport,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection, RecoveryReport,
+    RecordingInfo, RecordingStatus, Result, StartResult, StopResult, TestDeleteReport,
+    TestPayloadReport, TestSaveReport, TestZipReport, ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -76,6 +77,35 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn delete_photo(&self, _path: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_document_session(&self) -> Result<DocumentSession> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_photo(&self) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn thumbnail_photo(
+        &self,
+        _path: &str,
+        _max_dimension: Option<u32>,
+    ) -> Result<ThumbnailInfo> {
+        Self::unsupported().await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn edit_photo(
+        &self,
+        _src_path: &str,
+        _rotation_degrees: Option<i32>,
+        _straighten_degrees: Option<f64>,
+        _crop: Option<EditCrop>,
+        _quad: Option<EditQuad>,
+        _quality: Option<u8>,
+    ) -> Result<EditedPhoto> {
         Self::unsupported().await
     }
 

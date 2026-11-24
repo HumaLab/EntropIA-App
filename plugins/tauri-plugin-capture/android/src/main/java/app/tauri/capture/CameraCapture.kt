@@ -32,9 +32,92 @@ internal object CameraCapture {
   fun methodForName(name: String): String {
     return when {
       name.startsWith("camerax-") -> "camerax"
+      name.startsWith("doc-") -> "camerax"
+      name.startsWith("photo-") -> "camerax"
+      name.startsWith("edit-") -> "camerax"
       name.startsWith("system-") -> "system"
       name.startsWith("mlkit-") -> "mlkit"
       else -> "other"
+    }
+  }
+
+  /** Any JPEG directly inside `filesDir/`, never segments or sidecars. */
+  fun resolveEditableFile(activity: Activity, arg: String): File? {
+    return try {
+      val base = activity.filesDir.canonicalPath
+      val candidate = if (File(arg).isAbsolute) File(arg) else File(activity.filesDir, arg)
+      val canonical = candidate.canonicalPath
+      if (!canonical.startsWith(base + File.separator)) return null
+      val file = File(canonical)
+      if (!file.isFile) return null
+      if (file.name.endsWith(".session.json")) return null
+      if (file.name.endsWith(".segment.aac")) return null
+      val lower = file.name.lowercase(Locale.US)
+      if (!lower.endsWith(".jpg") && !lower.endsWith(".jpeg")) return null
+      file
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * Capture post-processing (T3): guarantees JPEG quality 90 output
+   * semantics, no location, and at most 100 MP (contract v1).
+   *
+   * CameraX writes the still at the builder quality; this pass only
+   * rewrites bytes when it must: GPS tags are stripped in place (EXIF
+   * rewrite, image bytes untouched), and files over the megapixel cap or
+   * with a non-trivial EXIF orientation are re-encoded (quality 90, GPS
+   * stripped, orientation baked into the pixels).
+   */
+  fun postProcessCapture(file: File): Boolean {
+    try {
+      if (!file.isFile || file.length() == 0L) return false
+      if (sniffFormat(file).format != "jpeg") return false
+      var orientation = ExifInterface.ORIENTATION_NORMAL
+      var needsStrip = false
+      try {
+        val exif = ExifInterface(file.absolutePath)
+        orientation = exif.getAttributeInt(
+          ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+        )
+        needsStrip = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) != null ||
+          exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) != null
+      } catch (_: Exception) {
+      }
+      val dims = photoDimensions(file)
+      if (dims.width <= 0 || dims.height <= 0) return false
+      val overCap = dims.width.toLong() * dims.height > ImageEdit.MAX_PIXELS
+      if (!overCap && orientation == ExifInterface.ORIENTATION_NORMAL) {
+        if (needsStrip) ImageEdit.stripLocation(file)
+        return true
+      }
+      // Re-encode path: bake orientation, enforce the cap, drop location.
+      val tmp = File(file.parentFile, "${file.nameWithoutExtension}.post.jpg")
+      try {
+        ImageEdit.apply(
+          src = file,
+          dest = tmp,
+          rotationDegrees = 0,
+          straightenDegrees = 0.0,
+          quality = ImageEdit.DEFAULT_QUALITY
+        )
+        if (!tmp.isFile || tmp.length() == 0L) {
+          try { tmp.delete() } catch (_: Exception) {}
+          return !overCap
+        }
+        try {
+          if (file.delete()) tmp.renameTo(file)
+        } catch (_: Exception) {
+          return false
+        }
+        return true
+      } catch (_: Exception) {
+        try { tmp.delete() } catch (_: Exception) {}
+        return !overCap
+      }
+    } catch (_: Exception) {
+      return false
     }
   }
 

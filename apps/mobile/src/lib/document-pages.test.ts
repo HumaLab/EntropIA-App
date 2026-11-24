@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import {
+  canMoveDown,
+  canMoveUp,
+  movePage,
+  pageLabel,
+  validateReorder,
+} from "./document-pages";
+
+describe("movePage", () => {
+  it("moves a page up one slot without mutating the input", () => {
+    const ids = ["a", "b", "c"];
+    expect(movePage(ids, "b", -1)).toEqual(["b", "a", "c"]);
+    expect(ids).toEqual(["a", "b", "c"]);
+  });
+
+  it("moves a page down one slot", () => {
+    expect(movePage(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
+  });
+
+  it("leaves the first page in place when moving up", () => {
+    expect(movePage(["a", "b"], "a", -1)).toEqual(["a", "b"]);
+  });
+
+  it("leaves the last page in place when moving down", () => {
+    expect(movePage(["a", "b"], "b", 1)).toEqual(["a", "b"]);
+  });
+
+  it("leaves an unknown page id untouched", () => {
+    expect(movePage(["a", "b"], "z", -1)).toEqual(["a", "b"]);
+  });
+});
+
+describe("canMoveUp/canMoveDown", () => {
+  it("reports the edges of the list", () => {
+    expect(canMoveUp(["a", "b"], "a")).toBe(false);
+    expect(canMoveUp(["a", "b"], "b")).toBe(true);
+    expect(canMoveDown(["a", "b"], "a")).toBe(true);
+    expect(canMoveDown(["a", "b"], "b")).toBe(false);
+    expect(canMoveUp(["a"], "a")).toBe(false);
+    expect(canMoveDown(["a"], "a")).toBe(false);
+  });
+
+  it("is false for unknown ids", () => {
+    expect(canMoveUp(["a"], "z")).toBe(false);
+    expect(canMoveDown(["a"], "z")).toBe(false);
+  });
+});
+
+describe("validateReorder", () => {
+  it("accepts a full permutation", () => {
+    expect(validateReorder(["a", "b", "c"], ["c", "a", "b"])).toBeNull();
+  });
+
+  it("rejects a missing, extra or duplicated page", () => {
+    expect(validateReorder(["a", "b"], ["a"])).toBe("incomplete");
+    expect(validateReorder(["a", "b"], ["a", "b", "c"])).toBe("unknown");
+    expect(validateReorder(["a", "b"], ["a", "a"])).toBe("duplicate");
+    expect(validateReorder(["a", "b"], ["a", "z"])).toBe("unknown");
+  });
+});
+
+describe("pageLabel", () => {
+  it("numbers pages from 1 in Spanish", () => {
+    expect(pageLabel(0, 3)).toBe("Página 1 de 3");
+    expect(pageLabel(2, 3)).toBe("Página 3 de 3");
+  });
+});

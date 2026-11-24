@@ -22,9 +22,10 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    PhotoInfo, PhotoInspection, PhotoList, RecoveryEntry, RecoveryReport, RecordingInfo,
-    RecordingList, RecordingState, RecordingStatus, StartResult, StopResult, TestDeleteReport,
-    TestPayloadReport, TestSaveReport, TestZipReport,
+    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, PhotoInfo, PhotoInspection,
+    PhotoList, RecoveryEntry, RecoveryReport, RecordingInfo, RecordingList, RecordingState,
+    RecordingStatus, StartResult, StopResult, TestDeleteReport, TestPayloadReport, TestSaveReport,
+    TestZipReport, ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -49,6 +50,10 @@ impl<R: Runtime, T: Manager<R>> CaptureExt<R> for T {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     PluginBuilder::new("capture")
         .invoke_handler(tauri::generate_handler![
+            commands::capture_document_session,
+            commands::capture_photo,
+            commands::thumbnail_photo,
+            commands::edit_photo,
             commands::start_recording,
             commands::pause_recording,
             commands::resume_recording,

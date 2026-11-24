@@ -1,0 +1,207 @@
+<script lang="ts">
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { capturePhoto, editPhoto, thumbnailPhoto, type EditOptions } from "./capture";
+  import FichaForm from "./FichaForm.svelte";
+  import { currentStrings } from "./i18n";
+  import { formatItemDate, resolveItemTitle } from "./items";
+  import PageEditor from "./PageEditor.svelte";
+  import {
+    deleteItem,
+    registerFile,
+    type FileRow,
+    type ItemDetail,
+  } from "./store";
+
+  interface Props {
+    item: ItemDetail;
+    refresh: () => Promise<void>;
+    goBatch: () => void;
+  }
+
+  let { item, refresh, goBatch }: Props = $props();
+  const s = currentStrings();
+
+  let thumbs = $state<Record<string, string>>({});
+  let thumbsLoading = $state(false);
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+  let editing = $state(false);
+
+  function message(failure: unknown): string {
+    if (typeof failure === "string") return failure;
+    if (failure !== null && typeof failure === "object" && "message" in failure) {
+      return String((failure as { message: unknown }).message);
+    }
+    return String(failure);
+  }
+
+  function original(): FileRow | undefined {
+    return item.files.find((file) => file.role === "original");
+  }
+
+  function edited(): FileRow | undefined {
+    return item.files.find((file) => file.role === "edited");
+  }
+
+  async function loadThumbs(): Promise<void> {
+    thumbsLoading = true;
+    try {
+      const entries = await Promise.all(
+        item.files.map(async (file) => {
+          const thumb = await thumbnailPhoto(file.relPath);
+          return [file.relPath, convertFileSrc(thumb.path)] as const;
+        }),
+      );
+      thumbs = Object.fromEntries(entries);
+    } catch {
+      thumbs = {};
+    } finally {
+      thumbsLoading = false;
+    }
+  }
+
+  $effect(() => {
+    void item.revision;
+    void loadThumbs();
+  });
+
+  async function takePhoto(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      const photo = await capturePhoto();
+      await registerFile(item.id, "original", photo.path);
+      await refresh();
+    } catch (failure) {
+      error = message(failure) || s.captureError;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function applyEdit(options: EditOptions): Promise<void> {
+    const src = edited() ?? original();
+    if (!src) return;
+    busy = true;
+    error = null;
+    try {
+      const result = await editPhoto(src.relPath, options);
+      // Re-editing replaces the single edited reference (store rule).
+      await registerFile(item.id, "edited", result.path);
+      editing = false;
+      await refresh();
+    } catch (failure) {
+      error = message(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function removeItem(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      await deleteItem(item.id);
+      goBatch();
+    } catch (failure) {
+      error = message(failure);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="photo">
+  <p class="meta">
+    {resolveItemTitle(item.itemType, null)} · {s.revisionLabel} {item.revision} ·
+    {formatItemDate(item.capturedAt)}
+  </p>
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+  {#if !original()}
+    <div class="buttons">
+      <button onclick={() => void takePhoto()} disabled={busy}>{s.takePhoto}</button>
+    </div>
+  {:else}
+    {@const shown = edited() ?? original()}
+    {#if thumbsLoading}
+      <p>{s.thumbnailLoading}</p>
+    {/if}
+    {#if shown && thumbs[shown.relPath]}
+      <img
+        src={thumbs[shown.relPath]}
+        alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
+      />
+    {/if}
+    <p class="badges">
+      {#if edited()}
+        <span>{s.editedBadge}</span>
+      {:else}
+        <span>{s.originalBadge}</span>
+      {/if}
+    </p>
+    <div class="buttons">
+      <button
+        onclick={() => {
+          editing = !editing;
+        }}
+        disabled={busy}>{s.editPage}</button
+      >
+      <button onclick={() => void removeItem()} disabled={busy}>{s.deletePhotoItem}</button>
+    </div>
+    {#if editing}
+      <PageEditor
+        busy={busy}
+        onApply={(options) => void applyEdit(options)}
+        onClose={() => {
+          editing = false;
+        }}
+      />
+    {/if}
+  {/if}
+  <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+</div>
+
+<style>
+  .photo {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .meta {
+    margin: 0;
+    color: #555;
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+  }
+
+  .error {
+    color: #b00020;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0.25rem 0;
+  }
+
+  .badges {
+    margin: 0;
+    font-size: 0.85rem;
+    color: #555;
+  }
+</style>

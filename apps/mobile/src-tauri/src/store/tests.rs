@@ -660,6 +660,95 @@ fn settings_round_trip() {
 }
 
 #[test]
+fn reedit_replaces_the_page_edited_reference() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let rev_after_page = f.store.get_item(&doc).unwrap().revision;
+
+    let ed1 = f.capture("p-edited-1.jpg", &[5, 6]);
+    f.store.add_edited(&page.page_id, &ed1).unwrap();
+    let first = f
+        .store
+        .get_item(&doc)
+        .unwrap()
+        .pages
+        .into_iter()
+        .find(|p| p.page_id == page.page_id)
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|x| x.role == "edited")
+        .unwrap();
+    assert!(std::path::Path::new(&ed1).exists());
+
+    // Re-editing creates another edited file and replaces the reference:
+    // the manifest keeps only the latest edited per page.
+    let ed2 = f.capture("p-edited-2.jpg", &[7, 8, 9]);
+    f.store.add_edited(&page.page_id, &ed2).unwrap();
+    let files = f
+        .store
+        .get_item(&doc)
+        .unwrap()
+        .pages
+        .into_iter()
+        .find(|p| p.page_id == page.page_id)
+        .unwrap()
+        .files;
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|x| x.role == "original"));
+    let edited: Vec<_> = files.iter().filter(|x| x.role == "edited").collect();
+    assert_eq!(edited.len(), 1);
+    assert_ne!(edited[0].sha256, first.sha256);
+    // The superseded edited bytes leave the disk with their row.
+    assert!(!std::path::Path::new(&ed1).exists());
+    assert!(std::path::Path::new(&ed2).exists());
+    // Each edit is exactly one revision bump.
+    assert_eq!(
+        f.store.get_item(&doc).unwrap().revision,
+        rev_after_page + 2
+    );
+}
+
+#[test]
+fn photo_edited_replaces_the_single_edited_version() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let photo_id = f
+        .store
+        .create_item(
+            &batch,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"Mesa de trabajo"}"#,
+            None,
+        )
+        .unwrap()
+        .id;
+    let orig = f.capture("foto.jpg", &[1, 2, 3]);
+    f.store
+        .register_file(&photo_id, None, "original", &orig, None)
+        .unwrap();
+    let ed1 = f.capture("foto-edited-1.jpg", &[4, 5]);
+    f.store
+        .register_file(&photo_id, None, "edited", &ed1, None)
+        .unwrap();
+    let ed2 = f.capture("foto-edited-2.jpg", &[6, 7, 8]);
+    f.store
+        .register_file(&photo_id, None, "edited", &ed2, None)
+        .unwrap();
+    let files = f.store.get_item(&photo_id).unwrap().files;
+    assert_eq!(files.len(), 2);
+    let edited: Vec<_> = files.iter().filter(|x| x.role == "edited").collect();
+    assert_eq!(edited.len(), 1);
+    assert!(edited[0].page_id.is_none());
+    assert!(!std::path::Path::new(&ed1).exists());
+    assert!(std::path::Path::new(&ed2).exists());
+}
+
+#[test]
 fn batch_names_validate_and_rename_stamps() {
     let f = Fixture::new();
     assert!(f.store.create_batch("").is_err());
