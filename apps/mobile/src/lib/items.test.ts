@@ -13,6 +13,12 @@ describe("itemTypeLabel", () => {
     expect(itemTypeLabel("photo")).toBe("Foto");
     expect(itemTypeLabel("interview")).toBe("Entrevista");
   });
+
+  it("labels the three item types in English when asked", () => {
+    expect(itemTypeLabel("document", "en")).toBe("Document");
+    expect(itemTypeLabel("photo", "en")).toBe("Photo");
+    expect(itemTypeLabel("interview", "en")).toBe("Interview");
+  });
 });
 
 describe("defaultItemTitle and resolveItemTitle", () => {
@@ -41,6 +47,13 @@ describe("itemStateLabel", () => {
     expect(itemStateLabel({ itemType: "interview", consentStatus: "denied" })).toBe(
       "Consentimiento denegado",
     );
+  });
+
+  it("shows the consent state in English when asked", () => {
+    expect(itemStateLabel({ itemType: "interview", consentStatus: "pending" }, "en")).toBe(
+      "Pending consent",
+    );
+    expect(itemStateLabel({ itemType: "document", pageCount: 3 }, "en")).toBe("3 pages");
   });
 
   it("prefers the recording state over consent for interviews", () => {

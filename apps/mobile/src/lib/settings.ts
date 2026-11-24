@@ -1,0 +1,187 @@
+/**
+ * T8 Ajustes (S2h) helpers: consent formula + version, ficha defaults,
+ * GPS and language. Pure and unit-tested; screens own the store calls.
+ */
+
+import { getSetting, setSetting, storeSetConsentFormula } from "./store";
+import { setLang, type Lang } from "./i18n";
+
+/** Max chars of the consent formula (mirrors the Rust rule + contract). */
+export const FORMULA_MAX_CHARS = 2000;
+
+/** Thrown by `nextFormulaVersion` when the text is too long. */
+export class FormulaTooLongError extends Error {
+  constructor() {
+    super("formulaTooLong");
+    this.name = "FormulaTooLongError";
+  }
+}
+
+/**
+ * Version after saving `newText`: unchanged text keeps the version, new
+ * text bumps it once. Mirrors `Store::set_consent_formula`.
+ */
+export function nextFormulaVersion(
+  currentText: string,
+  currentVersion: number,
+  newText: string,
+): number {
+  if (Array.from(newText).length > FORMULA_MAX_CHARS) throw new FormulaTooLongError();
+  const safe = Number.isFinite(currentVersion) && currentVersion >= 1 ? Math.floor(currentVersion) : 1;
+  if (currentText === newText) return safe;
+  return safe + 1;
+}
+
+export interface FichaDefaultsForm {
+  name: string;
+  coverage: string;
+  language: string;
+  source: string;
+  rights: string;
+}
+
+export const EMPTY_FICHA_DEFAULTS: FichaDefaultsForm = {
+  name: "",
+  coverage: "",
+  language: "",
+  source: "",
+  rights: "",
+};
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Parse the `ficha.defaults` JSON into the form. `name` reads
+ * `creator` first (what FichaForm applies) with `interviewer` /
+ * `investigator` as aliases (what InterviewScreen reads).
+ */
+export function parseFichaDefaults(json: string | null | undefined): FichaDefaultsForm {
+  if (!json) return { ...EMPTY_FICHA_DEFAULTS };
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (typeof parsed !== "object" || parsed === null) return { ...EMPTY_FICHA_DEFAULTS };
+    const record = parsed as Record<string, unknown>;
+    const name = text(record.creator) || text(record.interviewer) || text(record.investigator);
+    return {
+      name,
+      coverage: text(record.coverage),
+      language: text(record.language),
+      source: text(record.source),
+      rights: text(record.rights),
+    };
+  } catch {
+    return { ...EMPTY_FICHA_DEFAULTS };
+  }
+}
+
+/**
+ * Build the `ficha.defaults` JSON from the form. The name is written as
+ * both `creator` (FichaForm defaults) and `interviewer` (the participant
+ * default InterviewScreen reads); blanks are dropped.
+ */
+export function buildFichaDefaultsJson(form: FichaDefaultsForm): string {
+  const out: Record<string, string> = {};
+  const name = form.name.trim();
+  if (name) {
+    out.creator = name;
+    out.interviewer = name;
+  }
+  for (const key of ["coverage", "language", "source", "rights"] as const) {
+    const value = form[key].trim();
+    if (value) out[key] = value;
+  }
+  return JSON.stringify(out);
+}
+
+/** Strict GPS flag: anything but `"true"` is off. */
+export function parseGpsEnabled(raw: string | null | undefined): boolean {
+  return raw === "true";
+}
+
+/** Language with Spanish fallback. */
+export function parseLanguage(raw: string | null | undefined): Lang {
+  return raw === "en" ? "en" : "es";
+}
+
+export async function loadConsentFormula(): Promise<{ formula: string; version: number }> {
+  const [formula, version] = await Promise.all([
+    getSetting("consent.formula").catch(() => null),
+    getSetting("consent.formula_version").catch(() => null),
+  ]);
+  const parsed = Number.parseInt(version ?? "1", 10);
+  return {
+    formula: formula ?? "",
+    version: Number.isFinite(parsed) && parsed >= 1 ? parsed : 1,
+  };
+}
+
+/** Save the formula; the version bumps only when the text changed. */
+export async function saveConsentFormula(
+  textValue: string,
+): Promise<{ formula: string; version: number }> {
+  const current = await loadConsentFormula();
+  // Client-side length check with a mappable key; the backend enforces it too.
+  nextFormulaVersion(current.formula, current.version, textValue);
+  const saved = await storeSetConsentFormula(textValue);
+  return { formula: saved.formula, version: saved.formulaVersion };
+}
+
+export async function loadFichaDefaultsForm(): Promise<FichaDefaultsForm> {
+  const raw = await getSetting("ficha.defaults").catch(() => null);
+  return parseFichaDefaults(raw);
+}
+
+export async function saveFichaDefaultsForm(form: FichaDefaultsForm): Promise<void> {
+  await setSetting("ficha.defaults", buildFichaDefaultsJson(form));
+}
+
+export async function loadGpsEnabled(): Promise<boolean> {
+  const raw = await getSetting("gps.enabled").catch(() => null);
+  return parseGpsEnabled(raw);
+}
+
+export async function saveGpsEnabled(on: boolean): Promise<void> {
+  await setSetting("gps.enabled", on ? "true" : "false");
+}
+
+const LANG_STORAGE_KEY = "entropia.lang";
+
+/** Persist the language (store + local cache) and switch at runtime. */
+export async function applyLanguage(next: Lang): Promise<void> {
+  setLang(next);
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, next);
+  } catch {
+    // Private storage may refuse; the store setting is the source of truth.
+  }
+  try {
+    await setSetting("language", next);
+  } catch {
+    // Offline from the bridge (plain `vite dev`): the runtime already switched.
+  }
+}
+
+/** Restore the persisted language at startup (store first, cache fallback). */
+export async function loadLanguage(): Promise<Lang> {
+  try {
+    const stored = await getSetting("language").catch(() => null);
+    const parsed = parseLanguage(stored);
+    if (stored === "es" || stored === "en") {
+      setLang(parsed);
+      return parsed;
+    }
+  } catch {
+    // Fall through to the local cache.
+  }
+  try {
+    const cached = window.localStorage.getItem(LANG_STORAGE_KEY);
+    const parsed = parseLanguage(cached);
+    setLang(parsed);
+    return parsed;
+  } catch {
+    setLang("es");
+    return "es";
+  }
+}

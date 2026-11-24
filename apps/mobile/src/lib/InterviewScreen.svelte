@@ -14,14 +14,15 @@
     type CaptureRecordingStatus,
   } from "./capture";
   import FichaForm from "./FichaForm.svelte";
-  import { currentStrings, lang } from "./i18n";
+  import ItemDelete from "./ItemDelete.svelte";
+  import { currentStrings, getLang, lang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import {
     DEFAULT_CONSENT_FORMULA,
     LEVEL_POLL_MS,
     defaultInterviewerName,
     fillConsentFormula,
     formatMarkerMs,
-    friendlyError,
     interviewRecordingKey,
     markLaterGate,
     matchInterruptedReport,
@@ -147,11 +148,11 @@
   );
 
   const defaultMarkerName = $derived(
-    defaultInterviewerName(defaultsJson) ?? "Usuario",
+    defaultInterviewerName(defaultsJson) ?? s.defaultUserName,
   );
 
   function failureMessage(failure: unknown): string {
-    return friendlyError(failure);
+    return friendlyBackendError(failure, getLang());
   }
 
   function stopTimers(): void {
@@ -365,7 +366,7 @@
     busy = true;
     error = null;
     try {
-      const text = markerText.trim() || "Marcador";
+      const text = markerText.trim() || s.defaultMarkerText;
       await addMarker(item.id, Math.max(0, Math.floor(recorder.elapsedMs)), text);
       markerText = "";
       await refresh();
@@ -566,7 +567,7 @@
 
 <div class="interview">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null)} · {s.revisionLabel} {item.revision} ·
+    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
   {#if loading}
@@ -583,6 +584,7 @@
       <section aria-label={s.consentTitle}>
         <h3>{s.consentTitle}: {s.denyConsent}</h3>
         <p>{s.deniedLocked}</p>
+        <p role="note">{s.travelWarning}</p>
         {#if audioFile}
           <p>{s.audioLabel}: {formatMarkerMs(audioFile?.durationMs ?? 0)}</p>
         {/if}
@@ -611,7 +613,7 @@
     {:else if !hasAudio}
       {#if interrupted}
         <section aria-label={s.consentTitle}>
-          <p class="notice" role="status">{interruptedLabel(interrupted.durationMs)}</p>
+          <p class="notice" role="status">{interruptedLabel(interrupted.durationMs, lang)}</p>
           <p>{s.resumeJoinsNote}</p>
           <div class="buttons">
             <button onclick={() => void continueInterrupted()} disabled={busy}>
@@ -623,7 +625,7 @@
 
       {#if recorder.state === "recording" || recorder.state === "paused" || starting}
         <section aria-label={s.recordInterview}>
-          <p class="state">{stateLabel(recorder.state, starting)} · {formatClock(recorder.elapsedMs)}</p>
+          <p class="state">{stateLabel(recorder.state, starting, lang)} · {formatClock(recorder.elapsedMs)}</p>
           <div class="meter" aria-label={s.levelLabel}>
             <div class="meter-fill" style={`width: ${Math.round(level * 100)}%`}></div>
           </div>
@@ -760,6 +762,13 @@
         <h3>{s.interviewFinal}</h3>
         <FichaForm item={item} itemType="interview" onSaved={() => void refresh()} />
       </section>
+      <ItemDelete
+        itemId={item.id}
+        revision={item.revision}
+        batchId={item.batchId}
+        label={s.deleteInterview}
+        onDeleted={goBatch}
+      />
     {/if}
   {/if}
 </div>

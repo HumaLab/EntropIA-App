@@ -107,6 +107,28 @@ export interface BulkCandidate {
   revision: number;
 }
 
+export interface ExportPackageItem {
+  itemId: string;
+  revision: number;
+}
+
+export interface ExportPackage {
+  id: string;
+  createdAt: string;
+  zipRelPath: string;
+  fingerprint: string;
+  expectedReceipt: string;
+  confirmedAt: string | null;
+  sizeBytes: number;
+  itemCount: number;
+  items: ExportPackageItem[];
+}
+
+export interface ConsentFormula {
+  formula: string;
+  formulaVersion: number;
+}
+
 export interface ConsentUpdate {
   status?: string;
   startMs?: number;
@@ -282,5 +304,29 @@ export function confirmReceipt(exportId: string, code: string): Promise<ExportRe
 export function bulkDeleteCandidates(exportId: string): Promise<BulkCandidate[]> {
   return invoke<BulkCandidate[]>("store_bulk_delete_candidates", {
     export_id: exportId,
+  });
+}
+
+export function listExports(batchId: string): Promise<ExportPackage[]> {
+  return invoke<ExportPackage[]>("store_list_exports", {
+    batch_id: batchId,
+  });
+}
+
+export function bulkDelete(exportId: string): Promise<string[]> {
+  return invoke<string[]>("store_bulk_delete", {
+    export_id: exportId,
+  });
+}
+
+export function deleteExport(exportId: string): Promise<void> {
+  return invoke<void>("store_delete_export", {
+    export_id: exportId,
+  });
+}
+
+export function storeSetConsentFormula(formula: string): Promise<ConsentFormula> {
+  return invoke<ConsentFormula>("store_set_consent_formula", {
+    formula,
   });
 }

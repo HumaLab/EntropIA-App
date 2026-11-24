@@ -3,7 +3,9 @@
   import { captureDocumentSession, capturePhoto, editPhoto, previewPhoto } from "./capture";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
-  import { currentStrings } from "./i18n";
+  import ItemDelete from "./ItemDelete.svelte";
+  import { currentStrings, getLang, lang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
@@ -20,9 +22,10 @@
   interface Props {
     item: ItemDetail;
     refresh: () => Promise<void>;
+    goBatch: () => void;
   }
 
-  let { item, refresh }: Props = $props();
+  let { item, refresh, goBatch }: Props = $props();
   const s = currentStrings();
 
   let thumbs = $state<Record<string, string>>({});
@@ -33,11 +36,7 @@
   let viewer = $state<{ src: string; alt: string } | null>(null);
 
   function message(failure: unknown): string {
-    if (typeof failure === "string") return failure;
-    if (failure !== null && typeof failure === "object" && "message" in failure) {
-      return String((failure as { message: unknown }).message);
-    }
-    return String(failure);
+    return friendlyBackendError(failure, getLang());
   }
 
   function pageIds(): string[] {
@@ -162,7 +161,7 @@
 
 <div class="doc">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null)} · {s.revisionLabel} {item.revision} ·
+    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
   <div class="buttons">
@@ -180,7 +179,7 @@
       {@const original = page.files.find((file) => file.role === "original")}
       {@const shown = edited ?? original}
       <li>
-        <p>{pageLabel(index, item.pages.length)}</p>
+        <p>{pageLabel(index, item.pages.length, lang)}</p>
         {#if shown && thumbs[shown.relPath]}
           <button
             type="button"
@@ -188,13 +187,13 @@
             onclick={() =>
               viewer = {
                 src: thumbs[shown.relPath],
-                alt: `${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`,
+                alt: `${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`,
               }}
             aria-label={s.viewPhoto}
           >
             <img
               src={thumbs[shown.relPath]}
-              alt={`${pageLabel(index, item.pages.length)} (${edited ? s.editedBadge : s.originalBadge})`}
+              alt={`${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`}
             />
           </button>
         {/if}
@@ -241,6 +240,13 @@
     {/each}
   </ol>
   <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
+  <ItemDelete
+    itemId={item.id}
+    revision={item.revision}
+    batchId={item.batchId}
+    label={s.deleteDocument}
+    onDeleted={goBatch}
+  />
   {#if viewer}
     <PhotoViewer src={viewer.src} alt={viewer.alt} closeLabel={s.closeViewer} onClose={() => (viewer = null)} />
   {/if}

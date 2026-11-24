@@ -1,0 +1,440 @@
+/**
+ * T8 (S2h): backend error messages shown to the user, translated.
+ *
+ * The store speaks English, the exporter Spanish, and the capture plugin
+ * mostly Spanish; the mapper turns every known message into friendly `es`
+ * / `en` text. Unknown messages surface as `Error: <text>` so raw backend
+ * text never shows bare. Screens call this instead of showing raw errors.
+ */
+
+import type { Lang } from "./i18n";
+
+interface Entry {
+  es: string;
+  en: string;
+}
+
+/** Exact backend messages with their friendly translations. */
+const KNOWN: Record<string, Entry> = {
+  // Store: batches and items.
+  "store is not initialized": {
+    es: "El almacén no está listo. Reiniciá la app.",
+    en: "The store is not ready. Restart the app.",
+  },
+  "batch not found": { es: "No se encontró el lote.", en: "Batch not found." },
+  "batch is not empty": {
+    es: "Solo se puede borrar un lote vacío.",
+    en: "Only an empty batch can be deleted.",
+  },
+  "batch name must be 1-200 chars": {
+    es: "El nombre tiene que tener entre 1 y 200 caracteres.",
+    en: "The name must be 1–200 characters.",
+  },
+  "type must be document|photo|interview": {
+    es: "Tipo de registro inválido.",
+    en: "Invalid record type.",
+  },
+  "captured_at must be RFC 3339 with a time zone offset": {
+    es: "La fecha de captura no es válida.",
+    en: "The capture date is invalid.",
+  },
+  "metadata must be valid JSON": {
+    es: "La ficha no es válida.",
+    en: "The record is invalid.",
+  },
+  "metadata must be a JSON object": {
+    es: "La ficha no es válida.",
+    en: "The record is invalid.",
+  },
+  "metadata.title is required (1-500 chars)": {
+    es: "El título es obligatorio (1–500 caracteres).",
+    en: "The title is required (1–500 characters).",
+  },
+  "participants must be valid JSON": {
+    es: "Los participantes no son válidos.",
+    en: "The participants are invalid.",
+  },
+  "participants must be a JSON array": {
+    es: "Los participantes no son válidos.",
+    en: "The participants are invalid.",
+  },
+  "participant.name is required": {
+    es: "Falta el nombre de un participante.",
+    en: "A participant name is missing.",
+  },
+  "participant.name must be 1-200 chars": {
+    es: "Un nombre de participante es demasiado largo.",
+    en: "A participant name is too long.",
+  },
+  "participant.role must be interviewer|interviewee": {
+    es: "Un rol de participante no es válido.",
+    en: "A participant role is invalid.",
+  },
+  "participants are interview-only": {
+    es: "Solo las entrevistas llevan participantes.",
+    en: "Only interviews take participants.",
+  },
+  "item not found": { es: "No se encontró el registro.", en: "Record not found." },
+  "item is not exportable": {
+    es: "El registro no se puede exportar.",
+    en: "The record cannot be exported.",
+  },
+  "item is deleted": { es: "El registro ya está borrado.", en: "The record is deleted." },
+  "nothing to update": { es: "No hay nada para guardar.", en: "Nothing to save." },
+  "only documents take pages": {
+    es: "Solo los documentos llevan páginas.",
+    en: "Only documents take pages.",
+  },
+  "a document keeps at least one page": {
+    es: "El documento conserva al menos una página.",
+    en: "The document keeps at least one page.",
+  },
+  "page already has its original": {
+    es: "La página ya tiene su original.",
+    en: "The page already has its original.",
+  },
+  "page belongs to another item": {
+    es: "La página es de otro registro.",
+    en: "The page belongs to another record.",
+  },
+  "page not found": { es: "No se encontró la página.", en: "Page not found." },
+  "item has no pages": {
+    es: "El documento todavía no tiene páginas.",
+    en: "The document has no pages yet.",
+  },
+  "reorder must list every page exactly once": {
+    es: "El reorden tiene que listar cada página una vez.",
+    en: "Reordering must list every page exactly once.",
+  },
+  "audio is interview-only": {
+    es: "El audio es solo para entrevistas.",
+    en: "Audio is interview-only.",
+  },
+  "audio takes no page": { es: "El audio no lleva página.", en: "Audio takes no page." },
+  "audio needs duration_ms": {
+    es: "Falta la duración del audio.",
+    en: "The audio duration is missing.",
+  },
+  "duration_ms is audio-only": {
+    es: "La duración es solo para audio.",
+    en: "Duration is audio-only.",
+  },
+  "duration_ms must be 1-86400000": {
+    es: "La duración del audio no es válida.",
+    en: "The audio duration is invalid.",
+  },
+  "an interview keeps its single audio file": {
+    es: "La entrevista ya tiene su audio registrado.",
+    en: "The interview already has its audio.",
+  },
+  "edited needs its original on the same page": {
+    es: "La edición necesita su original en la misma página.",
+    en: "The edit needs its original on the same page.",
+  },
+  "documents need a page": {
+    es: "El documento necesita una página.",
+    en: "The document needs a page.",
+  },
+  "photos take no pages": {
+    es: "Las fotos no llevan páginas.",
+    en: "Photos take no pages.",
+  },
+  "interviews take audio, not originals": {
+    es: "Las entrevistas llevan audio, no originales.",
+    en: "Interviews take audio, not originals.",
+  },
+  "interviews take audio, not edited images": {
+    es: "Las entrevistas llevan audio, no imágenes editadas.",
+    en: "Interviews take audio, not edited images.",
+  },
+  "role must be original|edited|audio": {
+    es: "Rol de archivo inválido.",
+    en: "Invalid file role.",
+  },
+  "file not found inside the app files dir": {
+    es: "No se encontró el archivo en la app.",
+    en: "The file was not found in the app.",
+  },
+  "file is outside the app files dir": {
+    es: "El archivo está fuera de la app.",
+    en: "The file is outside the app.",
+  },
+  "path must be relative to the app files dir": {
+    es: "La ruta tiene que estar dentro de la app.",
+    en: "The path must stay inside the app.",
+  },
+  "path must not be empty": {
+    es: "La ruta no puede estar vacía.",
+    en: "The path cannot be empty.",
+  },
+  "path must not escape the app files dir": {
+    es: "La ruta no puede salir de la app.",
+    en: "The path cannot leave the app.",
+  },
+  "setting key must not be empty": {
+    es: "La clave de ajuste no puede estar vacía.",
+    en: "The setting key cannot be empty.",
+  },
+  // Store: consent and markers.
+  "consent is interview-only": {
+    es: "El consentimiento es solo para entrevistas.",
+    en: "Consent is interview-only.",
+  },
+  "status must be pending|granted|denied": {
+    es: "Estado de consentimiento inválido.",
+    en: "Invalid consent status.",
+  },
+  "start_ms must be >= 0": {
+    es: "El inicio del tramo no es válido.",
+    en: "The segment start is invalid.",
+  },
+  "end_ms must be >= 1": {
+    es: "El fin del tramo no es válido.",
+    en: "The segment end is invalid.",
+  },
+  "formula_version must be >= 1": {
+    es: "La versión de la fórmula no es válida.",
+    en: "The formula version is invalid.",
+  },
+  "granted needs end_ms": {
+    es: "Falta el fin del tramo de consentimiento.",
+    en: "The consent segment end is missing.",
+  },
+  "granted needs formula text (1-2000 chars)": {
+    es: "Falta la fórmula de consentimiento.",
+    en: "The consent formula is missing.",
+  },
+  "consent needs 0 <= start_ms < end_ms": {
+    es: "El tramo de consentimiento no es válido.",
+    en: "The consent segment is invalid.",
+  },
+  "consent end_ms is past the recovered audio": {
+    es: "El tramo marcado quedó fuera del audio recuperado.",
+    en: "The marked segment is past the recovered audio.",
+  },
+  "marked_later needs the whole segment listened": {
+    es: "Escuchá el tramo entero antes de marcarlo después.",
+    en: "Listen to the whole segment before marking it later.",
+  },
+  "marked_later needs marked_by": {
+    es: "Falta quién marcó el consentimiento.",
+    en: "Missing who marked the consent.",
+  },
+  "marked_by only applies to marked_later": {
+    es: "Quién lo marcó solo vale al marcar después.",
+    en: "Who marked it only applies when marking later.",
+  },
+  "marked_later only applies when granting": {
+    es: "Marcar después solo vale al otorgar.",
+    en: "Marking later only applies when granting.",
+  },
+  "marked_* only applies when granting": {
+    es: "Esos datos solo valen al otorgar.",
+    en: "That data only applies when granting.",
+  },
+  "denied is terminal: delete the recording": {
+    es: "El consentimiento denegado es final: borrá la grabación.",
+    en: "Denied consent is final: delete the recording.",
+  },
+  "granted returns to pending only past the recovered duration": {
+    es: "Solo vuelve a pendiente si el audio recuperado perdió el tramo.",
+    en: "It only goes back to pending when the recovered audio lost the segment.",
+  },
+  "recovered duration is past the audio": {
+    es: "La duración recuperada supera el audio.",
+    en: "The recovered duration is past the audio.",
+  },
+  "consent transition not allowed": {
+    es: "Ese cambio de consentimiento no está permitido.",
+    en: "That consent change is not allowed.",
+  },
+  "ms must be >= 0": { es: "El marcador no es válido.", en: "The marker is invalid." },
+  "marker text must be 1-500 chars": {
+    es: "El texto del marcador tiene que tener entre 1 y 500 caracteres.",
+    en: "Marker text must be 1–500 characters.",
+  },
+  "markers are interview-only": {
+    es: "Los marcadores son solo para entrevistas.",
+    en: "Markers are interview-only.",
+  },
+  "marker ms is past the audio": {
+    es: "El marcador quedó fuera del audio.",
+    en: "The marker is past the audio.",
+  },
+  // Store: exports and receipt.
+  "an export carries at least one item": {
+    es: "El paquete tiene que llevar al menos un ítem.",
+    en: "The package must carry at least one item.",
+  },
+  "fingerprint must be 8 hex chars": {
+    es: "La huella tiene que tener 8 caracteres hexadecimales.",
+    en: "The fingerprint must be 8 hex characters.",
+  },
+  "export zip is missing from the app files dir": {
+    es: "No se encontró el zip del paquete en la app.",
+    en: "The package zip was not found in the app.",
+  },
+  "export not found": {
+    es: "No se encontró el paquete.",
+    en: "Package not found.",
+  },
+  "export is not confirmed": {
+    es: "El paquete todavía no tiene el acuse confirmado.",
+    en: "The package receipt is not confirmed yet.",
+  },
+  "receipt code does not match": {
+    es: "El código no coincide: la importación fue parcial, no se borró nada en bloque.",
+    en: "The code does not match: the import was partial, nothing was bulk-deleted.",
+  },
+  "formula is too long (max 2000 chars)": {
+    es: "La fórmula no puede pasar los 2000 caracteres.",
+    en: "The formula cannot exceed 2000 characters.",
+  },
+  // Exporter (Spanish backend).
+  "lote no encontrado": { es: "No se encontró el lote.", en: "Batch not found." },
+  "No hay contenido para exportar: el lote no tiene ítems con contenido exportable": {
+    es: "No hay contenido para exportar: el lote no tiene ítems con contenido exportable.",
+    en: "Nothing to export: the batch has no exportable content.",
+  },
+  "el lote supera el límite de 100 GiB descomprimidos": {
+    es: "El lote supera el límite de 100 GiB.",
+    en: "The batch exceeds the 100 GiB limit.",
+  },
+  "el lote supera el límite de 100 000 archivos": {
+    es: "El lote supera el límite de 100 000 archivos.",
+    en: "The batch exceeds the 100,000-file limit.",
+  },
+  "no se pudo crear la carpeta de exportación": {
+    es: "No se pudo crear la carpeta de exportación.",
+    en: "Could not create the export folder.",
+  },
+  "no se pudo crear el paquete": {
+    es: "No se pudo crear el paquete.",
+    en: "Could not create the package.",
+  },
+  "no se pudo cerrar el paquete": {
+    es: "No se pudo cerrar el paquete.",
+    en: "Could not close the package.",
+  },
+  "no se pudo escribir el paquete": {
+    es: "No se pudo escribir el paquete.",
+    en: "Could not write the package.",
+  },
+  "no se pudo leer el archivo": {
+    es: "No se pudo leer el archivo.",
+    en: "Could not read the file.",
+  },
+  "no se pudo medir el paquete": {
+    es: "No se pudo medir el paquete.",
+    en: "Could not measure the package.",
+  },
+  "no se pudo armar el manifiesto": {
+    es: "No se pudo armar el manifiesto.",
+    en: "Could not build the manifest.",
+  },
+  "no se pudo abrir la caché": {
+    es: "No se pudo abrir la caché.",
+    en: "Could not open the cache.",
+  },
+  "no se pudo crear el paquete: nombre inválido": {
+    es: "No se pudo crear el paquete: nombre inválido.",
+    en: "Could not create the package: invalid name.",
+  },
+  // Capture plugin (Spanish backend) and native rejections.
+  "unsupported on this platform": {
+    es: "No soportado en esta plataforma.",
+    en: "Unsupported on this platform.",
+  },
+  "Captura cancelada": { es: "Captura cancelada.", en: "Capture cancelled." },
+  "Permiso de micrófono denegado": {
+    es: "Permiso de micrófono denegado.",
+    en: "Microphone permission denied.",
+  },
+  "No se pudo iniciar la grabación": {
+    es: "No se pudo iniciar la grabación.",
+    en: "Could not start recording.",
+  },
+  "No se pudo iniciar la grabación; intentá de nuevo": {
+    es: "No se pudo iniciar la grabación; intentá de nuevo.",
+    en: "Could not start recording; try again.",
+  },
+  "No se pudo pausar la grabación": {
+    es: "No se pudo pausar la grabación.",
+    en: "Could not pause recording.",
+  },
+  "No se pudo reanudar la grabación": {
+    es: "No se pudo reanudar la grabación.",
+    en: "Could not resume recording.",
+  },
+  "No se pudo mostrar la notificación de grabación": {
+    es: "No se pudo mostrar la notificación de grabación.",
+    en: "Could not show the recording notification.",
+  },
+  "No hay grabación activa": {
+    es: "No hay grabación activa.",
+    en: "There is no active recording.",
+  },
+  "No hay grabación en pausa": {
+    es: "No hay grabación en pausa.",
+    en: "There is no paused recording.",
+  },
+  "Ya hay una grabación activa": {
+    es: "Ya hay una grabación activa.",
+    en: "There is already an active recording.",
+  },
+  "No se encontró la grabación": {
+    es: "No se encontró la grabación.",
+    en: "Recording not found.",
+  },
+  "No se puede continuar esa grabación": {
+    es: "No se puede continuar esa grabación.",
+    en: "That recording cannot be resumed.",
+  },
+  "No se pudo continuar la grabación": {
+    es: "No se pudo continuar la grabación.",
+    en: "Could not resume the recording.",
+  },
+  "No se pudo guardar la grabación: no quedó audio válido": {
+    es: "No se pudo guardar la grabación: no quedó audio válido.",
+    en: "Could not save the recording: no valid audio left.",
+  },
+  "El tramo nuevo no tiene audio válido; se conservó lo recuperado": {
+    es: "El tramo nuevo no tiene audio válido; se conservó lo recuperado.",
+    en: "The new part has no valid audio; the recovered part was kept.",
+  },
+};
+
+function rawMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error !== null && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return String(error);
+}
+
+/** True for messages that already carry their details (kept verbatim). */
+function isVerbatim(message: string): boolean {
+  return (
+    message.startsWith("No se pudo cerrar la grabación") ||
+    message.startsWith("El servicio está tardando en iniciar")
+  );
+}
+
+/**
+ * Friendly `es`/`en` text for a backend failure. Known messages map to the
+ * table; verbatim details pass through; anything else shows as
+ * `Error: <text>`.
+ */
+export function friendlyBackendError(error: unknown, lang: Lang): string {
+  const message = rawMessage(error);
+  const hit = KNOWN[message];
+  if (hit) return lang === "en" ? hit.en : hit.es;
+  if (isVerbatim(message)) return message;
+  // Item-scoped variants carry the id after a colon: map the prefix.
+  const colon = message.indexOf(": ");
+  if (colon > 0) {
+    const head = KNOWN[message.slice(0, colon)];
+    if (head) return lang === "en" ? head.en : head.es;
+  }
+  return `Error: ${message}`;
+}

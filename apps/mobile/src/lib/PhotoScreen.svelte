@@ -2,12 +2,13 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { capturePhoto, editPhoto, previewPhoto, type EditOptions } from "./capture";
   import FichaForm from "./FichaForm.svelte";
-  import { currentStrings } from "./i18n";
+  import ItemDelete from "./ItemDelete.svelte";
+  import { currentStrings, getLang, lang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
-    deleteItem,
     registerFile,
     type FileRow,
     type ItemDetail,
@@ -30,11 +31,7 @@
   let viewerOpen = $state(false);
 
   function message(failure: unknown): string {
-    if (typeof failure === "string") return failure;
-    if (failure !== null && typeof failure === "object" && "message" in failure) {
-      return String((failure as { message: unknown }).message);
-    }
-    return String(failure);
+    return friendlyBackendError(failure, getLang());
   }
 
   function original(): FileRow | undefined {
@@ -100,25 +97,11 @@
       busy = false;
     }
   }
-
-  async function removeItem(): Promise<void> {
-    if (busy) return;
-    busy = true;
-    error = null;
-    try {
-      await deleteItem(item.id);
-      goBatch();
-    } catch (failure) {
-      error = message(failure);
-    } finally {
-      busy = false;
-    }
-  }
 </script>
 
 <div class="photo">
   <p class="meta">
-    {resolveItemTitle(item.itemType, null)} · {s.revisionLabel} {item.revision} ·
+    {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
   {#if error}
@@ -137,7 +120,7 @@
       <button type="button" class="zoom" onclick={() => (viewerOpen = true)} aria-label={s.viewPhoto}>
         <img
           src={thumbs[shown.relPath]}
-          alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
+          alt={`${resolveItemTitle(item.itemType, null, lang)} (${edited() ? s.editedBadge : s.originalBadge})`}
         />
       </button>
     {/if}
@@ -155,7 +138,13 @@
         }}
         disabled={busy}>{s.editPage}</button
       >
-      <button onclick={() => void removeItem()} disabled={busy}>{s.deletePhotoItem}</button>
+      <ItemDelete
+        itemId={item.id}
+        revision={item.revision}
+        batchId={item.batchId}
+        label={s.deletePhotoItem}
+        onDeleted={goBatch}
+      />
     </div>
     {#if editing}
       <PageEditor
@@ -173,7 +162,7 @@
     {#if vshown && thumbs[vshown.relPath]}
       <PhotoViewer
         src={thumbs[vshown.relPath]}
-        alt={`${resolveItemTitle(item.itemType, null)} (${edited() ? s.editedBadge : s.originalBadge})`}
+        alt={`${resolveItemTitle(item.itemType, null, lang)} (${edited() ? s.editedBadge : s.originalBadge})`}
         closeLabel={s.closeViewer}
         onClose={() => (viewerOpen = false)}
       />

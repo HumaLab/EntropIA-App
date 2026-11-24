@@ -39,8 +39,9 @@ pub fn sanitize_export_stem(name: &str) -> String {
     stem
 }
 
-/// `<sanitized lote>.entropia.zip`, falling back to the batch id.
-pub fn export_zip_name(batch_name: &str, fallback_id: &str) -> String {
+/// Resolved `<stem>` for an export zip: sanitized batch name, batch id or
+/// `lote` as a last resort.
+fn export_zip_stem(batch_name: &str, fallback_id: &str) -> String {
     let mut stem = sanitize_export_stem(batch_name);
     if stem.is_empty() {
         stem = sanitize_export_stem(fallback_id);
@@ -48,7 +49,39 @@ pub fn export_zip_name(batch_name: &str, fallback_id: &str) -> String {
     if stem.is_empty() {
         stem = "lote".to_string();
     }
-    format!("{stem}.entropia.zip")
+    stem
+}
+
+/// `<sanitized lote>-<yyyymmdd-hhmm>.entropia.zip` with an explicit stamp
+/// (L7: two exports of the same batch never overwrite each other). Split
+/// out so tests pin the format without depending on the clock.
+pub fn export_zip_name_with_stamp(batch_name: &str, fallback_id: &str, stamp: &str) -> String {
+    let stem = export_zip_stem(batch_name, fallback_id);
+    format!("{stem}-{stamp}.entropia.zip")
+}
+
+/// `<sanitized lote>-<yyyymmdd-hhmm>.entropia.zip`, falling back to the
+/// batch id. The timestamp (local time) keeps every export in its own file
+/// so a second export never overwrites the first.
+pub fn export_zip_name(batch_name: &str, fallback_id: &str) -> String {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M").to_string();
+    export_zip_name_with_stamp(batch_name, fallback_id, &stamp)
+}
+
+/// Free path inside `export_dir` for `<stem>-<stamp>`: when the timestamped
+/// name is taken (two exports in the same minute), `-2`, `-3`, … keep every
+/// export in its own file.
+fn unique_zip_path(export_dir: &Path, stem: &str, stamp: &str) -> PathBuf {
+    let mut candidate = export_dir.join(format!("{stem}-{stamp}.entropia.zip"));
+    let mut n: u32 = 2;
+    while candidate.exists() {
+        candidate = export_dir.join(format!("{stem}-{stamp}-{n}.entropia.zip"));
+        n = n.saturating_add(1);
+        if n > 100_000 {
+            break;
+        }
+    }
+    candidate
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -657,11 +690,18 @@ pub fn build_package(
         s
     };
 
-    let zip_name = export_zip_name(&batch.name, &batch.id);
+    let stem = export_zip_stem(&batch.name, &batch.id);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M").to_string();
     let export_dir = cache_dir.join("export");
     std::fs::create_dir_all(&export_dir)
         .map_err(|e| format!("no se pudo crear la carpeta de exportación: {e}"))?;
-    let zip_path = export_dir.join(&zip_name);
+    // Timestamped name, unique per export: a second export of the same
+    // batch lands in its own file and never overwrites the first.
+    let zip_path = unique_zip_path(&export_dir, &stem, &stamp);
+    let zip_name = zip_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or_else(|| "no se pudo crear el paquete: nombre inválido".to_string())?;
 
     // Write the zip in STORED mode with Zip64 (large_file), deterministic
     // entry order: bagit, bag-info, manifest, sorted payload, manifest-sha,
@@ -753,15 +793,15 @@ mod tests {
     #[test]
     fn sanitize_replaces_separators_and_keeps_extension() {
         assert_eq!(
-            export_zip_name("Archivo General, caja 12", "abc"),
-            "Archivo General, caja 12.entropia.zip"
+            export_zip_name_with_stamp("Archivo General, caja 12", "abc", "20261124-0315"),
+            "Archivo General, caja 12-20261124-0315.entropia.zip"
         );
-        let tricky = export_zip_name("a/b\\c:d", "id");
+        let tricky = export_zip_name_with_stamp("a/b\\c:d", "id", "20261124-0315");
         assert!(!tricky.contains('/'));
         assert!(!tricky.contains('\\'));
         assert!(tricky.ends_with(".entropia.zip"));
-        let empty = export_zip_name("   ", "fallback");
-        assert_eq!(empty, "fallback.entropia.zip");
+        let empty = export_zip_name_with_stamp("   ", "fallback", "20261124-0315");
+        assert_eq!(empty, "fallback-20261124-0315.entropia.zip");
     }
 
     #[test]

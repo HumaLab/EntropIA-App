@@ -65,4 +65,8 @@ describe("pageLabel", () => {
     expect(pageLabel(0, 3)).toBe("Página 1 de 3");
     expect(pageLabel(2, 3)).toBe("Página 3 de 3");
   });
+
+  it("numbers pages in English when asked", () => {
+    expect(pageLabel(0, 3, "en")).toBe("Page 1 of 3");
+  });
 });

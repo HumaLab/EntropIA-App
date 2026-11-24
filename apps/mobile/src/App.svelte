@@ -14,7 +14,10 @@
   import InterviewScreen from "./lib/InterviewScreen.svelte";
   import PhotoScreen from "./lib/PhotoScreen.svelte";
   import ExportScreen from "./lib/ExportScreen.svelte";
-  import { currentStrings } from "./lib/i18n";
+  import SettingsScreen from "./lib/SettingsScreen.svelte";
+  import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
+  import { friendlyBackendError } from "./lib/errors";
+  import { loadLanguage } from "./lib/settings";
   import { captureDocumentSession, capturePhoto } from "./lib/capture";
   import { isCancelled } from "./lib/items";
   import {
@@ -32,14 +35,13 @@
     type ItemSummary,
   } from "./lib/store";
 
-  const s = currentStrings();
+  // Reactive language: `s` follows the runtime switch, and the keyed
+  // content below remounts screens (they read `currentStrings()` once).
+  let langCur = $state<Lang>(getLang());
+  const s = $derived(stringsFor(langCur));
 
   function message(error: unknown): string {
-    if (typeof error === "string") return error;
-    if (error !== null && typeof error === "object" && "message" in error) {
-      return String((error as { message: unknown }).message);
-    }
-    return String(error);
+    return friendlyBackendError(error, langCur);
   }
 
   // Displayed under the title. Falls back to a placeholder until the
@@ -262,11 +264,14 @@
   }
 
   function itemState(item: ItemSummary): string | null {
-    return itemStateLabel({
-      itemType: item.itemType,
-      consentStatus: item.consentStatus,
-      pageCount: pageCounts[item.id] ?? 0,
-    });
+    return itemStateLabel(
+      {
+        itemType: item.itemType,
+        consentStatus: item.consentStatus,
+        pageCount: pageCounts[item.id] ?? 0,
+      },
+      langCur,
+    );
   }
 
   onMount(() => {
@@ -276,20 +281,30 @@
       } catch {
         appVersion = "dev";
       }
+      try {
+        langCur = await loadLanguage();
+      } catch {
+        langCur = getLang();
+      }
       syncFromHash();
     }
     void init();
+    const unsubscribeLang = subscribeLang(() => {
+      langCur = getLang();
+    });
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
+      unsubscribeLang();
     };
   });
 </script>
 
 <main>
   <h1>{s.appTitle}</h1>
-  <p>Versión {appVersion}</p>
+  <p>{s.versionLabel} {appVersion}</p>
 
+  {#key langCur}
   {#if route.screen === "batches"}
     <section aria-label={s.batches}>
       <h2>{s.batches}</h2>
@@ -425,8 +440,8 @@
                     )}
                   >
                     <span aria-hidden="true">{itemTypeIcon(item.itemType)}</span>
-                    {itemTypeLabel(item.itemType)} ·
-                    {resolveItemTitle(item.itemType, item.title)}
+                    {itemTypeLabel(item.itemType, langCur)} ·
+                    {resolveItemTitle(item.itemType, item.title, langCur)}
                     {#if itemState(item)}
                       · {itemState(item)}
                     {/if}
@@ -464,12 +479,14 @@
               "title" in openItem.metadata
               ? String((openItem.metadata as { title: unknown }).title ?? "")
               : "",
+            langCur,
           )}
         </h2>
         {#if route.screen === "document"}
           <DocumentScreen
             item={openItem}
             refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {:else if route.screen === "photo"}
           <PhotoScreen
@@ -492,10 +509,10 @@
   {:else if route.screen === "settings"}
     <section aria-label={s.settings}>
       <p><a href={hashFor({ screen: "batches" })}>{s.backToBatches}</a></p>
-      <h2>{s.settings}</h2>
-      <p class="placeholder">{s.settingsPlaceholder}</p>
+      <SettingsScreen />
     </section>
   {/if}
+  {/key}
 </main>
 
 <style>
@@ -572,11 +589,6 @@
   .hint {
     font-size: 0.85rem;
     color: #555;
-  }
-
-  .placeholder {
-    margin-top: 0.5rem;
-    font-style: italic;
   }
 
   ul {

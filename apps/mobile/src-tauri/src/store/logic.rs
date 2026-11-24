@@ -14,6 +14,9 @@ use rusqlite::{Connection, OptionalExtension};
 use super::db;
 use super::models::*;
 
+/// Max chars of the consent formula template (matches the package contract).
+const MAX_FORMULA_CHARS: usize = 2000;
+
 pub type StoreResult<T> = Result<T, String>;
 
 /// Partial update for `set_consent`. `None` keeps the current value, except
@@ -1286,6 +1289,14 @@ impl Store {
             Some(None) => return Ok(vec![]),
             _ => {}
         }
+        Self::candidates_locked(&conn, export_id)
+    }
+
+    /// Shared eligibility for the preview (`bulk_delete_candidates`) and the
+    /// real thing (`bulk_delete`): the receipt was confirmed, the item still
+    /// sits at the exported revision, it is not deleted, and (for
+    /// interviews) consent is still `granted`.
+    fn candidates_locked(conn: &Connection, export_id: &str) -> StoreResult<Vec<BulkCandidate>> {
         let mut stmt = conn
             .prepare(
                 "SELECT ei.item_id, ei.revision, i.type, i.revision, i.deleted
@@ -1322,6 +1333,132 @@ impl Store {
             });
         }
         Ok(out)
+    }
+
+    /// Every package touching this batch, newest last: date, fingerprint,
+    /// size, expected receipt and confirmation. The store keeps one row per
+    /// export; the zip bytes are measured on disk (files dir or cache) so a
+    /// deleted zip reads as 0 without hiding the record.
+    pub fn list_exports(&self, batch_id: &str) -> StoreResult<Vec<ExportListEntry>> {
+        let ids: Vec<String> = {
+            let conn = self.conn.lock().map_err(lock_err)?;
+            let exists: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM batches WHERE id = ?1",
+                    rusqlite::params![batch_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if exists.is_none() {
+                return Err("batch not found".to_string());
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT e.id, e.created_at FROM exports e
+                     JOIN export_items ei ON ei.export_id = e.id
+                     JOIN items i ON i.id = ei.item_id
+                     WHERE i.batch_id = ?1 ORDER BY e.created_at",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows: Vec<String> = stmt
+                .query_map(rusqlite::params![batch_id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.push(self.export_list_entry(&id)?);
+        }
+        Ok(out)
+    }
+
+    /// Bulk delete for one export (S2g): receipt confirmed, then delete
+    /// exactly the candidates — exported items still sitting at the exported
+    /// revision — plus their files, and finally the export zip itself. The
+    /// export rows go with the zip; anything else (changed after export,
+    /// never exported, pending/denied) stays for a manual delete. Never
+    /// automatic: the UI asks for an explicit tap before calling this.
+    pub fn bulk_delete(&self, export_id: &str) -> StoreResult<Vec<String>> {
+        let confirmed: Option<String> = {
+            let conn = self.conn.lock().map_err(lock_err)?;
+            conn.query_row(
+                "SELECT confirmed_at FROM exports WHERE id = ?1",
+                rusqlite::params![export_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "export not found".to_string())?
+        };
+        if confirmed.is_none() {
+            return Err("export is not confirmed".to_string());
+        }
+        let candidates = self.bulk_delete_candidates(export_id)?;
+        let ids: Vec<String> = candidates.into_iter().map(|c| c.item_id).collect();
+        for id in &ids {
+            self.delete_item(id)?;
+        }
+        self.remove_export_and_zip(export_id)?;
+        Ok(ids)
+    }
+
+    /// «Borrar paquete»: deletes only the export zip file (and its rows),
+    /// never the items. The UI asks for an explicit confirmation first.
+    pub fn delete_export(&self, export_id: &str) -> StoreResult<()> {
+        self.remove_export_and_zip(export_id)
+    }
+
+    /// Consent formula template for Ajustes (S2h): stores the text and
+    /// auto-increments the version exactly when the text changes. Same text
+    /// keeps the version; anything over 2000 chars is rejected.
+    pub fn set_consent_formula(&self, formula: &str) -> StoreResult<ConsentFormula> {
+        if formula.chars().count() > MAX_FORMULA_CHARS {
+            return Err("formula is too long (max 2000 chars)".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let current: String = conn
+            .query_row("SELECT value FROM settings WHERE key = 'consent.formula'", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let version: i64 = conn
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'consent.formula_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(1);
+        let version = version.max(1);
+        if current == formula {
+            return Ok(ConsentFormula {
+                formula: current,
+                formula_version: version,
+            });
+        }
+        let next = version + 1;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('consent.formula', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![formula],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('consent.formula_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![next.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(ConsentFormula {
+            formula: formula.to_string(),
+            formula_version: next,
+        })
     }
 
     // -- private helpers ------------------------------------------------
@@ -1806,6 +1943,65 @@ impl Store {
             confirmed_at,
             items,
         })
+    }
+
+    fn export_list_entry(&self, export_id: &str) -> StoreResult<ExportListEntry> {
+        let record = self.get_export(export_id)?;
+        Ok(ExportListEntry {
+            id: record.id,
+            created_at: record.created_at,
+            zip_rel_path: record.zip_rel_path.clone(),
+            fingerprint: record.fingerprint,
+            expected_receipt: record.expected_receipt,
+            confirmed_at: record.confirmed_at,
+            size_bytes: self.zip_size(&record.zip_rel_path),
+            item_count: record.items.len() as i64,
+            items: record.items,
+        })
+    }
+
+    /// On-disk bytes of an export zip (files dir or cache export dir); 0
+    /// when the user already deleted the file.
+    fn zip_size(&self, zip_rel_path: &str) -> u64 {
+        let abs = self.files_dir.join(zip_rel_path);
+        if let Ok(meta) = std::fs::metadata(&abs) {
+            return meta.len();
+        }
+        if let Some(cache) = self.cache_dir() {
+            if let Ok(meta) = std::fs::metadata(cache.join(zip_rel_path)) {
+                return meta.len();
+            }
+        }
+        0
+    }
+
+    /// Removes the zip file (best effort: it may already be gone) and then
+    /// its `export_items` + `exports` rows. Items are never touched here.
+    fn remove_export_and_zip(&self, export_id: &str) -> StoreResult<()> {
+        let record = self.get_export(export_id)?;
+        let mut bases = vec![self.files_dir()];
+        if let Some(cache) = self.cache_dir() {
+            bases.push(cache);
+        }
+        for base in bases {
+            let path = base.join(&record.zip_rel_path);
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "DELETE FROM export_items WHERE export_id = ?1",
+            rusqlite::params![export_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute("DELETE FROM exports WHERE id = ?1", rusqlite::params![export_id])
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("export not found".to_string());
+        }
+        Ok(())
     }
 }
 

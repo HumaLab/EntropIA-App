@@ -163,6 +163,31 @@ pub struct BulkCandidate {
     pub revision: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportListEntry {
+    pub id: String,
+    pub created_at: String,
+    pub zip_rel_path: String,
+    pub fingerprint: String,
+    pub expected_receipt: String,
+    pub confirmed_at: Option<String>,
+    /// On-disk bytes of the zip (0 when the file is already gone).
+    pub size_bytes: u64,
+    pub item_count: i64,
+    pub items: Vec<ExportItem>,
+}
+
+/// Consent formula template in Ajustes plus its version, which bumps once
+/// per text change (S2h). Interviews snapshot both when the consent is
+/// granted, so the package carries the exact text that was read on site.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentFormula {
+    pub formula: String,
+    pub formula_version: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

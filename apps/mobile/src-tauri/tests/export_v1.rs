@@ -420,7 +420,14 @@ fn export_refuses_over_limits() {
 
 #[test]
 fn export_zip_name_is_sanitized() {
-    assert_eq!(export_zip_name("Archivo General, caja 12", "abc"), "Archivo General, caja 12.entropia.zip");
+    // L7: `<lote>-<yyyymmdd-hhmm>.entropia.zip`, sanitized.
+    let name = export_zip_name("Archivo General, caja 12", "abc");
+    assert!(name.starts_with("Archivo General, caja 12-"), "got: {name}");
+    assert!(name.ends_with(".entropia.zip"), "got: {name}");
+    let stamp = name
+        .trim_start_matches("Archivo General, caja 12-")
+        .trim_end_matches(".entropia.zip");
+    assert_eq!(stamp.len(), 13, "stamp must be yyyymmdd-hhmm, got: {stamp}");
     let tricky = export_zip_name("a/b\\c:d*e?\"<>|", "fallback-id");
     assert!(!tricky.contains('/'));
     assert!(!tricky.contains('\\'));

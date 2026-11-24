@@ -783,3 +783,233 @@ fn new_capture_without_title_gets_default_title() {
         .unwrap();
     assert_eq!(f.store.get_item(&blank.id).unwrap().metadata["title"], "Documento sin título");
 }
+
+#[test]
+fn export_zip_name_carries_timestamp_and_never_overwrites() {
+    use crate::export::{build_package, export_zip_name, export_zip_name_with_stamp};
+
+    // Pure: sanitized stem + explicit stamp.
+    let name = export_zip_name_with_stamp("Archivo General, caja 12", "abc", "20261124-0315");
+    assert_eq!(name, "Archivo General, caja 12-20261124-0315.entropia.zip");
+    let tricky = export_zip_name_with_stamp("a/b\\c:d", "id", "20261124-0315");
+    assert!(!tricky.contains('/'));
+    assert!(!tricky.contains('\\'));
+    assert!(tricky.contains("20261124-0315"));
+    assert!(tricky.ends_with(".entropia.zip"));
+
+    // Live: the default name carries a `yyyymmdd-hhmm` stamp.
+    let live = export_zip_name("caja 12", "abc");
+    assert!(live.starts_with("caja 12-"));
+    assert!(live.ends_with(".entropia.zip"));
+    let stamp = live
+        .trim_start_matches("caja 12-")
+        .trim_end_matches(".entropia.zip");
+    assert_eq!(stamp.len(), 13, "stamp must be yyyymmdd-hhmm, got {stamp}");
+    assert!(stamp[..8].bytes().all(|b| b.is_ascii_digit()));
+    assert_eq!(&stamp[8..9], "-");
+    assert!(stamp[9..].bytes().all(|b| b.is_ascii_digit()));
+
+    // Two builds of the same batch never share a path, even in the same minute.
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let photo = f.capture("p.jpg", &[1, 2, 3, 4, 5]);
+    f.store.add_page(&doc, &photo).unwrap();
+    let first = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let second = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    assert_ne!(first.zip_rel, second.zip_rel);
+    assert!(cache.join(&first.zip_rel).is_file());
+    assert!(cache.join(&second.zip_rel).is_file());
+}
+
+#[test]
+fn receipt_confirm_normalizes_case_and_spaces() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let d1 = f.doc(&batch);
+    let zip = f.capture("exports/lote.zip", &[0; 512]);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    let export = f.store.record_export(&rel, "01234567", vec![d1]).unwrap();
+    assert!(export.confirmed_at.is_none());
+    // Uppercase with surrounding spaces still confirms.
+    let typed = format!("  {}  ", export.expected_receipt.to_uppercase());
+    let confirmed = f.store.confirm_receipt(&export.id, &typed).unwrap();
+    assert!(confirmed.confirmed_at.is_some());
+    // A wrong code never confirms.
+    let f2 = Fixture::new();
+    let b2 = f2.batch("otra");
+    let d2 = f2.doc(&b2);
+    let z2 = f2.capture("exports/lote.zip", &[1; 512]);
+    let r2 = z2
+        .strip_prefix(f2.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    let e2 = f2.store.record_export(&r2, "89abcdef", vec![d2]).unwrap();
+    assert!(f2.store.confirm_receipt(&e2.id, "  00000000  ").is_err());
+    assert!(f2.store.get_export(&e2.id).unwrap().confirmed_at.is_none());
+}
+
+#[test]
+fn list_exports_shows_batch_packages_with_size_and_confirmation() {
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(cache.join("export")).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let bytes = vec![9u8; 1024];
+    std::fs::write(cache.join("export/lote.zip"), &bytes).unwrap();
+    let export = f
+        .store
+        .record_export("export/lote.zip", "00112233", vec![doc.clone()])
+        .unwrap();
+    let listed = f.store.list_exports(&batch).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, export.id);
+    assert_eq!(listed[0].size_bytes, 1024);
+    assert_eq!(listed[0].item_count, 1);
+    assert_eq!(listed[0].fingerprint, "00112233");
+    assert_eq!(listed[0].expected_receipt, export.expected_receipt);
+    assert_eq!(listed[0].confirmed_at, None);
+    assert_eq!(listed[0].items.len(), 1);
+    assert_eq!(listed[0].items[0].item_id, doc);
+    // After confirming, the listing shows it.
+    f.store.confirm_receipt(&export.id, &export.expected_receipt).unwrap();
+    let listed = f.store.list_exports(&batch).unwrap();
+    assert!(listed[0].confirmed_at.is_some());
+    // Another batch sees none of this; unknown batches error.
+    let other = f.batch("otra");
+    assert!(f.store.list_exports(&other).unwrap().is_empty());
+    assert!(f.store.list_exports("missing-batch").is_err());
+}
+
+#[test]
+fn bulk_delete_removes_exactly_the_unchanged_exported_set_and_its_zip() {
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(cache.join("export")).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let keep = f.doc(&batch);
+    let changed = f.doc(&batch);
+    let photo = f.capture("p.jpg", &[1, 2, 3]);
+    f.store.add_page(&keep, &photo).unwrap();
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[5; 64]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
+    f.consent_grant(&iv, 10_000);
+    // Never exported: must survive any bulk delete.
+    let outsider = f.doc(&batch);
+    std::fs::write(cache.join("export/lote.zip"), vec![7u8; 256]).unwrap();
+    let export = f
+        .store
+        .record_export(
+            "export/lote.zip",
+            "89abcdef",
+            vec![keep.clone(), changed.clone(), iv.clone()],
+        )
+        .unwrap();
+    // Unconfirmed exports never delete in bulk.
+    assert!(f.store.bulk_delete(&export.id).is_err());
+    f.store.confirm_receipt(&export.id, &export.expected_receipt).unwrap();
+    // Change one item and restrict consent after the export: both drop out.
+    f.store
+        .update_ficha(&changed, Some(r#"{"title":"editado después"}"#), None)
+        .unwrap();
+    f.store
+        .set_consent(
+            &iv,
+            ConsentUpdate {
+                status: Some("denied".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let deleted = f.store.bulk_delete(&export.id).unwrap();
+    assert_eq!(deleted, vec![keep.clone()]);
+    // The kept item is gone with its bytes; the rest stays.
+    assert!(!std::path::Path::new(&photo).exists());
+    assert!(f.store.get_item(&keep).unwrap().deleted);
+    assert!(!f.store.get_item(&changed).unwrap().deleted);
+    assert!(!f.store.get_item(&iv).unwrap().deleted);
+    assert!(!f.store.get_item(&outsider).unwrap().deleted);
+    // The export zip is gone and its record with it; repeating fails.
+    assert!(!cache.join("export/lote.zip").exists());
+    assert!(f.store.get_export(&export.id).is_err());
+    assert!(f.store.bulk_delete(&export.id).is_err());
+}
+
+#[test]
+fn delete_export_removes_only_the_zip() {
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(cache.join("export")).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let photo = f.capture("p.jpg", &[1, 2, 3]);
+    f.store.add_page(&doc, &photo).unwrap();
+    std::fs::write(cache.join("export/lote.zip"), vec![7u8; 128]).unwrap();
+    let export = f
+        .store
+        .record_export("export/lote.zip", "aabbccdd", vec![doc.clone()])
+        .unwrap();
+    f.store.delete_export(&export.id).unwrap();
+    assert!(!cache.join("export/lote.zip").exists());
+    assert!(f.store.get_export(&export.id).is_err());
+    assert!(f.store.list_exports(&batch).unwrap().is_empty());
+    // Items and their bytes stay.
+    assert!(!f.store.get_item(&doc).unwrap().deleted);
+    assert!(std::path::Path::new(&photo).exists());
+    // Unknown exports error.
+    assert!(f.store.delete_export(&export.id).is_err());
+}
+
+#[test]
+fn space_used_counts_every_export_zip_once() {
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(cache.join("export")).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let photo = f.capture("p.jpg", &[7u8; 1024]);
+    f.store.add_page(&doc, &photo).unwrap();
+    std::fs::write(cache.join("export/a.zip"), vec![8u8; 2048]).unwrap();
+    std::fs::write(cache.join("export/b.zip"), vec![8u8; 512]).unwrap();
+    f.store.record_export("export/a.zip", "00112233", vec![doc.clone()]).unwrap();
+    f.store.record_export("export/b.zip", "44556677", vec![doc]).unwrap();
+    let batches = f.store.list_batches().unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].space_bytes, 1024 + 2048 + 512);
+}
+
+#[test]
+fn consent_formula_version_bumps_only_on_change() {
+    let f = Fixture::new();
+    let first = f.store.set_consent_formula("Hola {entrevistado}").unwrap();
+    assert_eq!(first.formula, "Hola {entrevistado}");
+    assert_eq!(first.formula_version, 2);
+    // Same text: no bump.
+    let same = f.store.set_consent_formula("Hola {entrevistado}").unwrap();
+    assert_eq!(same.formula_version, 2);
+    // New text: bump again, and interviews snapshot the new version.
+    let second = f.store.set_consent_formula("Otra fórmula {proyecto}").unwrap();
+    assert_eq!(second.formula_version, 3);
+    assert_eq!(f.store.get_setting("consent.formula").unwrap().as_deref(), Some("Otra fórmula {proyecto}"));
+    assert_eq!(
+        f.store.get_setting("consent.formula_version").unwrap().as_deref(),
+        Some("3")
+    );
+    // Too long is rejected and keeps the stored text.
+    assert!(f.store.set_consent_formula(&"x".repeat(2001)).is_err());
+    assert_eq!(f.store.get_setting("consent.formula").unwrap().as_deref(), Some("Otra fórmula {proyecto}"));
+}

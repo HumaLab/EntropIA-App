@@ -4,7 +4,10 @@
  * The store owns the order (`store_reorder_pages` requires every page
  * exactly once); everything decidable from the id list lives here so it
  * can be unit-tested without a phone. Reordering uses up/down buttons.
+ * Labels take the UI language (`es` default keeps callers working).
  */
+
+import type { Lang } from "./i18n";
 
 /** Move `pageId` one slot in `direction` (-1 up, +1 down). Never mutates. */
 export function movePage(ids: string[], pageId: string, direction: -1 | 1): string[] {
@@ -48,7 +51,8 @@ export function validateReorder(current: string[], ordered: string[]): ReorderEr
   return null;
 }
 
-/** Spanish page counter, e.g. `Página 1 de 3`. */
-export function pageLabel(index: number, total: number): string {
+/** Page counter, e.g. `Página 1 de 3` (`Page 1 of 3`). */
+export function pageLabel(index: number, total: number, lang: Lang = "es"): string {
+  if (lang === "en") return `Page ${index + 1} of ${total}`;
   return `Página ${index + 1} de ${total}`;
 }

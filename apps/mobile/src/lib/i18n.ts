@@ -141,6 +141,62 @@ export const es = {
   exportNoContent: "No hay contenido para exportar: agregá páginas, fotos o entrevistas con consentimiento otorgado.",
   exportEmptyExcluded: "Todo lo capturado viaja en el paquete.",
   exportPlaceholder: "La exportación del paquete llega en la T6.",
+  versionLabel: "Versión",
+  packagesTitle: "Paquetes",
+  noPackages: "Todavía no hay paquetes de este lote.",
+  packageDate: "Fecha",
+  packageConfirmed: "Confirmado",
+  packageUnconfirmed: "Sin confirmar",
+  receiptPrompt: "Código de acuse (8 caracteres)",
+  receiptPlaceholder: "p. ej. 6408fdc5",
+  receiptInvalid: "El código tiene que tener 8 caracteres hexadecimales.",
+  confirmReceipt: "Confirmar acuse",
+  receiptMismatch:
+    "El código no coincide: la importación fue parcial, no se borró nada en bloque. Cada ítem se puede borrar a mano, con aviso.",
+  receiptConfirmedNote: "Acuse confirmado: ya se puede borrar lo que viajó.",
+  bulkDelete: "Borrar lo que viajó",
+  bulkDeleteArmed: "Tocá de nuevo para confirmar el borrado",
+  bulkWillDelete: "Se borrarán",
+  bulkStays: "Quedan en el teléfono",
+  bulkDeleted: "Borrado en bloque.",
+  bulkNothing:
+    "Nada para borrar: todo cambió después de exportar o perdió el consentimiento.",
+  changedAfterExport: "cambió después de exportar",
+  consentLost: "sin consentimiento otorgado",
+  alreadyDeleted: "ya borrado",
+  deletePackage: "Borrar paquete",
+  deletePackageArmed: "Tocá de nuevo para borrar solo el zip",
+  packageDeleted: "Paquete borrado (solo el zip).",
+  deleteItemArmed: "Tocá de nuevo para borrar",
+  deleteDocument: "Borrar documento",
+  travelWarning:
+    "Este registro nunca viajó en un paquete confirmado: si lo borrás, se pierde.",
+  consentFormulaLabel: "Fórmula de consentimiento",
+  consentFormulaHelp:
+    "Se usan {entrevistado}, {proyecto} y {fecha} al leerla en la entrevista.",
+  formulaVersionLabel: "Versión de la fórmula",
+  formulaSaved: "Fórmula guardada.",
+  formulaTooLong: "La fórmula no puede pasar los 2000 caracteres.",
+  defaultsTitle: "Datos por defecto de la ficha",
+  defaultName: "Nombre (creador/entrevistador)",
+  defaultCoverage: "Lugar",
+  defaultLanguage: "Idioma",
+  defaultSource: "Procedencia (archivo, fondo, caja)",
+  defaultRights: "Derechos",
+  defaultsSaved: "Valores por defecto guardados.",
+  gpsLabel: "GPS",
+  gpsOn: "Prendido",
+  gpsOff: "Apagado",
+  gpsHelp:
+    "Apagado por defecto. Cuando está prendido, las capturas pueden guardar la ubicación.",
+  gpsSoon: "Próximamente: la escritura de ubicación de CameraX sigue desactivada.",
+  languageLabel: "Idioma de la app",
+  languageSaved: "Idioma actualizado.",
+  defaultMarkerText: "Marcador",
+  defaultUserName: "Usuario",
+  itemDeleted: "Registro borrado.",
+  confirmBulkQ: "¿Borrar los registros listados y el zip?",
+  confirmPackageQ: "¿Borrar solo el zip del paquete?",
   settingsPlaceholder: "Los ajustes de idioma y valores por defecto llegan en la T8.",
   loading: "Cargando…",
   loadError: "No se pudo cargar. Reintentá.",
@@ -286,6 +342,61 @@ export const en: Strings = {
   exportNoContent: "Nothing to export: add pages, photos or granted interviews.",
   exportEmptyExcluded: "Everything captured travels in the package.",
   exportPlaceholder: "Package export arrives in T6.",
+  versionLabel: "Version",
+  packagesTitle: "Packages",
+  noPackages: "No packages for this batch yet.",
+  packageDate: "Date",
+  packageConfirmed: "Confirmed",
+  packageUnconfirmed: "Unconfirmed",
+  receiptPrompt: "Receipt code (8 characters)",
+  receiptPlaceholder: "e.g. 6408fdc5",
+  receiptInvalid: "The code must be 8 hex characters.",
+  confirmReceipt: "Confirm receipt",
+  receiptMismatch:
+    "The code does not match: the import was partial, nothing was bulk-deleted. Each item can still be deleted by hand, with a warning.",
+  receiptConfirmedNote: "Receipt confirmed: what travelled can now be deleted.",
+  bulkDelete: "Delete what travelled",
+  bulkDeleteArmed: "Tap again to confirm deletion",
+  bulkWillDelete: "Will be deleted",
+  bulkStays: "Stay on the phone",
+  bulkDeleted: "Bulk-deleted.",
+  bulkNothing:
+    "Nothing to delete: everything changed after the export or lost consent.",
+  changedAfterExport: "changed after export",
+  consentLost: "consent no longer granted",
+  alreadyDeleted: "already deleted",
+  deletePackage: "Delete package",
+  deletePackageArmed: "Tap again to delete only the zip",
+  packageDeleted: "Package deleted (zip only).",
+  deleteItemArmed: "Tap again to delete",
+  deleteDocument: "Delete document",
+  travelWarning:
+    "This record never travelled in a confirmed package: deleting it loses it.",
+  consentFormulaLabel: "Consent formula",
+  consentFormulaHelp:
+    "Uses {entrevistado}, {proyecto} and {fecha} when read in the interview.",
+  formulaVersionLabel: "Formula version",
+  formulaSaved: "Formula saved.",
+  formulaTooLong: "The formula cannot exceed 2000 characters.",
+  defaultsTitle: "Default record values",
+  defaultName: "Name (creator/interviewer)",
+  defaultCoverage: "Place",
+  defaultLanguage: "Language",
+  defaultSource: "Source (archive, collection, box)",
+  defaultRights: "Rights",
+  defaultsSaved: "Defaults saved.",
+  gpsLabel: "GPS",
+  gpsOn: "On",
+  gpsOff: "Off",
+  gpsHelp: "Off by default. When on, captures may record the location.",
+  gpsSoon: "Coming soon: CameraX location writing is still off.",
+  languageLabel: "App language",
+  languageSaved: "Language updated.",
+  defaultMarkerText: "Marker",
+  defaultUserName: "User",
+  itemDeleted: "Record deleted.",
+  confirmBulkQ: "Delete the listed records and the zip?",
+  confirmPackageQ: "Delete only the package zip?",
   settingsPlaceholder: "Language and default settings arrive in T8.",
   loading: "Loading…",
   loadError: "Could not load. Try again.",
@@ -297,8 +408,26 @@ export const en: Strings = {
 /** Active language; Spanish until T8 adds the switch. */
 export let lang: Lang = "es";
 
+type LangListener = () => void;
+const langListeners = new Set<LangListener>();
+
 export function setLang(next: Lang): void {
+  if (lang === next) return;
   lang = next;
+  for (const listener of [...langListeners]) listener();
+}
+
+/** Current language value (live module binding read). */
+export function getLang(): Lang {
+  return lang;
+}
+
+/** Subscribe to language changes; returns an unsubscribe function. */
+export function subscribeLang(listener: LangListener): () => void {
+  langListeners.add(listener);
+  return () => {
+    langListeners.delete(listener);
+  };
 }
 
 export function stringsFor(language: Lang): Strings {

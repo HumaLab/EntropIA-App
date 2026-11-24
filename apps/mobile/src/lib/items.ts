@@ -1,8 +1,11 @@
 /**
  * Pure item helpers (T2, S2b): type labels, fallback titles, state lines
  * and capture dates. Everything here derives from store rows so it can be
- * unit-tested without a phone.
+ * unit-tested without a phone. Labels take the UI language (`es` default
+ * keeps every existing caller working).
  */
+
+import type { Lang } from "./i18n";
 
 export type ItemType = "document" | "photo" | "interview";
 
@@ -13,8 +16,20 @@ export interface ItemStateInput {
   pageCount?: number;
 }
 
-/** Spanish label for the item type. */
-export function itemTypeLabel(itemType: string): string {
+/** Label for the item type. */
+export function itemTypeLabel(itemType: string, lang: Lang = "es"): string {
+  if (lang === "en") {
+    switch (itemType) {
+      case "document":
+        return "Document";
+      case "photo":
+        return "Photo";
+      case "interview":
+        return "Interview";
+      default:
+        return "Other";
+    }
+  }
   switch (itemType) {
     case "document":
       return "Documento";
@@ -41,18 +56,20 @@ export function itemTypeIcon(itemType: string): string {
   }
 }
 
-/** Spanish fallback title when the ficha has no title yet. */
-export function defaultItemTitle(itemType: string): string {
-  return `${itemTypeLabel(itemType)} sin título`;
+/** Fallback title when the ficha has no title yet. */
+export function defaultItemTitle(itemType: string, lang: Lang = "es"): string {
+  if (lang === "en") return `${itemTypeLabel(itemType, lang)} without title`;
+  return `${itemTypeLabel(itemType, lang)} sin título`;
 }
 
 /** Ficha title when present, trimmed; otherwise the type default. */
 export function resolveItemTitle(
   itemType: string,
   title: string | null | undefined,
+  lang: Lang = "es",
 ): string {
   const clean = (title ?? "").trim();
-  return clean.length > 0 ? clean : defaultItemTitle(itemType);
+  return clean.length > 0 ? clean : defaultItemTitle(itemType, lang);
 }
 
 /**
@@ -60,21 +77,23 @@ export function resolveItemTitle(
  * («Grabando», «Interrumpida») and then the consent state; documents show
  * their page count; photos carry no state (`null`).
  */
-export function itemStateLabel(state: ItemStateInput): string | null {
+export function itemStateLabel(state: ItemStateInput, lang: Lang = "es"): string | null {
+  const en = lang === "en";
   if (state.itemType === "interview") {
-    if (state.recording === "recording") return "Grabando";
-    if (state.recording === "interrupted") return "Interrumpida";
+    if (state.recording === "recording") return en ? "Recording" : "Grabando";
+    if (state.recording === "interrupted") return en ? "Interrupted" : "Interrumpida";
     switch (state.consentStatus) {
       case "granted":
-        return "Consentimiento otorgado";
+        return en ? "Granted consent" : "Consentimiento otorgado";
       case "denied":
-        return "Consentimiento denegado";
+        return en ? "Denied consent" : "Consentimiento denegado";
       default:
-        return "Consentimiento pendiente";
+        return en ? "Pending consent" : "Consentimiento pendiente";
     }
   }
   if (state.itemType === "document") {
     const count = Math.max(0, state.pageCount ?? 0);
+    if (en) return count === 1 ? "1 page" : `${count} pages`;
     return count === 1 ? "1 página" : `${count} páginas`;
   }
   return null;

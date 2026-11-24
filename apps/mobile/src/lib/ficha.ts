@@ -154,8 +154,14 @@ export function validateFicha(metadata: FichaInput, itemType: ItemType): FichaEr
 
 export interface FichaDefaults {
   creator?: string;
+  /** Alias read by InterviewScreen for the default interviewer name. */
+  interviewer?: string;
+  /** Legacy alias, also read by InterviewScreen. */
+  investigator?: string;
   coverage?: string;
   language?: string;
+  source?: string;
+  rights?: string;
 }
 
 /**

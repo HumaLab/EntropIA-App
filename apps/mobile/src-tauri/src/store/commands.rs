@@ -5,8 +5,8 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::store::logic::{ConsentUpdate, Store};
 use crate::store::models::{
-    Batch, BatchSummary, BulkCandidate, ConsentState, ExportRecord, FileRow, ItemDetail,
-    ItemSummary, Marker, PageDetail,
+    Batch, BatchSummary, BulkCandidate, ConsentFormula, ConsentState, ExportListEntry, ExportRecord,
+    FileRow, ItemDetail, ItemSummary, Marker, PageDetail,
 };
 
 fn store(app: &AppHandle<tauri::Wry>) -> Result<State<'_, Store>, String> {
@@ -250,4 +250,33 @@ pub fn store_bulk_delete_candidates(
     export_id: String,
 ) -> Result<Vec<BulkCandidate>, String> {
     store(&app).map_err(err)?.bulk_delete_candidates(&export_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_list_exports(
+    app: AppHandle<tauri::Wry>,
+    batch_id: String,
+) -> Result<Vec<ExportListEntry>, String> {
+    store(&app).map_err(err)?.list_exports(&batch_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_bulk_delete(
+    app: AppHandle<tauri::Wry>,
+    export_id: String,
+) -> Result<Vec<String>, String> {
+    store(&app).map_err(err)?.bulk_delete(&export_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_delete_export(app: AppHandle<tauri::Wry>, export_id: String) -> Result<(), String> {
+    store(&app).map_err(err)?.delete_export(&export_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_set_consent_formula(
+    app: AppHandle<tauri::Wry>,
+    formula: String,
+) -> Result<ConsentFormula, String> {
+    store(&app).map_err(err)?.set_consent_formula(&formula)
 }

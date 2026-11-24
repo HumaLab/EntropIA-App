@@ -107,6 +107,12 @@ describe("recording and paused states", () => {
     expect(stateLabel("paused", false)).toBe("En pausa");
     expect(stateLabel("idle", true)).toBe("Iniciando…");
   });
+
+  it("labels each state in English when asked", () => {
+    expect(stateLabel("idle", false, "en")).toBe("Stopped");
+    expect(stateLabel("recording", false, "en")).toBe("Recording");
+    expect(stateLabel("idle", true, "en")).toBe("Starting…");
+  });
 });
 
 describe("start latch terminal deadline (R3-start-latch)", () => {

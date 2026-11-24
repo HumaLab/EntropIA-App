@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { formatSpace } from "./batches";
-  import { currentStrings } from "./i18n";
+  import { currentStrings, getLang, lang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import {
     buildExportPackage,
     canBuildPackage,
@@ -10,11 +11,22 @@
     exportSummaryLine,
     fetchExportPlan,
     formatFingerprint,
+    isReceiptCodeValid,
+    normalizeReceiptCode,
     progressPercent,
     type ExportDone,
+    type ExportPackage,
     type ExportPlan,
   } from "./export";
-  import { itemTypeLabel } from "./items";
+  import { formatItemDate, itemTypeLabel } from "./items";
+  import {
+    bulkDelete,
+    bulkDeleteCandidates,
+    confirmReceipt,
+    deleteExport,
+    getItem,
+    listExports,
+  } from "./store";
   import { saveExport, shareExport } from "./capture";
 
   const s = currentStrings();
@@ -32,23 +44,204 @@
   let shareError = $state<string | null>(null);
   let savedNote = $state<string | null>(null);
 
-  function message(error: unknown): string {
-    if (typeof error === "string") return error;
-    if (error !== null && typeof error === "object" && "message" in error) {
-      return String((error as { message: unknown }).message);
-    }
-    return String(error);
+  interface StayRow {
+    id: string;
+    title: string;
+    reason: "changed" | "consent" | "deleted";
+    exportedRevision: number;
+    currentRevision: number | null;
+  }
+
+  interface PackageView {
+    pkg: ExportPackage;
+    code: string;
+    confirmBusy: boolean;
+    confirmError: string | null;
+    mismatch: boolean;
+    candidates: { id: string; title: string; revision: number }[];
+    stays: StayRow[];
+    detailLoaded: boolean;
+    detailError: string | null;
+    bulkArmed: boolean;
+    bulkBusy: boolean;
+    bulkDone: boolean;
+    deleteArmed: boolean;
+    deleteBusy: boolean;
+  }
+
+  let packages = $state<PackageView[]>([]);
+  let packagesNote = $state<string | null>(null);
+
+  function failureMessage(failure: unknown): string {
+    return friendlyBackendError(failure, getLang());
   }
 
   async function load(): Promise<void> {
     loading = true;
     loadError = null;
     try {
-      plan = await fetchExportPlan(batchId);
+      const [freshPlan, freshPackages] = await Promise.all([
+        fetchExportPlan(batchId),
+        listExports(batchId).catch(() => [] as ExportPackage[]),
+      ]);
+      plan = freshPlan;
+      packages = freshPackages.map((pkg) => ({
+        pkg,
+        code: "",
+        confirmBusy: false,
+        confirmError: null,
+        mismatch: false,
+        candidates: [],
+        stays: [],
+        detailLoaded: false,
+        detailError: null,
+        bulkArmed: false,
+        bulkBusy: false,
+        bulkDone: false,
+        deleteArmed: false,
+        deleteBusy: false,
+      }));
+      for (const view of packages) {
+        if (view.pkg.confirmedAt !== null) void loadDetail(view);
+      }
     } catch (error) {
-      loadError = message(error);
+      loadError = failureMessage(error);
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadDetail(view: PackageView): Promise<void> {
+    view.detailError = null;
+    try {
+      const deletable = await bulkDeleteCandidates(view.pkg.id);
+      const deletableIds = new Set(deletable.map((c) => c.itemId));
+      const candidates: PackageView["candidates"] = [];
+      const stays: StayRow[] = [];
+      for (const entry of view.pkg.items) {
+        const detail = await getItem(entry.itemId);
+        const title =
+          typeof detail.metadata === "object" &&
+          detail.metadata !== null &&
+          "title" in detail.metadata
+            ? String((detail.metadata as { title: unknown }).title ?? entry.itemId)
+            : entry.itemId;
+        if (deletableIds.has(entry.itemId)) {
+          candidates.push({ id: entry.itemId, title, revision: entry.revision });
+          continue;
+        }
+        if (detail.deleted) {
+          stays.push({
+            id: entry.itemId,
+            title,
+            reason: "deleted",
+            exportedRevision: entry.revision,
+            currentRevision: null,
+          });
+        } else if (detail.revision !== entry.revision) {
+          stays.push({
+            id: entry.itemId,
+            title,
+            reason: "changed",
+            exportedRevision: entry.revision,
+            currentRevision: detail.revision,
+          });
+        } else {
+          stays.push({
+            id: entry.itemId,
+            title,
+            reason: "consent",
+            exportedRevision: entry.revision,
+            currentRevision: detail.revision,
+          });
+        }
+      }
+      // Items deleted from disk entirely (no tombstone row) read as stays.
+      view.candidates = candidates;
+      view.stays = stays;
+      view.detailLoaded = true;
+      packages = [...packages];
+    } catch (error) {
+      view.detailError = failureMessage(error);
+      packages = [...packages];
+    }
+  }
+
+  function stayReason(row: StayRow): string {
+    if (row.reason === "deleted") return s.alreadyDeleted;
+    if (row.reason === "changed")
+      return `${s.changedAfterExport} (rev ${row.exportedRevision} → ${row.currentRevision})`;
+    return s.consentLost;
+  }
+
+  async function confirm(view: PackageView): Promise<void> {
+    if (view.confirmBusy) return;
+    view.confirmBusy = true;
+    view.confirmError = null;
+    view.mismatch = false;
+    try {
+      if (!isReceiptCodeValid(view.code)) {
+        view.confirmError = s.receiptInvalid;
+        return;
+      }
+      const record = await confirmReceipt(view.pkg.id, normalizeReceiptCode(view.code));
+      view.pkg = { ...view.pkg, confirmedAt: record.confirmedAt };
+      packages = [...packages];
+      await loadDetail(view);
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error ?? "");
+      if (raw.includes("does not match")) {
+        // Partial import: delete nothing in bulk, keep every manual path.
+        view.mismatch = true;
+      } else {
+        view.confirmError = failureMessage(error);
+      }
+    } finally {
+      view.confirmBusy = false;
+      packages = [...packages];
+    }
+  }
+
+  async function runBulkDelete(view: PackageView): Promise<void> {
+    if (view.bulkBusy) return;
+    if (!view.bulkArmed) {
+      view.bulkArmed = true;
+      packages = [...packages];
+      return;
+    }
+    view.bulkBusy = true;
+    try {
+      await bulkDelete(view.pkg.id);
+      view.bulkDone = true;
+      packagesNote = s.bulkDeleted;
+      await load();
+    } catch (error) {
+      view.detailError = failureMessage(error);
+      view.bulkArmed = false;
+    } finally {
+      view.bulkBusy = false;
+      packages = [...packages];
+    }
+  }
+
+  async function runDeletePackage(view: PackageView): Promise<void> {
+    if (view.deleteBusy) return;
+    if (!view.deleteArmed) {
+      view.deleteArmed = true;
+      packages = [...packages];
+      return;
+    }
+    view.deleteBusy = true;
+    try {
+      await deleteExport(view.pkg.id);
+      packagesNote = s.packageDeleted;
+      await load();
+    } catch (error) {
+      view.detailError = failureMessage(error);
+      view.deleteArmed = false;
+    } finally {
+      view.deleteBusy = false;
+      packages = [...packages];
     }
   }
 
@@ -60,9 +253,9 @@
     progress = { current: 0, total: 1 };
     try {
       done = await buildExportPackage(batchId);
-      plan = await fetchExportPlan(batchId);
+      await load();
     } catch (error) {
-      buildError = message(error);
+      buildError = failureMessage(error);
     } finally {
       building = false;
     }
@@ -76,7 +269,7 @@
     try {
       await shareExport(exportFileName(done.zipRelPath));
     } catch (error) {
-      shareError = message(error);
+      shareError = failureMessage(error);
     } finally {
       shareBusy = false;
     }
@@ -91,7 +284,7 @@
       await saveExport(exportFileName(done.zipRelPath));
       savedNote = s.exportSaved;
     } catch (error) {
-      shareError = message(error);
+      shareError = failureMessage(error);
     } finally {
       shareBusy = false;
     }
@@ -127,7 +320,7 @@
     <button onclick={() => void load()}>{s.retry}</button>
   {:else}
     {@const p = plan}
-    <p>{exportSummaryLine(p)}</p>
+    <p>{exportSummaryLine(p, lang)}</p>
     <h3>{s.exportToExport} ({p.toExport.length})</h3>
     {#if p.toExport.length === 0}
       <p>{s.exportNoContent}</p>
@@ -135,7 +328,7 @@
       <ul>
         {#each p.toExport as item (item.id)}
           <li>
-            {itemTypeLabel(item.itemType)} · {item.title} · {s.revisionLabel}
+            {itemTypeLabel(item.itemType, lang)} · {item.title} · {s.revisionLabel}
             {item.revision} · {formatSpace(item.bytes)}
           </li>
         {/each}
@@ -147,7 +340,7 @@
     {:else}
       <ul>
         {#each p.excluded as item (item.id)}
-          <li>{itemTypeLabel(item.itemType)} · {item.title} · {item.reason}</li>
+          <li>{itemTypeLabel(item.itemType, lang)} · {item.title} · {item.reason}</li>
         {/each}
       </ul>
     {/if}
@@ -180,6 +373,126 @@
         <p>{savedNote}</p>
       {/if}
     {/if}
+
+    <h3>{s.packagesTitle} ({packages.length})</h3>
+    {#if packagesNote}
+      <p>{packagesNote}</p>
+    {/if}
+    {#if packages.length === 0}
+      <p>{s.noPackages}</p>
+    {:else}
+      <ul class="packages">
+        {#each packages as view (view.pkg.id)}
+          <li>
+            <p class="pkg-name">{exportFileName(view.pkg.zipRelPath)}</p>
+            <p>
+              {s.packageDate}: {formatItemDate(view.pkg.createdAt)} ·
+              {s.exportFingerprint}: {formatFingerprint(view.pkg.fingerprint)} ·
+              {s.exportSize}: {formatSpace(view.pkg.sizeBytes)} ·
+              {s.exportReceipt}: {formatFingerprint(view.pkg.expectedReceipt)} ·
+              {view.pkg.confirmedAt !== null ? s.packageConfirmed : s.packageUnconfirmed}
+            </p>
+            {#if view.pkg.confirmedAt === null}
+              <label>
+                {s.receiptPrompt}
+                <input
+                  type="text"
+                  bind:value={view.code}
+                  placeholder={s.receiptPlaceholder}
+                  maxlength={8}
+                  inputmode="text"
+                  autocomplete="off"
+                  disabled={view.confirmBusy}
+                />
+              </label>
+              <div class="buttons">
+                <button onclick={() => void confirm(view)} disabled={view.confirmBusy}>
+                  {s.confirmReceipt}
+                </button>
+              </div>
+              {#if view.mismatch}
+                <p class="error" role="alert">{s.receiptMismatch}</p>
+              {/if}
+              {#if view.confirmError}
+                <p class="error" role="alert">{view.confirmError}</p>
+              {/if}
+            {:else}
+              <p>{s.receiptConfirmedNote}</p>
+              {#if view.detailError}
+                <p class="error" role="alert">{view.detailError}</p>
+              {:else if !view.detailLoaded}
+                <p>{s.loading}</p>
+              {:else}
+                <h4>{s.bulkDelete}</h4>
+                {#if view.candidates.length === 0}
+                  <p>{s.bulkNothing}</p>
+                {:else}
+                  <p>{s.confirmBulkQ}</p>
+                  <p>{s.bulkWillDelete}:</p>
+                  <ul>
+                    {#each view.candidates as candidate (candidate.id)}
+                      <li>
+                        {candidate.title} · {s.revisionLabel}
+                        {candidate.revision}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if view.stays.length > 0}
+                  <p>{s.bulkStays}:</p>
+                  <ul>
+                    {#each view.stays as stay (stay.id)}
+                      <li>{stay.title} · {stayReason(stay)}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if view.candidates.length > 0}
+                  <div class="buttons">
+                    <button
+                      onclick={() => void runBulkDelete(view)}
+                      disabled={view.bulkBusy}
+                    >
+                      {view.bulkArmed ? s.bulkDeleteArmed : s.bulkDelete}
+                    </button>
+                    {#if view.bulkArmed}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          view.bulkArmed = false;
+                          packages = [...packages];
+                        }}
+                        disabled={view.bulkBusy}>{s.cancel}</button
+                      >
+                    {/if}
+                  </div>
+                {/if}
+                {#if view.bulkDone}
+                  <p>{s.bulkDeleted}</p>
+                {/if}
+              {/if}
+            {/if}
+            <div class="buttons">
+              <button onclick={() => void runDeletePackage(view)} disabled={view.deleteBusy}>
+                {view.deleteArmed ? s.deletePackageArmed : s.deletePackage}
+              </button>
+              {#if view.deleteArmed}
+                <button
+                  type="button"
+                  onclick={() => {
+                    view.deleteArmed = false;
+                    packages = [...packages];
+                  }}
+                  disabled={view.deleteBusy}>{s.cancel}</button
+                >
+              {/if}
+            </div>
+            {#if view.deleteArmed && !view.pkg.confirmedAt}
+              <p class="hint">{s.confirmPackageQ}</p>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 </section>
 
@@ -193,6 +506,11 @@
     margin: 1rem 0 0;
   }
 
+  h4 {
+    font-size: 0.95rem;
+    margin: 0.75rem 0 0;
+  }
+
   .buttons {
     display: flex;
     gap: 0.5rem;
@@ -204,8 +522,26 @@
     font-size: 1rem;
   }
 
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-top: 0.5rem;
+  }
+
+  input {
+    padding: 0.5rem;
+    font-size: 1rem;
+    font-family: monospace;
+  }
+
   .error {
     color: #b00020;
+  }
+
+  .hint {
+    font-size: 0.85rem;
+    color: #555;
   }
 
   ul {
@@ -215,5 +551,20 @@
 
   li {
     margin-bottom: 0.25rem;
+  }
+
+  .packages {
+    list-style: none;
+    padding-left: 0;
+  }
+
+  .packages > li {
+    border-top: 1px solid #ccc;
+    padding-top: 0.5rem;
+  }
+
+  .pkg-name {
+    font-family: monospace;
+    overflow-wrap: anywhere;
   }
 </style>

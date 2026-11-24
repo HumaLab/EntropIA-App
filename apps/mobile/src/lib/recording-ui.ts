@@ -27,16 +27,26 @@ export const START_TIMEOUT_MS = 10_000;
  */
 export const START_TERMINAL_TIMEOUT_MS = 30_000;
 
+import type { Lang } from "./i18n";
+
 /** Error shown when a resolved start never leaves idle past the deadline. */
 export const START_LATCH_ERROR = "No se pudo iniciar la grabación; intentá de nuevo";
 
 /** Non-blocking note shown while a resolved start is still idle past the timeout. */
 export const SLOW_START_NOTE = "El servicio está tardando en iniciar…";
 
+/** State labels per language; Spanish keeps every existing caller working. */
 export const STATE_LABEL: Record<RecordingState, string> = {
   idle: "Detenida",
   recording: "Grabando",
   paused: "En pausa",
+  error: "Error",
+};
+
+const STATE_LABEL_EN: Record<RecordingState, string> = {
+  idle: "Stopped",
+  recording: "Recording",
+  paused: "Paused",
   error: "Error",
 };
 
@@ -104,15 +114,21 @@ export function formatClock(totalMs: number): string {
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
 
-/** Spanish label for an interrupted recording recovered up to `durationMs`. */
-export function interruptedLabel(durationMs: number): string {
+/** Label for an interrupted recording recovered up to `durationMs`. */
+export function interruptedLabel(durationMs: number, lang: Lang = "es"): string {
+  if (lang === "en") return `Interrupted · recovered up to ${formatClock(durationMs)}`;
   return `Interrumpida · recuperada hasta ${formatClock(durationMs)}`;
 }
 
-/** Spanish label for the state line. Never labels an active state as «Detenida». */
-export function stateLabel(state: RecordingState, starting: boolean): string {
-  if (starting && state === "idle") return "Iniciando…";
-  return STATE_LABEL[state];
+/** Label for the state line. Never labels an active state as stopped. */
+export function stateLabel(
+  state: RecordingState,
+  starting: boolean,
+  lang: Lang = "es",
+): string {
+  if (starting && state === "idle") return lang === "en" ? "Starting…" : "Iniciando…";
+  const table = lang === "en" ? STATE_LABEL_EN : STATE_LABEL;
+  return table[state];
 }
 
 /** Keep polling while a recording is active, failed, or being started. */

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { currentStrings } from "./i18n";
+  import { currentStrings, getLang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import {
     FICHA_FIELDS,
     applyFichaDefaults,
@@ -127,7 +128,7 @@
       saved = true;
       onSaved(detail);
     } catch (failure) {
-      error = failure instanceof Error ? failure.message : String(failure);
+      error = friendlyBackendError(failure, getLang());
     } finally {
       saving = false;
     }
