@@ -27,7 +27,7 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 | T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | hecha (falta tocarla en el teléfono) | cacd2ba, 0b4db1b |
 | T4 | Foto: CameraX, JPEG, ficha | S2d | worker | hecha (falta tocarla en el teléfono) | 0b4db1b |
 | T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | hecha y probada en el S22 | 371e2d6, 8557d75 |
-| T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | pendiente | — |
+| T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | hecha y validada con un paquete real del S22 | 0e4420d, cf15ebe |
 | T7 | Borrado con acuse de recibo | S2g | worker | pendiente | — |
 | T8 | Ajustes: fórmula, valores por defecto de la ficha, GPS e idioma `es`/`en` | S2h | worker | pendiente | — |
 | T9 | Prueba manual en el S22 y con Lite/Pro | S3 | usuario | pendiente | — |
@@ -56,3 +56,8 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
   - «no deberia guardarse un registro sin foto» (textual): documentos y fotos se crean solo después de una captura; cancelar no crea nada (b470e82).
   - El usuario confirmó que todo lo demás funciona: «ok todo».
 - L6: Prueba de la entrevista en el S22: todo funciona. Defecto: después de «Continuar», recargar la pantalla volvía a mostrar el aviso de interrumpida y «Continuar»; tocarlo daba «Ya hay una grabación activa». Ahora la pantalla mira primero si hay una grabación en curso (8557d75). Confirmación del usuario (textual): «funciona».
+- L7 (textual): «Hecho». Exportación real en el S22 del lote «Prueba 1»:
+  - 6 ítems: un documento en revisión 7, 2 fotos y 3 entrevistas con `granted` y 2 marcadores cada una; 14,9 MB. La pantalla mostró la huella `8cad6997` y el acuse esperado `2c0b163e`.
+  - Guardado en Descargas. En la PC, `validate-package.py` dio «PACKAGE: VALID (6 items, 0 skipped)», y la huella recalculada coincide.
+  - Se borró la copia de la PC.
+  - Pendiente para T7: el nombre del zip es por lote, así que una segunda exportación sobrescribe la anterior; agregarle fecha y hora.
