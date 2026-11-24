@@ -10,6 +10,8 @@ Allows the field-recording commands (long interview recording).
 - `allow-stop-recording`
 - `allow-recording-status`
 - `allow-list-recordings`
+- `allow-recovery-report`
+- `allow-resume-interrupted`
 
 ## Permission Table
 
@@ -94,6 +96,58 @@ Enables the recording_status command without any pre-configured scope.
 <td>
 
 Denies the recording_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-recovery-report`
+
+</td>
+<td>
+
+Enables the recovery_report command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-recovery-report`
+
+</td>
+<td>
+
+Denies the recovery_report command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-resume-interrupted`
+
+</td>
+<td>
+
+Enables the resume_interrupted command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-resume-interrupted`
+
+</td>
+<td>
+
+Denies the resume_interrupted command without any pre-configured scope.
 
 </td>
 </tr>

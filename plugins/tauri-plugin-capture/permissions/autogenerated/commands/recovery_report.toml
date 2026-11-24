@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-recovery-report"
+description = "Enables the recovery_report command without any pre-configured scope."
+commands.allow = ["recovery_report"]
+
+[[permission]]
+identifier = "deny-recovery-report"
+description = "Denies the recovery_report command without any pre-configured scope."
+commands.deny = ["recovery_report"]

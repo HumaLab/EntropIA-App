@@ -331,6 +331,30 @@
           "markdownDescription": "Denies the recording_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the recovery_report command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-recovery-report",
+          "markdownDescription": "Enables the recovery_report command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the recovery_report command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-recovery-report",
+          "markdownDescription": "Denies the recovery_report command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the resume_interrupted command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resume-interrupted",
+          "markdownDescription": "Enables the resume_interrupted command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resume_interrupted command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resume-interrupted",
+          "markdownDescription": "Denies the resume_interrupted command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resume_recording command without any pre-configured scope.",
           "type": "string",
           "const": "allow-resume-recording",
@@ -367,10 +391,10 @@
           "markdownDescription": "Denies the stop_recording command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`",
+          "description": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`"
         }
       ]
     }
