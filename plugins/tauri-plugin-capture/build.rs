@@ -5,6 +5,8 @@ const COMMANDS: &[&str] = &[
     "stop_recording",
     "recording_status",
     "list_recordings",
+    "recovery_report",
+    "resume_interrupted",
 ];
 
 fn main() {

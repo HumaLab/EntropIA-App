@@ -18,7 +18,10 @@ mod mobile;
 mod models;
 
 pub use error::{Error, Result};
-pub use models::{RecordingInfo, RecordingList, RecordingState, RecordingStatus, StartResult, StopResult};
+pub use models::{
+    RecoveryEntry, RecoveryReport, RecordingInfo, RecordingList, RecordingState, RecordingStatus,
+    StartResult, StopResult,
+};
 
 #[cfg(not(target_os = "android"))]
 pub use desktop::Capture;
@@ -48,6 +51,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::stop_recording,
             commands::recording_status,
             commands::list_recordings,
+            commands::recovery_report,
+            commands::resume_interrupted,
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]

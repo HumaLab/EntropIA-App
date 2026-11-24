@@ -1,7 +1,9 @@
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
-use crate::{RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult};
+use crate::{
+    RecoveryReport, RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult,
+};
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "app.tauri.capture";
@@ -68,5 +70,19 @@ impl<R: Runtime> Capture<R> {
     pub async fn list_recordings(&self) -> Result<Vec<RecordingInfo>> {
         let list: RecordingList = self.invoke("listRecordings", serde_json::json!({})).await?;
         Ok(list.recordings)
+    }
+
+    /// Reports the interrupted recordings recovered on app start.
+    pub async fn recovery_report(&self) -> Result<RecoveryReport> {
+        self.invoke("recoveryReport", serde_json::json!({})).await
+    }
+
+    /// Continues an interrupted recording, appending to the same file.
+    pub async fn resume_interrupted(&self, path: &str) -> Result<StartResult> {
+        self.invoke(
+            "resumeInterrupted",
+            serde_json::json!({ "path": path }),
+        )
+        .await
     }
 }

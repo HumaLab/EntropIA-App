@@ -9,4 +9,6 @@ permissions = [
     "allow-stop-recording",
     "allow-recording-status",
     "allow-list-recordings",
+    "allow-recovery-report",
+    "allow-resume-interrupted",
 ]

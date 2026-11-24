@@ -4,14 +4,17 @@
   import { invoke } from "@tauri-apps/api/core";
   import {
     SLOW_START_NOTE,
+    START_LATCH_ERROR,
     beginStart,
     canPause,
     canRecord,
     canResume,
     canStop,
     errorText,
+    formatClock,
     handleStartPoll,
     handleStartRejection,
+    interruptedLabel,
     resolveStart,
     shouldPoll,
     stateLabel,
@@ -29,6 +32,9 @@
     name: string;
     sizeBytes: number;
     modifiedMs: number;
+    status?: string;
+    durationMs?: number;
+    discardedBytes?: number;
   }
 
   // Displayed under the title. Falls back to a placeholder until the
@@ -48,15 +54,6 @@
   let slowStart = $state(false);
   let pollTimer: number | null = null;
   let serviceError = $derived(statusErrorText(status));
-
-  function formatElapsed(totalMs: number): string {
-    const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
-  }
 
   function formatMegabytes(bytes: number): string {
     return `${(bytes / 1048576).toFixed(1)} MB`;
@@ -97,8 +94,17 @@
     if (starting) {
       const poll = handleStartPoll(status.state, startResolvedAt, Date.now());
       starting = poll.starting;
-      if (!starting) startResolvedAt = null;
-      slowStart = poll.showSlowNote;
+      if (poll.startTimedOut) {
+        // R3-start-latch: the resolved start never left idle. Clear the
+        // latch, show the error, and allow retry from «Grabar».
+        startResolvedAt = null;
+        slowStart = false;
+        errorMessage = START_LATCH_ERROR;
+        await refreshRecordings();
+      } else {
+        if (!starting) startResolvedAt = null;
+        slowStart = poll.showSlowNote;
+      }
     } else {
       slowStart = false;
     }
@@ -141,21 +147,33 @@
 
   function startRecording(): Promise<void> {
     if (busy || starting) return Promise.resolve();
+    beginRemoteStart();
+    // Poll through the permission dialog: the service only reports back
+    // after the start command resolves.
+    startPolling();
+    return runRemoteStart("plugin:capture|start_recording");
+  }
+
+  function resumeInterrupted(entry: RecordingEntry): Promise<void> {
+    if (busy || starting) return Promise.resolve();
+    beginRemoteStart();
+    startPolling();
+    // The continuation is appended to the same file on stop (S8c).
+    return runRemoteStart("plugin:capture|resume_interrupted", { path: entry.name });
+  }
+
+  function beginRemoteStart(): void {
     const begun = beginStart();
     starting = begun.starting;
     startResolvedAt = begun.startResolvedAt;
     slowStart = false;
-    // Poll through the permission dialog: the service only reports back
-    // after the start command resolves.
-    startPolling();
-    return runStart();
   }
 
-  async function runStart(): Promise<void> {
+  async function runRemoteStart(command: string, args?: Record<string, unknown>): Promise<void> {
     busy = true;
     errorMessage = null;
     try {
-      await invoke("plugin:capture|start_recording");
+      await invoke(command, args ?? {});
       // The slow-start timeout counts from the resolve, not from the tap.
       startResolvedAt = resolveStart(Date.now()).startResolvedAt;
     } catch (error) {
@@ -221,7 +239,7 @@
 
   <section aria-label="Grabación">
     <h2>Grabación</h2>
-    <p>Estado: {stateLabel(status.state, starting)} · {formatElapsed(status.elapsedMs)}</p>
+    <p>Estado: {stateLabel(status.state, starting)} · {formatClock(status.elapsedMs)}</p>
     <p>Tamaño: {formatMegabytes(status.sizeBytes)}</p>
     {#if status.path}
       <p class="path">{status.path}</p>
@@ -247,7 +265,16 @@
     {:else}
       <ul>
         {#each recordings as entry (entry.name)}
-          <li>{entry.name} · {formatMegabytes(entry.sizeBytes)}</li>
+          <li>
+            {#if entry.status === "interrupted"}
+              {entry.name} · {interruptedLabel(entry.durationMs ?? 0)}
+              <button onclick={() => resumeInterrupted(entry)} disabled={busy || starting}>
+                Continuar
+              </button>
+            {:else}
+              {entry.name} · {formatMegabytes(entry.sizeBytes)}
+            {/if}
+          </li>
         {/each}
       </ul>
     {/if}

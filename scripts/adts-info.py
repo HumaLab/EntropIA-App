@@ -116,6 +116,23 @@ def check(name, got, want):
         raise AssertionError("%s: got %r, want %r" % (name, got, want))
 
 
+def max_loss_ms(sample_rate):
+    """Worst-case audio loss of a cut: at most one partial frame is lost."""
+    return int(1024 * 1000 / sample_rate + 0.5)
+
+
+def truncate_file(path):
+    """Truncate PATH at the last complete ADTS frame (mirrors AdtsRecovery)."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    info = parse_adts(data)
+    kept = len(data) - info["trailing_bytes"]
+    if info["trailing_bytes"] > 0:
+        with open(path, "wb") as handle:
+            handle.write(data[:kept])
+    return kept, info
+
+
 def self_test():
     failures = []
 
@@ -189,6 +206,69 @@ def self_test():
             return
         raise AssertionError("empty file accepted")
 
+    def truncate_whole_plus_cut():
+        blob = b"".join(make_frame() for _ in range(4))
+        blob += make_frame()[:20]
+        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as tmp:
+            tmp.write(blob)
+            tmp_path = tmp.name
+        try:
+            kept, info = truncate_file(tmp_path)
+            check("frames", info["frames"], 4)
+            check("discarded", info["trailing_bytes"], 20)
+            check("kept", kept, len(blob) - 20)
+            again = parse_adts(open(tmp_path, "rb").read())
+            check("reparse-frames", again["frames"], 4)
+            check("reparse-trailing", again["trailing_bytes"], 0)
+        finally:
+            os.unlink(tmp_path)
+
+    def truncate_garbage_after_frames():
+        blob = b"".join(make_frame() for _ in range(3)) + b"\x00\xffgarbage!"
+        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as tmp:
+            tmp.write(blob)
+            tmp_path = tmp.name
+        try:
+            kept, info = truncate_file(tmp_path)
+            check("frames", info["frames"], 3)
+            check("discarded", info["trailing_bytes"], len(blob) - kept)
+            check("kept-frames", parse_adts(open(tmp_path, "rb").read())["frames"], 3)
+        finally:
+            os.unlink(tmp_path)
+
+    def truncate_empty_is_invalid():
+        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            try:
+                truncate_file(tmp_path)
+            except AdtsError:
+                check("untouched", os.path.getsize(tmp_path), 0)
+                return
+            raise AssertionError("empty file truncated")
+        finally:
+            os.unlink(tmp_path)
+
+    def truncate_concatenation_plays_whole():
+        first = b"".join(make_frame() for _ in range(5))
+        second = b"".join(make_frame() for _ in range(7))
+        with tempfile.NamedTemporaryFile(suffix=".aac", delete=False) as tmp:
+            tmp.write(first)
+            tmp_path = tmp.name
+        try:
+            kept, first_info = truncate_file(tmp_path)
+            check("first-frames", first_info["frames"], 5)
+            with open(tmp_path, "ab") as handle:
+                handle.write(second)
+            joined = parse_adts(open(tmp_path, "rb").read())
+            check("joined-frames", joined["frames"], 12)
+            check("joined-trailing", joined["trailing_bytes"], 0)
+            check("joined-duration", joined["duration_ms"],
+                  int(12 * 1024 * 1000 / 48000 + 0.5))
+            check("max-loss", max_loss_ms(joined["sample_rate"]), 21)
+        finally:
+            os.unlink(tmp_path)
+
     case("valid-frames", valid_frames)
     case("cut-last-frame", cut_last_frame)
     case("bad-syncword", bad_syncword)
@@ -197,12 +277,16 @@ def self_test():
     case("frame-overrun-is-trailing", frame_overrun_is_trailing)
     case("crc-header-parses", crc_header_parses)
     case("empty-is-invalid", empty_is_invalid)
+    case("truncate-whole-plus-cut", truncate_whole_plus_cut)
+    case("truncate-garbage-after-frames", truncate_garbage_after_frames)
+    case("truncate-empty-is-invalid", truncate_empty_is_invalid)
+    case("truncate-concatenation-plays-whole", truncate_concatenation_plays_whole)
 
     if failures:
         for failure in failures:
             print("FAIL %s" % failure, file=sys.stderr)
         return 1
-    print("self-test: 8 cases passed")
+    print("self-test: 12 cases passed")
     return 0
 
 
@@ -211,11 +295,28 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", help="path to the .aac file")
     parser.add_argument("--self-test", action="store_true",
                         help="run the built-in synthetic checks")
+    parser.add_argument("--truncate", action="store_true",
+                        help="cut the file at the last complete frame, in place")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
     if not args.path:
         parser.error("the following arguments are required: path")
+    if args.truncate:
+        try:
+            kept, info = truncate_file(args.path)
+        except AdtsError as exc:
+            print("error: invalid ADTS: %s" % exc, file=sys.stderr)
+            return 2
+        except OSError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 1
+        print("frames: %d" % info["frames"])
+        print("duration_ms: %d" % info["duration_ms"])
+        print("discarded_bytes: %d" % info["trailing_bytes"])
+        print("kept_bytes: %d" % kept)
+        print("max_loss_ms: %d" % max_loss_ms(info["sample_rate"] if info["frames"] else 48000))
+        return 0
     try:
         with open(args.path, "rb") as handle:
             info = parse_adts(handle.read())

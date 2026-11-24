@@ -19,6 +19,17 @@ export interface RecordingStatus {
 
 export const START_TIMEOUT_MS = 10_000;
 
+/**
+ * Terminal deadline for a resolved start (R3-start-latch): when the start
+ * command resolved but the service never leaves idle and never rejects,
+ * `starting` must not latch forever. Past this deadline the latch clears,
+ * an error shows, and «Grabar» is available again.
+ */
+export const START_TERMINAL_TIMEOUT_MS = 30_000;
+
+/** Error shown when a resolved start never leaves idle past the deadline. */
+export const START_LATCH_ERROR = "No se pudo iniciar la grabación; intentá de nuevo";
+
 /** Non-blocking note shown while a resolved start is still idle past the timeout. */
 export const SLOW_START_NOTE = "El servicio está tardando en iniciar…";
 
@@ -55,13 +66,16 @@ export function handleStartRejection(error: unknown): StartLifecycle & { message
 export interface StartPoll {
   starting: boolean;
   showSlowNote: boolean;
+  /** True once: a resolved start never left idle past the terminal deadline. */
+  startTimedOut: boolean;
 }
 
 /**
  * Evolve the start lifecycle on each status poll. Once the command has
  * resolved, `starting` stays true until the service reports `recording`,
  * `paused` or `error`, so polling never stops mid-start; past the timeout
- * only the non-blocking note shows.
+ * only the non-blocking note shows. Past the terminal deadline the latch
+ * clears with `startTimedOut` so the UI can show an error and retry.
  */
 export function handleStartPoll(
   state: RecordingState,
@@ -69,12 +83,30 @@ export function handleStartPoll(
   now: number,
 ): StartPoll {
   if (state !== "idle") {
-    return { starting: false, showSlowNote: false };
+    return { starting: false, showSlowNote: false, startTimedOut: false };
+  }
+  if (startResolvedAt !== null && now - startResolvedAt > START_TERMINAL_TIMEOUT_MS) {
+    return { starting: false, showSlowNote: false, startTimedOut: true };
   }
   if (startResolvedAt !== null && now - startResolvedAt > START_TIMEOUT_MS) {
-    return { starting: true, showSlowNote: true };
+    return { starting: true, showSlowNote: true, startTimedOut: false };
   }
-  return { starting: true, showSlowNote: false };
+  return { starting: true, showSlowNote: false, startTimedOut: false };
+}
+
+/** Clock in `hh:mm:ss` for status lines and recovery labels. */
+export function formatClock(totalMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** Spanish label for an interrupted recording recovered up to `durationMs`. */
+export function interruptedLabel(durationMs: number): string {
+  return `Interrumpida · recuperada hasta ${formatClock(durationMs)}`;
 }
 
 /** Spanish label for the state line. Never labels an active state as «Detenida». */

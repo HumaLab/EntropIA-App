@@ -30,7 +30,21 @@ internal data class StatusSnapshot(
   val path: String?,
   val elapsedMs: Long,
   val sizeBytes: Long,
+  val error: String?,
+  val resumeOriginalPath: String? = null
+)
+
+/** Outcome of stopping: the finished file (if any) plus a Spanish error. */
+internal data class StopOutcome(
+  val finished: FinishedRecording?,
   val error: String?
+)
+
+/** A resume in progress: the service records [segmentPath], joined on stop. */
+internal data class PendingResume(
+  val originalPath: String,
+  val joinMs: Long,
+  val segmentPath: String
 )
 
 /**
@@ -61,7 +75,11 @@ internal object RecordingController {
   private var startRealtimeMs: Long = 0L
   private var pausedAccumMs: Long = 0L
   private var pauseStartMs: Long = 0L
-  private var lastFinished: FinishedRecording? = null
+  private var pendingResume: PendingResume? = null
+  private var sessionStartedAt: Long = 0L
+  private var lastCheckpointMs: Long = 0L
+
+  private const val CHECKPOINT_INTERVAL_MS = 10_000L
 
   private val tickHandler = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
@@ -69,9 +87,33 @@ internal object RecordingController {
       val ctx = appContext
       if (ctx != null && (state == STATE_RECORDING || state == STATE_PAUSED)) {
         notify(ctx, buildNotification(ctx))
+        checkpointSession()
         tickHandler.postDelayed(this, 1000)
       }
     }
+  }
+
+  /** Refreshes the session sidecar about every 10 s while recording. */
+  @Synchronized
+  private fun checkpointSession() {
+    val current = path ?: return
+    if (state != STATE_RECORDING && state != STATE_PAUSED) return
+    val now = SystemClock.elapsedRealtime()
+    if (now - lastCheckpointMs < CHECKPOINT_INTERVAL_MS) return
+    lastCheckpointMs = now
+    val sidecarState = if (state == STATE_PAUSED) {
+      SessionStore.STATE_PAUSED
+    } else {
+      SessionStore.STATE_RECORDING
+    }
+    SessionStore.write(
+      RecordingSession(
+        path = current,
+        startedAt = sessionStartedAt,
+        state = sidecarState,
+        elapsedMs = elapsedMs()
+      )
+    )
   }
 
   @Synchronized
@@ -95,9 +137,19 @@ internal object RecordingController {
   /**
    * Starts recording into [outputPath]. Returns null on success, or an error
    * message in Spanish. Called from [RecordingService.onStartCommand].
+   *
+   * When [resumeOriginal] is set, [outputPath] is a temporary segment that is
+   * appended to the original file on stop (byte concatenation of whole ADTS
+   * frames stays valid ADTS); [resumeJoinMs] is the recovered duration of
+   * the original at the join point.
    */
   @Synchronized
-  fun start(service: Service, outputPath: String): String? {
+  fun start(
+    service: Service,
+    outputPath: String,
+    resumeOriginal: String? = null,
+    resumeJoinMs: Long = 0L
+  ): String? {
     if (state == STATE_RECORDING || state == STATE_PAUSED) return null
     resetLocked()
     val context = service.applicationContext
@@ -177,6 +229,19 @@ internal object RecordingController {
       Logger.error("Wake lock acquire failed: ${e.message}")
     }
     state = STATE_RECORDING
+    sessionStartedAt = System.currentTimeMillis()
+    lastCheckpointMs = SystemClock.elapsedRealtime()
+    if (resumeOriginal != null) {
+      pendingResume = PendingResume(resumeOriginal, resumeJoinMs, outputPath)
+    }
+    SessionStore.write(
+      RecordingSession(
+        path = outputPath,
+        startedAt = sessionStartedAt,
+        state = SessionStore.STATE_RECORDING,
+        elapsedMs = 0L
+      )
+    )
     appContext?.let { notify(it, buildNotification(it)) }
     tickHandler.removeCallbacks(tick)
     tickHandler.postDelayed(tick, 1000)
@@ -195,6 +260,7 @@ internal object RecordingController {
       recorder?.pause()
       pauseStartMs = SystemClock.elapsedRealtime()
       state = STATE_PAUSED
+      updateSessionState(SessionStore.STATE_PAUSED)
       appContext?.let { notify(it, buildNotification(it)) }
       null
     } catch (e: Exception) {
@@ -216,6 +282,7 @@ internal object RecordingController {
       pausedAccumMs += SystemClock.elapsedRealtime() - pauseStartMs
       pauseStartMs = 0L
       state = STATE_RECORDING
+      updateSessionState(SessionStore.STATE_RECORDING)
       appContext?.let { notify(it, buildNotification(it)) }
       tickHandler.removeCallbacks(tick)
       tickHandler.postDelayed(tick, 1000)
@@ -227,25 +294,40 @@ internal object RecordingController {
   }
 
   /**
-   * Stops the recording. Returns the finished file, or null when there is
-   * nothing to stop (a repeated stop never replays the previous file).
+   * Stops the recording. Returns the finished file plus a Spanish error when
+   * `MediaRecorder.stop()` itself failed (R3-stop-failure-as-success: a
+   * throwing stop is reported to the UI instead of looking like success).
+   * Valid frames are always kept: the file is truncated at the last complete
+   * frame, and a 0-byte or frame-less output is deleted. Returns null
+   * `finished` when there is nothing to stop.
+   *
+   * When a resume is pending, the stopped segment is truncated the same way
+   * and its complete frames are appended to the original file; the join
+   * point ([PendingResume.joinMs]) is recorded in the sidecar as a «corte»
+   * marker, and the temporary segment is deleted.
    */
   @Synchronized
-  fun stop(context: Context, service: Service?): FinishedRecording? {
+  fun stop(context: Context, service: Service?): StopOutcome {
     if (state != STATE_RECORDING && state != STATE_PAUSED) {
-      return null
+      // A repeated stop never replays the previous file.
+      return StopOutcome(null, "No hay grabación activa")
     }
     // Elapsed before tearing down: stop() freezes the clock.
     val elapsed = elapsedMs()
     val currentPath = path
+    val resume = pendingResume
+    var stopFailed = false
     try {
       recorder?.stop()
     } catch (e: RuntimeException) {
-      Logger.error("MediaRecorder.stop failed (file kept): ${e.message}")
+      Logger.error("MediaRecorder.stop failed: ${e.message}")
+      stopFailed = true
     } catch (e: Exception) {
       Logger.error("Recording stop failed: ${e.message}")
+      stopFailed = true
     }
     stopLocked(context, service)
+    pendingResume = null
     if (service == null) {
       // Called without a service instance (e.g. from the plugin command):
       // the recorder is already stopped above, so tear down the service
@@ -256,22 +338,119 @@ internal object RecordingController {
         Logger.error("stopService failed: ${e.message}")
       }
     }
-    val size = if (currentPath != null) {
-      try {
-        File(currentPath).length().coerceAtLeast(0L)
-      } catch (_: Exception) {
-        0L
-      }
-    } else {
+    if (currentPath == null) {
+      return StopOutcome(null, stopErrorMessage(stopFailed, null, 0L))
+    }
+    if (resume != null && currentPath == resume.segmentPath) {
+      return finishResumeStop(currentPath, resume, elapsed, stopFailed)
+    }
+    val scan = AdtsRecovery.truncateFile(File(currentPath))
+    if (scan.frames == 0) {
+      deleteOutputAndSession(currentPath)
+      val error = stopErrorMessage(stopFailed, null, 0L)
+        ?: "No se pudo guardar la grabación: no quedó audio válido"
+      return StopOutcome(null, error)
+    }
+    val size = fileLength(currentPath)
+    val finished = FinishedRecording(path = currentPath, elapsedMs = elapsed, sizeBytes = size)
+    SessionStore.write(
+      RecordingSession(
+        path = currentPath,
+        startedAt = sessionStartedAt,
+        state = SessionStore.STATE_FINISHED,
+        elapsedMs = elapsed,
+        durationMs = scan.durationMs,
+        discardedBytes = scan.discardedBytes,
+        frames = scan.frames
+      )
+    )
+    return StopOutcome(finished, stopErrorMessage(stopFailed, currentPath, scan.durationMs))
+  }
+
+  /** Joins a resumed segment into its original file after stopping. */
+  private fun finishResumeStop(
+    segmentPath: String,
+    resume: PendingResume,
+    segmentElapsed: Long,
+    stopFailed: Boolean
+  ): StopOutcome {
+    val segmentScan = AdtsRecovery.truncateFile(File(segmentPath))
+    SessionStore.delete(segmentPath)
+    if (segmentScan.frames == 0) {
+      deleteQuietly(segmentPath)
+      // The original was already truncated when the resume started: it
+      // stays interrupted so the user can try continuing again.
+      return StopOutcome(
+        null,
+        "El tramo nuevo no tiene audio válido; se conservó lo recuperado"
+      )
+    }
+    val original = File(resume.originalPath)
+    AdtsRecovery.appendValidFrames(original, File(segmentPath), segmentScan.validBytes)
+    deleteQuietly(segmentPath)
+    val joinedDurationMs = resume.joinMs + segmentScan.durationMs
+    val size = fileLength(resume.originalPath)
+    val finished = FinishedRecording(
+      path = resume.originalPath,
+      elapsedMs = resume.joinMs + segmentElapsed,
+      sizeBytes = size
+    )
+    val previous = SessionStore.read(resume.originalPath)
+    val markers = previous?.markers.orEmpty() + RecordingMarker(resume.joinMs, "corte")
+    SessionStore.write(
+      RecordingSession(
+        path = resume.originalPath,
+        startedAt = previous?.startedAt ?: sessionStartedAt,
+        state = SessionStore.STATE_FINISHED,
+        elapsedMs = finished.elapsedMs,
+        durationMs = joinedDurationMs,
+        discardedBytes = (previous?.discardedBytes ?: 0L),
+        frames = (previous?.frames ?: 0) + segmentScan.frames,
+        markers = markers
+      )
+    )
+    val error = stopErrorMessage(stopFailed, resume.originalPath, joinedDurationMs)
+    return StopOutcome(finished, error)
+  }
+
+  private fun stopErrorMessage(stopFailed: Boolean, keptPath: String?, keptMs: Long): String? {
+    if (!stopFailed) return null
+    if (keptPath == null) return "No se pudo cerrar la grabación"
+    return "No se pudo cerrar la grabación; se recuperaron ${formatElapsed(keptMs)} de audio"
+  }
+
+  private fun fileLength(outputPath: String): Long {
+    return try {
+      File(outputPath).length().coerceAtLeast(0L)
+    } catch (_: Exception) {
       0L
     }
-    val finished = if (currentPath != null) {
-      FinishedRecording(path = currentPath, elapsedMs = elapsed, sizeBytes = size)
-    } else {
-      null
+  }
+
+  private fun deleteQuietly(outputPath: String) {
+    try {
+      File(outputPath).delete()
+    } catch (e: Exception) {
+      Logger.error("Could not delete file: ${e.message}")
     }
-    if (finished != null) lastFinished = finished
-    return finished
+  }
+
+  private fun deleteOutputAndSession(outputPath: String) {
+    deleteQuietly(outputPath)
+    SessionStore.delete(outputPath)
+  }
+
+  private fun updateSessionState(sidecarState: String) {
+    val current = path ?: return
+    SessionStore.write(
+      RecordingSession(
+        path = current,
+        startedAt = sessionStartedAt,
+        state = sidecarState,
+        elapsedMs = elapsedMs()
+      )
+    )
+    lastCheckpointMs = SystemClock.elapsedRealtime()
   }
 
   private fun deleteEmptyOutput(outputPath: String) {
@@ -293,7 +472,8 @@ internal object RecordingController {
       path = path,
       elapsedMs = elapsedMs(),
       sizeBytes = sizeBytes(),
-      error = error
+      error = error,
+      resumeOriginalPath = pendingResume?.originalPath
     )
   }
 
@@ -319,8 +499,29 @@ internal object RecordingController {
       wakeLock = null
       state = STATE_ERROR
       error = message
-      // The file is kept: a later pass can truncate it at the last
-      // complete frame, so `path` stays set.
+      // The file is kept, truncated at the last complete frame right away,
+      // and the session is marked interrupted so the UI can offer «Continuar».
+      // `path` stays set for the status line.
+      val failedPath = path
+      if (failedPath != null) {
+        val scan = AdtsRecovery.truncateFile(File(failedPath))
+        if (scan.frames == 0) {
+          deleteOutputAndSession(failedPath)
+          path = null
+        } else {
+          SessionStore.write(
+            RecordingSession(
+              path = failedPath,
+              startedAt = sessionStartedAt,
+              state = SessionStore.STATE_INTERRUPTED,
+              elapsedMs = elapsedMs(),
+              durationMs = scan.durationMs,
+              discardedBytes = scan.discardedBytes,
+              frames = scan.frames
+            )
+          )
+        }
+      }
       tickHandler.removeCallbacks(tick)
       try {
         notify(context, buildNotification(context))
@@ -400,6 +601,7 @@ internal object RecordingController {
     state = STATE_IDLE
     error = null
     path = null
+    pendingResume = null
     startRealtimeMs = 0L
     pausedAccumMs = 0L
     pauseStartMs = 0L
@@ -491,6 +693,8 @@ class RecordingService : Service() {
     const val ACTION_START = "app.tauri.capture.action.START"
     const val ACTION_STOP = "app.tauri.capture.action.STOP"
     const val EXTRA_OUTPUT_PATH = "outputPath"
+    const val EXTRA_RESUME_ORIGINAL = "resumeOriginal"
+    const val EXTRA_RESUME_JOIN_MS = "resumeJoinMs"
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -526,7 +730,9 @@ class RecordingService : Service() {
           }
           stopSelf()
         } else {
-          val failure = RecordingController.start(this, outputPath)
+          val resumeOriginal = intent.getStringExtra(EXTRA_RESUME_ORIGINAL)
+          val resumeJoinMs = intent.getLongExtra(EXTRA_RESUME_JOIN_MS, 0L)
+          val failure = RecordingController.start(this, outputPath, resumeOriginal, resumeJoinMs)
           if (failure != null) stopSelf()
         }
       }

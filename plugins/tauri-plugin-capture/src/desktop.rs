@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
-use crate::{RecordingInfo, RecordingStatus, Result, StartResult, StopResult};
+use crate::{RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult, StopResult};
 
 /// Initializes the desktop stub: every command reports unsupported.
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -41,6 +41,14 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn list_recordings(&self) -> Result<Vec<RecordingInfo>> {
+        Self::unsupported().await
+    }
+
+    pub async fn recovery_report(&self) -> Result<RecoveryReport> {
+        Self::unsupported().await
+    }
+
+    pub async fn resume_interrupted(&self, _path: &str) -> Result<StartResult> {
         Self::unsupported().await
     }
 }

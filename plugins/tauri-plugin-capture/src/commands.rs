@@ -1,6 +1,8 @@
 use tauri::{AppHandle, Runtime, command};
 
-use crate::{CaptureExt, RecordingInfo, RecordingStatus, Result, StartResult, StopResult};
+use crate::{
+    CaptureExt, RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult, StopResult,
+};
 
 #[command]
 pub(crate) async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<StartResult> {
@@ -20,6 +22,19 @@ pub(crate) async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<()
 #[command]
 pub(crate) async fn stop_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopResult> {
     app.capture().stop_recording().await
+}
+
+#[command]
+pub(crate) async fn recovery_report<R: Runtime>(app: AppHandle<R>) -> Result<RecoveryReport> {
+    app.capture().recovery_report().await
+}
+
+#[command]
+pub(crate) async fn resume_interrupted<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<StartResult> {
+    app.capture().resume_interrupted(&path).await
 }
 
 #[command]

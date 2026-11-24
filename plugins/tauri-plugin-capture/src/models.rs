@@ -47,6 +47,15 @@ pub struct RecordingInfo {
     pub name: String,
     pub size_bytes: u64,
     pub modified_ms: i64,
+    /// `"finished"` or `"interrupted"` (recovered up to the last frame).
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Recovered audio duration in ms (0 when unknown, e.g. legacy files).
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    /// Trailing bytes discarded by truncation (0 when unknown).
+    #[serde(default)]
+    pub discarded_bytes: Option<u64>,
 }
 
 /// Response envelope for the recording list.
@@ -54,6 +63,25 @@ pub struct RecordingInfo {
 #[serde(rename_all = "camelCase")]
 pub struct RecordingList {
     pub recordings: Vec<RecordingInfo>,
+}
+
+/// One interrupted recording recovered on app start.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryEntry {
+    pub path: String,
+    pub frames: u64,
+    pub duration_ms: u64,
+    pub discarded_bytes: u64,
+    /// Worst-case audio loss of the cut in ms (at most one frame).
+    pub max_loss_ms: u64,
+}
+
+/// Response envelope for the recovery report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryReport {
+    pub reports: Vec<RecoveryEntry>,
 }
 
 #[cfg(test)]
@@ -97,6 +125,47 @@ mod tests {
             status.error.as_deref(),
             Some("No se pudo iniciar la grabación")
         );
+    }
+
+    #[test]
+    fn interrupted_listing_deserializes_with_optional_fields() {
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"20240101-120000-abcd.aac","sizeBytes":1024,"modifiedMs":1700000000000,"status":"interrupted","durationMs":56235,"discardedBytes":20}"#,
+        )
+        .unwrap();
+        assert_eq!(info.status.as_deref(), Some("interrupted"));
+        assert_eq!(info.duration_ms, Some(56_235));
+        assert_eq!(info.discarded_bytes, Some(20));
+    }
+
+    #[test]
+    fn legacy_listing_without_new_fields_deserializes() {
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"old.aac","sizeBytes":512,"modifiedMs":1700000000000}"#,
+        )
+        .unwrap();
+        assert_eq!(info.status, None);
+        assert_eq!(info.duration_ms, None);
+        assert_eq!(info.discarded_bytes, None);
+    }
+
+    #[test]
+    fn recovery_report_round_trips() {
+        let report = RecoveryReport {
+            reports: vec![RecoveryEntry {
+                path: "/data/x.aac".to_string(),
+                frames: 2636,
+                duration_ms: 56_235,
+                discarded_bytes: 20,
+                max_loss_ms: 21,
+            }],
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["reports"][0]["durationMs"], 56_235);
+        assert_eq!(value["reports"][0]["maxLossMs"], 21);
+        let back: RecoveryReport = serde_json::from_value(value).unwrap();
+        assert_eq!(back.reports.len(), 1);
+        assert_eq!(back.reports[0].frames, 2636);
     }
 
     #[test]
