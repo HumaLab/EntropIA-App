@@ -33,8 +33,8 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | hecha y verificada (falta probar en el S22) | bdbdaf6 |
 | T7 | Micrófono externo USB o Bluetooth | S5c | worker | hecha y verificada (falta probar en el S22) | 962bd39 |
 | T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | hecha y verificada (falta probar en el S22) | 841d5af |
-| T9 | Estimación de la proporción en la perspectiva | S6b | worker | pendiente | — |
-| T10 | Sugerencia de esquinas que el usuario confirma | S6c | worker | pendiente | — |
+| T9 | Estimación de la proporción en la perspectiva | S6b | worker | hecha: implementada desde el paper de Zhang y He, sin copiar código; todavía no se usa desde la interfaz (no hay editor de 4 esquinas) | 2193f80 |
+| T10 | Editor de 4 esquinas (perspectiva) y sugerencia automática que el usuario confirma | S6c | worker | pendiente | — |
 | T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
 
 ## Log
@@ -47,3 +47,5 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 - L6 T6: el verificador dio FAIL (la pérdida de foco quedaba trabada; reanudar durante la llamada duplicaba marcadores; el callback de silencio podía tomar la configuración de otra app; marcadores no durables ni sobre la línea unida). Corregido y vuelto a verificar: PASS. Decisión del parent, a revisar por el usuario: **sonar no pausa**; solo pausa cuando la llamada toma el micrófono, así una llamada rechazada o perdida no deja marcador. Los marcadores que exceden el final por hasta 1500 ms se ajustan a `duration_ms`. Pendiente en el dispositivo: si el sistema pide el foco mientras suena (F2).
 - L7 T7: el verificador dio FAIL (al negar el permiso de Bluetooth se volvía a pedir sin fin; se grababa sin esperar la conexión SCO). Corregido y vuelto a verificar: PASS, con tres carreras chicas también corregidas. 68 tests JVM y 202 de vitest.
 - L8 T8: el raster de MakeACopy (Apache-2.0) viene de Sheet (GPL-3.0), del mismo único autor, que lo cede por escrito bajo Apache-2.0 (README de MakeACopy). Se sumó la excepción a la regla 3 y una pantalla de licencias en Ajustes. La migración SQLite pasa a la v2 (columna `files.filter`); `schema_version` del paquete sigue en 1. El verificador dio FAIL (filtro sobre un bitmap inmutable); corregido. Los filtros reducen la versión editada a 24 MP como máximo.
+- L9 T9: `EditMath.estimateAspect` con su espejo en TS y 7 casos en cada lado. Hallazgo: `PageEditor` solo recorta por rectángulo; `applyQuad` existe pero ninguna pantalla lo usa. T10 suma el editor de 4 esquinas.
+- L10 T10, decisión del parent: la sugerencia de esquinas se hace en Kotlin puro (bordes y Hough sobre una copia reducida), sin OpenCV ni ONNX Runtime. Así no crece el APK ni hay modelos con licencias que revisar. Si la precisión con documentos reales no alcanza, se compara después con DocQuad (MakeACopy).
