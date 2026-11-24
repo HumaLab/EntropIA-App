@@ -37,6 +37,20 @@ Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizaci
 | T10 | Editor de 4 esquinas (perspectiva) y sugerencia automática que el usuario confirma | S6c | worker | hecha (falta probar en el S22 con documentos reales) | 5a10dbc |
 | T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
 
+## Prueba en el S22 (T11)
+
+1. GPS: en Ajustes, prender el GPS y elegir «Precisa» en el permiso; sacar una foto y una página afuera, y comprobar con `exiftool` que tienen latitud y longitud. Apagar el GPS: sin ubicación. Elegir «Aproximada»: el GPS queda apagado, con aviso.
+2. Primera captura de un documento nuevo con el GPS prendido: trae ubicación.
+3. Poco espacio al exportar: llenar el teléfono hasta que quede menos de 2× el lote; Exportar avisa y no empieza.
+4. Poco espacio al grabar: con menos de 200 MB libres, la grabación no arranca. Con unos 60 MB, se detiene sola, avisa, y el archivo se reproduce.
+5. Llamada durante una entrevista: atenderla pausa la grabación y deja un marcador «interrupción»; mientras dura la llamada no se puede reanudar; al cortar, avisa y se reanuda tocando el botón. Rechazarla o perderla no pausa.
+6. Música o un mensaje de voz de otra app: la grabación no se pausa.
+7. Micrófono USB o con cable: aparece el selector y se graba con él; al desconectarlo, avisa y sigue con el del teléfono.
+8. Micrófono Bluetooth: pide el permiso una sola vez; graba desde el auricular desde el primer segundo; si se niega el permiso o falla la conexión, graba con el del teléfono y avisa.
+9. Filtros: «Realzado» y «Blanco y negro» en una página sin otro cambio, apaisada y vertical. El original queda igual.
+10. Perspectiva: en una página de documento, el modo Perspectiva sugiere esquinas; corregirlas, aplicar, y comprobar que la hoja queda derecha y con su proporción.
+11. Exportar un lote con todo lo anterior y validarlo con `spec/tools/validate-package.py`.
+
 ## Log
 
 - L1 (pedido original, textual): «mi idea es desarrollar complata la app movil y depsues de que esté completamente desarrollada arrancar con fase 2 de lite y pro, pro ahora solo app movil, te parece??» y luego «vamos con el 1 y 2».
