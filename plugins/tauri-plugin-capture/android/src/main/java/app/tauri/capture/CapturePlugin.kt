@@ -108,7 +108,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     return true
   }
 
+  /** T6 S5b L1 app language for the notification (`es`/`en`, else device). */
+  private fun readAppLang(invoke: Invoke): String? {
+    return try {
+      invoke.getArgs().getString("lang", null)?.takeIf { it == "es" || it == "en" }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun doStartRecording(invoke: Invoke) {
+    RecordingController.appLang = readAppLang(invoke)
     val current = RecordingController.status()
     if (current.state == RecordingController.STATE_RECORDING ||
       current.state == RecordingController.STATE_PAUSED
@@ -210,6 +220,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     // Unknown room is omitted (null) instead of a bogus number; the UI
     // treats missing room as no warning. Guards stay fail-open.
     if (snap.stopReason != null) ret.put("stopReason", snap.stopReason)
+    // T6 S5b: sticky interruption pause (reason + audio-timeline ms +
+    // whether the call is still active). The UI adds one marker at
+    // interruptionAtMs through the store and shows the Resume banner.
+    if (snap.pauseReason != null) ret.put("pauseReason", snap.pauseReason)
+    if (snap.interruptionAtMs != null) ret.put("interruptionAtMs", snap.interruptionAtMs)
+    if (snap.interruptionActive != null) ret.put("interruptionActive", snap.interruptionActive)
+    // T6 S5b M1 session marks (segment-relative); the UI adds the join
+    // offset and syncs any missing store markers from this list.
+    if (snap.interruptionMarks.isNotEmpty()) {
+      val marks = JSArray()
+      for (mark in snap.interruptionMarks) marks.put(mark)
+      ret.put("interruptionMarks", marks)
+    }
     val free: Long? = if (snap.freeBytes >= 0L) {
       snap.freeBytes
     } else {
@@ -256,6 +279,13 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         if (session != null && session.markers.any { it.label == StorageGuard.STOP_REASON_LOW_SPACE }) {
           entry.put("stopReason", StorageGuard.STOP_REASON_LOW_SPACE)
         }
+      }
+      // T6 S5b M1 joined-timeline marks; the UI syncs missing markers.
+      val interruptions = session?.interruptions.orEmpty()
+      if (interruptions.isNotEmpty()) {
+        val marks = JSArray()
+        for (mark in interruptions) marks.put(mark)
+        entry.put("interruptionMarks", marks)
       }
       array.put(entry)
     }
@@ -887,7 +917,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       discardedBytes = scan.discardedBytes,
       frames = scan.frames,
       markers = previous?.markers.orEmpty(),
-      resumeSegment = null
+      resumeSegment = null,
+      interruptions = previous?.interruptions.orEmpty()
     )
     SessionStore.write(updated)
     return updated

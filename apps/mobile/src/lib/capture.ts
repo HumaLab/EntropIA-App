@@ -87,6 +87,22 @@ export interface CaptureRecordingStatus {
   freeBytes?: number | null;
   /** S5a estimated recording minutes left. */
   estimatedMinutesLeft?: number | null;
+  /**
+   * T6 S5b sticky pause reason (`interruption`) while a call holds the
+   * recorder paused. A user pause carries no reason.
+   */
+  pauseReason?: string | null;
+  /** T6 S5b audio-timeline ms (pauses excluded) frozen at the auto-pause. */
+  interruptionAtMs?: number | null;
+  /**
+   * T6 S5b true while the call still holds the mic, false once it ended
+   * and the paused recorder waits for the user to tap Resume.
+   */
+  interruptionActive?: boolean | null;
+  /**
+   * T6 S5b M1 durable session marks (segment-relative audio ms).
+   */
+  interruptionMarks?: number[] | null;
 }
 
 export interface RecordingStart {
@@ -114,6 +130,8 @@ export interface RecordingInfo {
   discardedBytes?: number | null;
   /** S5a M1: `"low_space"` when space stopped the recording. */
   stopReason?: string | null;
+  /** T6 S5b M1 joined-timeline marks on finished sessions. */
+  interruptionMarks?: number[] | null;
 }
 
 export interface RecoveryEntry {
@@ -124,9 +142,12 @@ export interface RecoveryEntry {
   maxLossMs: number;
 }
 
-/** Starts the foreground interview recorder (AAC-LC in ADTS). */
-export function startRecording(): Promise<RecordingStart> {
-  return invoke<RecordingStart>("plugin:capture|start_recording", {});
+/**
+ * Starts the foreground interview recorder (AAC-LC in ADTS).
+ * T6 S5b L1: `lang` drives the notification language (else device locale).
+ */
+export function startRecording(lang?: string): Promise<RecordingStart> {
+  return invoke<RecordingStart>("plugin:capture|start_recording", { lang: lang ?? null });
 }
 
 /** Pauses the ongoing recording. */

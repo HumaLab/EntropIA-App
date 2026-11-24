@@ -6,9 +6,14 @@ use crate::{
     ThumbnailInfo,
 };
 
+/// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
+/// missing means the device locale.
 #[command]
-pub(crate) async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<StartResult> {
-    app.capture().start_recording().await
+pub(crate) async fn start_recording<R: Runtime>(
+    app: AppHandle<R>,
+    lang: Option<String>,
+) -> Result<StartResult> {
+    app.capture().start_recording(lang).await
 }
 
 #[command]

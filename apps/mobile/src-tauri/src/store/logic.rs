@@ -17,6 +17,23 @@ use super::models::*;
 /// Max chars of the consent formula template (matches the package contract).
 const MAX_FORMULA_CHARS: usize = 2000;
 
+/// F3 tolerance: a wall-clock marker ms can exceed the frame-based audio
+/// duration by a few ms (final pause vs. ADTS frame count); clamp it back
+/// instead of rejecting, so exports never trip `marker_out_of_bounds`.
+const MARKER_OVERRUN_TOLERANCE_MS: i64 = 1_500;
+
+/// Clamp `ms` onto `duration_ms` when the excess fits the tolerance.
+/// Returns `None` when the marker stays out of bounds (keeps rejecting).
+fn clamp_marker_ms(ms: i64, duration_ms: i64) -> Option<i64> {
+    if ms <= duration_ms {
+        Some(ms)
+    } else if ms - duration_ms <= MARKER_OVERRUN_TOLERANCE_MS {
+        Some(duration_ms)
+    } else {
+        None
+    }
+}
+
 pub type StoreResult<T> = Result<T, String>;
 
 /// Partial update for `set_consent`. `None` keeps the current value, except
@@ -1081,7 +1098,7 @@ impl Store {
 
     // -- markers --------------------------------------------------------
 
-    pub fn add_marker(&self, item_id: &str, ms: i64, text: &str) -> StoreResult<Marker> {
+    pub fn add_marker(&self, item_id: &str, mut ms: i64, text: &str) -> StoreResult<Marker> {
         if ms < 0 {
             return Err("ms must be >= 0".to_string());
         }
@@ -1105,10 +1122,9 @@ impl Store {
         if deleted != 0 {
             return Err("item is deleted".to_string());
         }
+        // F3: clamp a few-ms overrun onto the duration at insert time.
         if let Some(d) = self.audio_duration_locked(&conn, item_id)? {
-            if ms > d {
-                return Err("marker ms is past the audio".to_string());
-            }
+            ms = clamp_marker_ms(ms, d).ok_or_else(|| "marker ms is past the audio".to_string())?;
         }
         conn.execute(
             "INSERT INTO markers (item_id, ms, text) VALUES (?1, ?2, ?3)",
@@ -1879,6 +1895,15 @@ impl Store {
             "INSERT INTO files (id, item_id, page_id, role, rel_path, sha256, bytes, duration_ms, created_at)
              VALUES (?1, ?2, NULL, 'audio', ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![row.id, item_id, row.rel_path, row.sha256, row.bytes as i64, duration, row.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        // F3: markers added before the audio was known clamp onto the fresh
+        // duration when the excess fits; a larger excess stays as-is. The
+        // register keeps its single revision bump (in `register_file`).
+        conn.execute(
+            "UPDATE markers SET ms = ?1
+             WHERE item_id = ?2 AND ms > ?1 AND ms - ?1 <= ?3",
+            rusqlite::params![duration, item_id, MARKER_OVERRUN_TOLERANCE_MS],
         )
         .map_err(|e| e.to_string())?;
         Ok(row)

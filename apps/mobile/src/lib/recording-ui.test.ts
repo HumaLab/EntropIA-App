@@ -14,18 +14,27 @@ import {
   handleStartRejection,
   hasLowSpaceWarning,
   interruptedLabel,
+  interruptionBanner,
+  interruptionMarkerText,
+  isResumeBlockedByCall,
   lowSpaceWarningText,
+  missingInterruptionMarkers,
+  resolveMarkerMs,
   resolveStart,
+  shouldAddInterruptionMarker,
   shouldPoll,
   stateLabel,
   findAdoptableFinished,
   shouldRegisterLowSpaceStop,
   statusErrorText,
   stopReasonMessage,
+  INTERRUPTION_DEDUPE_WINDOW_MS,
   LOW_SPACE_WARNING_MINUTES,
+  PAUSE_REASON_INTERRUPTION,
   STOP_REASON_LOW_SPACE,
 } from "./recording-ui";
 import type { RecordingStatus } from "./recording-ui";
+import { en, es } from "./i18n";
 
 describe("rejected start (D2)", () => {
   it("clears starting at once, keeps the rejection message, Grabar stays enabled", () => {
@@ -304,5 +313,270 @@ describe("adopt finished-but-unregistered recording (M1)", () => {
   it("adopts a normal finished stop without a reason too", () => {
     const plain = { ...finished, stopReason: undefined };
     expect(findAdoptableFinished(recPath, [plain], null)).toEqual(plain);
+  });
+});
+
+describe("interruption marker (S5b)", () => {
+  const interrupted: RecordingStatus = {
+    state: "paused",
+    elapsedMs: 612_000,
+    sizeBytes: 58_720,
+    pauseReason: "interruption",
+    interruptionAtMs: 612_000,
+    interruptionActive: true,
+  };
+  const recording: RecordingStatus = {
+    state: "recording",
+    elapsedMs: 611_000,
+    sizeBytes: 58_000,
+  };
+
+  it("pins the contract pause reason", () => {
+    expect(PAUSE_REASON_INTERRUPTION).toBe("interruption");
+  });
+
+  it("labels the marker from i18n in the app language", () => {
+    expect(interruptionMarkerText("es")).toBe("interrupción");
+    expect(interruptionMarkerText("en")).toBe("interruption");
+    expect(interruptionMarkerText("es")).toBe(es.interruptionMarker);
+    expect(interruptionMarkerText("en")).toBe(en.interruptionMarker);
+  });
+
+  it("adds one marker at the reported audio ms on the auto-pause transition", () => {
+    expect(shouldAddInterruptionMarker(interrupted, recording, [], "es")).toEqual({
+      ms: 612_000,
+      text: "interrupción",
+    });
+    expect(shouldAddInterruptionMarker(interrupted, recording, [], "en")).toEqual({
+      ms: 612_000,
+      text: "interruption",
+    });
+  });
+
+  it("falls back to the polled elapsed when the native omits the ms", () => {
+    const { interruptionAtMs: _omitted, ...withoutMs } = interrupted;
+    expect(shouldAddInterruptionMarker(withoutMs, recording, [], "es")).toEqual({
+      ms: 612_000,
+      text: "interrupción",
+    });
+  });
+
+  it("adds exactly once across repeated polls", () => {
+    expect(shouldAddInterruptionMarker(interrupted, interrupted, [], "es")).toBeNull();
+    expect(
+      shouldAddInterruptionMarker(
+        interrupted,
+        { state: "paused", pauseReason: "interruption" },
+        [],
+        "es",
+      ),
+    ).toBeNull();
+  });
+
+  it("never marks a user pause", () => {
+    const userPaused: RecordingStatus = {
+      state: "paused",
+      elapsedMs: 10_000,
+      sizeBytes: 1000,
+    };
+    expect(shouldAddInterruptionMarker(userPaused, recording, [], "es")).toBeNull();
+    expect(
+      shouldAddInterruptionMarker(
+        { ...userPaused, pauseReason: null },
+        recording,
+        [],
+        "es",
+      ),
+    ).toBeNull();
+  });
+
+  it("ignores live and idle states", () => {
+    expect(shouldAddInterruptionMarker(recording, recording, [], "es")).toBeNull();
+    expect(
+      shouldAddInterruptionMarker(
+        { state: "idle", elapsedMs: 0, sizeBytes: 0 },
+        recording,
+        [],
+        "es",
+      ),
+    ).toBeNull();
+    expect(
+      shouldAddInterruptionMarker(
+        { state: "error", elapsedMs: 0, sizeBytes: 0 },
+        recording,
+        [],
+        "es",
+      ),
+    ).toBeNull();
+  });
+
+  it("dedupes by ms+text so a restart never re-adds", () => {
+    const existing = [{ ms: 612_000, text: "interrupción" }];
+    expect(
+      shouldAddInterruptionMarker(interrupted, recording, existing, "es"),
+    ).toBeNull();
+    // Another ms still marks: it is a different interruption.
+    expect(
+      shouldAddInterruptionMarker(interrupted, recording, [{ ms: 1000, text: "x" }], "es"),
+    ).not.toBeNull();
+  });
+
+  it("dedupes across a language switch (same ms, other label)", () => {
+    const existing = [{ ms: 612_000, text: "interruption" }];
+    expect(
+      shouldAddInterruptionMarker(interrupted, recording, existing, "es"),
+    ).toBeNull();
+  });
+});
+
+describe("interruption banner (S5b)", () => {
+  const active: RecordingStatus = {
+    state: "paused",
+    elapsedMs: 612_000,
+    sizeBytes: 58_720,
+    pauseReason: "interruption",
+    interruptionAtMs: 612_000,
+    interruptionActive: true,
+  };
+  const ended: RecordingStatus = { ...active, interruptionActive: false };
+
+  it("shows nothing without an interruption pause", () => {
+    expect(
+      interruptionBanner({ state: "recording", elapsedMs: 1, sizeBytes: 1 }, "es"),
+    ).toBeNull();
+    expect(
+      interruptionBanner({ state: "paused", elapsedMs: 1, sizeBytes: 1 }, "es"),
+    ).toBeNull();
+    expect(
+      interruptionBanner({ state: "idle", elapsedMs: 0, sizeBytes: 0 }, "es"),
+    ).toBeNull();
+  });
+
+  it("names the ongoing call in both languages", () => {
+    expect(interruptionBanner(active, "es")).toBe(es.interruptionOngoing);
+    expect(interruptionBanner(active, "en")).toBe(en.interruptionOngoing);
+    expect(interruptionBanner(active, "es")).toContain("Llamada");
+  });
+
+  it("invites Resume once the call ended, defaulting when unknown", () => {
+    expect(interruptionBanner(ended, "es")).toBe(es.interruptionEnded);
+    expect(interruptionBanner(ended, "en")).toBe(en.interruptionEnded);
+    expect(interruptionBanner(ended, "es")).toContain("Reanudar");
+    // An old native omits the flag: invite Resume rather than claim a call.
+    const { interruptionActive: _omitted, ...unknown } = active;
+    expect(interruptionBanner(unknown, "es")).toBe(es.interruptionEnded);
+  });
+});
+
+describe("interruption marker on the joined timeline (M2)", () => {
+  const recording: RecordingStatus = {
+    state: "recording",
+    elapsedMs: 1000,
+    sizeBytes: 1000,
+  };
+  const pausedAt = (atMs: number): RecordingStatus => ({
+    state: "paused",
+    elapsedMs: atMs,
+    sizeBytes: 1000,
+    pauseReason: "interruption",
+    interruptionAtMs: atMs,
+    interruptionActive: true,
+  });
+
+  it("adds the join offset: ms = interruptionAtMs + joiningMs", () => {
+    expect(shouldAddInterruptionMarker(pausedAt(1000), recording, [], "es", 5000)).toEqual({
+      ms: 6000,
+      text: "interrupción",
+    });
+    expect(shouldAddInterruptionMarker(pausedAt(1000), recording, [], "en", 5000)).toEqual({
+      ms: 6000,
+      text: "interruption",
+    });
+    // No join: the segment timeline is the joined timeline.
+    expect(shouldAddInterruptionMarker(pausedAt(1000), recording, [], "es")).toEqual({
+      ms: 1000,
+      text: "interrupción",
+    });
+  });
+
+  it("resolves manual marker ms on the joined timeline too", () => {
+    expect(resolveMarkerMs(1000, 5000)).toBe(6000);
+    expect(resolveMarkerMs(1000, null)).toBe(1000);
+    expect(resolveMarkerMs(1500.7, 0)).toBe(1500);
+    expect(resolveMarkerMs(-50, 5000)).toBe(5000);
+  });
+
+  it("no second marker for a re-pause within the window (rec→paused→rec→paused+700)", () => {
+    // First auto-pause lands and marks ms 612000.
+    const first = shouldAddInterruptionMarker(pausedAt(612_000), recording, [], "es");
+    expect(first).toEqual({ ms: 612_000, text: "interrupción" });
+    // User resumes after the call, a new call pauses again 700 audio-ms later.
+    const existing = [{ ms: 612_000, text: "interrupción" }];
+    expect(
+      shouldAddInterruptionMarker(pausedAt(612_700), recording, existing, "es"),
+    ).toBeNull();
+    expect(INTERRUPTION_DEDUPE_WINDOW_MS).toBe(1500);
+  });
+
+  it("marks again outside the window: a genuinely separate interruption", () => {
+    const existing = [{ ms: 612_000, text: "interrupción" }];
+    expect(
+      shouldAddInterruptionMarker(pausedAt(614_000), recording, existing, "es"),
+    ).toEqual({ ms: 614_000, text: "interrupción" });
+  });
+});
+
+describe("durable interruption sync (M1)", () => {
+  it("returns one marker per missing mark with the join offset", () => {
+    expect(missingInterruptionMarkers([1000, 2000], 5000, [], "es")).toEqual([
+      { ms: 6000, text: "interrupción" },
+      { ms: 7000, text: "interrupción" },
+    ]);
+  });
+
+  it("skips marks already stored within ±1500 ms (either language)", () => {
+    const existing = [
+      { ms: 6050, text: "interrupción" },
+      { ms: 7000, text: "interruption" },
+    ];
+    expect(missingInterruptionMarkers([1000, 2000], 5000, existing, "es")).toEqual([]);
+    // Same ms but a user note is not an interruption marker: still adds.
+    expect(
+      missingInterruptionMarkers([1000], 5000, [{ ms: 6000, text: "ruido" }], "es"),
+    ).toEqual([{ ms: 6000, text: "interrupción" }]);
+  });
+
+  it("keeps distinct batch marks: each is its own auto-pause", () => {
+    expect(missingInterruptionMarkers([1000, 1100], 5000, [], "es")).toEqual([
+      { ms: 6000, text: "interrupción" },
+      { ms: 6100, text: "interrupción" },
+    ]);
+  });
+
+  it("empty marks add nothing", () => {
+    expect(missingInterruptionMarkers([], 5000, [], "es")).toEqual([]);
+  });
+});
+
+describe("resume blocked by a live call (B2)", () => {
+  const active: RecordingStatus = {
+    state: "paused",
+    elapsedMs: 1,
+    sizeBytes: 1,
+    pauseReason: "interruption",
+    interruptionActive: true,
+  };
+  it("blocks Resume while the call holds the mic", () => {
+    expect(isResumeBlockedByCall(active)).toBe(true);
+  });
+  it("frees Resume once the call ended, for user pauses and live states", () => {
+    expect(isResumeBlockedByCall({ ...active, interruptionActive: false })).toBe(false);
+    expect(isResumeBlockedByCall({ ...active, interruptionActive: null })).toBe(false);
+    expect(
+      isResumeBlockedByCall({ state: "paused", elapsedMs: 1, sizeBytes: 1 }),
+    ).toBe(false);
+    expect(
+      isResumeBlockedByCall({ state: "recording", elapsedMs: 1, sizeBytes: 1 }),
+    ).toBe(false);
   });
 });

@@ -25,7 +25,13 @@ internal data class RecordingSession(
   val discardedBytes: Long = 0L,
   val frames: Int = 0,
   val markers: List<RecordingMarker> = emptyList(),
-  val resumeSegment: String? = null
+  val resumeSegment: String? = null,
+  /**
+   * T6 S5b M1 session interruption marks (audio-timeline ms). The UI adds
+   * any missing store markers from this list on mount, restart and after
+   * the stop; joined-timeline ms on finished sessions.
+   */
+  val interruptions: List<Long> = emptyList()
 )
 
 internal object SessionStore {
@@ -55,6 +61,11 @@ internal object SessionStore {
       }
       json.put("markers", markers)
       if (session.resumeSegment != null) json.put("resume_segment", session.resumeSegment)
+      if (session.interruptions.isNotEmpty()) {
+        val marks = JSONArray()
+        for (mark in session.interruptions) marks.put(mark)
+        json.put("interruptions", marks)
+      }
       sidecarFor(session.path).writeText(json.toString())
     } catch (e: Exception) {
       Logger.error("Could not write recording session: ${e.message}")
@@ -92,6 +103,13 @@ internal object SessionStore {
         markers.add(RecordingMarker(entry.optLong("ms", 0L), entry.optString("label", "")))
       }
     }
+    val interruptions = mutableListOf<Long>()
+    val rawInterruptions = json.optJSONArray("interruptions")
+    if (rawInterruptions != null) {
+      for (i in 0 until rawInterruptions.length()) {
+        interruptions.add(rawInterruptions.optLong(i, -1L).takeIf { it >= 0L } ?: continue)
+      }
+    }
     val resumeSegment = json.optString("resume_segment", "")
     return RecordingSession(
       path = path,
@@ -102,7 +120,8 @@ internal object SessionStore {
       discardedBytes = json.optLong("discarded_bytes", 0L),
       frames = json.optInt("frames", 0),
       markers = markers,
-      resumeSegment = if (resumeSegment.isNullOrEmpty()) null else resumeSegment
+      resumeSegment = if (resumeSegment.isNullOrEmpty()) null else resumeSegment,
+      interruptions = interruptions
     )
   }
 

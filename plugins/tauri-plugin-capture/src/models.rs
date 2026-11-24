@@ -26,6 +26,23 @@ pub struct RecordingStatus {
     /// until the next start. Missing on older natives.
     #[serde(default)]
     pub stop_reason: Option<String>,
+    /// T6 S5b: sticky pause reason (`"interruption"`) while a call holds
+    /// the recorder paused. A user pause carries no reason. Missing on
+    /// older natives.
+    #[serde(default)]
+    pub pause_reason: Option<String>,
+    /// T6 S5b: audio-timeline ms (pauses excluded) frozen at the
+    /// auto-pause; the UI adds one marker here through the store.
+    #[serde(default)]
+    pub interruption_at_ms: Option<u64>,
+    /// T6 S5b: true while the call still holds the mic, false once it
+    /// ended and the paused recorder waits for the user to tap Resume.
+    #[serde(default)]
+    pub interruption_active: Option<bool>,
+    /// T6 S5b M1 durable session marks (segment-relative audio ms).
+    /// Missing on older natives.
+    #[serde(default)]
+    pub interruption_marks: Option<Vec<u64>>,
     /// S5a: free bytes on the recordings volume. Missing on older natives.
     #[serde(default)]
     pub free_bytes: Option<u64>,
@@ -155,6 +172,10 @@ pub struct RecordingInfo {
     /// on older natives and on normal stops.
     #[serde(default)]
     pub stop_reason: Option<String>,
+    /// T6 S5b M1 joined-timeline marks on finished sessions, so the UI
+    /// syncs missing markers after the stop. Missing on older natives.
+    #[serde(default)]
+    pub interruption_marks: Option<Vec<u64>>,
 }
 
 /// Response envelope for the recording list.
@@ -204,6 +225,10 @@ mod tests {
             size_bytes: 58_720,
             error: None,
             stop_reason: None,
+            pause_reason: None,
+            interruption_at_ms: None,
+            interruption_active: None,
+            interruption_marks: None,
             free_bytes: None,
             estimated_minutes_left: None,
         };
@@ -397,6 +422,83 @@ mod tests {
         assert_eq!(status.stop_reason, None);
         assert_eq!(status.free_bytes, None);
         assert_eq!(status.estimated_minutes_left, None);
+    }
+
+    #[test]
+    fn interruption_status_round_trips() {
+        // T6 S5b: sticky interruption pause (reason + audio-timeline ms +
+        // whether the call is still active), camelCase like the Kotlin side.
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"paused","elapsedMs":612000,"sizeBytes":58720,"pauseReason":"interruption","interruptionAtMs":612000,"interruptionActive":true}"#,
+        )
+        .unwrap();
+        assert_eq!(status.state, RecordingState::Paused);
+        assert_eq!(status.pause_reason.as_deref(), Some("interruption"));
+        assert_eq!(status.interruption_at_ms, Some(612_000));
+        assert_eq!(status.interruption_active, Some(true));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["pauseReason"], "interruption");
+        assert_eq!(value["interruptionAtMs"], 612_000);
+        assert_eq!(value["interruptionActive"], true);
+    }
+
+    #[test]
+    fn call_ended_status_reports_inactive() {
+        // The call ended: the recorder stays paused, no auto-resume.
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"paused","elapsedMs":612000,"sizeBytes":58720,"pauseReason":"interruption","interruptionAtMs":612000,"interruptionActive":false}"#,
+        )
+        .unwrap();
+        assert_eq!(status.interruption_active, Some(false));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["interruptionActive"], false);
+    }
+
+    #[test]
+    fn status_without_interruption_fields_defaults_to_none() {
+        // Backward compatible: natives without T6 S5b omit the new fields,
+        // and a user pause carries no reason.
+        let status: RecordingStatus =
+            serde_json::from_str(r#"{"state":"paused","elapsedMs":1000,"sizeBytes":16000}"#)
+                .unwrap();
+        assert_eq!(status.pause_reason, None);
+        assert_eq!(status.interruption_at_ms, None);
+        assert_eq!(status.interruption_active, None);
+    }
+
+    #[test]
+    fn interruption_marks_round_trip() {
+        // T6 S5b M1 durable session marks (segment-relative audio ms).
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"paused","elapsedMs":612000,"sizeBytes":58720,"pauseReason":"interruption","interruptionAtMs":612000,"interruptionActive":true,"interruptionMarks":[612000]}"#,
+        )
+        .unwrap();
+        assert_eq!(status.interruption_marks, Some(vec![612_000]));
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["interruptionMarks"], serde_json::json!([612000]));
+    }
+
+    #[test]
+    fn listing_carries_joined_interruption_marks() {
+        // T6 S5b M1 finished listings expose joined-timeline marks so the
+        // UI syncs missing markers after the stop.
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"x.aac","sizeBytes":1024,"modifiedMs":1,"status":"finished","durationMs":56235,"discardedBytes":0,"interruptionMarks":[612000]}"#,
+        )
+        .unwrap();
+        assert_eq!(info.interruption_marks, Some(vec![612_000]));
+        let value = serde_json::to_value(&info).unwrap();
+        assert_eq!(value["interruptionMarks"], serde_json::json!([612000]));
+    }
+
+    #[test]
+    fn listing_without_interruption_marks_defaults_to_none() {
+        // Backward compatible: older natives omit the list.
+        let info: RecordingInfo = serde_json::from_str(
+            r#"{"name":"old.aac","sizeBytes":512,"modifiedMs":1700000000000}"#,
+        )
+        .unwrap();
+        assert_eq!(info.interruption_marks, None);
     }
 
     #[test]

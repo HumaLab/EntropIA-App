@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
@@ -18,6 +21,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import app.tauri.Logger
 import java.io.File
+import java.util.Locale
 
 internal data class FinishedRecording(
   val path: String,
@@ -36,6 +40,25 @@ internal data class StatusSnapshot(
   val resumeOriginalPath: String? = null,
   /** Sticky S5a reason (`low_space`) kept after a space-triggered stop. */
   val stopReason: String? = null,
+  /**
+   * T6 S5b sticky pause reason (`interruption`) kept while a call holds
+   * the recorder paused. Cleared on resume, stop and start.
+   */
+  val pauseReason: String? = null,
+  /** Audio-timeline ms (pauses excluded) frozen at the auto-pause. */
+  val interruptionAtMs: Long? = null,
+  /**
+   * True while the call still holds the mic, false once it ended and the
+   * paused recorder waits for the user to tap Resume. Null when the pause
+   * was not an interruption.
+   */
+  val interruptionActive: Boolean? = null,
+  /**
+   * T6 S5b M1 session interruption marks (segment-relative audio ms).
+   * Durable in the sidecar; the UI adds any missing store markers from
+   * this list on mount, restart and after the stop.
+   */
+  val interruptionMarks: List<Long> = emptyList(),
   /** Free bytes on the recordings volume, -1 when unknown. */
   val freeBytes: Long = -1L,
   /** Estimated recording minutes left, -1 when unknown. */
@@ -83,6 +106,26 @@ internal object RecordingController {
   @Volatile var error: String? = null
   /** Last S5a stop reason, sticky in status until the next start. */
   @Volatile var lastStopReason: String? = null
+  /** T6 S5b last auto-pause reason, sticky in status until resume/stop/start. */
+  @Volatile var pauseReason: String? = null
+  /** Audio-timeline ms frozen at the auto-pause (the UI marks it once). */
+  @Volatile var interruptionAtMs: Long? = null
+  /** False once the call ends while the recorder stays paused. */
+  @Volatile var interruptionActive: Boolean? = null
+  /** T6 S5b L1 app language for the notification (`es`/`en`, else device locale). */
+  @Volatile var appLang: String? = null
+  /**
+   * T6 S5b live focus signal, fail-open: only a transient loss sets it
+   * (B1: a permanent loss is not an interruption and never latches).
+   * Cleared on resume, which also re-arms the focus watch.
+   */
+  @Volatile private var focusLost = false
+  /** T6 S5b B2 grace window end (uptime ms) after a user resume. */
+  private var resumeGraceUntilMs = 0L
+  /** T6 S5b M1 marks of this session (segment-relative audio ms). */
+  private var sessionInterruptionMarks = mutableListOf<Long>()
+  private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
+  private var focusRequest: AudioFocusRequest? = null
 
   private var recorder: MediaRecorder? = null
   private var wakeLock: PowerManager.WakeLock? = null
@@ -95,6 +138,8 @@ internal object RecordingController {
   private var lastCheckpointMs: Long = 0L
 
   private const val CHECKPOINT_INTERVAL_MS = 10_000L
+  /** T6 S5b B2 grace after a user resume: focus/silenced don't re-pause. */
+  private const val RESUME_GRACE_MS = 4_000L
 
   private val tickHandler = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
@@ -104,12 +149,156 @@ internal object RecordingController {
         // S5a L3: one StatFs read per tick, shared by the guard and the text.
         val free = StorageStat.freeBytes(ctx.filesDir)
         // S5a: low space stops here, through the clean user-stop path.
+        // It runs first so a low-space stop still fires while paused.
         if (checkStorageAndStopIfLow(ctx, free)) return
+        // T6 S5b: a call auto-pauses; an ended call flips the banner text.
+        checkInterruption(ctx)
+        if (state != STATE_RECORDING && state != STATE_PAUSED) return
         notify(ctx, buildNotification(ctx, free))
         checkpointSession()
         tickHandler.postDelayed(this, 1000)
       }
     }
+  }
+
+  /** Live call mode, fail-open: unknown counts as calm. */
+  private fun readAudioMode(context: Context): Int {
+    return try {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      audio?.mode ?: InterruptionDetector.MODE_NORMAL
+    } catch (_: Exception) {
+      InterruptionDetector.MODE_NORMAL
+    }
+  }
+
+  /**
+   * T6 S5b B3 silenced check, API 29+, fail-open: reads OUR OWN
+   * `MediaRecorder.activeRecordingConfiguration` while recording, never
+   * another app's config from a callback list. Only called while
+   * recording; once paused the config vanishes, so the ended banner
+   * follows the mode/focus signals instead.
+   */
+  private fun readOwnSilenced(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return try {
+      recorder?.activeRecordingConfiguration?.isClientSilenced == true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * T6 S5b tick guard: while recording with a call on the mic, pause
+   * through the user-pause path and mark the reason sticky; while paused
+   * for an interruption, track whether the call is still active so the
+   * notification and the UI banner flip to «Tap Resume» when it ends.
+   * Never resumes on its own.
+   *
+   * B2: inside the grace window after a user resume, stale focus/silenced
+   * signals don't re-pause; a live call mode still does.
+   */
+  @Synchronized
+  fun checkInterruption(context: Context) {
+    val mode = readAudioMode(context)
+    if (state == STATE_RECORDING) {
+      var silenced = readOwnSilenced()
+      var lost = focusLost
+      if (InterruptionDetector.isInResumeGrace(SystemClock.elapsedRealtime(), resumeGraceUntilMs)) {
+        silenced = false
+        lost = false
+      }
+      if (InterruptionDetector.shouldAutoPause(state, mode, silenced, lost)) {
+        pause(InterruptionDetector.PAUSE_REASON_INTERRUPTION)
+      }
+      return
+    }
+    if (state == STATE_PAUSED && pauseReason == InterruptionDetector.PAUSE_REASON_INTERRUPTION) {
+      val over = InterruptionDetector.isInterruptionOver(pauseReason, mode, false, focusLost)
+      interruptionActive = !over
+    }
+  }
+
+  /**
+   * T6 S5b focus watch, fail-open.
+   *
+   * The recorder holds AUDIOFOCUS_GAIN_TRANSIENT with
+   * USAGE_VOICE_COMMUNICATION + CONTENT_TYPE_SPEECH: an interview records
+   * speech like a call, so a real call takes the focus and a transient
+   * loss auto-pauses. USAGE_ASSISTANT is for assistant sessions, not user
+   * recordings. TRANSIENT (not GAIN) so background music resumes when the
+   * recording stops. B1: a permanent LOSS (another app started media) is
+   * NOT an interruption and never latches; GAIN clears a transient loss;
+   * LOSS_TRANSIENT_CAN_DUCK is ignored (no audio output to duck). Mode
+   * polling plus the own-config silenced check still detect calls when
+   * focus is denied.
+   *
+   * On API 24-25 the same transient hint travels as STREAM_VOICE_CALL.
+   */
+  private fun requestRecordingFocus(context: Context) {
+    try {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      val listener = AudioManager.OnAudioFocusChangeListener { change ->
+        try {
+          if (InterruptionDetector.focusChangeInterrupts(change)) {
+            focusLost = true
+          } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            focusLost = false
+          }
+        } catch (_: Exception) {
+        }
+      }
+      focusListener = listener
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val attributes = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+          .setAudioAttributes(attributes)
+          .setOnAudioFocusChangeListener(listener)
+          .build()
+        focusRequest = request
+        audio.requestAudioFocus(request)
+      } else {
+        @Suppress("DEPRECATION")
+        audio.requestAudioFocus(
+          listener,
+          AudioManager.STREAM_VOICE_CALL,
+          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        )
+      }
+    } catch (e: Exception) {
+      Logger.error("Audio focus request failed: ${e.message}")
+    }
+  }
+
+  /** Releases the audio-focus request, if any. */
+  private fun releaseFocus(context: Context) {
+    try {
+      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      if (audio != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          focusRequest?.let { request ->
+            try {
+              audio.abandonAudioFocusRequest(request)
+            } catch (_: Exception) {
+            }
+          }
+          focusRequest = null
+        } else {
+          focusListener?.let { listener ->
+            try {
+              @Suppress("DEPRECATION")
+              audio.abandonAudioFocus(listener)
+            } catch (_: Exception) {
+            }
+          }
+        }
+        focusListener = null
+      }
+    } catch (_: Exception) {
+    }
+    focusLost = false
   }
 
   /**
@@ -153,7 +342,8 @@ internal object RecordingController {
         path = current,
         startedAt = sessionStartedAt,
         state = sidecarState,
-        elapsedMs = elapsedMs()
+        elapsedMs = elapsedMs(),
+        interruptions = sessionInterruptionMarks.toList()
       )
     )
   }
@@ -298,6 +488,9 @@ internal object RecordingController {
     state = STATE_RECORDING
     sessionStartedAt = System.currentTimeMillis()
     lastCheckpointMs = SystemClock.elapsedRealtime()
+    // T6 S5b: arm the transient focus watch (fail-open); the tick polls
+    // the call mode and our own silenced config on every device.
+    requestRecordingFocus(context)
     if (resumeOriginal != null) {
       pendingResume = PendingResume(resumeOriginal, resumeJoinMs, outputPath)
     }
@@ -318,15 +511,31 @@ internal object RecordingController {
   /**
    * Pauses the ongoing recording. Returns null on success (idempotent), or an
    * error message in Spanish.
+   *
+   * T6 S5b [reason] marks an automatic pause (`interruption`): the audio
+   * timeline freezes at the auto-pause and the status keeps it sticky so
+   * the UI adds exactly one «interrupción» marker. A user pause carries
+   * no reason and adds no marker.
    */
   @Synchronized
-  fun pause(): String? {
+  fun pause(reason: String? = null): String? {
     if (state == STATE_PAUSED) return null
     if (state != STATE_RECORDING) return "No hay grabación activa"
     return try {
       recorder?.pause()
       pauseStartMs = SystemClock.elapsedRealtime()
       state = STATE_PAUSED
+      if (reason != null) {
+        pauseReason = reason
+        // The clock froze above: this is the audio timeline at the pause.
+        interruptionAtMs = elapsedMs()
+        interruptionActive = true
+        if (reason == InterruptionDetector.PAUSE_REASON_INTERRUPTION) {
+          // T6 S5b M1 durable mark (segment-relative; the UI adds the
+          // join offset, the stop path shifts to the joined timeline).
+          interruptionAtMs?.let { sessionInterruptionMarks.add(it) }
+        }
+      }
       updateSessionState(SessionStore.STATE_PAUSED)
       appContext?.let { notify(it, buildNotification(it)) }
       null
@@ -344,8 +553,14 @@ internal object RecordingController {
   fun resume(): String? {
     if (state == STATE_RECORDING) return null
     if (state != STATE_PAUSED) return "No hay grabación en pausa"
-    // S5a: resuming with the margin gone is a refusal, the pause is kept.
     val ctx = appContext
+    // T6 S5b B2: only a live call refuses the resume; stale focus/silenced
+    // flags never do (they clear below and the focus watch re-arms).
+    val modeNow = if (ctx != null) readAudioMode(ctx) else InterruptionDetector.MODE_NORMAL
+    if (InterruptionDetector.shouldRefuseResume(modeNow, false, focusLost)) {
+      return "La llamada sigue en curso; esperá a que termine para reanudar"
+    }
+    // S5a: resuming with the margin gone is a refusal, the pause is kept.
     if (ctx != null && !StorageGuard.canStart(StorageStat.freeBytes(ctx.filesDir))) {
       return "No hay espacio suficiente para continuar la grabación"
     }
@@ -354,6 +569,20 @@ internal object RecordingController {
       pausedAccumMs += SystemClock.elapsedRealtime() - pauseStartMs
       pauseStartMs = 0L
       state = STATE_RECORDING
+      // T6 S5b: resuming clears the interruption (the marker is already
+      // in the store, added once by the UI when the auto-pause landed).
+      pauseReason = null
+      interruptionAtMs = null
+      interruptionActive = null
+      // T6 S5b B1: drop stale signals and re-arm the focus watch so a
+      // latched loss can't loop the next resume; the 4 s grace keeps a
+      // stale focus/silenced signal from re-pausing at once (B2).
+      focusLost = false
+      if (ctx != null) {
+        releaseFocus(ctx)
+        requestRecordingFocus(ctx)
+      }
+      resumeGraceUntilMs = SystemClock.elapsedRealtime() + RESUME_GRACE_MS
       updateSessionState(SessionStore.STATE_RECORDING)
       appContext?.let { notify(it, buildNotification(it)) }
       tickHandler.removeCallbacks(tick)
@@ -399,9 +628,18 @@ internal object RecordingController {
       stopFailed = true
     }
     stopLocked(context, service)
+    val resumeJoinMs = resume?.joinMs ?: 0L
+    // T6 S5b M1: marks reach the joined timeline before the reason clears
+    // (a low-space stop while interrupted-paused keeps working here).
+    val joinedMarks = sessionInterruptionMarks.map { it + resumeJoinMs }
     pendingResume = null
     // A normal stop clears a previous sticky reason; a space stop sets it.
     lastStopReason = stopReason
+    // T6 S5b: stopping clears the interruption.
+    pauseReason = null
+    interruptionAtMs = null
+    interruptionActive = null
+    sessionInterruptionMarks.clear()
     if (service == null) {
       // Called without a service instance (e.g. from the plugin command):
       // the recorder is already stopped above, so tear down the service
@@ -416,7 +654,7 @@ internal object RecordingController {
       return StopOutcome(null, stopErrorMessage(stopFailed, null, 0L))
     }
     if (resume != null && currentPath == resume.segmentPath) {
-      return finishResumeStop(currentPath, resume, elapsed, stopFailed, stopReason)
+      return finishResumeStop(currentPath, resume, elapsed, stopFailed, stopReason, joinedMarks)
     }
     val scan = AdtsRecovery.truncateFile(File(currentPath))
     if (scan.frames == 0) {
@@ -447,7 +685,8 @@ internal object RecordingController {
         durationMs = scan.durationMs,
         discardedBytes = scan.discardedBytes,
         frames = scan.frames,
-        markers = stopMarkers
+        markers = stopMarkers,
+        interruptions = joinedMarks
       )
     )
     return StopOutcome(finished, stopErrorMessage(stopFailed, currentPath, scan.durationMs))
@@ -459,7 +698,8 @@ internal object RecordingController {
     resume: PendingResume,
     segmentElapsed: Long,
     stopFailed: Boolean,
-    stopReason: String? = null
+    stopReason: String? = null,
+    joinedMarks: List<Long> = emptyList()
   ): StopOutcome {
     val segmentScan = AdtsRecovery.truncateFile(File(segmentPath))
     SessionStore.delete(segmentPath)
@@ -495,7 +735,8 @@ internal object RecordingController {
         durationMs = joinedDurationMs,
         discardedBytes = (previous?.discardedBytes ?: 0L),
         frames = (previous?.frames ?: 0) + segmentScan.frames,
-        markers = markers
+        markers = markers,
+        interruptions = previous?.interruptions.orEmpty() + joinedMarks
       )
     )
     val error = stopErrorMessage(stopFailed, resume.originalPath, joinedDurationMs)
@@ -536,7 +777,8 @@ internal object RecordingController {
         path = current,
         startedAt = sessionStartedAt,
         state = sidecarState,
-        elapsedMs = elapsedMs()
+        elapsedMs = elapsedMs(),
+        interruptions = sessionInterruptionMarks.toList()
       )
     )
     lastCheckpointMs = SystemClock.elapsedRealtime()
@@ -567,6 +809,10 @@ internal object RecordingController {
       error = error,
       resumeOriginalPath = pendingResume?.originalPath,
       stopReason = lastStopReason,
+      pauseReason = pauseReason,
+      interruptionAtMs = interruptionAtMs,
+      interruptionActive = interruptionActive,
+      interruptionMarks = sessionInterruptionMarks.toList(),
       freeBytes = free,
       estimatedMinutesLeft = if (free < 0L) -1L else StorageGuard.minutesLeft(free)
     )
@@ -587,6 +833,7 @@ internal object RecordingController {
       } catch (_: Exception) {
       }
       releaseRecorderLocked()
+      releaseFocus(context)
       try {
         wakeLock?.let { if (it.isHeld) it.release() }
       } catch (_: Exception) {
@@ -594,6 +841,18 @@ internal object RecordingController {
       wakeLock = null
       state = STATE_ERROR
       error = message
+      pauseReason = null
+      interruptionAtMs = null
+      interruptionActive = null
+      // F1: capture the marks before clearing (a resumed segment shifts
+      // onto the joined timeline, like stop()); the write below keeps
+      // them for the «Continuar» flow.
+      val failedMarks = InterruptionDetector.snapshotInterruptionMarks(
+        sessionInterruptionMarks,
+        pendingResume?.joinMs ?: 0L
+      )
+      sessionInterruptionMarks.clear()
+      resumeGraceUntilMs = 0L
       // The file is kept, truncated at the last complete frame right away,
       // and the session is marked interrupted so the UI can offer «Continuar».
       // `path` stays set for the status line.
@@ -612,7 +871,8 @@ internal object RecordingController {
               elapsedMs = elapsedMs(),
               durationMs = scan.durationMs,
               discardedBytes = scan.discardedBytes,
-              frames = scan.frames
+              frames = scan.frames,
+              interruptions = failedMarks
             )
           )
         }
@@ -642,7 +902,13 @@ internal object RecordingController {
   fun resetError() {
     // B1: a start command always clears the sticky S5a reason first, so a
     // fresh start polling idle never replays the previous low-space stop.
+    // T6 S5b: the interruption reason clears here too.
     lastStopReason = null
+    pauseReason = null
+    interruptionAtMs = null
+    interruptionActive = null
+    sessionInterruptionMarks.clear()
+    resumeGraceUntilMs = 0L
     if (state == STATE_ERROR) {
       state = STATE_IDLE
       error = null
@@ -653,6 +919,7 @@ internal object RecordingController {
   private fun stopLocked(context: Context, service: Service?) {
     tickHandler.removeCallbacks(tick)
     releaseRecorderLocked()
+    releaseFocus(context)
     try {
       wakeLock?.let { if (it.isHeld) it.release() }
     } catch (e: Exception) {
@@ -691,6 +958,12 @@ internal object RecordingController {
 
   private fun resetLocked() {
     lastStopReason = null
+    pauseReason = null
+    interruptionAtMs = null
+    interruptionActive = null
+    sessionInterruptionMarks.clear()
+    resumeGraceUntilMs = 0L
+    focusLost = false
     releaseRecorderLocked()
     try {
       wakeLock?.let { if (it.isHeld) it.release() }
@@ -754,8 +1027,20 @@ internal object RecordingController {
     )
     val paused = state == STATE_PAUSED
     val errored = state == STATE_ERROR
+    // T6 S5b: while a call holds the recorder, the foreground note names
+    // it; once the call ends it invites the user to tap Resume (the app
+    // never resumes on its own). English follows the device locale.
+    val interrupted = paused && pauseReason == InterruptionDetector.PAUSE_REASON_INTERRUPTION
+    val callOver = interrupted && interruptionActive == false
+    val english = notificationInEnglish()
     val title = when {
       errored -> "Error de grabación"
+      callOver -> if (english) "Call ended. Tap Resume" else "La llamada terminó. Tocá Reanudar"
+      interrupted -> if (english) {
+        "Recording paused: call in progress"
+      } else {
+        "Grabación en pausa por una llamada"
+      }
       paused -> "Grabación en pausa"
       else -> "Grabación en curso"
     }
@@ -775,6 +1060,18 @@ internal object RecordingController {
       .setContentIntent(contentIntent)
       .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", stopPending)
     return builder.build()
+  }
+
+  /**
+   * T6 S5b L1 notification language: the app language when the plugin
+   * received it on start, else the device locale.
+   */
+  private fun notificationInEnglish(): Boolean {
+    return try {
+      (appLang ?: Locale.getDefault().language) == "en"
+    } catch (_: Exception) {
+      false
+    }
   }
 
   /** S5a remaining-time suffix for the ongoing text, empty with room. */

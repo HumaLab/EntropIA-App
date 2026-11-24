@@ -390,6 +390,10 @@ const KNOWN: Record<string, Entry> = {
     es: "Ya hay una grabación activa.",
     en: "There is already an active recording.",
   },
+  "La llamada sigue en curso; esperá a que termine para reanudar": {
+    es: "La llamada sigue en curso; esperá a que termine para reanudar.",
+    en: "The call is still in progress; wait until it ends to resume.",
+  },
   "No se encontró la grabación": {
     es: "No se encontró la grabación.",
     en: "Recording not found.",

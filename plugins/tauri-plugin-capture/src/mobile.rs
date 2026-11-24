@@ -42,8 +42,8 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Starts a new recording in the foreground service. Idempotent while recording.
-    pub async fn start_recording(&self) -> Result<StartResult> {
-        self.invoke("startRecording", serde_json::json!({})).await
+    pub async fn start_recording(&self, lang: Option<String>) -> Result<StartResult> {
+        self.invoke("startRecording", serde_json::json!({ "lang": lang })).await
     }
 
     /// Pauses the ongoing recording. Idempotent.

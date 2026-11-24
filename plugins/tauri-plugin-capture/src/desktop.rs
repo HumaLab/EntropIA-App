@@ -24,7 +24,7 @@ impl<R: Runtime> Capture<R> {
         Err(crate::Error::UnsupportedPlatform)
     }
 
-    pub async fn start_recording(&self) -> Result<StartResult> {
+    pub async fn start_recording(&self, _lang: Option<String>) -> Result<StartResult> {
         Self::unsupported().await
     }
 

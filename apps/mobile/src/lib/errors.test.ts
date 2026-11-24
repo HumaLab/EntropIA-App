@@ -59,4 +59,13 @@ describe("friendlyBackendError", () => {
       "Error: some new backend failure",
     );
   });
+
+  it("maps the live-call resume refusal to friendly es/en text", () => {
+    expect(
+      friendlyBackendError("La llamada sigue en curso; esperá a que termine para reanudar", "es"),
+    ).toContain("llamada");
+    expect(
+      friendlyBackendError("La llamada sigue en curso; esperá a que termine para reanudar", "en"),
+    ).toContain("call");
+  });
 });

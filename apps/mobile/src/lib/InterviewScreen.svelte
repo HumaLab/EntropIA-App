@@ -36,10 +36,16 @@
     formatClock,
     hasLowSpaceWarning,
     interruptedLabel,
+    interruptionBanner,
+    isResumeBlockedByCall,
     lowSpaceWarningText,
+    missingInterruptionMarkers,
+    resolveMarkerMs,
+    shouldAddInterruptionMarker,
     shouldRegisterLowSpaceStop,
     stateLabel,
     stopReasonMessage,
+    type PreviousRecordingState,
   } from "./recording-ui";
   import {
     addMarker,
@@ -185,6 +191,24 @@
   // Terminal deadline for a resolved start that never leaves idle (R3).
   let startAttemptAt = $state<number | null>(null);
 
+  // T6 S5b banner for an interrupted pause (ongoing call vs. tap Resume).
+  const interruptionNote = $derived(interruptionBanner(recorder, lang));
+
+  // T6 S5b M1 interruption ms already added this screen session. Guards
+  // the sync paths when a refresh fails and `item.markers` goes stale:
+  // a successful add is never retried.
+  let addedInterruptionMs: number[] = [];
+
+  /** Store markers plus the ones added above (stale-refresh guard). */
+  function knownMarkers(): { ms: number; text: string }[] {
+    const lang = getLang();
+    const extra = addedInterruptionMs.map((ms) => ({
+      ms,
+      text: lang === "en" ? "interruption" : "interrupción",
+    }));
+    return [...item.markers, ...extra];
+  }
+
   async function pollStatus(): Promise<void> {
     try {
       const next = await recordingStatus();
@@ -209,7 +233,12 @@
         await refresh().catch(() => {});
         return;
       }
+      const previous = recorder;
       recorder = next;
+      await maybeMarkInterruption(previous, next);
+      // T6 S5b M1 durable list sync: catches any mark the transition
+      // missed (e.g. a poll that raced the auto-pause).
+      await syncMissingInterruptionMarkers(next.interruptionMarks ?? [], joiningMs);
       if (next.state !== "idle") starting = false;
       if (next.state === "idle" && starting && startAttemptAt !== null) {
         if (Date.now() - startAttemptAt > 30_000) {
@@ -227,6 +256,57 @@
         stopTimers();
         if (next.error) error = next.error;
       }
+    } catch (failure) {
+      if (!isCancelled(failure)) error = failureMessage(failure);
+    }
+  }
+
+  /**
+   * T6 S5b: when a poll sees the transition to paused with
+   * `pauseReason: interruption`, add one marker at the reported audio ms
+   * (plus the join offset, M2) through the store (the ones the package
+   * exports), exactly once. Window dedupe also covers a restart opening
+   * onto the same pause.
+   */
+  async function maybeMarkInterruption(
+    previous: PreviousRecordingState,
+    next: CaptureRecordingStatus,
+  ): Promise<void> {
+    const toAdd = shouldAddInterruptionMarker(
+      next,
+      previous,
+      knownMarkers(),
+      getLang(),
+      joiningMs ?? 0,
+    );
+    if (!toAdd) return;
+    try {
+      await addMarker(item.id, toAdd.ms, toAdd.text);
+      addedInterruptionMs.push(toAdd.ms);
+      await refresh();
+    } catch (failure) {
+      if (!isCancelled(failure)) error = failureMessage(failure);
+    }
+  }
+
+  /**
+   * T6 S5b M1 durable sync of session marks (segment-relative, shifted
+   * by `joinMs` onto the joined timeline): adds every mark missing from
+   * the store within ±1500 ms, once. Used on mount/restart, on polls and
+   * after the stop (listing marks are already joined: pass 0 there).
+   */
+  async function syncMissingInterruptionMarkers(
+    marks: number[],
+    joinMs: number | null,
+  ): Promise<void> {
+    const pending = missingInterruptionMarkers(marks, joinMs ?? 0, knownMarkers(), getLang());
+    if (pending.length === 0) return;
+    try {
+      for (const marker of pending) {
+        await addMarker(item.id, marker.ms, marker.text);
+        addedInterruptionMs.push(marker.ms);
+      }
+      await refresh();
     } catch (failure) {
       if (!isCancelled(failure)) error = failureMessage(failure);
     }
@@ -281,6 +361,17 @@
       error = failureMessage(failure);
       await registerCurrentAudio(recovered.path, recovered.durationMs);
     }
+    // T6 S5b M1 after-stop sync: the finished listing carries the
+    // joined-timeline marks, so the offset here is 0.
+    try {
+      const list = await listRecordings();
+      const entry = recPath
+        ? (list.find((candidate) => candidate.name === baseName(recPath as string)) ?? null)
+        : null;
+      await syncMissingInterruptionMarkers(entry?.interruptionMarks ?? [], 0);
+    } catch (failure) {
+      if (!isCancelled(failure)) error = failureMessage(failure);
+    }
     if (joiningMs !== null) {
       try {
         await addMarker(item.id, joiningMs, "corte");
@@ -299,7 +390,7 @@
     busy = true;
     error = null;
     try {
-      const started = await startRecording();
+      const started = await startRecording(getLang());
       recPath = started.path;
       await setSetting(recKey(), started.path).catch(() => {});
       recordedRef = true;
@@ -398,7 +489,7 @@
     error = null;
     try {
       const text = markerText.trim() || s.defaultMarkerText;
-      await addMarker(item.id, Math.max(0, Math.floor(recorder.elapsedMs)), text);
+      await addMarker(item.id, resolveMarkerMs(recorder.elapsedMs, joiningMs), text);
       markerText = "";
       await refresh();
     } catch (failure) {
@@ -592,6 +683,10 @@
           recorder = live;
           if (live.state === "recording" || live.state === "paused") {
             recordedRef = true;
+            // A restart opens onto the interrupted pause with no
+            // transition to observe: sync the session marks once.
+            await maybeMarkInterruption({ state: "idle" }, live);
+            await syncMissingInterruptionMarkers(live.interruptionMarks ?? [], joiningMs);
             trackWhileActive();
           }
         } catch (failure) {
@@ -684,6 +779,9 @@
               {lowSpaceWarningText(recorder.estimatedMinutesLeft ?? 0, lang)}
             </p>
           {/if}
+          {#if interruptionNote}
+            <p class="notice" role="status">{interruptionNote}</p>
+          {/if}
           <div class="meter" aria-label={s.levelLabel}>
             <div class="meter-fill" style={`width: ${Math.round(level * 100)}%`}></div>
           </div>
@@ -691,7 +789,9 @@
             {#if recorder.state === "recording"}
               <button onclick={() => void pause()} disabled={busy || starting}>{s.pauseRecording}</button>
             {:else if recorder.state === "paused"}
-              <button onclick={() => void resume()} disabled={busy || starting}>{s.resumeRecording}</button>
+              {#if !isResumeBlockedByCall(recorder)}
+                <button onclick={() => void resume()} disabled={busy || starting}>{s.resumeRecording}</button>
+              {/if}
             {/if}
             <button onclick={() => void stop()} disabled={busy || starting}>{s.stopRecording}</button>
           </div>

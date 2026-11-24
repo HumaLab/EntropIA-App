@@ -643,9 +643,48 @@ fn markers_stay_inside_the_audio() {
     let audio = f.capture("iv.aac", &[6; 32]);
     f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
     assert!(f.store.add_marker(&iv, -1, "x").is_err());
-    assert!(f.store.add_marker(&iv, 60_001, "x").is_err());
+    // F3: a few ms past the frame duration clamp onto it.
+    assert_eq!(f.store.add_marker(&iv, 60_001, "x").unwrap().ms, 60_000);
+    assert!(f.store.add_marker(&iv, 61_501, "x").is_err());
     assert!(f.store.add_marker(&iv, 60_000, "corte").unwrap().id > 0);
-    assert_eq!(f.store.list_markers(&iv).unwrap().len(), 1);
+    assert_eq!(f.store.list_markers(&iv).unwrap().len(), 2);
+}
+
+#[test]
+fn marker_ms_clamped_within_tolerance_at_insert() {
+    // F3: wall-clock marker ms can exceed the frame-based duration by a
+    // few ms; the insert clamps it back instead of rejecting.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[6; 32]);
+    f.store.register_file(&iv, None, "audio", &audio, Some(60_000)).unwrap();
+    assert_eq!(f.store.add_marker(&iv, 60_000, "edge").unwrap().ms, 60_000);
+    assert_eq!(f.store.add_marker(&iv, 61_500, "limit").unwrap().ms, 60_000);
+    let err = f.store.add_marker(&iv, 61_501, "far").unwrap_err();
+    assert_eq!(err, "marker ms is past the audio");
+}
+
+#[test]
+fn register_audio_clamps_existing_overrun_markers() {
+    // F3: markers added before the audio was registered clamp onto the
+    // fresh duration when the excess fits; a larger excess stays as-is
+    // (today's behavior) and the register bumps the revision once.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("iv.aac", &[6; 32]);
+    f.store.add_marker(&iv, 1_000, "near").unwrap();
+    f.store.add_marker(&iv, 5_000, "within").unwrap();
+    f.store.add_marker(&iv, 6_000, "far").unwrap();
+    let before = f.store.get_item(&iv).unwrap().revision;
+    f.store.register_file(&iv, None, "audio", &audio, Some(4_000)).unwrap();
+    let marks = f.store.list_markers(&iv).unwrap();
+    let ms_by_text = |text: &str| marks.iter().find(|m| m.text == text).unwrap().ms;
+    assert_eq!(ms_by_text("near"), 1_000);
+    assert_eq!(ms_by_text("within"), 4_000);
+    assert_eq!(ms_by_text("far"), 6_000);
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, before + 1);
 }
 
 #[test]

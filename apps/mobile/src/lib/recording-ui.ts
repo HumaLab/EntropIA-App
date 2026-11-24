@@ -11,16 +11,34 @@ export type RecordingState = "idle" | "recording" | "paused" | "error";
 
 export interface RecordingStatus {
   state: RecordingState;
-  path?: string;
+  path?: string | null;
   elapsedMs: number;
   sizeBytes: number;
-  error?: string;
+  error?: string | null;
   /** S5a sticky stop reason (`low_space`) kept until the next start. */
   stopReason?: string | null;
   /** S5a free bytes on the recordings volume. */
   freeBytes?: number | null;
   /** S5a estimated recording minutes left. */
   estimatedMinutesLeft?: number | null;
+  /**
+   * T6 S5b sticky pause reason (`interruption`) while a call holds the
+   * recorder paused. A user pause carries no reason.
+   */
+  pauseReason?: string | null;
+  /** T6 S5b audio-timeline ms (pauses excluded) frozen at the auto-pause. */
+  interruptionAtMs?: number | null;
+  /**
+   * T6 S5b true while the call still holds the mic, false once it ended
+   * and the paused recorder waits for the user to tap Resume.
+   */
+  interruptionActive?: boolean | null;
+  /**
+   * T6 S5b M1 durable session marks (segment-relative audio ms). The UI
+   * adds any missing store markers from this list on mount, restart and
+   * after the stop; the join offset still applies (M2).
+   */
+  interruptionMarks?: number[] | null;
 }
 
 export const START_TIMEOUT_MS = 10_000;
@@ -33,7 +51,7 @@ export const START_TIMEOUT_MS = 10_000;
  */
 export const START_TERMINAL_TIMEOUT_MS = 30_000;
 
-import type { Lang } from "./i18n";
+import { stringsFor, type Lang } from "./i18n";
 
 /** Error shown when a resolved start never leaves idle past the deadline. */
 export const START_LATCH_ERROR = "No se pudo iniciar la grabación; intentá de nuevo";
@@ -199,6 +217,8 @@ export interface FinishedRecordingEntry {
   status?: string | null;
   durationMs?: number | null;
   stopReason?: string | null;
+  /** T6 S5b M1 joined-timeline marks on finished sessions. */
+  interruptionMarks?: number[] | null;
 }
 
 /**
@@ -235,6 +255,145 @@ export function lowSpaceWarningText(minutesLeft: number, lang: Lang = "es"): str
   const minutes = Math.max(0, Math.floor(minutesLeft));
   if (lang === "en") return `Low storage: about ${minutes} min of recording left`;
   return `Queda poco espacio: unos ${minutes} min de grabación`;
+}
+
+/** T6 S5b sticky pause reason for a call-driven auto-pause. */
+export const PAUSE_REASON_INTERRUPTION = "interruption";
+
+/**
+ * T6 S5b M1 window: an existing interruption marker (either language)
+ * within ±1500 ms of a candidate suppresses the re-add — a restart, a
+ * language switch or a quick re-pause never duplicates.
+ */
+export const INTERRUPTION_DEDUPE_WINDOW_MS = 1500;
+
+/**
+ * T6 S5b M2 marker ms on the joined timeline: the segment clock plus the
+ * join offset (`joiningMs`, the original duration when continuing after a
+ * cut; 0 otherwise). Used for interruption and manual markers alike.
+ */
+export function resolveMarkerMs(
+  elapsedMs: number,
+  joiningMs: number | null | undefined,
+): number {
+  return Math.max(0, Math.floor(elapsedMs)) + Math.max(0, Math.floor(joiningMs ?? 0));
+}
+
+/** True when `ms` already has an interruption marker nearby (M1 dedupe). */
+export function isNearInterruptionMarker(
+  ms: number,
+  existingMarkers: { ms: number; text: string }[],
+  lang: Lang = "es",
+): boolean {
+  const text = interruptionMarkerText(lang);
+  const other = interruptionMarkerText(lang === "en" ? "es" : "en");
+  return existingMarkers.some(
+    (marker) =>
+      Math.abs(marker.ms - ms) <= INTERRUPTION_DEDUPE_WINDOW_MS &&
+      (marker.text === text || marker.text === other),
+  );
+}
+
+/** Previous poll, for the auto-pause transition. */
+export interface PreviousRecordingState {
+  state: RecordingState;
+  pauseReason?: string | null;
+}
+
+/** Marker the UI adds once through the store when the auto-pause lands. */
+export interface InterruptionMarker {
+  ms: number;
+  text: string;
+}
+
+/** Marker text at creation time, in the app language (i18n). */
+export function interruptionMarkerText(lang: Lang = "es"): string {
+  return stringsFor(lang).interruptionMarker;
+}
+
+/**
+ * T6 S5b pure UI decision: when a poll sees the transition to paused with
+ * `pauseReason: interruption`, add one marker at the reported audio ms
+ * through the store marker API. Returns null for a user pause, for live
+ * states, for repeated polls (the previous poll already shows the
+ * interrupted pause) and when the store already holds an interruption
+ * marker within ±1500 ms (either language: a restart, a language switch
+ * or a quick re-pause never re-adds). `joinMs` shifts the
+ * segment-relative report onto the joined timeline (M2). The Kotlin
+ * sidecar is NOT the marker path: store markers are the ones the package
+ * exports.
+ */
+export function shouldAddInterruptionMarker(
+  status: RecordingStatus,
+  previous: PreviousRecordingState,
+  existingMarkers: { ms: number; text: string }[],
+  lang: Lang = "es",
+  joinMs: number | null | undefined = 0,
+): InterruptionMarker | null {
+  if (status.state !== "paused" || status.pauseReason !== PAUSE_REASON_INTERRUPTION) {
+    return null;
+  }
+  if (
+    previous.state === "paused" &&
+    previous.pauseReason === PAUSE_REASON_INTERRUPTION
+  ) {
+    return null;
+  }
+  const ms = resolveMarkerMs(status.interruptionAtMs ?? status.elapsedMs, joinMs);
+  if (isNearInterruptionMarker(ms, existingMarkers, lang)) return null;
+  return { ms, text: interruptionMarkerText(lang) };
+}
+
+/**
+ * T6 S5b M1 durable sync: one marker per session mark missing from the
+ * store, each shifted onto the joined timeline (M2) and deduped within
+ * ±1500 ms (covers mount, restart and after-stop syncs).
+ */
+export function missingInterruptionMarkers(
+  marks: number[],
+  joinMs: number | null | undefined,
+  existingMarkers: { ms: number; text: string }[],
+  lang: Lang = "es",
+): InterruptionMarker[] {
+  // Batch marks are distinct auto-pause events (a pause needs a resume
+  // between marks), so each is checked against the stored markers only.
+  const pending: InterruptionMarker[] = [];
+  for (const mark of marks) {
+    const ms = resolveMarkerMs(mark, joinMs);
+    if (isNearInterruptionMarker(ms, existingMarkers, lang)) continue;
+    pending.push({ ms, text: interruptionMarkerText(lang) });
+  }
+  return pending;
+}
+
+/**
+ * T6 S5b B2: Resume stays hidden while the call still holds the mic
+ * (`interruptionActive: true`); the banner explains and the resume command
+ * itself refuses with the live-call message.
+ */
+export function isResumeBlockedByCall(status: RecordingStatus): boolean {
+  return (
+    status.state === "paused" &&
+    status.pauseReason === PAUSE_REASON_INTERRUPTION &&
+    status.interruptionActive === true
+  );
+}
+
+/**
+ * T6 S5b banner for an interrupted pause: the ongoing call while it still
+ * holds the mic, «Tap Resume» once it ended (or when an old native omits
+ * the flag). Null when the pause was not an interruption.
+ */
+export function interruptionBanner(
+  status: RecordingStatus,
+  lang: Lang = "es",
+): string | null {
+  if (status.state !== "paused" || status.pauseReason !== PAUSE_REASON_INTERRUPTION) {
+    return null;
+  }
+  const strings = stringsFor(lang);
+  if (status.interruptionActive === true) return strings.interruptionOngoing;
+  return strings.interruptionEnded;
 }
 
 /** Service-side error message, shown only in the error state. */
