@@ -22,7 +22,7 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Modelo de datos local (SQLite en Rust): lotes, ítems, páginas, archivos, ficha, consentimiento, marcadores, revisiones, exportaciones; comandos | S2a, S2b, S2g | worker | pendiente | — |
+| T1 | Modelo de datos local (SQLite en Rust): lotes, ítems, páginas, archivos, ficha, consentimiento, marcadores, revisiones, exportaciones; comandos | S2a, S2b, S2g | worker | hecha: 22 tests | ver L2 |
 | T2 | Navegación y pantallas de Lotes y Lote; se retiran las secciones de prueba de la fase 0 | S2a, S2b | worker | pendiente | — |
 | T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | pendiente | — |
 | T4 | Foto: CameraX, JPEG, ficha | S2d | worker | pendiente | — |
@@ -35,3 +35,9 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 ## Log
 
 - L1 (textual): «seguimos con la fase 3». Viene de la fase 1 cerrada (rama `feat/fase-1-formato-paquete`, 933b19e).
+- L2: T1 hecha en 88f3c80.
+  - Módulo `src/store/`: SQLite con rusqlite `bundled`, migraciones versionadas y 23 comandos.
+  - La revisión sube una vez por cada cambio. Los originales y el audio no se pueden modificar.
+  - Acuse: sha256 de las líneas `id:revision\n` ordenadas por id, primeros 8 hex. Esa definición se agregó al contrato (`spec/package-v1.md` «Acuse de recibo», vector `a:1`, `b:2` → `6408fdc5`) porque Lite/Pro tiene que calcular exactamente lo mismo.
+  - Borrado en bloque: solo con acuse confirmado y la misma revisión.
+  - Dependencias nuevas: rusqlite 0.32, uuid 1, chrono 0.4, sha2 0.10.
