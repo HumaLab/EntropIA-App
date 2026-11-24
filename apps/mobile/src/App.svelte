@@ -392,13 +392,24 @@
             <ul>
               {#each items as item (item.id)}
                 <li>
-                  <span aria-hidden="true">{itemTypeIcon(item.itemType)}</span>
-                  {itemTypeLabel(item.itemType)} ·
-                  {resolveItemTitle(item.itemType, item.title)}
-                  {#if itemState(item)}
-                    · {itemState(item)}
-                  {/if}
-                  · {formatItemDate(item.capturedAt)}
+                  <a
+                    class="item-link"
+                    href={hashFor(
+                      item.itemType === "document"
+                        ? { screen: "document", itemId: item.id }
+                        : item.itemType === "photo"
+                          ? { screen: "photo", itemId: item.id }
+                          : { screen: "interview", itemId: item.id },
+                    )}
+                  >
+                    <span aria-hidden="true">{itemTypeIcon(item.itemType)}</span>
+                    {itemTypeLabel(item.itemType)} ·
+                    {resolveItemTitle(item.itemType, item.title)}
+                    {#if itemState(item)}
+                      · {itemState(item)}
+                    {/if}
+                    · {formatItemDate(item.capturedAt)}
+                  </a>
                 </li>
               {/each}
             </ul>
