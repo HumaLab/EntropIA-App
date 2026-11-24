@@ -15,12 +15,17 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| D1 | Tres direcciones visuales en `design/rediseno-tactil/` (Lotes, Lote, Editor, Entrevista), con un editor interactivo | S1-S4 | 3 diseñadores en paralelo | en curso | — |
-| D2 | El usuario elige una dirección | S3 | usuario | pendiente | — |
-| R1 | Implementación: se divide en tareas cuando se elija la dirección | S1-S5 | — | pendiente | — |
+| D1 | Tres direcciones visuales en `design/rediseno-tactil/` (Lotes, Lote, Editor, Entrevista), con un editor interactivo | S1-S4 | 3 diseñadores en paralelo | hecha | 703b705 |
+| D2 | El usuario elige una dirección | S3 | usuario | hecha: 01-archivo-nocturno | — |
+| R1 | Base visual: tokens de «Archivo nocturno» en `app.css`, logo «e» en SVG, encabezado y navegación, botones, filas, chips, foco; pantallas Lotes y Lote (`App.svelte`) | S3, S4 | worker | hecha | 26305c7 |
+| R2 | Editor táctil: caja de recorte con manijas, regla de enderezar, girar 90°, perspectiva con lupa, filtros como chips; sin campos numéricos. Restyle de `DocumentScreen` y `PhotoScreen` | S2-S5 | worker | pendiente | — |
+| R3 | Entrevista: reloj grande, onda de nivel, franja de consentimiento, Pausa y Detener circulares, «Marcar momento», avisos | S3, S4 | worker | pendiente | — |
+| R4 | Resto: Exportar, Ajustes, Ficha, borrado y visor de fotos con el mismo sistema | S3, S4 | worker | pendiente | — |
 
 ## Log
 
 - L1 (pedido original, textual): «bien, lo dejo para mas tarde ahora quiero que trabjes fuerte en la estetica y funcionalidades de la app, que sean visual y digitalmente elegantes intuitivas faciles d eusar y usables digitalmente usando los dedos, por ejemplo apra la funcion recorte o rotacion hoy hay que escribir, no queiro que se tenga que escribiir ¿me explico??»
 - L2 Mapa: los controles que obligan a escribir están en `PageEditor.svelte:228-231` (enderezado), `:243-246` (recorte x/y/ancho/alto) y `:294,304` (8 coordenadas de respaldo de la perspectiva). No hay tokens: solo `app.css:1-11` y colores sueltos (#555, #08f, #ccc…). Los botones miden unos 32 px. El visor de fotos ya tiene pellizco y arrastre (`photo-viewer-math.ts`). Tokens del escritorio: tema oscuro por defecto `--color-bg:#07080c`, acento `#9aa4c7`; temas `paper` (`#f4eee2`, `#8b4a24`) y `lite` (`#f7f9f8`, `#47776b`); escala 11-30 px; radios de 6 a 12; espaciado de 4 a 32 px.
 - L3 Diseño: `design/rediseno-tactil/` con las direcciones 01-archivo-nocturno, 02-papel-de-campo y 03-campo-claro.
+- L4 Handoff: el usuario eligió `design/rediseno-tactil/01-archivo-nocturno.html` (canvas: Chosen). 02 y 03 quedan como alternativas. Implementación en R1-R4: R1 primero, porque es la base; después R2, R3 y R4 en paralelo, con archivos separados.
+- L5 R1 (`26305c7`): tokens y clases en `app.css`, `lib/ui/` (Logo, Icon, TopBar), Lotes y Lote rediseñados. Sin barra de espacio del dispositivo ni barra de pestañas: no hay datos ni comportamiento reales que mostrar. El bloque LEGACY COMPAT de `app.css` se borra pantalla por pantalla en R2-R4.

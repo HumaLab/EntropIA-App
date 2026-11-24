@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-archivo-nocturno.html",
+  "handoffs": {
+    "01-archivo-nocturno.html": {
+      "status": "sent",
+      "queued": false,
+      "sentAt": "2026-11-24T19:18:14.444Z",
+      "startedAt": null,
+      "implementedAt": null,
+      "feature": "odd/tasks/rediseno-tactil.md"
+    }
+  }
+}
