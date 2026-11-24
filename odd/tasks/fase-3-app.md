@@ -24,8 +24,8 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 |---|---|---|---|---|---|
 | T1 | Modelo de datos local (SQLite en Rust): lotes, ítems, páginas, archivos, ficha, consentimiento, marcadores, revisiones, exportaciones; comandos | S2a, S2b, S2g | worker | hecha: 22 tests | ver L2 |
 | T2 | Navegación y pantallas de Lotes y Lote; se retiran las secciones de prueba de la fase 0 | S2a, S2b | worker | hecha (falta tocarla en el teléfono) | 3402418, 42d94fe |
-| T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | pendiente | — |
-| T4 | Foto: CameraX, JPEG, ficha | S2d | worker | pendiente | — |
+| T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | hecha (falta tocarla en el teléfono) | cacd2ba, 0b4db1b |
+| T4 | Foto: CameraX, JPEG, ficha | S2d | worker | hecha (falta tocarla en el teléfono) | 0b4db1b |
 | T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | pendiente | — |
 | T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | pendiente | — |
 | T7 | Borrado con acuse de recibo | S2g | worker | pendiente | — |
@@ -42,3 +42,10 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
   - Borrado en bloque: solo con acuse confirmado y la misma revisión.
   - Dependencias nuevas: rusqlite 0.32, uuid 1, chrono 0.4, sha2 0.10.
 - L3: T2 hecha (3402418). App con enrutador por hash, pantallas Lotes y Lote, el resto como pantallas vacías, `src/lib/store.ts` con tipos y 44 tests de Vitest. Se retiraron las secciones de prueba de la fase 0. Defecto encontrado en la revisión del parent: Tauri 2 espera los argumentos en camelCase, y la interfaz los mandaba en snake_case. Corregido con `rename_all = "snake_case"` en los 23 comandos (42d94fe). La versión quedó instalada en el S22.
+- L4: T3 y T4 hechas en 0b4db1b.
+  - CameraX: sesión de varias páginas y foto única, JPEG con calidad 90, tope de 100 MP y sin ubicación.
+  - Editor nativo: recorte, enderezado y rotación; el resultado es un archivo `edited` aparte y el original no se toca.
+  - Miniaturas en `cacheDir/thumbs`; «Volver a sacar» crea una página nueva; ficha Dublin Core por tipo.
+  - Pasan 73 tests de Vitest y 24 de Rust.
+  - Agregado por el parent: protocolo `asset` habilitado solo para `$APPCACHE/thumbs/**`, y `img-src` con `asset: http://asset.localhost`, para que se vean las miniaturas.
+  - Pendiente: tocarla en el S22 (T9).
