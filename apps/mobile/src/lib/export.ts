@@ -80,6 +80,136 @@ export function canBuildPackage(plan: ExportPlan): boolean {
   return plan.toExport.length > 0;
 }
 
+/**
+ * Bulk-notice storage (T7/T8 fix): one setting per batch keeps the
+ * «N ítems borrados…» notice after a bulk delete, across navigation
+ * and restarts. The value is JSON: {"count": N, "packageCreatedAt": iso}.
+ */
+export function bulkNoticeKey(batchId: string): string {
+  return `bulk.notice.${batchId}`;
+}
+
+export interface BulkNoticeValue {
+  count: number;
+  packageCreatedAt: string;
+}
+
+/** Serialize a bulk-delete notice for `store_set_setting`. */
+export function buildBulkNotice(count: number, packageCreatedAt: string): string {
+  return JSON.stringify({ count, packageCreatedAt });
+}
+
+/** Parse a stored bulk-delete notice; `null` when missing or corrupt. */
+export function parseBulkNotice(raw: string | null | undefined): BulkNoticeValue | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const count =
+      typeof record.count === "number" ? Math.floor(record.count) : Number.NaN;
+    const packageCreatedAt =
+      typeof record.packageCreatedAt === "string" ? record.packageCreatedAt : "";
+    if (!Number.isFinite(count) || count < 0 || !packageCreatedAt) return null;
+    return { count, packageCreatedAt };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Short `DD/MM HH:MM` taken straight from the stored RFC-3339 wall time.
+ * Falls back to the raw string when it does not look like RFC-3339.
+ */
+export function formatShortDateTime(iso: string): string {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (!match) return iso;
+  const [, , month, day, hour, minute] = match;
+  return `${day}/${month} ${hour}:${minute}`;
+}
+
+/**
+ * Persistent batch notice after a bulk delete, e.g.
+ * «6 ítems borrados tras confirmar el acuse del paquete del 24/11 04:02.»
+ */
+export function formatBulkDeletedNotice(
+  count: number,
+  packageCreatedAt: string,
+  lang: Lang = "es",
+): string {
+  const safe = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
+  const when = formatShortDateTime(packageCreatedAt);
+  if (lang === "en") {
+    const item = safe === 1 ? "1 item" : `${safe} items`;
+    return `${item} deleted after confirming the package receipt of ${when}.`;
+  }
+  const item = safe === 1 ? "1 ítem" : `${safe} ítems`;
+  const verb = safe === 1 ? "borrado" : "borrados";
+  return `${item} ${verb} tras confirmar el acuse del paquete del ${when}.`;
+}
+
+/**
+ * Final two-tap bulk-delete confirmation: states the count and the batch,
+ * e.g. «Se van a borrar 6 ítems de "Prueba 1" del teléfono…».
+ */
+export function formatBulkConfirm(
+  count: number,
+  batchName: string,
+  lang: Lang = "es",
+): string {
+  const safe = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
+  const name = batchName.trim();
+  if (lang === "en") {
+    if (safe === 1)
+      return `1 item from "${name}" will be deleted from the phone, with its files and the package. This cannot be undone.`;
+    return `${safe} items from "${name}" will be deleted from the phone, with their files and the package. This cannot be undone.`;
+  }
+  if (safe === 1)
+    return `Se va a borrar 1 ítem de "${name}" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.`;
+  return `Se van a borrar ${safe} ítems de "${name}" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.`;
+}
+
+/** Stay rows the Export screen builds for the bulk-delete preview. */
+export interface PackageStayLike {
+  reason: "changed" | "consent" | "deleted" | string;
+}
+
+/**
+ * True when a package has nothing left to delete because every item is
+ * gone from the phone: no bulk candidates and at least one stay, all of
+ * them `deleted`. Changed/consent stays mean items still exist.
+ */
+export function isPackageItemsGone(
+  candidateCount: number,
+  stays: PackageStayLike[],
+): boolean {
+  if (candidateCount !== 0) return false;
+  if (stays.length === 0) return false;
+  return stays.every((stay) => stay.reason === "deleted");
+}
+
+/** Minimal shape needed to decide whether the «last package» card is stale. */
+export interface PackagePresenceLike {
+  id: string;
+  sizeBytes?: number;
+}
+
+/**
+ * True when the «last generated package» card must disappear: its export
+ * is no longer in the export list (bulk-deleted or package-deleted) or
+ * its zip reads as 0 bytes. Compartir/Guardar must never point there.
+ */
+export function isDoneStale(
+  doneExportId: string | null | undefined,
+  packages: PackagePresenceLike[],
+): boolean {
+  if (!doneExportId) return false;
+  const match = packages.find((pkg) => pkg.id === doneExportId);
+  if (!match) return true;
+  if (typeof match.sizeBytes === "number" && match.sizeBytes <= 0) return true;
+  return false;
+}
+
 /** Fingerprint display: lowercase 8 hex or a placeholder. */
 export function formatFingerprint(raw: string | null | undefined): string {
   const clean = (raw ?? "").trim().toLowerCase();

@@ -5,12 +5,17 @@
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
+    buildBulkNotice,
     buildExportPackage,
+    bulkNoticeKey,
     canBuildPackage,
     exportFileName,
     exportSummaryLine,
     fetchExportPlan,
+    formatBulkConfirm,
     formatFingerprint,
+    isDoneStale,
+    isPackageItemsGone,
     isReceiptCodeValid,
     normalizeReceiptCode,
     progressPercent,
@@ -26,6 +31,7 @@
     deleteExport,
     getItem,
     listExports,
+    setSetting,
   } from "./store";
   import { saveExport, shareExport } from "./capture";
 
@@ -58,6 +64,7 @@
     confirmBusy: boolean;
     confirmError: string | null;
     mismatch: boolean;
+    itemsGone: boolean;
     candidates: { id: string; title: string; revision: number }[];
     stays: StayRow[];
     detailLoaded: boolean;
@@ -85,12 +92,20 @@
         listExports(batchId).catch(() => [] as ExportPackage[]),
       ]);
       plan = freshPlan;
+      if (done && isDoneStale(done.exportId, freshPackages)) {
+        // Its zip is gone (bulk or package delete): Compartir/Guardar
+        // must never point at it.
+        done = null;
+        savedNote = null;
+        shareError = null;
+      }
       packages = freshPackages.map((pkg) => ({
         pkg,
         code: "",
         confirmBusy: false,
         confirmError: null,
         mismatch: false,
+        itemsGone: false,
         candidates: [],
         stays: [],
         detailLoaded: false,
@@ -102,7 +117,7 @@
         deleteBusy: false,
       }));
       for (const view of packages) {
-        if (view.pkg.confirmedAt !== null) void loadDetail(view);
+        void loadDetail(view);
       }
     } catch (error) {
       loadError = failureMessage(error);
@@ -119,7 +134,20 @@
       const candidates: PackageView["candidates"] = [];
       const stays: StayRow[] = [];
       for (const entry of view.pkg.items) {
-        const detail = await getItem(entry.itemId);
+        let detail: Awaited<ReturnType<typeof getItem>> | null = null;
+        try {
+          detail = await getItem(entry.itemId);
+        } catch {
+          // Row gone entirely: read it as an already-deleted stay.
+          stays.push({
+            id: entry.itemId,
+            title: entry.itemId,
+            reason: "deleted",
+            exportedRevision: entry.revision,
+            currentRevision: null,
+          });
+          continue;
+        }
         const title =
           typeof detail.metadata === "object" &&
           detail.metadata !== null &&
@@ -159,6 +187,7 @@
       // Items deleted from disk entirely (no tombstone row) read as stays.
       view.candidates = candidates;
       view.stays = stays;
+      view.itemsGone = isPackageItemsGone(candidates.length, stays);
       view.detailLoaded = true;
       packages = [...packages];
     } catch (error) {
@@ -210,8 +239,16 @@
       return;
     }
     view.bulkBusy = true;
+    const pkgCreatedAt = view.pkg.createdAt;
+    const fallbackCount = view.candidates.length;
     try {
-      await bulkDelete(view.pkg.id);
+      const deletedIds = await bulkDelete(view.pkg.id);
+      const deletedCount = deletedIds.length > 0 ? deletedIds.length : fallbackCount;
+      // Persistent batch notice (survives navigation + restart).
+      await setSetting(
+        bulkNoticeKey(batchId),
+        buildBulkNotice(deletedCount, pkgCreatedAt),
+      ).catch(() => {});
       view.bulkDone = true;
       packagesNote = s.bulkDeleted;
       await load();
@@ -392,7 +429,9 @@
               {s.exportReceipt}: {formatFingerprint(view.pkg.expectedReceipt)} ·
               {view.pkg.confirmedAt !== null ? s.packageConfirmed : s.packageUnconfirmed}
             </p>
-            {#if view.pkg.confirmedAt === null}
+            {#if view.detailLoaded && view.itemsGone}
+              <p>{s.itemsGone}</p>
+            {:else if view.pkg.confirmedAt === null}
               <label>
                 {s.receiptPrompt}
                 <input
@@ -422,13 +461,25 @@
                 <p class="error" role="alert">{view.detailError}</p>
               {:else if !view.detailLoaded}
                 <p>{s.loading}</p>
+              {:else if view.itemsGone}
+                <p>{s.itemsGone}</p>
               {:else}
                 <h4>{s.bulkDelete}</h4>
                 {#if view.candidates.length === 0}
                   <p>{s.bulkNothing}</p>
-                {:else}
+                {:else if !view.bulkArmed}
                   <p>{s.confirmBulkQ}</p>
                   <p>{s.bulkWillDelete}:</p>
+                  <ul>
+                    {#each view.candidates as candidate (candidate.id)}
+                      <li>
+                        {candidate.title} · {s.revisionLabel}
+                        {candidate.revision}
+                      </li>
+                    {/each}
+                  </ul>
+                {:else}
+                  <p>{formatBulkConfirm(view.candidates.length, p.batchName, lang)}</p>
                   <ul>
                     {#each view.candidates as candidate (candidate.id)}
                       <li>

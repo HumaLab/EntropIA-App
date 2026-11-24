@@ -18,6 +18,11 @@
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { friendlyBackendError } from "./lib/errors";
   import { loadLanguage } from "./lib/settings";
+  import {
+    bulkNoticeKey,
+    formatBulkDeletedNotice,
+    parseBulkNotice,
+  } from "./lib/export";
   import { captureDocumentSession, capturePhoto } from "./lib/capture";
   import { isCancelled } from "./lib/items";
   import {
@@ -27,9 +32,11 @@
     createItem,
     deleteBatch,
     getItem,
+    getSetting,
     listBatches,
     listItems,
     renameBatch,
+    setSetting,
     type BatchSummary,
     type ItemDetail,
     type ItemSummary,
@@ -68,6 +75,7 @@
   let batchLoading = $state(false);
   let batchError = $state<string | null>(null);
   let itemBusy = $state(false);
+  let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -106,11 +114,17 @@
     batchDetail = null;
     items = [];
     pageCounts = {};
+    bulkNotice = null;
     try {
-      const [summaries, rows] = await Promise.all([listBatches(), listItems(batchId)]);
+      const [summaries, rows, noticeRaw] = await Promise.all([
+        listBatches(),
+        listItems(batchId),
+        getSetting(bulkNoticeKey(batchId)).catch(() => null),
+      ]);
       if (token !== loadToken) return;
       batchDetail = summaries.find((b) => b.id === batchId) ?? null;
       items = rows;
+      bulkNotice = parseBulkNotice(noticeRaw);
       const documents = rows.filter((item) => item.itemType === "document");
       const counts = await Promise.all(
         documents.map(async (item) => {
@@ -125,6 +139,16 @@
       batchError = message(error);
     } finally {
       if (token === loadToken) batchLoading = false;
+    }
+  }
+
+  async function dismissBulkNotice(batchId: string): Promise<void> {
+    bulkNotice = null;
+    try {
+      await setSetting(bulkNoticeKey(batchId), "");
+    } catch {
+      // The notice is already hidden locally; a storage failure keeps
+      // it hidden until the next bulk delete writes a new value.
     }
   }
 
@@ -400,6 +424,12 @@
         {@const detail = batchDetail}
         <h2>{detail.name}</h2>
         <p>{s.spaceUsed}: {formatSpace(detail.spaceBytes)}</p>
+        {#if bulkNotice && route.screen === "batch"}
+          <p role="status">
+            {formatBulkDeletedNotice(bulkNotice.count, bulkNotice.packageCreatedAt, langCur)}
+          </p>
+          <button onclick={() => void dismissBulkNotice(detail.id)}>{s.dismiss}</button>
+        {/if}
         {#if route.screen === "export"}
           <ExportScreen batchId={detail.id} />
         {:else}

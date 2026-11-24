@@ -202,7 +202,7 @@
       <p class="hint">{s.gpsHelp}</p>
       <p class="hint">{s.gpsSoon}</p>
       <button onclick={() => void toggleGps()} disabled={gpsBusy}>
-        {gps ? s.gpsOff : s.gpsOn}
+        {gps ? s.gpsTurnOff : s.gpsTurnOn}
       </button>
       {#if gpsError}
         <p class="error" role="alert">{gpsError}</p>

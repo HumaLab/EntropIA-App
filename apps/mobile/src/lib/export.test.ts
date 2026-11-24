@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildBulkNotice,
+  bulkNoticeKey,
   canBuildPackage,
   exportFileName,
   exportSummaryLine,
+  formatBulkConfirm,
+  formatBulkDeletedNotice,
   formatFingerprint,
+  formatShortDateTime,
+  isDoneStale,
+  isPackageItemsGone,
   isReceiptCodeValid,
   needsTravelWarning,
   normalizeReceiptCode,
+  parseBulkNotice,
   progressPercent,
   type ExportPlan,
 } from "./export";
@@ -116,5 +124,87 @@ describe("needsTravelWarning", () => {
     expect(needsTravelWarning("item-1", 4, [confirmedExport])).toBe(true);
     expect(needsTravelWarning("item-1", 3, [unconfirmed])).toBe(true);
     expect(needsTravelWarning("item-1", 3, [])).toBe(true);
+  });
+});
+
+describe("formatBulkConfirm", () => {
+  it("states the count and the batch in Spanish", () => {
+    expect(formatBulkConfirm(6, "Prueba 1")).toBe(
+      'Se van a borrar 6 ítems de "Prueba 1" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.',
+    );
+  });
+
+  it("uses the singular in Spanish", () => {
+    expect(formatBulkConfirm(1, "Prueba 1")).toBe(
+      'Se va a borrar 1 ítem de "Prueba 1" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.',
+    );
+  });
+
+  it("states the count and the batch in English", () => {
+    expect(formatBulkConfirm(6, "Prueba 1", "en")).toBe(
+      '6 items from "Prueba 1" will be deleted from the phone, with their files and the package. This cannot be undone.',
+    );
+    expect(formatBulkConfirm(1, "Prueba 1", "en")).toBe(
+      '1 item from "Prueba 1" will be deleted from the phone, with its files and the package. This cannot be undone.',
+    );
+  });
+});
+
+describe("bulk notice storage and text", () => {
+  it("keys the notice by batch", () => {
+    expect(bulkNoticeKey("abc")).toBe("bulk.notice.abc");
+  });
+
+  it("round-trips the stored count and package date", () => {
+    const raw = buildBulkNotice(6, "2026-11-24T04:02:00-03:00");
+    expect(parseBulkNotice(raw)).toEqual({
+      count: 6,
+      packageCreatedAt: "2026-11-24T04:02:00-03:00",
+    });
+  });
+
+  it("rejects missing or corrupt values", () => {
+    expect(parseBulkNotice(null)).toBeNull();
+    expect(parseBulkNotice("")).toBeNull();
+    expect(parseBulkNotice("no-json")).toBeNull();
+    expect(parseBulkNotice("{}")).toBeNull();
+  });
+
+  it("formats the short package date", () => {
+    expect(formatShortDateTime("2026-11-24T04:02:00-03:00")).toBe("24/11 04:02");
+    expect(formatShortDateTime("no-date")).toBe("no-date");
+  });
+
+  it("formats the persistent notice in both languages", () => {
+    expect(formatBulkDeletedNotice(6, "2026-11-24T04:02:00-03:00")).toBe(
+      "6 ítems borrados tras confirmar el acuse del paquete del 24/11 04:02.",
+    );
+    expect(formatBulkDeletedNotice(1, "2026-11-24T04:02:00-03:00")).toBe(
+      "1 ítem borrado tras confirmar el acuse del paquete del 24/11 04:02.",
+    );
+    expect(formatBulkDeletedNotice(6, "2026-11-24T04:02:00-03:00", "en")).toBe(
+      "6 items deleted after confirming the package receipt of 24/11 04:02.",
+    );
+  });
+});
+
+describe("package staleness", () => {
+  it("flags packages whose items are all gone", () => {
+    expect(
+      isPackageItemsGone(0, [{ reason: "deleted" }, { reason: "deleted" }]),
+    ).toBe(true);
+    expect(isPackageItemsGone(1, [{ reason: "deleted" }])).toBe(false);
+    expect(isPackageItemsGone(0, [{ reason: "deleted" }, { reason: "changed" }])).toBe(
+      false,
+    );
+    expect(isPackageItemsGone(0, [])).toBe(false);
+  });
+
+  it("hides the last-package card once its zip is gone", () => {
+    const packages = [{ id: "e1", sizeBytes: 128 }];
+    expect(isDoneStale("e1", packages)).toBe(false);
+    expect(isDoneStale("missing", packages)).toBe(true);
+    expect(isDoneStale("e1", [{ id: "e1", sizeBytes: 0 }])).toBe(true);
+    expect(isDoneStale(null, packages)).toBe(false);
   });
 });
