@@ -407,6 +407,10 @@ const KNOWN: Record<string, Entry> = {
     es: "La llamada sigue en curso; esperá a que termine para reanudar.",
     en: "The call is still in progress; wait until it ends to resume.",
   },
+  "Se está conectando el micrófono; esperá unos segundos y probá de nuevo": {
+    es: "Se está conectando el micrófono; esperá unos segundos y probá de nuevo.",
+    en: "The microphone is connecting; wait a few seconds and try again.",
+  },
   "No se encontró la grabación": {
     es: "No se encontró la grabación.",
     en: "Recording not found.",

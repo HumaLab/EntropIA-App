@@ -61,4 +61,23 @@ object ScoWait {
    */
   fun pendingPathForStart(isStarting: Boolean, pendingPath: String?): String? =
     if (isStarting && pendingPath != null) pendingPath else null
+
+  /**
+   * T13 S5c exact Spanish rejection when a resume arrives during the BT
+   * wait. Single source for the plugin guard and the service race cleanup;
+   * `errors.ts` maps it to friendly es/en text (vitest-pinned).
+   */
+  const val RESUME_BT_CONNECTING_ES =
+    "Se está conectando el micrófono; esperá unos segundos y probá de nuevo"
+
+  /**
+   * T13 S5c pure resume gate (JVM-tested, import-free): a resume may begin
+   * only when no BT wait is in flight and no recording is active.
+   * `state` mirrors `RecordingController` (`idle`/`recording`/`paused`/
+   * `error`); literals keep this file import-free like the SCO constants.
+   * `error` may proceed: the resume path clears it via `resetError`, like
+   * `start()` (which only ignores `recording`/`paused`/`btStarting`).
+   */
+  fun canBeginResume(isStarting: Boolean, state: String): Boolean =
+    !isStarting && state != "recording" && state != "paused"
 }

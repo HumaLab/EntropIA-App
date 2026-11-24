@@ -496,10 +496,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         return
       }
       val live = RecordingController.status()
-      if (live.state == RecordingController.STATE_RECORDING ||
-        live.state == RecordingController.STATE_PAUSED
-      ) {
-        invoke.reject("Ya hay una grabación activa")
+      // T13 S5c: refuse BEFORE any segment file or start intent. While the
+      // 3–5 s BT wait is in flight the controller is idle with btStarting
+      // set: without this gate the resume would create a segment, send a
+      // start intent that start() ignores (null = success), and resolve
+      // success with no audio ever appended. Pure decision in ScoWait.
+      val starting = RecordingController.isStarting()
+      if (!ScoWait.canBeginResume(starting, live.state)) {
+        if (starting) {
+          invoke.reject(ScoWait.RESUME_BT_CONNECTING_ES)
+        } else {
+          invoke.reject("Ya hay una grabación activa")
+        }
         return
       }
       if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para continuar la grabación")) return

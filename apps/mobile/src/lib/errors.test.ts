@@ -68,4 +68,10 @@ describe("friendlyBackendError", () => {
       friendlyBackendError("La llamada sigue en curso; esperá a que termine para reanudar", "en"),
     ).toContain("call");
   });
+
+  it("maps the BT-connecting resume refusal to friendly es/en text", () => {
+    const es = "Se está conectando el micrófono; esperá unos segundos y probá de nuevo";
+    expect(friendlyBackendError(es, "es")).toContain("micrófono");
+    expect(friendlyBackendError(es, "en")).toContain("microphone");
+  });
 });

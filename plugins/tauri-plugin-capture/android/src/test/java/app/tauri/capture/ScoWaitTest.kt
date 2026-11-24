@@ -1,5 +1,6 @@
 package app.tauri.capture
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,5 +49,33 @@ class ScoWaitTest {
   fun `constants mirror AudioManager`() {
     assert(android.media.AudioManager.SCO_AUDIO_STATE_CONNECTED == ScoWait.SCO_STATE_CONNECTED)
     assert(android.media.AudioManager.SCO_AUDIO_STATE_DISCONNECTED == ScoWait.SCO_STATE_DISCONNECTED)
+  }
+
+  @Test
+  fun `resume refuses while the BT wait is in flight`() {
+    assertFalse(ScoWait.canBeginResume(isStarting = true, state = "idle"))
+    assertFalse(ScoWait.canBeginResume(isStarting = true, state = "recording"))
+    assertFalse(ScoWait.canBeginResume(isStarting = true, state = "paused"))
+  }
+
+  @Test
+  fun `resume refuses while another recording is active`() {
+    assertFalse(ScoWait.canBeginResume(isStarting = false, state = "recording"))
+    assertFalse(ScoWait.canBeginResume(isStarting = false, state = "paused"))
+  }
+
+  @Test
+  fun `resume proceeds only when idle and no BT wait`() {
+    assertTrue(ScoWait.canBeginResume(isStarting = false, state = "idle"))
+    // ERROR clears through resetError on the resume path, like start().
+    assertTrue(ScoWait.canBeginResume(isStarting = false, state = "error"))
+  }
+
+  @Test
+  fun `bt connecting message is the exact Spanish rejection`() {
+    assertEquals(
+      "Se está conectando el micrófono; esperá unos segundos y probá de nuevo",
+      ScoWait.RESUME_BT_CONNECTING_ES
+    )
   }
 }
