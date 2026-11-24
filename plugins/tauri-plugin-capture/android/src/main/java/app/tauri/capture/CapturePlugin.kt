@@ -5,9 +5,13 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.MediaStore
+import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
@@ -25,7 +29,8 @@ import java.util.UUID
 @TauriPlugin(
   permissions = [
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "recordAudio"),
-    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "postNotifications")
+    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "postNotifications"),
+    Permission(strings = [Manifest.permission.CAMERA], alias = "camera")
   ]
 )
 class CapturePlugin(private val activity: Activity) : Plugin(activity) {
@@ -293,6 +298,364 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: Exception) {
       Logger.error("resumeInterrupted failed: ${e.message}")
       invoke.reject("No se pudo continuar la grabación")
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Phase 0 camera comparison (S8d): CameraX, system camera, ML Kit.
+  // Photos live in `filesDir/photos/`. No location is ever written.
+  // ------------------------------------------------------------------
+
+  private fun cameraGranted(): Boolean {
+    return getPermissionState("camera") == PermissionState.GRANTED
+  }
+
+  private var pendingCameraxFile: String? = null
+  private var pendingSystemCameraFile: String? = null
+
+  @Command
+  fun captureCamerax(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onCameraxPermissionResult")
+        return
+      }
+      doCaptureCamerax(invoke)
+    } catch (e: Exception) {
+      Logger.error("captureCamerax failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @PermissionCallback
+  fun onCameraxPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCaptureCamerax(invoke)
+    } catch (e: Exception) {
+      Logger.error("onCameraxPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private fun doCaptureCamerax(invoke: Invoke) {
+    val file = CameraCapture.newPhotoFile(activity, "camerax")
+    pendingCameraxFile = file.absolutePath
+    val intent = Intent(activity, CameraXCaptureActivity::class.java)
+      .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATH, file.absolutePath)
+    startActivityForResult(invoke, intent, "onCameraxResult")
+  }
+
+  @ActivityCallback
+  fun onCameraxResult(invoke: Invoke, result: ActivityResult) {
+    val path = pendingCameraxFile
+    pendingCameraxFile = null
+    try {
+      if (result.resultCode != Activity.RESULT_OK || path == null) {
+        if (path != null) try { File(path).delete() } catch (_: Exception) {}
+        val err = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_ERROR)
+        invoke.reject(err ?: "Captura cancelada")
+        return
+      }
+      val file = File(path)
+      if (!file.exists() || file.length() == 0L) {
+        try { file.delete() } catch (_: Exception) {}
+        invoke.reject("No se pudo tomar la foto")
+        return
+      }
+      val ret = JSObject()
+      ret.put("path", file.absolutePath)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onCameraxResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @Command
+  fun captureSystemCamera(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onSystemCameraPermissionResult")
+        return
+      }
+      doCaptureSystemCamera(invoke)
+    } catch (e: Exception) {
+      Logger.error("captureSystemCamera failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @PermissionCallback
+  fun onSystemCameraPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCaptureSystemCamera(invoke)
+    } catch (e: Exception) {
+      Logger.error("onSystemCameraPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private fun doCaptureSystemCamera(invoke: Invoke) {
+    val file = CameraCapture.newPhotoFile(activity, "system")
+    val uri = try {
+      FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+    } catch (e: Exception) {
+      Logger.error("FileProvider failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+      return
+    }
+    val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+      putExtra(MediaStore.EXTRA_OUTPUT, uri)
+      addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+      val resolve = intent.resolveActivity(activity.packageManager)
+      if (resolve == null) {
+        invoke.reject("No hay cámara del sistema disponible")
+        return
+      }
+    } catch (e: Exception) {
+      Logger.error("resolveActivity failed: ${e.message}")
+      invoke.reject("No hay cámara del sistema disponible")
+      return
+    }
+    pendingSystemCameraFile = file.absolutePath
+    startActivityForResult(invoke, intent, "onSystemCameraResult")
+  }
+
+  @ActivityCallback
+  fun onSystemCameraResult(invoke: Invoke, result: ActivityResult) {
+    val path = pendingSystemCameraFile
+    pendingSystemCameraFile = null
+    try {
+      if (result.resultCode != Activity.RESULT_OK || path == null) {
+        if (path != null) try { File(path).delete() } catch (_: Exception) {}
+        invoke.reject("Captura cancelada")
+        return
+      }
+      val file = File(path)
+      if (!file.exists() || file.length() == 0L) {
+        try { file.delete() } catch (_: Exception) {}
+        invoke.reject("La cámara del sistema no guardó la foto")
+        return
+      }
+      val ret = JSObject()
+      ret.put("path", file.absolutePath)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onSystemCameraResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @Command
+  fun captureMlkitScanner(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onMlkitPermissionResult")
+        return
+      }
+      doCaptureMlkitScanner(invoke)
+    } catch (e: Exception) {
+      Logger.error("captureMlkitScanner failed: ${e.message}")
+      invoke.reject("Escáner no disponible en este dispositivo")
+    }
+  }
+
+  @PermissionCallback
+  fun onMlkitPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCaptureMlkitScanner(invoke)
+    } catch (e: Exception) {
+      Logger.error("onMlkitPermissionResult failed: ${e.message}")
+      invoke.reject("Escáner no disponible en este dispositivo")
+    }
+  }
+
+  private fun doCaptureMlkitScanner(invoke: Invoke) {
+    try {
+      val options = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+        .setGalleryImportAllowed(false)
+        .setPageLimit(1)
+        .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+        .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+        .build()
+      val scanner = com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(options)
+      scanner.getStartScanIntent(activity)
+        .addOnSuccessListener { intentSender ->
+          try {
+            val request = androidx.activity.result.IntentSenderRequest.Builder(intentSender).build()
+            startIntentSenderForResult(invoke, request, "onMlkitScannerResult")
+          } catch (e: Exception) {
+            Logger.error("ML Kit launch failed: ${e.message}")
+            invoke.reject("Escáner no disponible en este dispositivo")
+          }
+        }
+        .addOnFailureListener { e ->
+          Logger.error("ML Kit unavailable: ${e.message}")
+          invoke.reject("Escáner no disponible en este dispositivo: ${e.message ?: "sin Google Play services"}")
+        }
+    } catch (e: Exception) {
+      Logger.error("ML Kit start failed: ${e.message}")
+      invoke.reject("Escáner no disponible en este dispositivo")
+    }
+  }
+
+  @ActivityCallback
+  fun onMlkitScannerResult(invoke: Invoke, result: ActivityResult) {
+    try {
+      if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+        invoke.reject("Captura cancelada")
+        return
+      }
+      val scan = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(result.data!!)
+      val pages = scan?.pages
+      if (pages.isNullOrEmpty()) {
+        invoke.reject("El escáner no devolvió páginas")
+        return
+      }
+      val imageUri = pages[0].imageUri
+      val dest = CameraCapture.newPhotoFile(activity, "mlkit")
+      try {
+        activity.contentResolver.openInputStream(imageUri)?.use { input ->
+          dest.outputStream().use { output -> input.copyTo(output) }
+        } ?: run {
+          invoke.reject("No se pudo leer el escaneo")
+          return
+        }
+      } catch (e: Exception) {
+        Logger.error("ML Kit copy failed: ${e.message}")
+        invoke.reject("No se pudo guardar el escaneo")
+        return
+      }
+      if (!dest.exists() || dest.length() == 0L) {
+        try { dest.delete() } catch (_: Exception) {}
+        invoke.reject("No se pudo guardar el escaneo")
+        return
+      }
+      val ret = JSObject()
+      ret.put("path", dest.absolutePath)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onMlkitScannerResult failed: ${e.message}")
+      invoke.reject("Escáner no disponible en este dispositivo")
+    }
+  }
+
+  private fun photoEntry(file: File): JSObject {
+    val sniffed = CameraCapture.sniffFormat(file)
+    val dims = CameraCapture.photoDimensions(file)
+    val entry = JSObject()
+    entry.put("name", file.name)
+    entry.put("path", file.absolutePath)
+    entry.put("method", CameraCapture.methodForName(file.name))
+    entry.put("sizeBytes", file.length())
+    entry.put("format", sniffed.format)
+    entry.put("mime", sniffed.mime)
+    entry.put("width", dims.width)
+    entry.put("height", dims.height)
+    entry.put("megapixels", CameraCapture.megapixels(dims.width, dims.height))
+    entry.put("hasGps", CameraCapture.hasGps(file))
+    entry.put("modifiedMs", file.lastModified())
+    return entry
+  }
+
+  @Command
+  fun inspectPhoto(invoke: Invoke) {
+    try {
+      val arg = invoke.getArgs().getString("path", null)
+      if (arg.isNullOrEmpty()) {
+        invoke.reject("Falta la ruta de la foto")
+        return
+      }
+      val file = CameraCapture.resolveInPhotos(activity, arg)
+      if (file == null || !file.exists() || !file.isFile) {
+        invoke.reject("No se encontró la foto")
+        return
+      }
+      val sniffed = CameraCapture.sniffFormat(file)
+      val dims = CameraCapture.photoDimensions(file)
+      val ret = JSObject()
+      ret.put("path", file.absolutePath)
+      ret.put("sizeBytes", file.length())
+      ret.put("format", sniffed.format)
+      ret.put("mime", sniffed.mime)
+      ret.put("width", dims.width)
+      ret.put("height", dims.height)
+      ret.put("megapixels", CameraCapture.megapixels(dims.width, dims.height))
+      ret.put("hasGps", CameraCapture.hasGps(file))
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("inspectPhoto failed: ${e.message}")
+      invoke.reject("No se pudo inspeccionar la foto")
+    }
+  }
+
+  @Command
+  fun listPhotos(invoke: Invoke) {
+    try {
+      val files = try {
+        CameraCapture.photosDir(activity).listFiles { file ->
+          file.isFile && (file.name.endsWith(".jpg", ignoreCase = true) ||
+            file.name.endsWith(".jpeg", ignoreCase = true) ||
+            file.name.endsWith(".heic", ignoreCase = true))
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+      } catch (e: Exception) {
+        Logger.error("listPhotos failed: ${e.message}")
+        invoke.reject("No se pudieron listar las fotos")
+        return
+      }
+      val array = JSArray()
+      for (file in files) array.put(photoEntry(file))
+      val ret = JSObject()
+      ret.put("photos", array)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("listPhotos failed: ${e.message}")
+      invoke.reject("No se pudieron listar las fotos")
+    }
+  }
+
+  @Command
+  fun deletePhoto(invoke: Invoke) {
+    try {
+      val arg = invoke.getArgs().getString("path", null)
+      if (arg.isNullOrEmpty()) {
+        invoke.reject("Falta la ruta de la foto")
+        return
+      }
+      val file = CameraCapture.resolveInPhotos(activity, arg)
+      if (file == null || !file.exists()) {
+        invoke.reject("No se encontró la foto")
+        return
+      }
+      try {
+        if (!file.delete()) {
+          invoke.reject("No se pudo borrar la foto")
+          return
+        }
+      } catch (e: Exception) {
+        Logger.error("deletePhoto failed: ${e.message}")
+        invoke.reject("No se pudo borrar la foto")
+        return
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      Logger.error("deletePhoto failed: ${e.message}")
+      invoke.reject("No se pudo borrar la foto")
     }
   }
 

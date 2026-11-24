@@ -24,6 +24,47 @@ pub struct RecordingStatus {
     pub error: Option<String>,
 }
 
+/// One photo saved by the phase-0 camera comparison (S8d).
+///
+/// `method` is the filename prefix (`camerax`, `system` or `mlkit`).
+/// `format` is sniffed from the first bytes: `"jpeg"`, `"heic"` or `"other"`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoInfo {
+    pub name: String,
+    pub path: String,
+    pub method: String,
+    pub size_bytes: u64,
+    pub format: String,
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    pub megapixels: f64,
+    pub has_gps: bool,
+    pub modified_ms: i64,
+}
+
+/// Response envelope for the photo list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoList {
+    pub photos: Vec<PhotoInfo>,
+}
+
+/// Full inspection of a single photo file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoInspection {
+    pub path: String,
+    pub size_bytes: u64,
+    pub format: String,
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    pub megapixels: f64,
+    pub has_gps: bool,
+}
+
 /// Result of starting a recording: the file being written.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,5 +215,52 @@ mod tests {
             serde_json::from_str(r#"{"state":"error","elapsedMs":0,"sizeBytes":0}"#).unwrap();
         assert_eq!(status.state, RecordingState::Error);
         assert_eq!(status.error, None);
+    }
+
+    #[test]
+    fn photo_inspection_round_trips_through_camel_case_json() {
+        let inspection = PhotoInspection {
+            path: "/data/data/com.entropia.app/files/photos/camerax-20261124-120000-abcd.jpg"
+                .to_string(),
+            size_bytes: 4_210_331,
+            format: "jpeg".to_string(),
+            mime: "image/jpeg".to_string(),
+            width: 4000,
+            height: 3000,
+            megapixels: 12.0,
+            has_gps: false,
+        };
+        let value = serde_json::to_value(&inspection).unwrap();
+        assert_eq!(value["sizeBytes"], 4_210_331);
+        assert_eq!(value["format"], "jpeg");
+        assert_eq!(value["hasGps"], false);
+        let back: PhotoInspection = serde_json::from_value(value).unwrap();
+        assert_eq!(back.path, inspection.path);
+        assert_eq!(back.width, 4000);
+        assert_eq!(back.megapixels, 12.0);
+    }
+
+    #[test]
+    fn photo_info_round_trips_with_method_and_gps() {
+        let info = PhotoInfo {
+            name: "system-20261124-120000-abcd.jpg".to_string(),
+            path: "/data/data/com.entropia.app/files/photos/system-20261124-120000-abcd.jpg"
+                .to_string(),
+            method: "system".to_string(),
+            size_bytes: 1024,
+            format: "heic".to_string(),
+            mime: "image/heic".to_string(),
+            width: 0,
+            height: 0,
+            megapixels: 0.0,
+            has_gps: true,
+            modified_ms: 1_700_000_000_000,
+        };
+        let value = serde_json::to_value(&info).unwrap();
+        assert_eq!(value["method"], "system");
+        assert_eq!(value["modifiedMs"], 1_700_000_000_000i64);
+        let back: PhotoInfo = serde_json::from_value(value).unwrap();
+        assert_eq!(back.name, info.name);
+        assert!(back.has_gps);
     }
 }

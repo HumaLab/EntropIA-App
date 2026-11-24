@@ -1,8 +1,11 @@
-//! Field capture for EntropIA App: long interview recording on Android.
+//! Field capture for EntropIA App: long interview recording and camera
+//! comparison (phase 0) on Android.
 //!
-//! On Android the commands forward to the Kotlin foreground service
-//! (`RecordingService`, AAC-LC in ADTS). On any other target they return an
-//! "unsupported on this platform" error so the desktop build keeps compiling.
+//! On Android the recording commands forward to the Kotlin foreground service
+//! (`RecordingService`, AAC-LC in ADTS) and the photo commands forward to the
+//! Kotlin camera helpers (`CameraX`, system camera, ML Kit document scanner).
+//! On any other target they return an "unsupported on this platform" error
+//! so the desktop build keeps compiling.
 
 use tauri::{
     Manager, Runtime,
@@ -19,8 +22,8 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    RecoveryEntry, RecoveryReport, RecordingInfo, RecordingList, RecordingState, RecordingStatus,
-    StartResult, StopResult,
+    PhotoInfo, PhotoInspection, PhotoList, RecoveryEntry, RecoveryReport, RecordingInfo,
+    RecordingList, RecordingState, RecordingStatus, StartResult, StopResult,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -53,6 +56,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::list_recordings,
             commands::recovery_report,
             commands::resume_interrupted,
+            commands::capture_camerax,
+            commands::capture_system_camera,
+            commands::capture_mlkit_scanner,
+            commands::inspect_photo,
+            commands::list_photos,
+            commands::delete_photo,
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]

@@ -2,7 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    RecoveryReport, RecordingInfo, RecordingList, RecordingStatus, Result, StartResult, StopResult,
+    PhotoInfo, PhotoInspection, PhotoList, RecoveryReport, RecordingInfo, RecordingList,
+    RecordingStatus, Result, StartResult, StopResult,
 };
 
 #[cfg(target_os = "android")]
@@ -84,5 +85,40 @@ impl<R: Runtime> Capture<R> {
             serde_json::json!({ "path": path }),
         )
         .await
+    }
+
+    /// Captures one still with the in-app CameraX activity (max back-camera resolution).
+    pub async fn capture_camerax(&self) -> Result<StartResult> {
+        self.invoke("captureCamerax", serde_json::json!({})).await
+    }
+
+    /// Captures one still with the system camera into `filesDir/photos/`.
+    pub async fn capture_system_camera(&self) -> Result<StartResult> {
+        self.invoke("captureSystemCamera", serde_json::json!({})).await
+    }
+
+    /// Scans one page with the ML Kit document scanner (JPEG output).
+    pub async fn capture_mlkit_scanner(&self) -> Result<StartResult> {
+        self.invoke("captureMlkitScanner", serde_json::json!({})).await
+    }
+
+    /// Inspects a photo inside `filesDir/photos/` without decoding it fully.
+    pub async fn inspect_photo(&self, path: &str) -> Result<PhotoInspection> {
+        self.invoke("inspectPhoto", serde_json::json!({ "path": path }))
+            .await
+    }
+
+    /// Lists the photos saved by the phase-0 comparison.
+    pub async fn list_photos(&self) -> Result<Vec<PhotoInfo>> {
+        let list: PhotoList = self.invoke("listPhotos", serde_json::json!({})).await?;
+        Ok(list.photos)
+    }
+
+    /// Deletes one photo inside `filesDir/photos/`.
+    pub async fn delete_photo(&self, path: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("deletePhoto", serde_json::json!({ "path": path }))
+            .await?;
+        Ok(())
     }
 }

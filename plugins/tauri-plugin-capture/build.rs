@@ -7,6 +7,12 @@ const COMMANDS: &[&str] = &[
     "list_recordings",
     "recovery_report",
     "resume_interrupted",
+    "capture_camerax",
+    "capture_system_camera",
+    "capture_mlkit_scanner",
+    "inspect_photo",
+    "list_photos",
+    "delete_photo",
 ];
 
 fn main() {

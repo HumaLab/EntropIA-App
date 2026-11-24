@@ -1,7 +1,10 @@
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
-use crate::{RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult, StopResult};
+use crate::{
+    PhotoInfo, PhotoInspection, RecoveryReport, RecordingInfo, RecordingStatus, Result, StartResult,
+    StopResult,
+};
 
 /// Initializes the desktop stub: every command reports unsupported.
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -49,6 +52,30 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn resume_interrupted(&self, _path: &str) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_camerax(&self) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_system_camera(&self) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_mlkit_scanner(&self) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn inspect_photo(&self, _path: &str) -> Result<PhotoInspection> {
+        Self::unsupported().await
+    }
+
+    pub async fn list_photos(&self) -> Result<Vec<PhotoInfo>> {
+        Self::unsupported().await
+    }
+
+    pub async fn delete_photo(&self, _path: &str) -> Result<()> {
         Self::unsupported().await
     }
 }

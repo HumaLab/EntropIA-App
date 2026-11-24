@@ -21,6 +21,14 @@
     statusErrorText,
     type RecordingStatus,
   } from "./lib/recording-ui";
+  import {
+    formatLabel,
+    formatMegapixels,
+    formatResolution,
+    gpsLabel,
+    methodLabel,
+    type PhotoEntry,
+  } from "./lib/photo-ui";
 
   interface StopResult {
     path: string;
@@ -42,8 +50,11 @@
   let appVersion = $state("…");
   let status = $state<RecordingStatus>({ state: "idle", elapsedMs: 0, sizeBytes: 0 });
   let recordings = $state<RecordingEntry[]>([]);
+  let photos = $state<PhotoEntry[]>([]);
   let errorMessage = $state<string | null>(null);
+  let photoError = $state<string | null>(null);
   let busy = $state(false);
+  let photoBusy = $state(false);
   // Start lifecycle (see ./lib/recording-ui): set at the tap on «Grabar»
   // and cleared when the service reports back (recording, paused or error).
   // The slow-start timeout counts from the command resolve, not the tap, so
@@ -72,6 +83,42 @@
       recordings = await invoke<RecordingEntry[]>("plugin:capture|list_recordings");
     } catch (error) {
       errorMessage = errorText(error);
+    }
+  }
+
+  async function refreshPhotos(): Promise<void> {
+    try {
+      photos = await invoke<PhotoEntry[]>("plugin:capture|list_photos");
+    } catch (error) {
+      photoError = errorText(error);
+    }
+  }
+
+  async function capturePhoto(command: string): Promise<void> {
+    if (photoBusy) return;
+    photoBusy = true;
+    photoError = null;
+    try {
+      await invoke(command);
+    } catch (error) {
+      photoError = errorText(error);
+    } finally {
+      await refreshPhotos();
+      photoBusy = false;
+    }
+  }
+
+  async function deletePhotoEntry(entry: PhotoEntry): Promise<void> {
+    if (photoBusy) return;
+    photoBusy = true;
+    photoError = null;
+    try {
+      await invoke("plugin:capture|delete_photo", { path: entry.path });
+    } catch (error) {
+      photoError = errorText(error);
+    } finally {
+      await refreshPhotos();
+      photoBusy = false;
     }
   }
 
@@ -224,6 +271,7 @@
     }
     await refreshStatus();
     await refreshRecordings();
+    await refreshPhotos();
     syncPolling();
   });
 
@@ -277,6 +325,69 @@
           </li>
         {/each}
       </ul>
+    {/if}
+  </section>
+
+  <section aria-label="Cámara (prueba)">
+    <h2>Cámara (prueba)</h2>
+    <p>Una foto por método para medir los criterios de S8d.</p>
+    <div class="buttons">
+      <button
+        onclick={() => capturePhoto("plugin:capture|capture_camerax")}
+        disabled={photoBusy}
+      >
+        CameraX
+      </button>
+      <button
+        onclick={() => capturePhoto("plugin:capture|capture_system_camera")}
+        disabled={photoBusy}
+      >
+        Cámara del sistema
+      </button>
+      <button
+        onclick={() => capturePhoto("plugin:capture|capture_mlkit_scanner")}
+        disabled={photoBusy}
+      >
+        Escáner ML Kit
+      </button>
+    </div>
+    {#if photoError}
+      <p class="error" role="alert">{photoError}</p>
+    {/if}
+    <h3>Fotos</h3>
+    {#if photos.length === 0}
+      <p>Todavía no hay fotos.</p>
+    {:else}
+      <table>
+        <thead>
+          <tr>
+            <th>Método</th>
+            <th>MB</th>
+            <th>Resolución</th>
+            <th>MP</th>
+            <th>Formato</th>
+            <th>GPS</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each photos as photo (photo.path)}
+            <tr>
+              <td>{methodLabel(photo.method)}</td>
+              <td>{formatMegabytes(photo.sizeBytes)}</td>
+              <td>{formatResolution(photo.width, photo.height)}</td>
+              <td>{formatMegapixels(photo.megapixels)}</td>
+              <td>{formatLabel(photo.format)}</td>
+              <td>GPS: {gpsLabel(photo.hasGps)}</td>
+              <td>
+                <button onclick={() => deletePhotoEntry(photo)} disabled={photoBusy}>
+                  Borrar
+                </button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
     {/if}
   </section>
 </main>
@@ -343,5 +454,19 @@
   ul {
     margin: 0.25rem 0;
     padding-left: 1.25rem;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 0.5rem;
+    font-size: 0.9rem;
+  }
+
+  th,
+  td {
+    border: 1px solid #ccc;
+    padding: 0.25rem 0.5rem;
+    text-align: left;
   }
 </style>
