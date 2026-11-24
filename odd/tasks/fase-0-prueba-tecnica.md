@@ -42,8 +42,8 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 | T4 | Grabación larga en un servicio en primer plano, AAC-LC; medir batería y tamaño | S4, S8b | worker (implementación) + usuario (prueba de 2 h) | hecha: 2:00:09 sin cortes, 9 % de batería | 8a9a31f, ea2ae56, b52c76c |
 | T5 | Corte y recuperación: truncado en la última trama, reanudación, pérdida máxima y verificación en Lite y Pro | S8c | worker + usuario | hecha: recuperación, unión y Lite/Pro verificados | 8046bd8, 0da07cb |
 | T6 | Comparación de cámaras con los criterios de S8d | S3, S8d | worker + usuario | hecha: medición de las tres cámaras | ad2ca76, b119061 |
-| T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | por definir | pendiente | — |
-| T8 | Compartir y guardar el zip; espacio extra | S2, S8f | por definir | pendiente | — |
+| T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | worker + usuario | hecha: Zip64 4,8 GB, sha256 OK, 29 MB de heap | 88aacde, b1d7026 |
+| T8 | Compartir y guardar el zip; espacio extra | S2, S8f | worker + usuario | hecha: hoja de compartir y guardado en Descargas | b1d7026, d1a68e0 |
 | T9 | Backup automático excluido, probado con `adb shell bmgr` | S8g | inline | hecha: «Backup is not allowed» | ver L19 |
 | T10 | Nota de resultados con medidas y decisiones para la fase 1 | S8h | inline | pendiente | — |
 
@@ -90,3 +90,11 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
   - Escáner de ML Kit: JPEG procesado (recortado y enderezado), 2165×3084 (6,7 MP), 1,35 MB, sin EXIF. No entrega el original.
   - Los tres funcionaron sin red y ninguno guardó en HEIC. Las fotos se borraron del teléfono y de la PC.
   - Conclusión para la fase 1: CameraX como cámara principal, porque entrega el original a resolución completa, en JPEG y sin ubicación. El escáner de ML Kit sirve como ayuda para documentos, pero no reemplaza al original. Tope por defecto: la resolución máxima del sensor (12,5 MP en el S22), muy por debajo de los 100 MP del contrato. Pendiente: bajar el peso de CameraX (calidad JPEG ~90) en la fase 3.
+- L26: T7 y T8 en el S22.
+  - Datos de prueba: 9 archivos de 512 MiB de bytes pseudoaleatorios.
+  - «Guardar en carpeta» fallaba con «No hay selector de archivos disponible»: el chequeo `resolveActivity()` previo da null en Android 11+ por la visibilidad de paquetes. Se quitó el chequeo y se atrapa `ActivityNotFoundException` (commit d1a68e0).
+  - Zip: 4.831.840.271 bytes en modo STORED con Zip64, 9 entradas más `manifest-sha256.txt`. Lo guardado en Descargas pesó lo mismo: 4,5 GB en 31 s.
+  - Copia a la PC por USB: 116 s (39,5 MB/s). `verify-zip.py`: «Zip64: sí (requerido)», 9 de 9 sha256 verificados, OK.
+  - Segunda corrida de «Armar zip» (textual de la pantalla): «Zip listo: 9 entradas, 4.5 GB en 40 s. Pico de heap: 29.0 MB. Espacio libre: 7.0 GB → 6.9 GB». La memoria quedó plana (29 MB para 4,5 GB). El espacio casi no varió porque esa corrida sobrescribió el zip anterior.
+  - Espacio extra de exportar: un zip del tamaño del lote en la caché de la app, más la copia en la carpeta de destino. En total, unas 2 veces el lote además de los originales.
+  - La hoja de compartir abrió; no se compartió a ningún destino. La copia de la PC se borró. Quedan por borrar los datos de la app («Borrar datos de prueba») y `Download/zip-test.zip`, que borra el usuario.
