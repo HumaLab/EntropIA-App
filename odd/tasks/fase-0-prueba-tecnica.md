@@ -44,7 +44,7 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
 | T6 | Comparación de cámaras con los criterios de S8d | S3, S8d | por definir | pendiente | — |
 | T7 | Zip64 de más de 4 GiB con sha256, memoria plana | S2, S8e | por definir | pendiente | — |
 | T8 | Compartir y guardar el zip; espacio extra | S2, S8f | por definir | pendiente | — |
-| T9 | Backup automático excluido, probado con `adb shell bmgr` | S8g | por definir | pendiente | — |
+| T9 | Backup automático excluido, probado con `adb shell bmgr` | S8g | inline | hecha: «Backup is not allowed» | ver L19 |
 | T10 | Nota de resultados con medidas y decisiones para la fase 1 | S8h | inline | pendiente | — |
 
 ## Log
@@ -75,3 +75,4 @@ Plan completo: `PLAN.md`, sección «Fase 0: prueba técnica». Rama: `feat/fase
   - D5 (la notificación no es obligatoria) y D8 (doble toque) quedan como avisos.
   - Commits 408d247 (lock de Vitest) y b52c76c: lógica de la interfaz en `src/lib/recording-ui.ts` con 11 tests de Vitest (RED → GREEN), D1-D4, D6 y D7 corregidos, y `.atl/` (registro local de skills) ignorado.
 - L18: La revisión nativa del rango 431d232..ea2ae56 (linaje `review-1b3ce0a687928abb`, lentes riesgo, resiliencia y confiabilidad, escalada ítem 2) quedó bloqueada: el proveedor `xai` del revisor de resiliencia no tiene credenciales (`invalid_grant`). Lo resuelve el usuario.
+- L19 (textual): «listo, dejemo la revision esta ves la saltamos, avancemos». Al reintentar con otro modelo, la revisión corrió sobre la versión vieja y pidió correcciones. Para revisar el código actual había que recuperarla, y eso quedó trabado en una cadena: `gentle-ai review recover` pide `gentle-ai sync`, y este pide `@opencode/plugin` 2.0.4 en `~/.config/opencode`. Decisión del usuario: este candidato queda sin revisión nativa. Mientras esté pendiente, el freno de entrega bloquea push y PR de la rama. T9 verificada en el S22: `adb shell bmgr backupnow com.entropia.app` → «Package com.entropia.app with result: Backup is not allowed».
