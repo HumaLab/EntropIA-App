@@ -3,7 +3,7 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
-    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport,
+    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
     ThumbnailInfo,
 };
 
@@ -110,6 +110,10 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn share_export(&self, _file_name: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn suggest_corners(&self, _path: &str) -> Result<SuggestCornersResult> {
         Self::unsupported().await
     }
 

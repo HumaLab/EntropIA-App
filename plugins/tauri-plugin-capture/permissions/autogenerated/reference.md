@@ -19,6 +19,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-request-location-permission`
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
+- `allow-suggest-corners`
 - `allow-share-export`
 - `allow-save-export`
 
@@ -443,6 +444,32 @@ Enables the stop_recording command without any pre-configured scope.
 <td>
 
 Denies the stop_recording command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-suggest-corners`
+
+</td>
+<td>
+
+Enables the suggest_corners command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-suggest-corners`
+
+</td>
+<td>
+
+Denies the suggest_corners command without any pre-configured scope.
 
 </td>
 </tr>

@@ -173,6 +173,18 @@ pub struct EditQuad {
     pub bottom_left: EditPoint,
 }
 
+/// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
+/// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
+/// `quad` is null when no page-like quad clears the confidence floor —
+/// the UI then starts from the full image minus a small inset. The
+/// suggestion never auto-applies: the user must tap Apply.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestCornersResult {
+    pub quad: Option<EditQuad>,
+    pub confidence: f64,
+}
+
 /// Result of starting a recording: the file being written.
 /// T4 S2: photo captures reuse this shape with an optional `location`
 /// report (`"written" | "none"`); recordings leave it empty.
@@ -646,6 +658,35 @@ mod tests {
         let back: TestSaveReport = serde_json::from_value(value).unwrap();
         assert_eq!(back.bytes_written, report.bytes_written);
         assert_eq!(back.elapsed_ms, 180_000);
+    }
+
+    #[test]
+    fn suggest_corners_result_round_trips_with_quad() {
+        // T10 S6c: `suggest_corners` returns the preloaded handles plus
+        // confidence; the quad winds TL, TR, BR, BL in camelCase.
+        let result: SuggestCornersResult = serde_json::from_str(
+            r#"{"quad":{"topLeft":{"x":0.2,"y":0.15},"topRight":{"x":0.82,"y":0.22},"bottomRight":{"x":0.75,"y":0.88},"bottomLeft":{"x":0.12,"y":0.8}},"confidence":0.87}"#,
+        )
+        .unwrap();
+        let quad = result.quad.as_ref().unwrap();
+        assert_eq!(quad.top_left.x, 0.2);
+        assert_eq!(quad.bottom_right.y, 0.88);
+        assert_eq!(result.confidence, 0.87);
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["quad"]["topLeft"]["x"], 0.2);
+        assert_eq!(value["confidence"], 0.87);
+    }
+
+    #[test]
+    fn suggest_corners_null_quad_means_no_page_found() {
+        // Below the confidence floor the native returns null: the UI
+        // starts from the inset default instead of auto-applying.
+        let result: SuggestCornersResult =
+            serde_json::from_str(r#"{"quad":null,"confidence":0.12}"#).unwrap();
+        assert!(result.quad.is_none());
+        assert_eq!(result.confidence, 0.12);
+        let value = serde_json::to_value(&result).unwrap();
+        assert!(value["quad"].is_null());
     }
 
 }

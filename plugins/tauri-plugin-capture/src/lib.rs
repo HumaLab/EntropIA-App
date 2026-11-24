@@ -25,7 +25,7 @@ pub use models::{
     DocumentSession, EditCrop, EditFilter, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef,
     InputDeviceType, LocationPermission, RecoveryEntry, RecoveryReport, RecordingInfo,
     RecordingLevel, RecordingList, RecordingState, RecordingStatus, StartResult, StopResult,
-    TestSaveReport, ThumbnailInfo,
+    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -63,6 +63,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::request_location_permission,
             commands::thumbnail_photo,
             commands::edit_photo,
+            commands::suggest_corners,
             commands::list_input_devices,
             commands::start_recording,
             commands::pause_recording,

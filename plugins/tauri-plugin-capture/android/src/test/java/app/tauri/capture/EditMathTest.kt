@@ -222,4 +222,29 @@ class EditMathTest {
     val (w, h) = EditMath.quadTargetSize(quad, 15000, 15000)
     assertTrue(w.toLong() * h <= ImageEdit.MAX_PIXELS)
   }
+
+  @Test
+  fun `isSimpleQuad rejects self-intersecting bow-ties`() {
+    val ok = EditMath.rectToQuad(0.1, 0.1, 0.8, 0.8)
+    assertTrue(EditMath.isSimpleQuad(ok))
+    assertTrue(EditMath.isValidQuad(ok))
+    val bowtie = listOf(
+      EditMath.NPoint(0.1, 0.1),
+      EditMath.NPoint(0.9, 0.9),
+      EditMath.NPoint(0.9, 0.1),
+      EditMath.NPoint(0.1, 0.9)
+    )
+    assertFalse(EditMath.isSimpleQuad(bowtie))
+    assertFalse(EditMath.isValidQuad(bowtie))
+  }
+
+  @Test
+  fun `APPLY_ORDER pins quad before rotation before filter`() {
+    // Mirrors quad-editor.ts EDIT_APPLY_ORDER: the quad applies to the
+    // oriented original, then rotation steps, then the filter.
+    assertEquals(
+      listOf("oriented-original", "quad", "rotation", "straighten", "filter"),
+      EditMath.APPLY_ORDER
+    )
+  }
 }

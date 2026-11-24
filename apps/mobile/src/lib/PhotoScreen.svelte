@@ -160,8 +160,11 @@
       />
     </div>
     {#if editing}
+      {@const editShown = edited() ?? original()}
       <PageEditor
         busy={busy}
+        previewSrc={editShown && thumbs[editShown.relPath] ? thumbs[editShown.relPath] : null}
+        hasPriorEdit={edited() != null}
         onApply={(options) => void applyEdit(options)}
         onClose={() => {
           editing = false;

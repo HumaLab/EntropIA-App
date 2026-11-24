@@ -4,6 +4,7 @@ const COMMANDS: &[&str] = &[
     "request_location_permission",
     "thumbnail_photo",
     "edit_photo",
+    "suggest_corners",
     "list_input_devices",
     "start_recording",
     "pause_recording",

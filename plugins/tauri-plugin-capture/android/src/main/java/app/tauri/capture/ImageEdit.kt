@@ -56,6 +56,15 @@ enum class EditFilter(val wire: String, val isOriginal: Boolean) {
 object EditMath {
   data class NPoint(val x: Double, val y: Double)
 
+  /**
+   * Documented apply order, mirrored in `quad-editor.ts` EDIT_APPLY_ORDER:
+   * the quad runs on the EXIF-oriented original, quarter-turn rotation
+   * next, then the small straightening angle, then the edited-output filter.
+   */
+  val APPLY_ORDER: List<String> = listOf(
+    "oriented-original", "quad", "rotation", "straighten", "filter"
+  )
+
   fun clampUnit(value: Double): Double = value.coerceIn(0.0, 1.0)
 
   fun normalizeRotation(degrees: Double): Double {
@@ -112,7 +121,48 @@ object EditMath {
     }
     val distinct = quad.map { "${"%.6f".format(it.x)},${"%.6f".format(it.y)}" }.toSet().size == 4
     if (!distinct) return false
-    return quadArea(quad) > 1e-6
+    if (quadArea(quad) <= 1e-6) return false
+    // T10 S6c: self-intersecting bow-ties can still pass the area gate
+    // in rare near-symmetric layouts, so simplicity is part of validity.
+    return isSimpleQuad(quad)
+  }
+
+  private fun orient(a: NPoint, b: NPoint, c: NPoint): Int {
+    val v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    return when {
+      v > 1e-12 -> 1
+      v < -1e-12 -> -1
+      else -> 0
+    }
+  }
+
+  private fun onSeg(a: NPoint, b: NPoint, c: NPoint): Boolean {
+    return minOf(a.x, c.x) - 1e-9 <= b.x && b.x <= maxOf(a.x, c.x) + 1e-9 &&
+      minOf(a.y, c.y) - 1e-9 <= b.y && b.y <= maxOf(a.y, c.y) + 1e-9
+  }
+
+  private fun segsCross(a: NPoint, b: NPoint, c: NPoint, d: NPoint): Boolean {
+    val o1 = orient(a, b, c)
+    val o2 = orient(a, b, d)
+    val o3 = orient(c, d, a)
+    val o4 = orient(c, d, b)
+    if (o1 != o2 && o3 != o4) return true
+    if (o1 == 0 && onSeg(a, c, b)) return true
+    if (o2 == 0 && onSeg(a, d, b)) return true
+    if (o3 == 0 && onSeg(c, a, d)) return true
+    if (o4 == 0 && onSeg(c, b, d)) return true
+    return false
+  }
+
+  /**
+   * T10 S6c: true when no two non-adjacent edges cross. Adjacent edges
+   * share a corner, so only the two opposite pairs are tested. Mirrors
+   * `isSimpleQuad` in `image-edit.ts` exactly.
+   */
+  fun isSimpleQuad(quad: List<NPoint>): Boolean {
+    if (quad.size != 4) return false
+    return !segsCross(quad[0], quad[1], quad[2], quad[3]) &&
+      !segsCross(quad[1], quad[2], quad[3], quad[0])
   }
 
   /** Clamps a straightening angle to ±[maxDegrees] (ImageEdit straighten bound). */

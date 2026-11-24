@@ -3,7 +3,7 @@ use tauri::{AppHandle, Runtime, command};
 use crate::{
     CaptureExt, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice,
     LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
-    StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
@@ -146,6 +146,17 @@ pub(crate) async fn recording_status<R: Runtime>(app: AppHandle<R>) -> Result<Re
 #[command]
 pub(crate) async fn recording_level<R: Runtime>(app: AppHandle<R>) -> Result<RecordingLevel> {
     app.capture().recording_level().await
+}
+
+/// Automatic corner suggestion (T10 S6c): pure-Kotlin detector over a
+/// downscaled copy (long edge ~640 px). Returns the preloaded handles
+/// plus confidence, or a null quad below the floor. Never auto-applies.
+#[command]
+pub(crate) async fn suggest_corners<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<SuggestCornersResult> {
+    app.capture().suggest_corners(&path).await
 }
 
 /// Shares a T6 export package from `cache/export/` through the Android

@@ -314,6 +314,27 @@ export function editPhoto(
   });
 }
 
+/**
+ * Automatic corner suggestion (T10 S6c): pure-Kotlin detector over a
+ * downscaled copy (long edge ~640 px). Returns the preloaded handles
+ * plus confidence, or a null quad below the floor. The UI preloads the
+ * handles and shows the «suggested» notice; it never auto-applies.
+ */
+export interface SuggestCornersResult {
+  quad: EditQuad | null;
+  confidence: number;
+}
+
+export async function suggestCorners(path: string): Promise<SuggestCornersResult> {
+  const raw = await invoke<{ quad?: EditQuad | null; confidence?: number }>(
+    "plugin:capture|suggest_corners",
+    { path },
+  );
+  // The native side omits `quad` below the floor: normalize to null so
+  // the UI falls back to the inset default (never auto-applies).
+  return { quad: raw?.quad ?? null, confidence: raw?.confidence ?? 0 };
+}
+
 export interface ExportSaveReport {
   bytesWritten: number;
   elapsedMs: number;

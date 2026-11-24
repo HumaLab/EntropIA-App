@@ -94,7 +94,61 @@ export function isValidQuad(quad: Point[]): boolean {
   const distinct =
     new Set(quad.map((p) => `${p.x.toFixed(6)},${p.y.toFixed(6)}`)).size === 4;
   if (!distinct) return false;
-  return quadArea(quad) > 1e-6;
+  if (quadArea(quad) <= 1e-6) return false;
+  // T10 S6c: self-intersecting bow-ties can still pass the area gate
+  // in rare near-symmetric layouts, so simplicity is part of validity.
+  return isSimpleQuad(quad);
+}
+
+function orientation(a: Point, b: Point, c: Point): number {
+  const v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  if (v > 1e-12) return 1;
+  if (v < -1e-12) return -1;
+  return 0;
+}
+
+function onSegment(a: Point, b: Point, c: Point): boolean {
+  return (
+    Math.min(a.x, c.x) - 1e-9 <= b.x &&
+    b.x <= Math.max(a.x, c.x) + 1e-9 &&
+    Math.min(a.y, c.y) - 1e-9 <= b.y &&
+    b.y <= Math.max(a.y, c.y) + 1e-9
+  );
+}
+
+function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  if (o1 !== o2 && o3 !== o4) return true;
+  if (o1 === 0 && onSegment(a, c, b)) return true;
+  if (o2 === 0 && onSegment(a, d, b)) return true;
+  if (o3 === 0 && onSegment(c, a, d)) return true;
+  if (o4 === 0 && onSegment(c, b, d)) return true;
+  return false;
+}
+
+/**
+ * T10 S6c: true when no two non-adjacent edges cross. Adjacent edges
+ * share a corner, so only the two opposite pairs are tested. Mirrors
+ * `EditMath.isSimpleQuad` exactly.
+ */
+export function isSimpleQuad(quad: Point[]): boolean {
+  if (quad.length !== 4) return false;
+  return (
+    !segmentsIntersect(quad[0], quad[1], quad[2], quad[3]) &&
+    !segmentsIntersect(quad[1], quad[2], quad[3], quad[0])
+  );
+}
+
+/**
+ * Apply gate for perspective mode: the shared validity (range, distinct
+ * corners, area, no self-intersection). The UI disables Apply while this
+ * is false. Mirrors the Kotlin gate used by `ImageEdit.apply`.
+ */
+export function isUsableQuad(quad: Point[]): boolean {
+  return isValidQuad(quad);
 }
 
 /** Axis-aligned rect to a [TL, TR, BR, BL] quad. */

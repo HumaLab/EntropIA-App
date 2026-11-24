@@ -251,10 +251,14 @@
           >
         </div>
         {#if editingPageId === page.pageId}
+          {@const editSrc = latestFile(page)}
           <PageEditor
             busy={busy}
             showFilter
             initialFilter={editedFilter(page.files)}
+            previewSrc={shown && thumbs[shown.relPath] ? thumbs[shown.relPath] : null}
+            srcPath={editSrc}
+            hasPriorEdit={edited != null}
             onApply={(options) => void applyEdit(page.pageId, options)}
             onClose={() => {
               editingPageId = null;

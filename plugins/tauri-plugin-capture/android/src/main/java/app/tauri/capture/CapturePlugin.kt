@@ -804,8 +804,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
-  fun editPhoto(invoke: Invoke) {
-    val args = invoke.getArgs()
+  fun editPhoto(invoke: Invoke) {    val args = invoke.getArgs()
     val srcArg = args.getString("srcPath", null)
     if (srcArg.isNullOrEmpty()) {
       invoke.reject("Falta la ruta de la foto")
@@ -871,6 +870,133 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("No se pudo editar la foto")
       }
     }.apply { isDaemon = true; start() }
+  }
+
+  // ------------------------------------------------------------------
+  // T10 S6c: automatic corner suggestion (pure Kotlin, no OpenCV/ONNX).
+  // Decodes a downscaled copy (long edge ~640 px, inSampleSize + baked
+  // EXIF orientation consistently with ImageEdit), runs CornerDetect off
+  // the main thread, and returns the preloaded handles plus confidence.
+  // A null quad means no page-like quad cleared the floor: the UI starts
+  // from the inset default. Never auto-applies: the user must tap Apply.
+  // ------------------------------------------------------------------
+
+  @Command
+  fun suggestCorners(invoke: Invoke) {
+    val arg = try {
+      invoke.getArgs().getString("path", null)
+    } catch (_: Exception) {
+      null
+    }
+    if (arg.isNullOrEmpty()) {
+      invoke.reject("Falta la ruta de la foto")
+      return
+    }
+    Thread {
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, arg)
+        if (src == null) {
+          invoke.reject("No se encontró la foto")
+          return@Thread
+        }
+        val bitmap = decodeDownscaled(src, CornerDetect.TARGET_LONG_EDGE)
+        if (bitmap == null) {
+          invoke.reject("No se pudo leer la foto")
+          return@Thread
+        }
+        try {
+          val w = bitmap.width
+          val h = bitmap.height
+          if (w <= 0 || h <= 0) {
+            invoke.reject("No se pudo leer la foto")
+            return@Thread
+          }
+          val pixels = IntArray(w * h)
+          bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+          val result = CornerDetect.suggest(pixels, w, h)
+          val ret = JSObject()
+          if (result == null) {
+            // No quad clears the floor: omit it so Rust decodes None
+            // and the UI falls back to the inset default.
+            ret.put("confidence", 0.0)
+          } else {
+            fun point(x: Double, y: Double): JSObject {
+              val o = JSObject()
+              o.put("x", x)
+              o.put("y", y)
+              return o
+            }
+            val q = JSObject()
+            q.put("topLeft", point(result.quad[0].x, result.quad[0].y))
+            q.put("topRight", point(result.quad[1].x, result.quad[1].y))
+            q.put("bottomRight", point(result.quad[2].x, result.quad[2].y))
+            q.put("bottomLeft", point(result.quad[3].x, result.quad[3].y))
+            ret.put("quad", q)
+            ret.put("confidence", result.confidence)
+          }
+          invoke.resolve(ret)
+        } finally {
+          try {
+            if (!bitmap.isRecycled) bitmap.recycle()
+          } catch (_: Exception) {
+          }
+        }
+      } catch (e: Exception) {
+        Logger.error("suggestCorners failed: ${e.message}")
+        invoke.reject("No se pudo sugerir las esquinas")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  /**
+   * Downscaled decode for the corner suggestion: long edge ~[longEdge]
+   * px via `inSampleSize`, EXIF orientation baked into the pixels exactly
+   * like `ImageEdit.apply` (oriented-original consistency for the quad).
+   */
+  private fun decodeDownscaled(src: File, longEdge: Int): android.graphics.Bitmap? {
+    return try {
+      val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      android.graphics.BitmapFactory.decodeFile(src.absolutePath, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+      var sampleSize = 1
+      val longest = maxOf(bounds.outWidth, bounds.outHeight)
+      while (longest / (sampleSize * 2) >= longEdge) sampleSize *= 2
+      val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+      var bitmap = android.graphics.BitmapFactory.decodeFile(src.absolutePath, opts)
+        ?: return null
+      val orientation = try {
+        androidx.exifinterface.media.ExifInterface(src.absolutePath).getAttributeInt(
+          androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+          androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+        )
+      } catch (_: Exception) {
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+      }
+      val matrix = android.graphics.Matrix()
+      when (orientation) {
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.preRotate(180f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSPOSE -> {
+          matrix.preRotate(90f)
+          matrix.preScale(-1f, 1f)
+        }
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.preRotate(90f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+          matrix.preRotate(270f)
+          matrix.preScale(-1f, 1f)
+        }
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.preRotate(270f)
+        else -> return bitmap
+      }
+      val baked = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+      if (baked !== bitmap) try { bitmap.recycle() } catch (_: Exception) { }
+      baked
+    } catch (_: Exception) {
+      null
+    } catch (_: OutOfMemoryError) {
+      null
+    }
   }
 
   // ------------------------------------------------------------------

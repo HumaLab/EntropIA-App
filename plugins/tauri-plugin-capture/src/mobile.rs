@@ -4,7 +4,7 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 use crate::{
     DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList,
     LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
-    RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -189,6 +189,16 @@ impl<R: Runtime> Capture<R> {
             .invoke("shareExport", serde_json::json!({ "fileName": file_name }))
             .await?;
         Ok(())
+    }
+
+    /// Automatic corner suggestion (T10 S6c): preloaded handles plus
+    /// confidence, or a null quad below the floor. Never auto-applies.
+    pub async fn suggest_corners(&self, path: &str) -> Result<SuggestCornersResult> {
+        self.invoke(
+            "suggestCorners",
+            serde_json::json!({ "path": path }),
+        )
+        .await
     }
 
     /// Saves a T6 export package through SAF (`ACTION_CREATE_DOCUMENT`).
