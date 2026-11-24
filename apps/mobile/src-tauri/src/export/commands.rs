@@ -30,6 +30,37 @@ pub struct ExportDone {
     pub size_bytes: u64,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PcExportDone {
+    pub zip_rel_path: String,
+    pub size_bytes: u64,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn export_pc_build(
+    app: AppHandle<tauri::Wry>,
+    batch_id: String,
+    lang: Option<String>,
+) -> Result<PcExportDone, String> {
+    let cache = cache_dir(&app)?;
+    {
+        let st = store(&app)?;
+        ensure_cache(&st, &cache);
+    }
+    let _ = app.emit("export-progress", serde_json::json!({ "current": 0, "total": 1 }));
+    let built = {
+        let st = store(&app)?;
+        let lang = lang.unwrap_or_else(|| "es".to_string());
+        crate::export::pc::build_pc_package(&st, &batch_id, &cache, None, &lang)?
+    };
+    let _ = app.emit("export-progress", serde_json::json!({ "current": 1, "total": 1 }));
+    Ok(PcExportDone {
+        zip_rel_path: built.zip_rel,
+        size_bytes: built.size_bytes,
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn export_plan(
     app: AppHandle<tauri::Wry>,

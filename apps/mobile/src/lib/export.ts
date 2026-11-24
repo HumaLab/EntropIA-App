@@ -48,6 +48,27 @@ export function buildExportPackage(batchId: string): Promise<ExportDone> {
   return invoke<ExportDone>("export_build", { batch_id: batchId });
 }
 
+export interface PcExportDone {
+  zipRelPath: string;
+  sizeBytes: number;
+}
+
+/** Build the readable «para la PC» zip (R8): folders per item, no receipt. */
+export function buildPcPackage(batchId: string, lang: Lang = "es"): Promise<PcExportDone> {
+  return invoke<PcExportDone>("export_pc_build", { batch_id: batchId, lang });
+}
+
+/**
+ * R8 share/save filename guard (mirrors the native `isExportFileName`):
+ * only our own export zips, never a path. Rejects traversal first so
+ * `x....pc.zip` cannot sneak through as a suffix match.
+ */
+export function isExportShareName(name: string | null | undefined): boolean {
+  if (!name) return false;
+  if (name.includes("/") || name.includes("\\") || name.includes("..")) return false;
+  return name.endsWith(".entropia.zip") || name.endsWith(".pc.zip");
+}
+
 /** File name from a cache-relative `export/<name>.entropia.zip`. */
 export function exportFileName(zipRelPath: string): string {
   const parts = zipRelPath.split("/");

@@ -71,6 +71,7 @@ pub fn run() {
             store::commands::store_set_consent_formula,
             export::commands::export_plan,
             export::commands::export_build,
+            export::commands::export_pc_build,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

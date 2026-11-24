@@ -1182,11 +1182,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   private val exportDirName = "export"
   private val ioChunk = 1024 * 1024
 
-  /** Only `<name>.entropia.zip` inside `cacheDir/export/`, no traversal. */
+  /** Only our own export zips inside `cacheDir/export/`, no traversal. */
   private fun resolveExportFile(arg: String?): File? {
-    if (arg.isNullOrEmpty()) return null
-    if (arg.contains('/') || arg.contains('\\') || arg.contains("..")) return null
-    if (!arg.endsWith(".entropia.zip")) return null
+    if (!isExportFileName(arg)) return null
     return try {
       val base = File(activity.cacheDir, exportDirName).canonicalPath
       val candidate = File(File(activity.cacheDir, exportDirName), arg).canonicalPath
@@ -1393,5 +1391,20 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     )
     SessionStore.write(updated)
     return updated
+  }
+
+  companion object {
+    /**
+     * R8 file names the share/save export commands accept: only our own
+     * export zips (the EntropIA package and the readable PC zip), never a
+     * path. The `..` check runs before the suffix check so `x..pc.zip`
+     * cannot sneak through as a suffix match.
+     */
+    @JvmStatic
+    fun isExportFileName(arg: String?): Boolean {
+      if (arg.isNullOrEmpty()) return false
+      if (arg.contains('/') || arg.contains('\\') || arg.contains("..")) return false
+      return arg.endsWith(".entropia.zip") || arg.endsWith(".pc.zip")
+    }
   }
 }

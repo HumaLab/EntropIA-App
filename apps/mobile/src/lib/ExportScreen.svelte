@@ -8,6 +8,7 @@
   import {
     buildBulkNotice,
     buildExportPackage,
+    buildPcPackage,
     bulkNoticeKey,
     canBuildPackage,
     exportFileName,
@@ -17,6 +18,7 @@
     formatFingerprint,
     formatUnreviewedNotice,
     isDoneStale,
+    isExportShareName,
     isPackageItemsGone,
     isReceiptCodeValid,
     normalizeReceiptCode,
@@ -24,6 +26,7 @@
     type ExportDone,
     type ExportPackage,
     type ExportPlan,
+    type PcExportDone,
   } from "./export";
   import { formatItemDate, itemTypeLabel } from "./items";
   import {
@@ -44,13 +47,17 @@
   let plan = $state<ExportPlan | null>(null);
   let loading = $state(true);
   let loadError = $state<string | null>(null);
-  let building = $state(false);
+  let building = $state<null | "pc" | "package">(null);
   let buildError = $state<string | null>(null);
+  let pcError = $state<string | null>(null);
   let done = $state<ExportDone | null>(null);
+  let pcDone = $state<PcExportDone | null>(null);
   let progress = $state({ current: 0, total: 1 });
   let shareBusy = $state(false);
   let shareError = $state<string | null>(null);
+  let pcShareError = $state<string | null>(null);
   let savedNote = $state<string | null>(null);
+  let pcSavedNote = $state<string | null>(null);
 
   interface StayRow {
     id: string;
@@ -286,7 +293,7 @@
 
   async function build(): Promise<void> {
     if (building) return;
-    building = true;
+    building = "package";
     buildError = null;
     done = null;
     progress = { current: 0, total: 1 };
@@ -296,7 +303,22 @@
     } catch (error) {
       buildError = failureMessage(error);
     } finally {
-      building = false;
+      building = null;
+    }
+  }
+
+  async function buildPc(): Promise<void> {
+    if (building) return;
+    building = "pc";
+    pcError = null;
+    pcDone = null;
+    progress = { current: 0, total: 1 };
+    try {
+      pcDone = await buildPcPackage(batchId, getLang());
+    } catch (error) {
+      pcError = failureMessage(error);
+    } finally {
+      building = null;
     }
   }
 
@@ -306,7 +328,9 @@
     shareError = null;
     savedNote = null;
     try {
-      await shareExport(exportFileName(done.zipRelPath));
+      const name = exportFileName(done.zipRelPath);
+      if (!isExportShareName(name)) throw new Error("bad file name");
+      await shareExport(name);
     } catch (error) {
       shareError = failureMessage(error);
     } finally {
@@ -320,10 +344,45 @@
     shareError = null;
     savedNote = null;
     try {
-      await saveExport(exportFileName(done.zipRelPath));
+      const name = exportFileName(done.zipRelPath);
+      if (!isExportShareName(name)) throw new Error("bad file name");
+      await saveExport(name);
       savedNote = s.exportSaved;
     } catch (error) {
       shareError = failureMessage(error);
+    } finally {
+      shareBusy = false;
+    }
+  }
+
+  async function sharePc(): Promise<void> {
+    if (!pcDone || shareBusy) return;
+    shareBusy = true;
+    pcShareError = null;
+    pcSavedNote = null;
+    try {
+      const name = exportFileName(pcDone.zipRelPath);
+      if (!isExportShareName(name)) throw new Error("bad file name");
+      await shareExport(name);
+    } catch (error) {
+      pcShareError = failureMessage(error);
+    } finally {
+      shareBusy = false;
+    }
+  }
+
+  async function savePc(): Promise<void> {
+    if (!pcDone || shareBusy) return;
+    shareBusy = true;
+    pcShareError = null;
+    pcSavedNote = null;
+    try {
+      const name = exportFileName(pcDone.zipRelPath);
+      if (!isExportShareName(name)) throw new Error("bad file name");
+      await saveExport(name);
+      pcSavedNote = s.exportPcSaved;
+    } catch (error) {
+      pcShareError = failureMessage(error);
     } finally {
       shareBusy = false;
     }
@@ -419,34 +478,109 @@
       {/if}
     </section>
 
-    <button
-      type="button"
-      class="btn btn-primary build-btn"
-      onclick={() => void build()}
-      disabled={building || !canBuildPackage(p)}
-    >
-      <Icon name="export" size={20} />{building ? s.exportGenerating : s.exportGenerate}
-    </button>
-    {#if building}
-      {@const pct = progressPercent(progress.current, progress.total)}
-      <div
-        class="meter"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        aria-label={s.exportGenerating}
+    <section class="card choice choice-primary" aria-label={s.exportPcChoice}>
+      <h3 class="eyebrow">{s.exportPcChoice}</h3>
+      <p class="hint">{s.exportPcHint}</p>
+      <button
+        type="button"
+        class="btn btn-primary build-btn"
+        onclick={() => void buildPc()}
+        disabled={building !== null || !canBuildPackage(p)}
       >
-        <i style={`width: ${pct}%`}></i>
-      </div>
-      <p class="meta progress-line" aria-live="polite">{pct} %</p>
-    {/if}
-    {#if buildError}
-      <div class="banner banner-danger" role="alert">
-        <Icon name="warning" size={18} /><span>{buildError}</span>
-      </div>
-    {/if}
-    {#if done}
+        <Icon name="export" size={20} />{building === "pc" ? s.exportPcBuilding : s.exportPcBuild}
+      </button>
+      {#if building === "pc"}
+        {@const pcPct = progressPercent(progress.current, progress.total)}
+        <div
+          class="meter"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pcPct}
+          aria-label={s.exportPcBuilding}
+        >
+          <i style={`width: ${pcPct}%`}></i>
+        </div>
+        <p class="meta progress-line" aria-live="polite">{pcPct} %</p>
+      {/if}
+      {#if pcError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{pcError}</span>
+        </div>
+      {/if}
+      {#if pcDone}
+        {@const pcResult = pcDone}
+        <section class="card result" aria-label={exportFileName(pcResult.zipRelPath)}>
+          <p class="mono pkg-name">{exportFileName(pcResult.zipRelPath)}</p>
+          <dl class="facts">
+            <div>
+              <dt>{s.exportSize}</dt>
+              <dd>{formatSpace(pcResult.sizeBytes)}</dd>
+            </div>
+          </dl>
+          <div class="share-row">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void sharePc()}
+              disabled={shareBusy}
+            >
+              <Icon name="export" size={20} />{s.exportShare}
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onclick={() => void savePc()}
+              disabled={shareBusy}
+            >
+              {s.exportSave}
+            </button>
+          </div>
+          {#if pcShareError}
+            <div class="banner banner-danger" role="alert">
+              <Icon name="warning" size={18} /><span>{pcShareError}</span>
+            </div>
+          {/if}
+          {#if pcSavedNote}
+            <div class="banner banner-success" role="status">
+              <Icon name="check" size={18} /><span>{pcSavedNote}</span>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    </section>
+
+    <section class="card choice" aria-label={s.exportPackageChoice}>
+      <h3 class="eyebrow">{s.exportPackageChoice}</h3>
+      <p class="hint">{s.exportPackageHint}</p>
+      <button
+        type="button"
+        class="btn btn-secondary build-btn"
+        onclick={() => void build()}
+        disabled={building !== null || !canBuildPackage(p)}
+      >
+        <Icon name="export" size={20} />{building === "package" ? s.exportGenerating : s.exportGenerate}
+      </button>
+      {#if building === "package"}
+        {@const pct = progressPercent(progress.current, progress.total)}
+        <div
+          class="meter"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          aria-label={s.exportGenerating}
+        >
+          <i style={`width: ${pct}%`}></i>
+        </div>
+        <p class="meta progress-line" aria-live="polite">{pct} %</p>
+      {/if}
+      {#if buildError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{buildError}</span>
+        </div>
+      {/if}
+      {#if done}
       {@const result = done}
       <section class="card result" aria-label={exportFileName(result.zipRelPath)}>
         <h3 class="eyebrow">{s.packagesTitle}</h3>
@@ -495,6 +629,7 @@
         {/if}
       </section>
     {/if}
+    </section>
 
     <h3 class="eyebrow">{s.packagesTitle} ({packages.length})</h3>
     {#if packagesNote}
@@ -758,6 +893,12 @@
     width: 100%;
     min-height: 56px;
     font-size: var(--fs-md);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--fs-sm);
   }
 
   .progress-line {

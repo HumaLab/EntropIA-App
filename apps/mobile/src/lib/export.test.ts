@@ -11,6 +11,7 @@ import {
   formatShortDateTime,
   formatUnreviewedNotice,
   isDoneStale,
+  isExportShareName,
   isPackageItemsGone,
   isReceiptCodeValid,
   needsTravelWarning,
@@ -208,6 +209,22 @@ describe("bulk notice storage and text", () => {
     expect(formatBulkDeletedNotice(6, "2026-11-24T04:02:00-03:00", "en")).toBe(
       "6 items deleted after confirming the package receipt of 24/11 04:02.",
     );
+  });
+});
+
+describe("isExportShareName", () => {
+  it("accepts both export suffixes", () => {
+    expect(isExportShareName("Lote prueba-20261124-0315.entropia.zip")).toBe(true);
+    expect(isExportShareName("Lote prueba-20261124-0315.pc.zip")).toBe(true);
+  });
+
+  it("rejects traversal and other names", () => {
+    expect(isExportShareName("../export/x.pc.zip")).toBe(false);
+    expect(isExportShareName("sub/dir.pc.zip")).toBe(false);
+    expect(isExportShareName("lote.zip")).toBe(false);
+    expect(isExportShareName("lote.entropia.zip.bak")).toBe(false);
+    expect(isExportShareName("")).toBe(false);
+    expect(isExportShareName(null)).toBe(false);
   });
 });
 

@@ -3,6 +3,7 @@
 //! loading payload files whole.
 
 pub mod commands;
+pub mod pc;
 
 use std::collections::BTreeMap;
 use std::fs::File;
