@@ -523,6 +523,18 @@
           "markdownDescription": "Denies the resume_recording command without any pre-configured scope."
         },
         {
+          "description": "Enables the save_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-export",
+          "markdownDescription": "Enables the save_export command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-export",
+          "markdownDescription": "Denies the save_export command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save_test_zip command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save-test-zip",
@@ -533,6 +545,18 @@
           "type": "string",
           "const": "deny-save-test-zip",
           "markdownDescription": "Denies the save_test_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-export",
+          "markdownDescription": "Enables the share_export command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-export",
+          "markdownDescription": "Denies the share_export command without any pre-configured scope."
         },
         {
           "description": "Enables the share_test_zip command without any pre-configured scope.",
@@ -583,10 +607,10 @@
           "markdownDescription": "Denies the thumbnail_photo command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`",
+          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`\n- `allow-share-export`\n- `allow-save-export`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`\n- `allow-make-test-payload`\n- `allow-build-test-zip`\n- `allow-share-test-zip`\n- `allow-save-test-zip`\n- `allow-delete-test-data`\n- `allow-share-export`\n- `allow-save-export`"
         }
       ]
     }

@@ -28,6 +28,8 @@ Allows the field-recording commands (long interview recording) and the phase-0 c
 - `allow-share-test-zip`
 - `allow-save-test-zip`
 - `allow-delete-test-data`
+- `allow-share-export`
+- `allow-save-export`
 
 ## Permission Table
 
@@ -535,6 +537,32 @@ Denies the resume_recording command without any pre-configured scope.
 <tr>
 <td>
 
+`capture:allow-save-export`
+
+</td>
+<td>
+
+Enables the save_export command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-save-export`
+
+</td>
+<td>
+
+Denies the save_export command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `capture:allow-save-test-zip`
 
 </td>
@@ -554,6 +582,32 @@ Enables the save_test_zip command without any pre-configured scope.
 <td>
 
 Denies the save_test_zip command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-share-export`
+
+</td>
+<td>
+
+Enables the share_export command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-share-export`
+
+</td>
+<td>
+
+Denies the share_export command without any pre-configured scope.
 
 </td>
 </tr>
