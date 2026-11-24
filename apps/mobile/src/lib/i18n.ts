@@ -242,6 +242,13 @@ export const es = {
   gpsPermissionDenied:
     "No se pudo prender el GPS: permití la ubicación precisa para guardar la ubicación en las fotos.",
   gpsNoFixNotice: "GPS prendido pero sin señal: la foto se guardó sin ubicación.",
+  autoCorrectTitle: "Corrección automática al capturar",
+  autoCorrectHelp:
+    "Después de cada captura, la app endereza y recorta la página en segundo plano, sin demorar la cámara. El original no cambia: el editor abre con los valores aplicados y «Restablecer» los deshace.",
+  autoCorrectDocuments: "Documentos",
+  autoCorrectPhotos: "Fotos",
+  autoCorrecting: "Corrigiendo…",
+  autoCorrected: "Corregida automáticamente",
   languageLabel: "Idioma de la app",
   languageSaved: "Idioma actualizado.",
   licensesTitle: "Licencias de terceros",
@@ -498,6 +505,13 @@ export const en: Strings = {
   gpsPermissionDenied:
     "Couldn't turn GPS on: allow precise location to save it in photos.",
   gpsNoFixNotice: "GPS on but no signal: the photo was saved with no location.",
+  autoCorrectTitle: "Automatic correction on capture",
+  autoCorrectHelp:
+    "After each capture, the app straightens and trims the page in the background without delaying the camera. The original never changes: the editor opens with the applied values and Reset undoes them.",
+  autoCorrectDocuments: "Documents",
+  autoCorrectPhotos: "Photos",
+  autoCorrecting: "Correcting…",
+  autoCorrected: "Auto-corrected",
   languageLabel: "App language",
   languageSaved: "Language updated.",
   licensesTitle: "Third-party licenses",

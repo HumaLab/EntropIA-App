@@ -295,6 +295,30 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the auto_correct command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-auto-correct",
+          "markdownDescription": "Enables the auto_correct command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the auto_correct command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-auto-correct",
+          "markdownDescription": "Denies the auto_correct command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cancel_auto_correct command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-auto-correct",
+          "markdownDescription": "Enables the cancel_auto_correct command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_auto_correct command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-auto-correct",
+          "markdownDescription": "Denies the cancel_auto_correct command without any pre-configured scope."
+        },
+        {
           "description": "Enables the capture_document_session command without any pre-configured scope.",
           "type": "string",
           "const": "allow-capture-document-session",
@@ -523,10 +547,10 @@
           "markdownDescription": "Denies the thumbnail_photo command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-share-export`\n- `allow-save-export`",
+          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-share-export`\n- `allow-save-export`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-share-export`\n- `allow-save-export`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-share-export`\n- `allow-save-export`"
         }
       ]
     }

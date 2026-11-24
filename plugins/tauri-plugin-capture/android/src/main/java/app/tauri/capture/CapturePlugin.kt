@@ -1393,6 +1393,144 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     return updated
   }
 
+  // ------------------------------------------------------------------
+  // S9d: automatic correction after capture (perspective, deskew,
+  // margin trim). A single daemon executor runs one job at a time off
+  // the main thread; each job is keyed (page/item id) and cancelable
+  // when the page/item is deleted. The job computes the params only:
+  // the TS side applies them through the SAME path as the editor
+  // autosave (edit_photo from the ORIGINAL + addEdited/registerFile +
+  // setEditState), so the editor opens with those params and
+  // «Restablecer» undoes them. A failure just leaves the original.
+  // ------------------------------------------------------------------
+
+  private val autoCorrectExecutor: java.util.concurrent.ExecutorService =
+    java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "auto-correct").apply { isDaemon = true }
+    }
+
+  private val autoCorrectJobs =
+    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<*>>()
+
+  @Command
+  fun autoCorrect(invoke: Invoke) {
+    val arg = try {
+      invoke.getArgs().getString("path", null)
+    } catch (_: Exception) {
+      null
+    }
+    if (arg.isNullOrEmpty()) {
+      invoke.reject("Falta la ruta de la foto")
+      return
+    }
+    val jobKey = try {
+      invoke.getArgs().getString("jobKey", null)?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+      null
+    } ?: arg
+    val slot = arrayOfNulls<java.util.concurrent.Future<*>>(1)
+    val task = Runnable {
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, arg)
+        if (src == null) {
+          invoke.reject("No se encontró la foto")
+          return@Runnable
+        }
+        if (Thread.currentThread().isInterrupted) return@Runnable
+        // One decode feeds every stage; the downscale bakes EXIF
+        // exactly like ImageEdit, so normalized coords transfer.
+        val bitmap = decodeDownscaled(src, AutoCorrect.MEASURE_LONG_EDGE)
+        if (bitmap == null) {
+          invoke.reject("No se pudo leer la foto")
+          return@Runnable
+        }
+        try {
+          val w = bitmap.width
+          val h = bitmap.height
+          if (w <= 0 || h <= 0) {
+            invoke.reject("No se pudo leer la foto")
+            return@Runnable
+          }
+          val pixels = IntArray(w * h)
+          bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+          val result = AutoCorrect.correct(pixels, w, h)
+          if (Thread.currentThread().isInterrupted) return@Runnable
+          val ret = JSObject()
+          if (result.quad != null) {
+            fun point(x: Double, y: Double): JSObject {
+              val o = JSObject()
+              o.put("x", x)
+              o.put("y", y)
+              return o
+            }
+            val q = JSObject()
+            q.put("topLeft", point(result.quad[0].x, result.quad[0].y))
+            q.put("topRight", point(result.quad[1].x, result.quad[1].y))
+            q.put("bottomRight", point(result.quad[2].x, result.quad[2].y))
+            q.put("bottomLeft", point(result.quad[3].x, result.quad[3].y))
+            ret.put("quad", q)
+          }
+          ret.put(
+            "straightenDegrees",
+            EditMath.clampStraighten(result.straightenDegrees, ImageEdit.MAX_STRAIGHTEN_DEGREES)
+          )
+          if (!result.trim.isZero()) {
+            val c = JSObject()
+            c.put("x", result.trim.left)
+            c.put("y", result.trim.top)
+            c.put("width", 1.0 - result.trim.left - result.trim.right)
+            c.put("height", 1.0 - result.trim.top - result.trim.bottom)
+            ret.put("crop", c)
+          }
+          ret.put("confidence", result.confidence)
+          invoke.resolve(ret)
+        } finally {
+          try {
+            if (!bitmap.isRecycled) bitmap.recycle()
+          } catch (_: Exception) {
+          }
+        }
+      } catch (e: Exception) {
+        Logger.error("autoCorrect failed: ${e.message}")
+        try {
+          invoke.reject("No se pudo corregir automáticamente")
+        } catch (_: Exception) {
+        }
+      } finally {
+        if (autoCorrectJobs[jobKey] === slot[0]) autoCorrectJobs.remove(jobKey)
+      }
+    }
+    synchronized(autoCorrectJobs) {
+      // Same key resubmitted: the older job is stale, drop it.
+      autoCorrectJobs.remove(jobKey)?.cancel(true)
+      slot[0] = autoCorrectExecutor.submit(task)
+      autoCorrectJobs[jobKey] = slot[0]!!
+    }
+  }
+
+  /**
+   * S9d: drop a pending/running auto-correct job, e.g. when its page
+   * or item is deleted. Best-effort and always successful: a late
+   * native result is ignored by the TS epoch guard in any case.
+   */
+  @Command
+  fun cancelAutoCorrect(invoke: Invoke) {
+    try {
+      val jobKey = try {
+        invoke.getArgs().getString("jobKey", null)
+      } catch (_: Exception) {
+        null
+      }
+      if (!jobKey.isNullOrEmpty()) {
+        autoCorrectJobs.remove(jobKey)?.cancel(true)
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      Logger.error("cancelAutoCorrect failed: ${e.message}")
+      invoke.reject("No se pudo cancelar la corrección")
+    }
+  }
+
   companion object {
     /**
      * R8 file names the share/save export commands accept: only our own

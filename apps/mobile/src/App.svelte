@@ -32,6 +32,7 @@
     parseBulkNotice,
   } from "./lib/export";
   import { captureFirstDocument, captureFirstPhoto } from "./lib/first-capture";
+  import { enqueueAutoCorrect } from "./lib/auto-correct";
   import { isCancelled } from "./lib/items";
   import {
     addPage,
@@ -338,7 +339,11 @@
           undefined,
           defaults.provisional,
         );
-        for (const path of first.paths) await addPage(item.id, path);
+        for (const path of first.paths) {
+          const page = await addPage(item.id, path);
+          // S9d: background correction, never blocking the camera flow.
+          void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
+        }
         go({ screen: "document", itemId: item.id });
       } else if (itemType === "photo") {
         const first = await captureFirstPhoto();
@@ -360,6 +365,8 @@
           defaults.provisional,
         );
         await registerFile(item.id, "original", first.path);
+        // S9d: background correction, never blocking the camera flow.
+        void enqueueAutoCorrect(first.path, { kind: "photo", itemId: item.id });
         go({ screen: "photo", itemId: item.id });
       } else {
         // Interviews trust the recording time and place (S6b, unmarked):

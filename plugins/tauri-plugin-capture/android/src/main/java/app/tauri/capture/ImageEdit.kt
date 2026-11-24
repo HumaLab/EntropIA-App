@@ -180,6 +180,46 @@ object EditMath {
   }
 
   /**
+   * S9c: fold a margin trim (fractions of the warped output, one per
+   * side) into an accepted quad by moving the corners inward.
+   *
+   * Each inset corner is the bilinear point P(u, v) of the quad at
+   * u in [left, 1 - right], v in [top, 1 - bottom]: exact for an
+   * axis-aligned frame (the fold IS the inset rectangle there) and a
+   * smooth approximation for perspective quads. Margins clamp to
+   * [0, 0.45] so a wild trim can shrink the quad but never collapse or
+   * invert it; the caller caps each side at 8 % well before that.
+   */
+  fun insetQuad(
+    quad: List<NPoint>,
+    left: Double,
+    top: Double,
+    right: Double,
+    bottom: Double
+  ): List<NPoint> {
+    require(quad.size == 4) { "insetQuad needs exactly four points" }
+    val l = left.coerceIn(0.0, 0.45)
+    val t = top.coerceIn(0.0, 0.45)
+    val r = right.coerceIn(0.0, 0.45)
+    val b = bottom.coerceIn(0.0, 0.45)
+    fun at(u: Double, v: Double): NPoint {
+      val tl = quad[0]
+      val tr = quad[1]
+      val br = quad[2]
+      val bl = quad[3]
+      val w00 = (1 - u) * (1 - v)
+      val w10 = u * (1 - v)
+      val w11 = u * v
+      val w01 = (1 - u) * v
+      return NPoint(
+        w00 * tl.x + w10 * tr.x + w11 * br.x + w01 * bl.x,
+        w00 * tl.y + w10 * tr.y + w11 * br.y + w01 * bl.y
+      )
+    }
+    return listOf(at(l, t), at(1 - r, t), at(1 - r, 1 - b), at(l, 1 - b))
+  }
+
+  /**
    * T9 S6b: width/height of the photographed sheet (Zhang & He,
    * "Whiteboard scanning and image enhancement", 2007, rectangle from a
    * single view with the principal point at the image center and unknown

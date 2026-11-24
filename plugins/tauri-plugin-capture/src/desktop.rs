@@ -2,9 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, LocationPermission,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
-    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    AutoCorrectResult, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto,
+    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
+    StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -118,6 +118,18 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn suggest_corners(&self, _path: &str) -> Result<SuggestCornersResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn auto_correct(
+        &self,
+        _path: &str,
+        _job_key: Option<String>,
+    ) -> Result<AutoCorrectResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn cancel_auto_correct(&self, _job_key: &str) -> Result<()> {
         Self::unsupported().await
     }
 

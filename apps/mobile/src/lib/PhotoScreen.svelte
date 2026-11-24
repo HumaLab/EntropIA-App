@@ -7,6 +7,12 @@
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import {
+    autoCorrectStatuses,
+    cancelAutoCorrectFor,
+    clearAutoCorrectFor,
+    enqueueAutoCorrect,
+  } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
@@ -86,6 +92,8 @@
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const photo = await capturePhoto(gpsEnabled);
       await registerFile(item.id, "original", photo.path);
+      // S9d: background correction, never blocking the camera flow.
+      void enqueueAutoCorrect(photo.path, { kind: "photo", itemId: item.id });
       if (gpsEnabled && parseCaptureLocation(photo) === "none") {
         gpsNotice = s.gpsNoFixNotice;
       }
@@ -100,6 +108,8 @@
   /** Open the editor: the persisted params restore its previous state. */
   async function openEditor(): Promise<void> {
     editing = !editing;
+    // S9d: the editor now owns the params; the «corregida» chip goes.
+    if (editing) clearAutoCorrectFor(item.id);
     if (editing && storedParams === undefined) {
       try {
         storedParams = await getEditState(item.id);
@@ -177,6 +187,13 @@
             <span class="chip">
               {#if edited()}<Icon name="check" size={12} />{/if}{badge}
             </span>
+            {#if autoCorrectStatuses.get(item.id) === "working"}
+              <span class="chip" role="status">{s.autoCorrecting}</span>
+            {:else if autoCorrectStatuses.get(item.id) === "done"}
+              <span class="chip ok" role="status">
+                <Icon name="check" size={12} />{s.autoCorrected}
+              </span>
+            {/if}
           </span>
           <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
@@ -213,7 +230,11 @@
       revision={item.revision}
       batchId={item.batchId}
       label={s.deletePhotoItem}
-      onDeleted={goBatch}
+      onDeleted={() => {
+        // S9d: deleting the item drops its pending correction job.
+        cancelAutoCorrectFor(item.id);
+        goBatch();
+      }}
     />
   {/if}
   {#if viewerOpen}

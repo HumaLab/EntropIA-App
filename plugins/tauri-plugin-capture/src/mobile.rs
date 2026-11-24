@@ -2,9 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice,
-    InputDeviceList, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
-    RecordingList, RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult,
+    AutoCorrectResult, CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad,
+    EditedPhoto, InputDevice, InputDeviceList, LocationPermission, RecoveryReport, RecordingInfo,
+    RecordingLevel, RecordingList, RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult,
     TestSaveReport, ThumbnailInfo,
 };
 
@@ -208,6 +208,29 @@ impl<R: Runtime> Capture<R> {
             serde_json::json!({ "path": path }),
         )
         .await
+    }
+
+    /// S9d automatic capture correction: native-computed edit params
+    /// (high-confidence quad, straightening, margin crop). `job_key`
+    /// lets the UI cancel the job when its page/item is deleted.
+    pub async fn auto_correct(
+        &self,
+        path: &str,
+        job_key: Option<String>,
+    ) -> Result<AutoCorrectResult> {
+        self.invoke(
+            "autoCorrect",
+            serde_json::json!({ "path": path, "jobKey": job_key }),
+        )
+        .await
+    }
+
+    /// S9d drops a pending/running `auto_correct` job (best-effort).
+    pub async fn cancel_auto_correct(&self, job_key: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("cancelAutoCorrect", serde_json::json!({ "jobKey": job_key }))
+            .await?;
+        Ok(())
     }
 
     /// Saves a T6 export package through SAF (`ACTION_CREATE_DOCUMENT`).

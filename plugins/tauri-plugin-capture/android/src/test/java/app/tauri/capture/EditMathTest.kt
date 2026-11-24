@@ -247,4 +247,59 @@ class EditMathTest {
       EditMath.APPLY_ORDER
     )
   }
+
+  @Test
+  fun `insetQuad on a full frame matches the inset rect`() {
+    // S9c: the margin trim measured on the warped downscale folds into
+    // the accepted quad by moving the corners inward along the edges.
+    // On a full frame the fold is exactly the inset rectangle.
+    val full = EditMath.rectToQuad(0.0, 0.0, 1.0, 1.0)
+    val inset = EditMath.insetQuad(full, 0.05, 0.04, 0.06, 0.03)
+    val want = EditMath.rectToQuad(0.05, 0.04, 0.89, 0.93)
+    for (i in 0 until 4) {
+      assertEquals(want[i].x, inset[i].x, 1e-9)
+      assertEquals(want[i].y, inset[i].y, 1e-9)
+    }
+  }
+
+  @Test
+  fun `insetQuad with zero margins is the identity`() {
+    val quad = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val same = EditMath.insetQuad(quad, 0.0, 0.0, 0.0, 0.0)
+    for (i in 0 until 4) {
+      assertEquals(quad[i].x, same[i].x, 1e-9)
+      assertEquals(quad[i].y, same[i].y, 1e-9)
+    }
+  }
+
+  @Test
+  fun `insetQuad keeps a perspective quad valid and shrinks it`() {
+    val quad = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val before = EditMath.quadArea(quad)
+    val inset = EditMath.insetQuad(quad, 0.05, 0.05, 0.05, 0.05)
+    assertTrue(EditMath.isValidQuad(inset))
+    assertTrue(EditMath.quadArea(inset) < before)
+    // Corners move inward: each inset corner stays inside the original.
+    for (p in inset) {
+      assertTrue(p.x in 0.0..1.0 && p.y in 0.0..1.0)
+    }
+  }
+
+  @Test
+  fun `insetQuad clamps wild margins instead of collapsing`() {
+    val full = EditMath.rectToQuad(0.0, 0.0, 1.0, 1.0)
+    val inset = EditMath.insetQuad(full, 0.9, 0.9, 0.9, 0.9)
+    assertTrue(EditMath.isValidQuad(inset))
+    assertTrue(EditMath.quadArea(inset) < EditMath.quadArea(full))
+  }
 }

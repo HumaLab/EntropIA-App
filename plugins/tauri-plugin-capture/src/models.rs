@@ -192,6 +192,20 @@ pub struct EditQuad {
     pub bottom_left: EditPoint,
 }
 
+/// S9d automatic capture correction: the native side computes the
+/// params (high-confidence quad, straightening angle, margin crop)
+/// off the main thread; the UI applies them through the editor path.
+/// `quad` is null when no page cleared the gate; `crop` travels only
+/// when there is no quad (with a quad the trim folds into it).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoCorrectResult {
+    pub quad: Option<EditQuad>,
+    pub straighten_degrees: f64,
+    #[serde(default)]
+    pub crop: Option<EditCrop>,
+    pub confidence: f64,
+}
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
 /// `quad` is null when no page-like quad clears the confidence floor —
@@ -747,6 +761,45 @@ mod tests {
         assert_eq!(result.confidence, 0.12);
         let value = serde_json::to_value(&result).unwrap();
         assert!(value["quad"].is_null());
+    }
+
+    #[test]
+    fn auto_correct_result_round_trips_with_quad() {
+        // S9d: quad + straightening + confidence; no crop travels with
+        // a quad (the native folds the trim into its corners).
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":{"topLeft":{"x":0.2,"y":0.15},"topRight":{"x":0.82,"y":0.22},"bottomRight":{"x":0.75,"y":0.88},"bottomLeft":{"x":0.12,"y":0.8}},"straightenDegrees":-3.5,"confidence":0.87}"#,
+        )
+        .unwrap();
+        let quad = result.quad.as_ref().unwrap();
+        assert_eq!(quad.top_left.x, 0.2);
+        assert_eq!(quad.bottom_right.y, 0.88);
+        assert_eq!(result.straighten_degrees, -3.5);
+        assert!(result.crop.is_none());
+        assert_eq!(result.confidence, 0.87);
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["quad"]["topLeft"]["x"], 0.2);
+        assert_eq!(value["straightenDegrees"], -3.5);
+        assert!(value["crop"].is_null());
+    }
+
+    #[test]
+    fn auto_correct_result_carries_trim_crop_without_quad() {
+        // No page found: only a margin crop and no straightening.
+        // Older natives omit `crop`: None means no trim.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"crop":{"x":0.02,"y":0.0,"width":0.96,"height":1.0},"confidence":0.0}"#,
+        )
+        .unwrap();
+        assert!(result.quad.is_none());
+        let crop = result.crop.as_ref().unwrap();
+        assert_eq!(crop.x, 0.02);
+        assert_eq!(crop.width, 0.96);
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":1.0,"confidence":0.4}"#)
+                .unwrap();
+        assert!(legacy.crop.is_none());
+        assert_eq!(legacy.straighten_degrees, 1.0);
     }
 
 }

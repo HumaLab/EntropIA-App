@@ -1,8 +1,8 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto,
-    InputDevice, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
+    AutoCorrectResult, CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad,
+    EditedPhoto, InputDevice, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
     RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
     ThumbnailInfo,
 };
@@ -169,6 +169,29 @@ pub(crate) async fn suggest_corners<R: Runtime>(
     path: String,
 ) -> Result<SuggestCornersResult> {
     app.capture().suggest_corners(&path).await
+}
+
+/// S9d automatic capture correction: computes the edit params natively
+/// (high-confidence quad, straightening angle, margin crop) off the
+/// main thread. `job_key` lets the UI cancel the job when its page or
+/// item is deleted; the UI applies the result through the editor path.
+#[command]
+pub(crate) async fn auto_correct<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    job_key: Option<String>,
+) -> Result<AutoCorrectResult> {
+    app.capture().auto_correct(&path, job_key).await
+}
+
+/// S9d drops a pending/running `auto_correct` job (page/item deleted).
+/// Best-effort: a late native result is ignored via the UI epoch guard.
+#[command]
+pub(crate) async fn cancel_auto_correct<R: Runtime>(
+    app: AppHandle<R>,
+    job_key: String,
+) -> Result<()> {
+    app.capture().cancel_auto_correct(&job_key).await
 }
 
 /// Shares a T6 export package from `cache/export/` through the Android

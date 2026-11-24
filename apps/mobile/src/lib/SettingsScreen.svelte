@@ -8,12 +8,15 @@
     applyLanguage,
     disableNativeGps,
     ensurePreciseLocation,
+    loadAutoCorrectSettings,
     loadConsentFormula,
     loadFichaDefaultsForm,
     loadGpsEnabled,
     loadLanguage,
     nextFormulaVersion,
     parseLanguage,
+    saveAutoCorrectDocuments,
+    saveAutoCorrectPhotos,
     saveConsentFormula,
     saveFichaDefaultsForm,
     saveGpsEnabled,
@@ -50,6 +53,11 @@
   let gpsBusy = $state(false);
   let gpsError = $state<string | null>(null);
 
+  let autoDocs = $state(true);
+  let autoPhotos = $state(false);
+  let autoBusy = $state(false);
+  let autoError = $state<string | null>(null);
+
   let language = $state<Lang>("es");
   let languageBusy = $state(false);
   let languageSaved = $state(false);
@@ -60,18 +68,22 @@
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedLang, version] = await Promise.all([
-        loadConsentFormula(),
-        loadFichaDefaultsForm(),
-        loadGpsEnabled(),
-        loadLanguage(),
-        getVersion().catch(() => "dev"),
-      ]);
+      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, version] =
+        await Promise.all([
+          loadConsentFormula(),
+          loadFichaDefaultsForm(),
+          loadGpsEnabled(),
+          loadAutoCorrectSettings(),
+          loadLanguage(),
+          getVersion().catch(() => "dev"),
+        ]);
       formula = storedFormula.formula;
       savedFormula = storedFormula.formula;
       formulaVersion = storedFormula.version;
       defaults = storedDefaults;
       gps = storedGps;
+      autoDocs = storedAuto.documents;
+      autoPhotos = storedAuto.photos;
       language = parseLanguage(storedLang);
       appVersion = version;
     } catch (failure) {
@@ -143,6 +155,36 @@
       gpsError = friendlyBackendError(failure, getLang());
     } finally {
       gpsBusy = false;
+    }
+  }
+
+  async function toggleAutoDocs(): Promise<void> {
+    if (autoBusy) return;
+    autoBusy = true;
+    autoError = null;
+    try {
+      const next = !autoDocs;
+      await saveAutoCorrectDocuments(next);
+      autoDocs = next;
+    } catch (failure) {
+      autoError = friendlyBackendError(failure, getLang());
+    } finally {
+      autoBusy = false;
+    }
+  }
+
+  async function toggleAutoPhotos(): Promise<void> {
+    if (autoBusy) return;
+    autoBusy = true;
+    autoError = null;
+    try {
+      const next = !autoPhotos;
+      await saveAutoCorrectPhotos(next);
+      autoPhotos = next;
+    } catch (failure) {
+      autoError = friendlyBackendError(failure, getLang());
+    } finally {
+      autoBusy = false;
     }
   }
 
@@ -272,6 +314,42 @@
       {#if gpsError}
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{gpsError}</span>
+        </div>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.autoCorrectTitle}>
+      <h3 class="eyebrow">{s.autoCorrectTitle}</h3>
+      <p class="hint">{s.autoCorrectHelp}</p>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.autoCorrectDocuments}</strong>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={autoDocs}
+          disabled={autoBusy}
+          onchange={() => void toggleAutoDocs()}
+          aria-label={s.autoCorrectDocuments}
+        />
+      </label>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.autoCorrectPhotos}</strong>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={autoPhotos}
+          disabled={autoBusy}
+          onchange={() => void toggleAutoPhotos()}
+          aria-label={s.autoCorrectPhotos}
+        />
+      </label>
+      {#if autoError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{autoError}</span>
         </div>
       {/if}
     </section>

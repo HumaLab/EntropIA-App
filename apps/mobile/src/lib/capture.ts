@@ -354,6 +354,40 @@ export function editPhoto(
 }
 
 /**
+ * S9d automatic capture correction: computes the edit params natively
+ * (high-confidence quad, straightening angle, margin crop) on a single
+ * daemon executor, one job at a time. `jobKey` lets the UI cancel the
+ * job when its page or item is deleted. The returned shape mirrors
+ * `edit_photo` inputs: `quad` is null below the gate, `crop` travels
+ * only without a quad (with a quad the trim folds into its corners).
+ */
+export interface AutoCorrectResult {
+  quad: EditQuad | null;
+  straightenDegrees: number;
+  crop?: EditCrop | null;
+  confidence: number;
+}
+
+export async function autoCorrectPhoto(path: string, jobKey: string): Promise<AutoCorrectResult> {
+  const raw = await invoke<{
+    quad?: EditQuad | null;
+    straightenDegrees?: number;
+    crop?: EditCrop | null;
+    confidence?: number;
+  }>(`plugin:capture|auto_correct`, { path, jobKey });
+  return {
+    quad: raw?.quad ?? null,
+    straightenDegrees: raw?.straightenDegrees ?? 0,
+    crop: raw?.crop ?? null,
+    confidence: raw?.confidence ?? 0,
+  };
+}
+
+/** S9d drops a pending/running `auto_correct` job (best-effort). */
+export function cancelAutoCorrectJob(jobKey: string): Promise<void> {
+  return invoke<void>(`plugin:capture|cancel_auto_correct`, { jobKey });
+}
+/**
  * Automatic corner suggestion (T10 S6c): pure-Kotlin detector over a
  * downscaled copy (long edge ~640 px). Returns the preloaded handles
  * plus confidence, or a null quad below the floor. The UI preloads the

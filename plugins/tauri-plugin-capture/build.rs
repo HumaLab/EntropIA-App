@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "thumbnail_photo",
     "edit_photo",
     "suggest_corners",
+    "auto_correct",
+    "cancel_auto_correct",
     "list_input_devices",
     "start_recording",
     "pause_recording",

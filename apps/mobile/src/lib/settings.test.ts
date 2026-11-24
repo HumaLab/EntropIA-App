@@ -1,11 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
 import {
   buildFichaDefaultsJson,
+  loadAutoCorrectSettings,
   nextFormulaVersion,
+  parseAutoCorrectDocuments,
+  parseAutoCorrectPhotos,
   parseFichaDefaults,
   parseGpsEnabled,
   parseLanguage,
+  saveAutoCorrectDocuments,
+  saveAutoCorrectPhotos,
 } from "./settings";
+
+beforeEach(() => {
+  invokeMock.mockReset();
+});
 
 describe("nextFormulaVersion", () => {
   it("bumps the version only when the text changes", () => {
@@ -67,5 +83,56 @@ describe("gps and language parsing", () => {
     expect(parseLanguage("es")).toBe("es");
     expect(parseLanguage(null)).toBe("es");
     expect(parseLanguage("fr")).toBe("es");
+  });
+});
+
+describe("automatic correction settings (S9e)", () => {
+  it("documents default ON, photos default OFF", () => {
+    expect(parseAutoCorrectDocuments(null)).toBe(true);
+    expect(parseAutoCorrectDocuments(undefined)).toBe(true);
+    expect(parseAutoCorrectDocuments("true")).toBe(true);
+    expect(parseAutoCorrectDocuments("false")).toBe(false);
+    expect(parseAutoCorrectPhotos(null)).toBe(false);
+    expect(parseAutoCorrectPhotos(undefined)).toBe(false);
+    expect(parseAutoCorrectPhotos("false")).toBe(false);
+    expect(parseAutoCorrectPhotos("true")).toBe(true);
+  });
+
+  it("loads the stored switches with the documented defaults", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "store_get_setting") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${command}`));
+    });
+    await expect(loadAutoCorrectSettings()).resolves.toEqual({
+      documents: true,
+      photos: false,
+    });
+  });
+
+  it("loads stored false/true over the defaults", async () => {
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "autocorrect.documents") return Promise.resolve("false");
+      if (args.key === "autocorrect.photos") return Promise.resolve("true");
+      return Promise.resolve(null);
+    });
+    await expect(loadAutoCorrectSettings()).resolves.toEqual({
+      documents: false,
+      photos: true,
+    });
+  });
+
+  it("saves each switch under its own key, like the GPS switch", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await saveAutoCorrectDocuments(false);
+    await saveAutoCorrectPhotos(true);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "autocorrect.documents",
+      value: "false",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "autocorrect.photos",
+      value: "true",
+    });
   });
 });

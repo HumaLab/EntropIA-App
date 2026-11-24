@@ -20,6 +20,8 @@ permissions = [
     "allow-thumbnail-photo",
     "allow-edit-photo",
     "allow-suggest-corners",
+    "allow-auto-correct",
+    "allow-cancel-auto-correct",
     "allow-share-export",
     "allow-save-export",
 ]

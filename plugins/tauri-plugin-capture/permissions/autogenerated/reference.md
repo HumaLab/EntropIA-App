@@ -21,6 +21,8 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
 - `allow-suggest-corners`
+- `allow-auto-correct`
+- `allow-cancel-auto-correct`
 - `allow-share-export`
 - `allow-save-export`
 
@@ -32,6 +34,58 @@ Allows the field-recording commands (long interview recording) and the document/
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`capture:allow-auto-correct`
+
+</td>
+<td>
+
+Enables the auto_correct command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-auto-correct`
+
+</td>
+<td>
+
+Denies the auto_correct command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-cancel-auto-correct`
+
+</td>
+<td>
+
+Enables the cancel_auto_correct command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-cancel-auto-correct`
+
+</td>
+<td>
+
+Denies the cancel_auto_correct command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

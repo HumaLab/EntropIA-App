@@ -8,6 +8,12 @@
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import {
+    autoCorrectStatuses,
+    cancelAutoCorrectFor,
+    clearAutoCorrectFor,
+    enqueueAutoCorrect,
+  } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel } from "./items";
@@ -92,7 +98,9 @@
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const session = await captureDocumentSession(gpsEnabled);
       for (const path of session.paths) {
-        await addPage(item.id, path);
+        const page = await addPage(item.id, path);
+        // S9d: background correction, never blocking the camera flow.
+        void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
       }
       if (gpsEnabled) {
         const missing = session.paths.some(
@@ -117,7 +125,9 @@
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const photo = await capturePhoto(gpsEnabled);
-      await addPage(item.id, photo.path);
+      const page = await addPage(item.id, photo.path);
+      // S9d: background correction, never blocking the camera flow.
+      void enqueueAutoCorrect(photo.path, { kind: "document", pageId: page.pageId });
       if (gpsEnabled && parseCaptureLocation(photo) === "none") {
         gpsNotice = s.gpsNoFixNotice;
       }
@@ -150,6 +160,8 @@
     busy = true;
     error = null;
     try {
+      // S9d: a deleted page drops its pending correction job.
+      cancelAutoCorrectFor(pageId);
       await deletePage(pageId);
       if (editingPageId === pageId) editingPageId = null;
       armedDeletePageId = null;
@@ -167,6 +179,8 @@
       editingPageId = null;
       return;
     }
+    // S9d: the editor now owns the params; the «corregida» chip goes.
+    clearAutoCorrectFor(pageId);
     editingPageId = pageId;
     armedDeletePageId = null;
     if (pageParams[pageId] === undefined) {
@@ -259,6 +273,13 @@
             <span class="chip">
               {#if edited}<Icon name="check" size={12} />{/if}{badge}
             </span>
+            {#if autoCorrectStatuses.get(page.pageId) === "working"}
+              <span class="chip" role="status">{s.autoCorrecting}</span>
+            {:else if autoCorrectStatuses.get(page.pageId) === "done"}
+              <span class="chip ok" role="status">
+                <Icon name="check" size={12} />{s.autoCorrected}
+              </span>
+            {/if}
           </span>
           <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
@@ -361,7 +382,11 @@
     revision={item.revision}
     batchId={item.batchId}
     label={s.deleteDocument}
-    onDeleted={goBatch}
+    onDeleted={() => {
+      // S9d: deleting the item drops every pending page job.
+      for (const page of item.pages) cancelAutoCorrectFor(page.pageId);
+      goBatch();
+    }}
   />
   {#if viewer}
     <PhotoViewer

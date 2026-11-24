@@ -102,6 +102,22 @@ export function parseGpsEnabled(raw: string | null | undefined): boolean {
   return raw === "true";
 }
 
+/** S9e automatic correction after capture, stored like the GPS switch. */
+export interface AutoCorrectSettings {
+  documents: boolean;
+  photos: boolean;
+}
+
+/** Documents default ON: anything but `"false"` corrects. */
+export function parseAutoCorrectDocuments(raw: string | null | undefined): boolean {
+  return raw !== "false";
+}
+
+/** Photos default OFF: only `"true"` corrects. */
+export function parseAutoCorrectPhotos(raw: string | null | undefined): boolean {
+  return raw === "true";
+}
+
 /** Language with Spanish fallback. */
 export function parseLanguage(raw: string | null | undefined): Lang {
   return raw === "en" ? "en" : "es";
@@ -146,6 +162,25 @@ export async function loadGpsEnabled(): Promise<boolean> {
 
 export async function saveGpsEnabled(on: boolean): Promise<void> {
   await setSetting("gps.enabled", on ? "true" : "false");
+}
+
+export async function loadAutoCorrectSettings(): Promise<AutoCorrectSettings> {
+  const [documents, photos] = await Promise.all([
+    getSetting("autocorrect.documents").catch(() => null),
+    getSetting("autocorrect.photos").catch(() => null),
+  ]);
+  return {
+    documents: parseAutoCorrectDocuments(documents),
+    photos: parseAutoCorrectPhotos(photos),
+  };
+}
+
+export async function saveAutoCorrectDocuments(on: boolean): Promise<void> {
+  await setSetting("autocorrect.documents", on ? "true" : "false");
+}
+
+export async function saveAutoCorrectPhotos(on: boolean): Promise<void> {
+  await setSetting("autocorrect.photos", on ? "true" : "false");
 }
 
 /**
