@@ -27,7 +27,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R2 | Editor táctil: caja de recorte con manijas, regla de enderezar, girar 90°, perspectiva con lupa, filtros como chips; sin campos numéricos. Restyle de `DocumentScreen` y `PhotoScreen` | S2-S5 | worker | hecha | 379a986 |
 | R3 | Entrevista: reloj grande, onda de nivel, franja de consentimiento, Pausa y Detener circulares, «Marcar momento», avisos | S3, S4 | worker | hecha | 4f29cfb |
 | R4 | Resto: Exportar, Ajustes, Ficha, borrado y visor de fotos con el mismo sistema | S3, S4 | worker | hecha | 68c41fe |
-| R6 | Valores por defecto de la ficha | S6 | worker | en curso | — |
+| R6 | Valores por defecto de la ficha | S6 | worker | hecha | c16c075, 15268e4 |
 
 ## Log
 
@@ -41,3 +41,4 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 - L8 R4 (`68c41fe`): Exportar, Ajustes (GPS como interruptor, idioma segmentado, licencias), Ficha, borrado y visor rediseñados; se borró el bloque LEGACY COMPAT de `app.css`. 276 tests, 0 errores de check. La implementación de 01-archivo-nocturno quedó completa (R1-R4).
 - L9 R5 pulido (`8548b03`), verificado en el S22 con capturas por adb: margen lateral de `.page`, logo geométrico real (trazado comparado con el PNG), filas de lote con menú «Más opciones», zona del pulgar despejada de la barra de navegación. El usuario pidió: «NO USAR FRASES HECHAS O SLOGANS O FRASES Que SUENEN A TEXTO GENERADO POR IA, ES UNA APP ACADÉMICA». Se sacaron «Archivo de campo», «Tu archivo, a mano», «Todo se edita con los dedos» y «Al alcance del pulgar · sin formularios largos»; Ajustes muestra «Desarrollado por HLab · hlab.com.ar». Incidente: el worker, al navegar el build anterior, tocó «Borrar» en el lote vacío «Prueba 1» y lo borró; lo recreó vacío y con el mismo nombre, pero cambiaron su id y su fecha.
 - L10 El usuario eligió «Entrevistas sí; documentos y fotos, marcados (Recomendado)» después de que se le explicó que, en Dublin Core, la fecha y el lugar de un documento son los del documento y no los de la captura. Los créditos dicen «Desarrollado por HLab».
+- L11 R6: títulos numerados con contador global por tipo, dentro de la misma transacción, sin reusar números; migración v3 (`items.provisional_json`); fecha y lugar de documentos y fotos marcados; lo marcado sin confirmar no se exporta, y Exportar muestra cuántos ítems quedan así. El verificador encontró un bloqueante: `current_location` no tenía permiso. Corregido (`15268e4`), con un test que obliga a que cada comando tenga su permiso y con el contador blindado. La fecha de la entrevista pasa a ser la del inicio de la grabación. 299 tests de vitest y todos los de Rust.
