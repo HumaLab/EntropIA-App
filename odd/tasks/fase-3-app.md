@@ -26,7 +26,7 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
 | T2 | Navegación y pantallas de Lotes y Lote; se retiran las secciones de prueba de la fase 0 | S2a, S2b | worker | hecha (falta tocarla en el teléfono) | 3402418, 42d94fe |
 | T3 | Documento: varias páginas con CameraX, edición (recorte, enderezado, rotación) como archivo aparte, reordenar y borrar, ficha | S2c | worker | hecha (falta tocarla en el teléfono) | cacd2ba, 0b4db1b |
 | T4 | Foto: CameraX, JPEG, ficha | S2d | worker | hecha (falta tocarla en el teléfono) | 0b4db1b |
-| T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | hecha (falta probarla en el teléfono) | 371e2d6 |
+| T5 | Entrevista: ficha previa, consentimiento guiado (3 estados, 2 permisos, marcado después), grabación con nivel y marcadores, ficha final | S2e, S4 | worker | hecha y probada en el S22 | 371e2d6, 8557d75 |
 | T6 | Exportar paquete v1 (Rust): BagIt, Zip64, límites, solo `granted`, huella, compartir y guardar; validado con `spec/tools/validate-package.py` | S2f, S3 | worker | pendiente | — |
 | T7 | Borrado con acuse de recibo | S2g | worker | pendiente | — |
 | T8 | Ajustes: fórmula, valores por defecto de la ficha, GPS e idioma `es`/`en` | S2h | worker | pendiente | — |
@@ -55,3 +55,4 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
   - Los ítems de la lista no se podían abrir: ahora son enlaces (1794c34).
   - «no deberia guardarse un registro sin foto» (textual): documentos y fotos se crean solo después de una captura; cancelar no crea nada (b470e82).
   - El usuario confirmó que todo lo demás funciona: «ok todo».
+- L6: Prueba de la entrevista en el S22: todo funciona. Defecto: después de «Continuar», recargar la pantalla volvía a mostrar el aviso de interrumpida y «Continuar»; tocarlo daba «Ya hay una grabación activa». Ahora la pantalla mira primero si hay una grabación en curso (8557d75). Confirmación del usuario (textual): «funciona».
