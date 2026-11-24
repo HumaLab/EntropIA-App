@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EntropIA App package manifest v1",
+  "description": "Manifest data/entropia-package.json of an EntropIA App v1 package. Normative rules in spec/package-v1.md; checks that JSON Schema cannot express are listed there as «reglas fuera del schema». Unknown fields are ignored (additionalProperties true).",
+  "type": "object",
+  "required": ["schema_version", "app", "batch", "items"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Major contract version. Currently 1. Values above 1 are rejected with future_schema_version."
+    },
+    "app": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$",
+          "description": "App version that exported the package, e.g. 0.1.0."
+        }
+      },
+      "additionalProperties": true
+    },
+    "batch": {
+      "type": "object",
+      "required": ["id", "name", "created_at"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "Stable batch id. Never reused for another batch."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Human batch name, e.g. Archivo General, caja 12."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Batch creation time, RFC 3339 with timezone offset."
+        }
+      },
+      "additionalProperties": true
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100000,
+      "items": { "$ref": "#/$defs/item" }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase hex sha256."
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^items/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})+\\.(jpg|aac)$",
+      "description": "Relative to data/. Lowercase .jpg for images, .aac for audio. No leading slash, no backslash, no dot-segments."
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Free text; approximate dates allowed, e.g. 1923?"
+        },
+        "creator": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "coverage": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$",
+          "description": "BCP 47 primary language subtag, e.g. es."
+        },
+        "source": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "subject": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "rights": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      },
+      "additionalProperties": true
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "role", "sha256", "bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "role": { "enum": ["original", "edited", "audio"] },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1073741824,
+          "description": "Decompressed size in bytes. Max 1 GiB."
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000,
+          "description": "Audio length in ms. Required only for role audio."
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "audio" } } },
+          "then": { "required": ["duration_ms"] },
+          "else": { "properties": { "duration_ms": false } }
+        },
+        {
+          "if": { "properties": { "role": { "enum": ["original", "edited"] } } },
+          "then": { "properties": { "path": { "pattern": "\\.jpg$" } } }
+        },
+        {
+          "if": { "properties": { "role": { "const": "audio" } } },
+          "then": { "properties": { "path": { "pattern": "\\.aac$" } } }
+        }
+      ]
+    },
+    "page": {
+      "type": "object",
+      "required": ["page_id", "files"],
+      "properties": {
+        "page_id": {
+          "$ref": "#/$defs/id",
+          "description": "Stable page id. Never changes when the page moves."
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": { "$ref": "#/$defs/file" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "participant": {
+      "type": "object",
+      "required": ["name", "role"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "role": { "enum": ["interviewer", "interviewee"] }
+      },
+      "additionalProperties": true
+    },
+    "consent": {
+      "type": "object",
+      "required": [
+        "status",
+        "start_ms",
+        "marked_later",
+        "formula",
+        "formula_version",
+        "allow_transcription_service",
+        "allow_cloud_storage"
+      ],
+      "properties": {
+        "status": { "enum": ["pending", "granted", "denied"] },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "marked_later": {
+          "type": "boolean",
+          "description": "True when consent was marked after the recording, listening to the whole segment."
+        },
+        "formula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Consent text that was read, with names, project and uses."
+        },
+        "formula_version": { "type": "integer", "minimum": 1 },
+        "allow_transcription_service": { "type": "boolean" },
+        "allow_cloud_storage": { "type": "boolean" }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "granted" } } },
+          "then": { "required": ["end_ms"] }
+        }
+      ]
+    },
+    "marker": {
+      "type": "object",
+      "required": ["ms", "text"],
+      "properties": {
+        "ms": { "type": "integer", "minimum": 0 },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Marker label. Text corte marks an automatic resume-after-cut point."
+        }
+      },
+      "additionalProperties": true
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "revision", "type", "captured_at", "metadata"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "Unique inside the package."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Goes up with any change: metadata, pages, order, consent or markers."
+        },
+        "type": { "enum": ["document", "photo", "interview"] },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Capture time, RFC 3339 with timezone offset."
+        },
+        "metadata": { "$ref": "#/$defs/metadata" },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/page" },
+          "description": "Page order is the array order. Documents only."
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": { "$ref": "#/$defs/file" },
+          "description": "Photo: one original plus at most one edited. Interview: exactly one audio (count checked outside the schema)."
+        },
+        "participants": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/participant" }
+        },
+        "consent": { "$ref": "#/$defs/consent" },
+        "markers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/marker" }
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "document" } } },
+          "then": {
+            "required": ["pages"],
+            "properties": {
+              "files": false,
+              "participants": false,
+              "consent": false,
+              "markers": false
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "photo" } } },
+          "then": {
+            "required": ["files"],
+            "properties": {
+              "pages": false,
+              "participants": false,
+              "consent": false,
+              "markers": false
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "interview" } } },
+          "then": {
+            "required": ["files", "participants", "consent"],
+            "properties": { "pages": false }
+          }
+        }
+      ]
+    }
+  }
+}
