@@ -491,7 +491,16 @@
       defaultsJson = defaults ?? "{}";
       batchName = batches.find((batch) => batch.id === item.batchId)?.name ?? "";
       recPath = savedPath && savedPath.length > 0 ? savedPath : null;
-      const entry = matchInterruptedReport(report.reports ?? [], recPath);
+      // A resumed recording is still listed as interrupted until it stops;
+      // while the recorder is live, show the recording controls instead of
+      // offering «Continuar» again (which fails with «Ya hay una grabación
+      // activa»).
+      const liveNow = await recordingStatus().catch(() => null);
+      const recorderActive =
+        liveNow !== null && (liveNow.state === "recording" || liveNow.state === "paused");
+      const entry = recorderActive
+        ? null
+        : matchInterruptedReport(report.reports ?? [], recPath);
       interrupted = entry;
       if (entry) recordedRef = true;
       const joinMs = Number.parseInt(savedJoin ?? "", 10);
