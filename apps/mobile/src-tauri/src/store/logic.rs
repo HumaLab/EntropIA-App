@@ -131,6 +131,11 @@ fn is_title_counter_key(key: &str) -> bool {
 /// (A1, robust read). Includes deleted tombstones — numbers are never
 /// reused — and user-supplied numbered titles, which count as taken.
 /// The suffix must be pure digits; anything else is not a numbered title.
+/// Numbered titles never use more than nine digits, so a hand-typed title
+/// with a huge number can't push the counter towards overflow.
+const MAX_TITLE_NUMBER_DIGITS: usize = 9;
+const MAX_TITLE_NUMBER: i64 = 999_999_999;
+
 fn highest_numbered_title(tx: &rusqlite::Transaction, item_type: &str, base: &str) -> StoreResult<i64> {
     let prefix = format!("{base} ");
     let mut stmt = tx
@@ -147,7 +152,9 @@ fn highest_numbered_title(tx: &rusqlite::Transaction, item_type: &str, base: &st
             .ok()
             .and_then(|value| value.get("title").and_then(|t| t.as_str()).map(str::to_string))
             .and_then(|title| title.strip_prefix(&prefix).map(str::to_string))
-            .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            .filter(|rest| {
+                !rest.is_empty() && rest.len() <= MAX_TITLE_NUMBER_DIGITS && rest.bytes().all(|b| b.is_ascii_digit())
+            })
             .and_then(|rest| rest.parse::<i64>().ok());
         if let Some(n) = number {
             highest = highest.max(n);
@@ -623,9 +630,13 @@ impl Store {
                 .as_deref()
                 .and_then(|raw| raw.trim().parse::<i64>().ok())
                 .unwrap_or(0)
-                .max(0);
+                .clamp(0, MAX_TITLE_NUMBER);
             let existing = highest_numbered_title(&tx, item_type, base)?;
-            let next = counter.max(existing) + 1;
+            let next = counter
+                .max(existing)
+                .checked_add(1)
+                .filter(|n| *n <= MAX_TITLE_NUMBER)
+                .ok_or_else(|| "title counter exhausted".to_string())?;
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -1379,3 +1379,24 @@ fn provisional_marks_rejected_for_interviews_and_unknown_fields() {
     // Nothing to update still errors, even with an empty clear list only.
     assert!(f.store.update_ficha(&doc.id, None, None, None).is_err());
 }
+
+#[test]
+fn huge_hand_typed_number_does_not_overflow_the_title_counter() {
+    let f = Fixture::new();
+    let batch = f.batch("Caja 1");
+    f.store
+        .create_item(
+            &batch,
+            "document",
+            "2026-11-24T01:53:00-03:00",
+            r#"{"title":"Documento 9223372036854775807"}"#,
+            None,
+            None,
+        )
+        .unwrap();
+    let next = f
+        .store
+        .create_item(&batch, "document", "2026-11-24T01:54:00-03:00", "{}", None, None)
+        .unwrap();
+    assert_eq!(f.store.get_item(&next.id).unwrap().metadata["title"], "Documento 00001");
+}
