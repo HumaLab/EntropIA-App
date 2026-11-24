@@ -1,0 +1,43 @@
+# App móvil completa (Android): pendientes de la fase 3 y etapas A-C de la auditoría
+
+Termina la app Android antes de empezar la fase 2 (importador en Lite/Pro). No cambia el contrato `spec/package-v1.md`: cada paquete se sigue validando con `spec/tools/validate-package.py`.
+Fuentes: `odd/tasks/fase-3-app.md`, `docs/research/2026-11-auditoria-reutilizacion.md` («Plan por etapas», A-C) y `PLAN.md`. Rama `feat/app-movil-completa`, local, sin push.
+
+## Specs
+
+- S1 (textual): «vamos con el 1 y 2», sobre esta propuesta: «1. Lo que quedó pendiente de la fase 3: que el GPS escriba la ubicación en las fotos cuando está prendido; la prueba con poco espacio libre. 2. Las etapas A a C de la auditoría: sacar ML Kit, agregar los avisos de licencias de terceros y los primeros tests de Kotlin; en la grabación: control del espacio libre, manejo de llamadas y del foco de audio, y micrófono externo; en los documentos: filtros para la versión editada, estimación de la proporción de la hoja y sugerencia automática de esquinas.»
+- S2 GPS en las fotos (`PLAN.md` «Ficha de datos», «En el teléfono»): «La ubicación GPS viene **apagada**. Con el GPS apagado, la app no escribe la ubicación en las fotos, y quita los datos de ubicación de cualquier imagen que la traiga. Los píxeles del original no se tocan.» Decisión del usuario: con el GPS prendido se guarda la ubicación «Precisa». Test de `PLAN.md`: «los JPEG del paquete no traen ubicación con el GPS apagado, y la traen con el GPS prendido.»
+- S3 Poco espacio libre: «Prueba con poco espacio libre, que no hicimos» (exportación, `PLAN.md` fase 3: «poco espacio libre al exportar»).
+- S4 Higiene (auditoría, etapa A):
+  - S4a «Sacar ML Kit y el comando `capture_mlkit_scanner` de la fase 0 del plugin; regenerar los permisos.»
+  - S4b «Agregar `THIRD_PARTY_NOTICES.md` y la regla de no copiar código sin licencia.»
+  - S4c «Tests JVM de Kotlin: `AdtsRecovery.scanBytes` (con los casos de `scripts/adts-info.py`) y `EditMath`.»
+- S5 Grabación (etapa B):
+  - S5a «Control de espacio libre durante la grabación: detener y avisar con un margen.»
+  - S5b «Foco de audio y llamadas: marcador de interrupción y pausa.» Decisión del usuario: «Pausa sola y marca «interrupción»»; al terminar la llamada la app avisa y el usuario toca Reanudar.
+  - S5c «Selección de micrófono externo, USB o Bluetooth, con prueba en el dispositivo.»
+- S6 Documentos (etapa C):
+  - S6a «Copiar el raster de MakeACopy y ofrecer los filtros «original / realzado / blanco y negro» **solo en la versión editada**.»
+  - S6b «Estimar la proporción en la corrección de perspectiva.»
+  - S6c «Sugerencia de esquinas»: «Integrar al ganador como sugerencia que el usuario confirma»; nunca recorta solo.
+
+## Tasks
+
+| ID | Qué | Specs | Ruta | Estado | Commit |
+|---|---|---|---|---|---|
+| T1 | Sacar ML Kit y los comandos de prueba de la fase 0 que ya no se usan; regenerar permisos | S4a | worker | pendiente | — |
+| T2 | `THIRD_PARTY_NOTICES.md` y regla de licencias | S4b | inline | pendiente | — |
+| T3 | Arnés de tests JVM del plugin: `AdtsRecovery`, `EditMath` | S4c | worker | pendiente | — |
+| T4 | GPS precisa en fotos y páginas con el interruptor prendido; sin ubicación con el apagado | S2 | worker | pendiente | — |
+| T5 | Espacio libre durante la grabación (detener y avisar con margen) | S5a | worker | pendiente | — |
+| T6 | Foco de audio y llamadas: pausa automática con marcador «interrupción» | S5b | worker | pendiente | — |
+| T7 | Micrófono externo USB o Bluetooth | S5c | worker | pendiente | — |
+| T8 | Filtros de la versión editada (raster de MakeACopy, Apache-2.0) | S6a | worker | pendiente | — |
+| T9 | Estimación de la proporción en la perspectiva | S6b | worker | pendiente | — |
+| T10 | Sugerencia de esquinas que el usuario confirma | S6c | worker | pendiente | — |
+| T11 | Prueba en el S22: GPS, poco espacio al exportar y al grabar, llamada, micrófono externo, filtros, esquinas | S3, S2, S5, S6 | usuario | pendiente | — |
+
+## Log
+
+- L1 (pedido original, textual): «mi idea es desarrollar complata la app movil y depsues de que esté completamente desarrollada arrancar con fase 2 de lite y pro, pro ahora solo app movil, te parece??» y luego «vamos con el 1 y 2».
+- L2 Decisiones del usuario: llamadas → «Pausa sola y marca «interrupción» (Recomendado)»; GPS → «Precisa (Recomendado)». Fase 4 y fase 2 quedan para después. `adb` no está instalado en esta máquina: las pruebas en el S22 las hace el usuario.
