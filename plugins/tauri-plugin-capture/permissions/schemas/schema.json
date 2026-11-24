@@ -295,6 +295,78 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the capture_camerax command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-camerax",
+          "markdownDescription": "Enables the capture_camerax command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_camerax command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-camerax",
+          "markdownDescription": "Denies the capture_camerax command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_mlkit_scanner command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-mlkit-scanner",
+          "markdownDescription": "Enables the capture_mlkit_scanner command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_mlkit_scanner command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-mlkit-scanner",
+          "markdownDescription": "Denies the capture_mlkit_scanner command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_system_camera command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-system-camera",
+          "markdownDescription": "Enables the capture_system_camera command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_system_camera command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-system-camera",
+          "markdownDescription": "Denies the capture_system_camera command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-photo",
+          "markdownDescription": "Enables the delete_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-photo",
+          "markdownDescription": "Denies the delete_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the inspect_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-inspect-photo",
+          "markdownDescription": "Enables the inspect_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the inspect_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-inspect-photo",
+          "markdownDescription": "Denies the inspect_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_photos command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-photos",
+          "markdownDescription": "Enables the list_photos command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_photos command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-photos",
+          "markdownDescription": "Denies the list_photos command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_recordings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-recordings",
@@ -391,10 +463,10 @@
           "markdownDescription": "Denies the stop_recording command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`",
+          "description": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording).\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.\n#### This default permission set includes:\n\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-camerax`\n- `allow-capture-system-camera`\n- `allow-capture-mlkit-scanner`\n- `allow-inspect-photo`\n- `allow-list-photos`\n- `allow-delete-photo`"
         }
       ]
     }

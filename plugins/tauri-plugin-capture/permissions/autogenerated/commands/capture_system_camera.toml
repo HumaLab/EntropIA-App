@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-capture-system-camera"
+description = "Enables the capture_system_camera command without any pre-configured scope."
+commands.allow = ["capture_system_camera"]
+
+[[permission]]
+identifier = "deny-capture-system-camera"
+description = "Denies the capture_system_camera command without any pre-configured scope."
+commands.deny = ["capture_system_camera"]

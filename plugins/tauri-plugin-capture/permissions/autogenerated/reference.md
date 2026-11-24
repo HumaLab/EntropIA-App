@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows the field-recording commands (long interview recording).
+Allows the field-recording commands (long interview recording) and the phase-0 camera comparison.
 
 #### This default permission set includes the following:
 
@@ -12,6 +12,12 @@ Allows the field-recording commands (long interview recording).
 - `allow-list-recordings`
 - `allow-recovery-report`
 - `allow-resume-interrupted`
+- `allow-capture-camerax`
+- `allow-capture-system-camera`
+- `allow-capture-mlkit-scanner`
+- `allow-inspect-photo`
+- `allow-list-photos`
+- `allow-delete-photo`
 
 ## Permission Table
 
@@ -21,6 +27,162 @@ Allows the field-recording commands (long interview recording).
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`capture:allow-capture-camerax`
+
+</td>
+<td>
+
+Enables the capture_camerax command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-camerax`
+
+</td>
+<td>
+
+Denies the capture_camerax command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-capture-mlkit-scanner`
+
+</td>
+<td>
+
+Enables the capture_mlkit_scanner command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-mlkit-scanner`
+
+</td>
+<td>
+
+Denies the capture_mlkit_scanner command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-capture-system-camera`
+
+</td>
+<td>
+
+Enables the capture_system_camera command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-system-camera`
+
+</td>
+<td>
+
+Denies the capture_system_camera command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-delete-photo`
+
+</td>
+<td>
+
+Enables the delete_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-delete-photo`
+
+</td>
+<td>
+
+Denies the delete_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-inspect-photo`
+
+</td>
+<td>
+
+Enables the inspect_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-inspect-photo`
+
+</td>
+<td>
+
+Denies the inspect_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-list-photos`
+
+</td>
+<td>
+
+Enables the list_photos command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-list-photos`
+
+</td>
+<td>
+
+Denies the list_photos command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

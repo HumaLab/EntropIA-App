@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-inspect-photo"
+description = "Enables the inspect_photo command without any pre-configured scope."
+commands.allow = ["inspect_photo"]
+
+[[permission]]
+identifier = "deny-inspect-photo"
+description = "Denies the inspect_photo command without any pre-configured scope."
+commands.deny = ["inspect_photo"]
