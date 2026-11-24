@@ -1,6 +1,11 @@
 package app.tauri.capture
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Bundle
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -52,6 +57,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
     const val EXTRA_OUTPUT_DIR = "output_dir"
     const val EXTRA_SESSION = "session"
     const val EXTRA_ERROR = "error"
+    const val EXTRA_GPS_ENABLED = "gps_enabled"
+    const val EXTRA_LOCATION = "location"
+    const val EXTRA_LOCATIONS = "locations"
 
     /** JPEG quality for every capture (phase-0 pending item: ~90). */
     const val JPEG_QUALITY = 90
@@ -60,6 +68,11 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var imageCapture: ImageCapture? = null
   private var sessionDir: File? = null
   private var sessionPaths: ArrayList<String>? = null
+  private var sessionLocations: ArrayList<String>? = null
+  private var gpsEnabled = false
+  private var locationManager: LocationManager? = null
+  private var locationListener: LocationListener? = null
+  private val latestFixes = mutableMapOf<String, GpsLocation.Fix>()
   private var shutter: Button? = null
   private var doneButton: Button? = null
   private var counter: TextView? = null
@@ -78,6 +91,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     val session = intent.getBooleanExtra(EXTRA_SESSION, false)
     val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
     val outputDir = intent.getStringExtra(EXTRA_OUTPUT_DIR)
+    gpsEnabled = intent.getBooleanExtra(EXTRA_GPS_ENABLED, false)
+    if (gpsEnabled) startLocationUpdates()
     if (session) {
       if (outputDir.isNullOrEmpty()) {
         fail("Falta la carpeta de salida")
@@ -90,6 +105,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
       }
       sessionDir = dir
       sessionPaths = arrayListOf()
+      sessionLocations = arrayListOf()
     } else if (outputPath.isNullOrEmpty()) {
       fail("Falta la ruta de salida")
       return
@@ -210,6 +226,117 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }, ContextCompat.getMainExecutor(this))
   }
 
+  /**
+   * LocationManager only (GPS + NETWORK); never Play services.
+   * Precise location requires FINE: without it no fix is accepted.
+   * GPS_PROVIDER fixes are always precise; any other provider only
+   * counts when its accuracy is ≤ 50 m (see [GpsLocation.isUsableFix]).
+   */
+  private fun startLocationUpdates() {
+    try {
+      if (locationListener != null) return
+      val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+      if (!fine) return
+      val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
+      locationManager = lm
+      val listener = LocationListener { loc ->
+        try {
+          val fix = GpsLocation.Fix(
+            latitude = loc.latitude,
+            longitude = loc.longitude,
+            altitude = if (loc.hasAltitude()) loc.altitude else null,
+            timestampMs = loc.time,
+            provider = loc.provider ?: GpsLocation.GPS_PROVIDER,
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null
+          )
+          synchronized(latestFixes) { latestFixes[fix.provider] = fix }
+        } catch (_: Exception) {
+        }
+      }
+      locationListener = listener
+      val providers = try { lm.allProviders } catch (_: Exception) { emptyList<String>() }
+      if (providers.contains(LocationManager.GPS_PROVIDER)) {
+        try {
+          lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+        } catch (_: Exception) {
+        }
+      }
+      if (providers.contains(LocationManager.NETWORK_PROVIDER)) {
+        try {
+          lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+        } catch (_: Exception) {
+        }
+      }
+      for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        try {
+          if (!providers.contains(provider)) continue
+          val last = lm.getLastKnownLocation(provider) ?: continue
+          val fix = GpsLocation.Fix(
+            latitude = last.latitude,
+            longitude = last.longitude,
+            altitude = if (last.hasAltitude()) last.altitude else null,
+            timestampMs = last.time,
+            provider = last.provider ?: provider,
+            accuracyM = if (last.hasAccuracy()) last.accuracy else null
+          )
+          synchronized(latestFixes) {
+            val prev = latestFixes[fix.provider]
+            if (prev == null || fix.timestampMs > prev.timestampMs) latestFixes[fix.provider] = fix
+          }
+        } catch (_: Exception) {
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun stopLocationUpdates() {
+    try {
+      val lm = locationManager
+      val listener = locationListener
+      if (lm != null && listener != null) {
+        try { lm.removeUpdates(listener) } catch (_: Exception) {}
+      }
+    } catch (_: Exception) {
+    } finally {
+      locationManager = null
+      locationListener = null
+    }
+  }
+
+  private fun currentFix(): GpsLocation.Fix? {
+    return try {
+      val snapshot = synchronized(latestFixes) { latestFixes.values.toList() }
+      GpsLocation.chooseUsableFix(System.currentTimeMillis(), snapshot)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    // Re-register while still capturing with GPS on; the listener never
+    // runs in the background (stopped in onPause/onStop/onDestroy, and
+    // after each finished capture). Idempotent while already registered.
+    if (gpsEnabled && !isFinishing) startLocationUpdates()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (gpsEnabled && !isFinishing && locationListener == null) startLocationUpdates()
+  }
+
+  override fun onPause() {
+    stopLocationUpdates()
+    super.onPause()
+  }
+
+  override fun onStop() {
+    stopLocationUpdates()
+    super.onStop()
+  }
+
   private fun sessionLabel(count: Int): String = "Listo ($count)"
 
   private fun nextSessionFile(): File {
@@ -239,13 +366,16 @@ class CameraXCaptureActivity : AppCompatActivity() {
       ContextCompat.getMainExecutor(this),
       object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-          if (!CameraCapture.postProcessCapture(file)) {
+          val now = System.currentTimeMillis()
+          val fix = if (gpsEnabled) currentFix() else null
+          if (!CameraCapture.postProcessCapture(file, gpsEnabled, fix, now)) {
             try { file.delete() } catch (_: Exception) {}
             Logger.error("CameraX session page failed post-processing")
             setBusy(false)
             return
           }
           sessionPaths?.add(file.absolutePath)
+          sessionLocations?.add(GpsLocation.locationStatus(gpsEnabled, fix, now))
           val count = sessionPaths?.size ?: 0
           counter?.text = sessionLabel(count)
           doneButton?.text = sessionLabel(count)
@@ -263,8 +393,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
   private fun finishSession() {
     val paths = sessionPaths ?: arrayListOf()
+    val locations = sessionLocations ?: arrayListOf()
     sessionPaths = null
+    sessionLocations = null
+    stopLocationUpdates()
     intent.putStringArrayListExtra(EXTRA_OUTPUT_PATHS, ArrayList(paths))
+    intent.putStringArrayListExtra(EXTRA_LOCATIONS, ArrayList(locations))
     setResult(RESULT_OK, intent)
     finish()
   }
@@ -283,10 +417,14 @@ class CameraXCaptureActivity : AppCompatActivity() {
       ContextCompat.getMainExecutor(this),
       object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-          if (!CameraCapture.postProcessCapture(File(outputPath))) {
+          val now = System.currentTimeMillis()
+          val fix = if (gpsEnabled) currentFix() else null
+          if (!CameraCapture.postProcessCapture(File(outputPath), gpsEnabled, fix, now)) {
             fail("No se pudo tomar la foto")
             return
           }
+          intent.putExtra(EXTRA_LOCATION, GpsLocation.locationStatus(gpsEnabled, fix, now))
+          stopLocationUpdates()
           setResult(RESULT_OK, intent)
           finish()
         }
@@ -307,6 +445,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     } catch (_: Exception) {
     }
     sessionPaths = null
+    sessionLocations = null
+    stopLocationUpdates()
     intent.putExtra(EXTRA_ERROR, message)
     setResult(RESULT_CANCELED, intent)
     finish()
@@ -315,7 +455,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   override fun onDestroy() {
     // A session only survives through «Listo» or a single capture: both
     // null the pending list first. Anything still pending here (back press
-    // before «Listo») leaves no files behind.
+    // before «Listo») leaves no files behind. Location updates stop here.
+    stopLocationUpdates()
     try {
       sessionPaths?.forEach { path ->
         try { File(path).delete() } catch (_: Exception) {}
@@ -323,6 +464,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     } catch (_: Exception) {
     } finally {
       sessionPaths = null
+      sessionLocations = null
     }
     super.onDestroy()
   }

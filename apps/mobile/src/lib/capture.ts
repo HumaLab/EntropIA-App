@@ -10,12 +10,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 
+export type CaptureLocation = "written" | "none";
+
 export interface DocumentSession {
   paths: string[];
+  /** Per-page location report (`"written" | "none"`), parallel to `paths`. */
+  locations?: CaptureLocation[];
 }
 
 export interface CapturePhotoResult {
   path: string;
+  /** `"written"` when the JPEG carries precise GPS, else `"none"`. */
+  location?: CaptureLocation;
+}
+
+export interface LocationPermissionResult {
+  granted: boolean;
+  precise: boolean;
 }
 
 export interface ThumbnailInfo {
@@ -29,6 +40,8 @@ export interface EditedPhoto {
   width: number;
   height: number;
   bytes: number;
+  /** `"written"` when the edit kept the original GPS, else `"none"`. */
+  location?: CaptureLocation;
 }
 
 export interface EditCrop {
@@ -152,17 +165,34 @@ export function resumeInterrupted(path: string): Promise<RecordingStart> {
 }
 
 /**
+ * Request the precise-location runtime permission (Settings GPS switch).
+ * Returns `{ granted, precise }`; GPS turns on only when `precise` is true.
+ * On desktop/`vite dev` without the native bridge it throws, and the
+ * caller treats that as granted so the switch stays usable off-device.
+ */
+export function requestLocationPermission(): Promise<LocationPermissionResult> {
+  return invoke<LocationPermissionResult>("plugin:capture|request_location_permission", {});
+}
+
+/**
  * Multi-page CameraX session (Documento): captures pages in a row; «Listo»
  * ends the session and returns every captured path (absolute, inside the
  * app files dir, ready for `store_add_page`).
+ *
+ * T4 S2: `gpsEnabled` travels from Settings; the native side reports
+ * per-page `locations` (`"written" | "none"`) for the no-fix notice.
  */
-export function captureDocumentSession(): Promise<DocumentSession> {
-  return invoke<DocumentSession>("plugin:capture|capture_document_session", {});
+export function captureDocumentSession(gpsEnabled = false): Promise<DocumentSession> {
+  return invoke<DocumentSession>("plugin:capture|capture_document_session", { gpsEnabled });
 }
 
-/** One CameraX still for a Foto item (JPEG, no automatic crop). */
-export function capturePhoto(): Promise<CapturePhotoResult> {
-  return invoke<CapturePhotoResult>("plugin:capture|capture_photo", {});
+/**
+ * One CameraX still for a Foto item (JPEG, no automatic crop).
+ *
+ * T4 S2: `gpsEnabled` travels from Settings; the result reports `location`.
+ */
+export function capturePhoto(gpsEnabled = false): Promise<CapturePhotoResult> {
+  return invoke<CapturePhotoResult>("plugin:capture|capture_photo", { gpsEnabled });
 }
 
 /** Small JPEG thumbnail written to the cache dir (never a full image). */
@@ -183,8 +213,17 @@ export function previewPhoto(path: string): Promise<ThumbnailInfo> {
   return thumbnailPhoto(path, DETAIL_PREVIEW_MAX_DIMENSION);
 }
 
-/** Native page edit (crop/straighten/rotate) into a NEW JPEG file. */
-export function editPhoto(srcPath: string, options?: EditOptions): Promise<EditedPhoto> {
+/**
+ * Native page edit (crop/straighten/rotate) into a NEW JPEG file.
+ *
+ * T4 S2: `gpsEnabled` travels from Settings; with GPS on the edit keeps
+ * the source location, with GPS off it carries none.
+ */
+export function editPhoto(
+  srcPath: string,
+  options?: EditOptions,
+  gpsEnabled = false,
+): Promise<EditedPhoto> {
   return invoke<EditedPhoto>("plugin:capture|edit_photo", {
     srcPath,
     rotationDegrees: options?.rotationDegrees ?? null,
@@ -192,6 +231,7 @@ export function editPhoto(srcPath: string, options?: EditOptions): Promise<Edite
     crop: options?.crop ?? null,
     quad: options?.quad ?? null,
     quality: options?.quality ?? null,
+    gpsEnabled,
   });
 }
 

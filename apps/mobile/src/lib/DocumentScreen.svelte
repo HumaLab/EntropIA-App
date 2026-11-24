@@ -6,6 +6,8 @@
   import ItemDelete from "./ItemDelete.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import { parseCaptureLocation } from "./gps";
+  import { loadGpsEnabled } from "./settings";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
@@ -32,6 +34,7 @@
   let thumbsLoading = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let gpsNotice = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
   let viewer = $state<{ src: string; alt: string } | null>(null);
 
@@ -78,10 +81,18 @@
     if (busy) return;
     busy = true;
     error = null;
+    gpsNotice = null;
     try {
-      const session = await captureDocumentSession();
+      const gpsEnabled = await loadGpsEnabled().catch(() => false);
+      const session = await captureDocumentSession(gpsEnabled);
       for (const path of session.paths) {
         await addPage(item.id, path);
+      }
+      if (gpsEnabled) {
+        const missing = session.paths.some(
+          (_, index) => parseCaptureLocation(session, index) === "none",
+        );
+        if (missing) gpsNotice = s.gpsNoFixNotice;
       }
       await refresh();
     } catch (failure) {
@@ -96,9 +107,14 @@
     if (busy) return;
     busy = true;
     error = null;
+    gpsNotice = null;
     try {
-      const photo = await capturePhoto();
+      const gpsEnabled = await loadGpsEnabled().catch(() => false);
+      const photo = await capturePhoto(gpsEnabled);
       await addPage(item.id, photo.path);
+      if (gpsEnabled && parseCaptureLocation(photo) === "none") {
+        gpsNotice = s.gpsNoFixNotice;
+      }
       await refresh();
     } catch (failure) {
       error = message(failure) || s.captureError;
@@ -144,8 +160,10 @@
     if (!page || !src) return;
     busy = true;
     error = null;
+    gpsNotice = null;
     try {
-      const edited = await editPhoto(src, options);
+      const gpsEnabled = await loadGpsEnabled().catch(() => false);
+      const edited = await editPhoto(src, options, gpsEnabled);
       // Re-editing replaces the page's edited reference (store rule).
       await addEdited(pageId, edited.path);
       editingPageId = null;
@@ -169,6 +187,9 @@
   </div>
   {#if error}
     <p class="error" role="alert">{error}</p>
+  {/if}
+  {#if gpsNotice}
+    <p class="hint" role="status">{gpsNotice}</p>
   {/if}
   {#if thumbsLoading}
     <p>{s.thumbnailLoading}</p>
@@ -277,6 +298,11 @@
 
   .error {
     color: #ff7a7a;
+  }
+
+  .hint {
+    font-size: 0.85rem;
+    color: #555;
   }
 
   ol {

@@ -15,6 +15,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-resume-interrupted`
 - `allow-capture-document-session`
 - `allow-capture-photo`
+- `allow-request-location-permission`
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
 - `allow-share-export`
@@ -233,6 +234,32 @@ Enables the recovery_report command without any pre-configured scope.
 <td>
 
 Denies the recovery_report command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-request-location-permission`
+
+</td>
+<td>
+
+Enables the request_location_permission command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-request-location-permission`
+
+</td>
+<td>
+
+Denies the request_location_permission command without any pre-configured scope.
 
 </td>
 </tr>

@@ -2,8 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, RecoveryReport, RecordingInfo, RecordingLevel,
-    RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
+    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport,
+    ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -59,11 +60,15 @@ impl<R: Runtime> Capture<R> {
         Self::unsupported().await
     }
 
-    pub async fn capture_document_session(&self) -> Result<DocumentSession> {
+    pub async fn capture_document_session(&self, _gps_enabled: bool) -> Result<DocumentSession> {
         Self::unsupported().await
     }
 
-    pub async fn capture_photo(&self) -> Result<StartResult> {
+    pub async fn capture_photo(&self, _gps_enabled: bool) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn request_location_permission(&self) -> Result<LocationPermission> {
         Self::unsupported().await
     }
 
@@ -84,6 +89,7 @@ impl<R: Runtime> Capture<R> {
         _crop: Option<EditCrop>,
         _quad: Option<EditQuad>,
         _quality: Option<u8>,
+        _gps_enabled: bool,
     ) -> Result<EditedPhoto> {
         Self::unsupported().await
     }

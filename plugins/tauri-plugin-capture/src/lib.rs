@@ -22,9 +22,9 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, RecoveryEntry, RecoveryReport,
-    RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus, StartResult,
-    StopResult, TestSaveReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditPoint, EditQuad, EditedPhoto, LocationPermission, RecoveryEntry,
+    RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus,
+    StartResult, StopResult, TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -51,6 +51,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             commands::capture_document_session,
             commands::capture_photo,
+            commands::request_location_permission,
             commands::thumbnail_photo,
             commands::edit_photo,
             commands::start_recording,

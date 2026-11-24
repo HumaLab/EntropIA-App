@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vitest";
+
+// RED: `first-capture` module does not exist yet (BLOCKER finding 1:
+// App.svelte first capture calls capture without the GPS setting).
+import {
+  captureFirstDocument,
+  captureFirstPhoto,
+  shouldShowGpsNoFixNotice,
+} from "./first-capture";
+
+describe("first capture GPS plumbing (App.svelte regression)", () => {
+  it("forwards the GPS setting to the document session capture", async () => {
+    const captureSession = vi.fn(async (_gps: boolean) => ({
+      paths: ["/a.jpg"],
+      locations: ["written"] as ("written" | "none")[],
+    }));
+    const result = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession,
+    });
+    expect(captureSession).toHaveBeenCalledWith(true);
+    expect(result.paths).toEqual(["/a.jpg"]);
+    expect(result.gpsEnabled).toBe(true);
+    expect(result.noFix).toBe(false);
+  });
+
+  it("reports a no-fix notice when GPS is on but the session has no location", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession: async (_gps: boolean) => ({
+        paths: ["/a.jpg", "/b.jpg"],
+        locations: ["written", "none"] as ("written" | "none")[],
+      }),
+    });
+    expect(result.noFix).toBe(true);
+  });
+
+  it("forwards the GPS setting to the single photo capture", async () => {
+    const captureSingle = vi.fn(async (_gps: boolean) => ({
+      path: "/p.jpg",
+      location: "none" as const,
+    }));
+    const result = await captureFirstPhoto({
+      loadGps: async () => true,
+      captureSingle,
+    });
+    expect(captureSingle).toHaveBeenCalledWith(true);
+    expect(result.noFix).toBe(true);
+  });
+
+  it("treats a GPS loader failure as GPS off (never blocks capture)", async () => {
+    const captureSingle = vi.fn(async (_gps: boolean) => ({
+      path: "/p.jpg",
+    }));
+    const result = await captureFirstPhoto({
+      loadGps: async () => {
+        throw new Error("no store");
+      },
+      captureSingle,
+    });
+    expect(captureSingle).toHaveBeenCalledWith(false);
+    expect(result.noFix).toBe(false);
+  });
+
+  it("computes the no-fix notice purely from gps + location", () => {
+    expect(shouldShowGpsNoFixNotice(true, "none")).toBe(true);
+    expect(shouldShowGpsNoFixNotice(true, "written")).toBe(false);
+    expect(shouldShowGpsNoFixNotice(false, "none")).toBe(false);
+  });
+});

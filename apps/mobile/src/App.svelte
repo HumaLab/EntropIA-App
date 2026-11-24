@@ -23,7 +23,7 @@
     formatBulkDeletedNotice,
     parseBulkNotice,
   } from "./lib/export";
-  import { captureDocumentSession, capturePhoto } from "./lib/capture";
+  import { captureFirstDocument, captureFirstPhoto } from "./lib/first-capture";
   import { isCancelled } from "./lib/items";
   import {
     addPage,
@@ -75,6 +75,7 @@
   let batchLoading = $state(false);
   let batchError = $state<string | null>(null);
   let itemBusy = $state(false);
+  let captureNotice = $state<string | null>(null);
   let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
 
   // Item placeholder screens.
@@ -259,21 +260,25 @@
     if (itemBusy) return;
     itemBusy = true;
     batchError = null;
+    captureNotice = null;
     try {
       // Capture first: a document or photo record is created only when the
       // camera returned at least one image, so a cancelled shot leaves no
-      // empty item behind.
+      // empty item behind. The GPS setting travels on this first capture
+      // too, and a missing fix shows the same notice as the item screens.
       if (itemType === "document") {
-        const session = await captureDocumentSession();
-        if (session.paths.length === 0) return;
+        const first = await captureFirstDocument();
+        if (first.paths.length === 0) return;
+        if (first.noFix) captureNotice = s.gpsNoFixNotice;
         const item = await createItem(batchId, "document", new Date().toISOString(), "{}");
-        for (const path of session.paths) await addPage(item.id, path);
+        for (const path of first.paths) await addPage(item.id, path);
         go({ screen: "document", itemId: item.id });
       } else if (itemType === "photo") {
-        const photo = await capturePhoto();
-        if (!photo.path) return;
+        const first = await captureFirstPhoto();
+        if (!first.path) return;
+        if (first.noFix) captureNotice = s.gpsNoFixNotice;
         const item = await createItem(batchId, "photo", new Date().toISOString(), "{}");
-        await registerFile(item.id, "original", photo.path);
+        await registerFile(item.id, "original", first.path);
         go({ screen: "photo", itemId: item.id });
       } else {
         const item = await createItem(batchId, itemType, new Date().toISOString(), "{}");
@@ -452,6 +457,9 @@
           </div>
           {#if batchError}
             <p class="error" role="alert">{batchError}</p>
+          {/if}
+          {#if captureNotice}
+            <p class="hint" role="status">{captureNotice}</p>
           {/if}
           {#if items.length === 0}
             <p>{s.noItems}</p>

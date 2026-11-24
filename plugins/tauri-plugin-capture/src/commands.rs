@@ -1,8 +1,9 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, RecoveryReport, RecordingInfo,
-    RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    CaptureExt, DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
+    RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult, TestSaveReport,
+    ThumbnailInfo,
 };
 
 #[command]
@@ -40,17 +41,37 @@ pub(crate) async fn resume_interrupted<R: Runtime>(
 
 /// Multi-page CameraX session (T3, S2c): captures pages in a row; «Listo»
 /// ends the session and returns every captured path.
+/// T4 S2: `gps_enabled` travels from Settings; the native side reports
+/// per-page `locations` (`"written" | "none"`).
 #[command]
 pub(crate) async fn capture_document_session<R: Runtime>(
     app: AppHandle<R>,
+    gps_enabled: Option<bool>,
 ) -> Result<DocumentSession> {
-    app.capture().capture_document_session().await
+    app.capture()
+        .capture_document_session(gps_enabled.unwrap_or(false))
+        .await
 }
 
 /// One CameraX still for a Foto item (T4, S2d): JPEG, no automatic crop.
+/// T4 S2: `gps_enabled` travels from Settings; the result reports
+/// `location` (`"written" | "none"`).
 #[command]
-pub(crate) async fn capture_photo<R: Runtime>(app: AppHandle<R>) -> Result<StartResult> {
-    app.capture().capture_photo().await
+pub(crate) async fn capture_photo<R: Runtime>(
+    app: AppHandle<R>,
+    gps_enabled: Option<bool>,
+) -> Result<StartResult> {
+    app.capture()
+        .capture_photo(gps_enabled.unwrap_or(false))
+        .await
+}
+
+/// Precise-location runtime permission for the Settings GPS switch (T4 S2).
+#[command]
+pub(crate) async fn request_location_permission<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<LocationPermission> {
+    app.capture().request_location_permission().await
 }
 
 /// Small JPEG thumbnail for a stored photo, written to the cache dir (T3).
@@ -64,6 +85,8 @@ pub(crate) async fn thumbnail_photo<R: Runtime>(
 }
 
 /// Native page editor (T3/T4): crop, straighten and rotate into a new JPEG.
+/// T4 S2: `gps_enabled` travels from Settings; with GPS on the edit keeps
+/// the source location, with GPS off it carries none.
 #[allow(clippy::too_many_arguments)]
 #[command]
 pub(crate) async fn edit_photo<R: Runtime>(
@@ -74,6 +97,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
     crop: Option<EditCrop>,
     quad: Option<EditQuad>,
     quality: Option<u8>,
+    gps_enabled: Option<bool>,
 ) -> Result<EditedPhoto> {
     app.capture()
         .edit_photo(
@@ -83,6 +107,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
             crop,
             quad,
             quality,
+            gps_enabled.unwrap_or(false),
         )
         .await
 }

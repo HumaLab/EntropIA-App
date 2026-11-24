@@ -2,8 +2,9 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    DocumentSession, EditCrop, EditQuad, EditedPhoto, RecoveryReport, RecordingInfo, RecordingLevel,
-    RecordingList, RecordingStatus, Result, StartResult, StopResult, TestSaveReport, ThumbnailInfo,
+    DocumentSession, EditCrop, EditQuad, EditedPhoto, LocationPermission, RecoveryReport,
+    RecordingInfo, RecordingLevel, RecordingList, RecordingStatus, Result, StartResult, StopResult,
+    TestSaveReport, ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -93,13 +94,27 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Multi-page CameraX session (T3): captures pages in a row until «Listo».
-    pub async fn capture_document_session(&self) -> Result<DocumentSession> {
-        self.invoke("captureDocumentSession", serde_json::json!({})).await
+    pub async fn capture_document_session(&self, gps_enabled: bool) -> Result<DocumentSession> {
+        self.invoke(
+            "captureDocumentSession",
+            serde_json::json!({ "gpsEnabled": gps_enabled }),
+        )
+        .await
     }
 
     /// One CameraX still for a Foto item (T4).
-    pub async fn capture_photo(&self) -> Result<StartResult> {
-        self.invoke("capturePhoto", serde_json::json!({})).await
+    pub async fn capture_photo(&self, gps_enabled: bool) -> Result<StartResult> {
+        self.invoke(
+            "capturePhoto",
+            serde_json::json!({ "gpsEnabled": gps_enabled }),
+        )
+        .await
+    }
+
+    /// Precise-location runtime permission for the Settings GPS switch.
+    pub async fn request_location_permission(&self) -> Result<LocationPermission> {
+        self.invoke("requestLocationPermission", serde_json::json!({}))
+            .await
     }
 
     /// Small JPEG thumbnail of a stored photo, written to the cache dir.
@@ -125,6 +140,7 @@ impl<R: Runtime> Capture<R> {
         crop: Option<EditCrop>,
         quad: Option<EditQuad>,
         quality: Option<u8>,
+        gps_enabled: bool,
     ) -> Result<EditedPhoto> {
         self.invoke(
             "editPhoto",
@@ -135,6 +151,7 @@ impl<R: Runtime> Capture<R> {
                 "crop": crop,
                 "quad": quad,
                 "quality": quality,
+                "gpsEnabled": gps_enabled,
             }),
         )
         .await

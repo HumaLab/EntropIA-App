@@ -131,6 +131,10 @@ object ImageEdit {
    * [crop] and [quad] are normalized to the oriented source image; when
    * both are given the quad wins. [rotationDegrees] snaps to quarter turns;
    * [straightenDegrees] is clamped to ±[MAX_STRAIGHTEN_DEGREES].
+   *
+   * T4 S2 GPS: [preserveGpsFrom] is the source to copy location from when
+   * GPS is on (edits keep the original's location, EXIF-only). Null (GPS
+   * off, default) strips any location, as before.
    */
   @Throws(EditFailure::class)
   fun apply(
@@ -140,7 +144,8 @@ object ImageEdit {
     quad: List<EditMath.NPoint>? = null,
     rotationDegrees: Int = 0,
     straightenDegrees: Double = 0.0,
-    quality: Int = DEFAULT_QUALITY
+    quality: Int = DEFAULT_QUALITY,
+    preserveGpsFrom: File? = null
   ): Applied {
     if (!src.isFile || src.length() == 0L) throw EditFailure("No se encontró la foto")
     val q = quality.coerceIn(1, 100)
@@ -208,8 +213,15 @@ object ImageEdit {
         }
       }
       // A fresh encode carries no GPS, but strip defensively: some paths
-      // preserve EXIF from the source container.
+      // preserve EXIF from the source container. With GPS on the edit
+      // keeps the original's location (EXIF-only copy).
       stripLocation(dest)
+      if (preserveGpsFrom != null) {
+        try {
+          CameraCapture.copyLocation(preserveGpsFrom, dest)
+        } catch (_: Exception) {
+        }
+      }
       val result = Applied(out.width, out.height, dest.length())
       if (out !== bitmap) out.recycle()
       return result

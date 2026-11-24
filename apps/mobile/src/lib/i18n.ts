@@ -191,8 +191,10 @@ export const es = {
   gpsTurnOn: "Prender GPS",
   gpsTurnOff: "Apagar GPS",
   gpsHelp:
-    "Apagado por defecto. Cuando está prendido, las capturas pueden guardar la ubicación.",
-  gpsSoon: "Próximamente: la escritura de ubicación de CameraX sigue desactivada.",
+    "Apagado por defecto. Prendido guarda la ubicación precisa (latitud, longitud, altura y hora GPS) en cada foto y página; si no hay señal reciente, la foto se guarda sin ubicación y sin bloquear la captura.",
+  gpsPermissionDenied:
+    "No se pudo prender el GPS: permití la ubicación precisa para guardar la ubicación en las fotos.",
+  gpsNoFixNotice: "GPS prendido pero sin señal: la foto se guardó sin ubicación.",
   languageLabel: "Idioma de la app",
   languageSaved: "Idioma actualizado.",
   defaultMarkerText: "Marcador",
@@ -395,8 +397,11 @@ export const en: Strings = {
   gpsOff: "Off",
   gpsTurnOn: "Turn GPS on",
   gpsTurnOff: "Turn GPS off",
-  gpsHelp: "Off by default. When on, captures may record the location.",
-  gpsSoon: "Coming soon: CameraX location writing is still off.",
+  gpsHelp:
+    "Off by default. When on, each photo and page stores the precise location (latitude, longitude, altitude and GPS time); without a recent fix the photo is saved with no location and capture never blocks.",
+  gpsPermissionDenied:
+    "Couldn't turn GPS on: allow precise location to save it in photos.",
+  gpsNoFixNotice: "GPS on but no signal: the photo was saved with no location.",
   languageLabel: "App language",
   languageSaved: "Language updated.",
   defaultMarkerText: "Marker",

@@ -5,6 +5,8 @@
   import ItemDelete from "./ItemDelete.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import { parseCaptureLocation } from "./gps";
+  import { loadGpsEnabled } from "./settings";
   import { formatItemDate, resolveItemTitle } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
@@ -27,6 +29,7 @@
   let thumbsLoading = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let gpsNotice = $state<string | null>(null);
   let editing = $state(false);
   let viewerOpen = $state(false);
 
@@ -69,9 +72,14 @@
     if (busy) return;
     busy = true;
     error = null;
+    gpsNotice = null;
     try {
-      const photo = await capturePhoto();
+      const gpsEnabled = await loadGpsEnabled().catch(() => false);
+      const photo = await capturePhoto(gpsEnabled);
       await registerFile(item.id, "original", photo.path);
+      if (gpsEnabled && parseCaptureLocation(photo) === "none") {
+        gpsNotice = s.gpsNoFixNotice;
+      }
       await refresh();
     } catch (failure) {
       error = message(failure) || s.captureError;
@@ -85,8 +93,10 @@
     if (!src) return;
     busy = true;
     error = null;
+    gpsNotice = null;
     try {
-      const result = await editPhoto(src.relPath, options);
+      const gpsEnabled = await loadGpsEnabled().catch(() => false);
+      const result = await editPhoto(src.relPath, options, gpsEnabled);
       // Re-editing replaces the single edited reference (store rule).
       await registerFile(item.id, "edited", result.path);
       editing = false;
@@ -106,6 +116,9 @@
   </p>
   {#if error}
     <p class="error" role="alert">{error}</p>
+  {/if}
+  {#if gpsNotice}
+    <p class="hint" role="status">{gpsNotice}</p>
   {/if}
   {#if !original()}
     <div class="buttons">
@@ -195,6 +208,11 @@
 
   .error {
     color: #ff7a7a;
+  }
+
+  .hint {
+    font-size: 0.85rem;
+    color: #555;
   }
 
   img {

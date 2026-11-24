@@ -49,6 +49,87 @@ internal object CameraCapture {
   }
 
   /**
+   * Whether the file carries any GPS location tags.
+   */
+  fun hasLocation(file: File): Boolean {
+    return try {
+      val exif = ExifInterface(file.absolutePath)
+      exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) != null ||
+        exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) != null
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * Writes precise location into EXIF only (pixels untouched): lat/lon,
+   * altitude when known, and the GPS UTC timestamp/datastamp.
+   */
+  fun writeLocation(file: File, fix: GpsLocation.Fix): Boolean {
+    return try {
+      if (!file.isFile) return false
+      val exif = ExifInterface(file.absolutePath)
+      exif.setLatLong(fix.latitude, fix.longitude)
+      fix.altitude?.let { alt ->
+        try {
+          if (alt.isFinite()) {
+            val num = kotlin.math.round(kotlin.math.abs(alt) * 100.0).toLong()
+            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "$num/100")
+            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (alt >= 0) "0" else "1")
+          }
+        } catch (_: Exception) {
+        }
+      }
+      try {
+        exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, GpsLocation.formatGpsDateStamp(fix.timestampMs))
+        exif.setAttribute(ExifInterface.TAG_GPS_TIMESTAMP, GpsLocation.formatGpsTimestamp(fix.timestampMs))
+      } catch (_: Exception) {
+      }
+      exif.saveAttributes()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * Copies GPS tags from [src] to [dest] (EXIF-only). Returns true when
+   * the source carried location. Used by edits with GPS on: the edited
+   * version keeps the original's location.
+   */
+  fun copyLocation(src: File, dest: File): Boolean {
+    return try {
+      val srcExif = ExifInterface(src.absolutePath)
+      val lat = srcExif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) ?: return false
+      val lon = srcExif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) ?: return false
+      val destExif = ExifInterface(dest.absolutePath)
+      destExif.setAttribute(ExifInterface.TAG_GPS_LATITUDE, lat)
+      destExif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE, lon)
+      val tags = listOf(
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_DOP
+      )
+      for (tag in tags) {
+        try {
+          val value = srcExif.getAttribute(tag)
+          if (value != null) destExif.setAttribute(tag, value)
+        } catch (_: Exception) {
+        }
+      }
+      destExif.saveAttributes()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
    * Capture post-processing (T3): guarantees JPEG quality 90 output
    * semantics, no location, and at most 100 MP (contract v1).
    *
@@ -57,8 +138,21 @@ internal object CameraCapture {
    * rewrite, image bytes untouched), and files over the megapixel cap or
    * with a non-trivial EXIF orientation are re-encoded (quality 90, GPS
    * stripped, orientation baked into the pixels).
+   *
+   * T4 S2 GPS: with [gpsEnabled] and a fresh [fix], the precise location
+   * is written afterwards via EXIF only (pixels still untouched). With GPS
+   * off, or without a fresh fix, any location present is stripped.
    */
   fun postProcessCapture(file: File): Boolean {
+    return postProcessCapture(file, false, null, System.currentTimeMillis())
+  }
+
+  fun postProcessCapture(
+    file: File,
+    gpsEnabled: Boolean,
+    fix: GpsLocation.Fix?,
+    nowMs: Long
+  ): Boolean {
     try {
       if (!file.isFile || file.length() == 0L) return false
       if (sniffFormat(file).format != "jpeg") return false
@@ -78,6 +172,11 @@ internal object CameraCapture {
       val overCap = dims.width.toLong() * dims.height > ImageEdit.MAX_PIXELS
       if (!overCap && orientation == ExifInterface.ORIENTATION_NORMAL) {
         if (needsStrip) ImageEdit.stripLocation(file)
+        if (GpsLocation.shouldWriteLocation(gpsEnabled, fix, nowMs) && fix != null) {
+          writeLocation(file, fix)
+        } else if (gpsEnabled && fix == null) {
+          // GPS on but no fix: make sure nothing lingers (already stripped).
+        }
         return true
       }
       // Re-encode path: bake orientation, enforce the cap, drop location.
@@ -95,9 +194,12 @@ internal object CameraCapture {
           return !overCap
         }
         try {
-          if (file.delete()) tmp.renameTo(file)
+          if (file.delete()) tmp.renameTo(file) else return false
         } catch (_: Exception) {
           return false
+        }
+        if (GpsLocation.shouldWriteLocation(gpsEnabled, fix, nowMs) && fix != null) {
+          writeLocation(file, fix)
         }
         return true
       } catch (_: Exception) {

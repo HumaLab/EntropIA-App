@@ -25,10 +25,21 @@ pub struct RecordingStatus {
 }
 
 /// Multi-page CameraX session (T3): every path captured before «Listo».
+/// T4 S2 GPS: `locations` parallels `paths` (`"written" | "none"` per page).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSession {
     pub paths: Vec<String>,
+    #[serde(default)]
+    pub locations: Vec<String>,
+}
+
+/// Precise-location permission request result (T4 S2, Settings GPS switch).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationPermission {
+    pub granted: bool,
+    pub precise: bool,
 }
 
 /// Small JPEG thumbnail generated on the native side (T3/T4). The UI
@@ -42,6 +53,8 @@ pub struct ThumbnailInfo {
 }
 
 /// Result of the native page editor (T3/T4): a new JPEG file.
+/// T4 S2: `location` reports whether the edit kept GPS (`"written"`) or
+/// carries none. GPS on copies the source location; GPS off strips it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditedPhoto {
@@ -49,6 +62,8 @@ pub struct EditedPhoto {
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
+    #[serde(default)]
+    pub location: Option<String>,
 }
 
 /// Normalized axis-aligned crop (`[0, 1]` relative to the source image).
@@ -80,10 +95,14 @@ pub struct EditQuad {
 }
 
 /// Result of starting a recording: the file being written.
+/// T4 S2: photo captures reuse this shape with an optional `location`
+/// report (`"written" | "none"`); recordings leave it empty.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartResult {
     pub path: String,
+    #[serde(default)]
+    pub location: Option<String>,
 }
 
 /// Result of stopping a recording. `duration_ms` counts the ADTS frames
@@ -268,6 +287,49 @@ mod tests {
             serde_json::from_str(r#"{"state":"error","elapsedMs":0,"sizeBytes":0}"#).unwrap();
         assert_eq!(status.state, RecordingState::Error);
         assert_eq!(status.error, None);
+    }
+
+    #[test]
+    fn photo_result_location_defaults_to_none_for_recordings() {
+        // Recordings reuse StartResult without a location field.
+        let started: StartResult =
+            serde_json::from_str(r#"{"path":"/data/x.aac"}"#).unwrap();
+        assert_eq!(started.location, None);
+        let photo: StartResult =
+            serde_json::from_str(r#"{"path":"/data/p.jpg","location":"written"}"#).unwrap();
+        assert_eq!(photo.location.as_deref(), Some("written"));
+        let value = serde_json::to_value(&photo).unwrap();
+        assert_eq!(value["location"], "written");
+    }
+
+    #[test]
+    fn document_session_locations_default_to_empty_for_legacy_natives() {
+        let session: DocumentSession =
+            serde_json::from_str(r#"{"paths":["/data/a.jpg"]}"#).unwrap();
+        assert!(session.locations.is_empty());
+        let with_gps: DocumentSession = serde_json::from_str(
+            r#"{"paths":["/data/a.jpg"],"locations":["written"]}"#,
+        )
+        .unwrap();
+        assert_eq!(with_gps.locations, vec!["written".to_string()]);
+    }
+
+    #[test]
+    fn edit_result_location_defaults_to_none() {
+        let edited: EditedPhoto = serde_json::from_str(
+            r#"{"path":"/data/e.jpg","width":4000,"height":3000,"bytes":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(edited.location, None);
+    }
+
+    #[test]
+    fn location_permission_round_trips() {
+        let perm: LocationPermission =
+            serde_json::from_str(r#"{"granted":true,"precise":true}"#).unwrap();
+        assert!(perm.granted && perm.precise);
+        let value = serde_json::to_value(&perm).unwrap();
+        assert_eq!(value["precise"], true);
     }
 
     #[test]

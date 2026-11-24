@@ -30,7 +30,11 @@ import java.util.UUID
   permissions = [
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "recordAudio"),
     Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "postNotifications"),
-    Permission(strings = [Manifest.permission.CAMERA], alias = "camera")
+    Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+    Permission(
+      strings = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION],
+      alias = "location"
+    )
   ]
 )
 class CapturePlugin(private val activity: Activity) : Plugin(activity) {
@@ -319,6 +323,58 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     return getPermissionState("camera") == PermissionState.GRANTED
   }
 
+  /** Precise location (FINE) granted: both FINE+COARSE map to alias `location`. */
+  private fun preciseLocationGranted(): Boolean {
+    if (getPermissionState("location") == PermissionState.GRANTED) return true
+    return ContextCompat.checkSelfPermission(
+      activity,
+      Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun readGpsEnabled(invoke: Invoke): Boolean {
+    return try {
+      invoke.getArgs().getBoolean("gpsEnabled", false)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @Command
+  fun requestLocationPermission(invoke: Invoke) {
+    try {
+      if (preciseLocationGranted()) {
+        val ret = JSObject()
+        ret.put("granted", true)
+        ret.put("precise", true)
+        invoke.resolve(ret)
+        return
+      }
+      requestPermissionForAliases(arrayOf("location"), invoke, "onLocationPermissionResult")
+    } catch (e: Exception) {
+      Logger.error("requestLocationPermission failed: ${e.message}")
+      invoke.reject("No se pudo pedir el permiso de ubicación")
+    }
+  }
+
+  @PermissionCallback
+  fun onLocationPermissionResult(invoke: Invoke) {
+    try {
+      val precise = preciseLocationGranted()
+      val any = precise || ContextCompat.checkSelfPermission(
+        activity,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+      ) == PackageManager.PERMISSION_GRANTED
+      val ret = JSObject()
+      ret.put("granted", any)
+      ret.put("precise", precise)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("onLocationPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo pedir el permiso de ubicación")
+    }
+  }
+
   // ------------------------------------------------------------------
   // T3 Documento / T4 Foto: multi-page session, single photo, thumbnails
   // and the native page editor. Captures are JPEG quality 90, back camera,
@@ -356,9 +412,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun doCaptureDocumentSession(invoke: Invoke) {
     val dir = CameraCapture.photosDir(activity)
+    val gpsEnabled = readGpsEnabled(invoke)
     val intent = Intent(activity, CameraXCaptureActivity::class.java)
       .putExtra(CameraXCaptureActivity.EXTRA_SESSION, true)
       .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_DIR, dir.absolutePath)
+      .putExtra(CameraXCaptureActivity.EXTRA_GPS_ENABLED, gpsEnabled)
     startActivityForResult(invoke, intent, "onDocumentSessionResult")
   }
 
@@ -384,10 +442,33 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("No se capturó ninguna página")
         return
       }
+      val reported = result.data?.getStringArrayListExtra(CameraXCaptureActivity.EXTRA_LOCATIONS)
+        .orEmpty()
+      // Align locations with the kept files: the activity records one
+      // status per captured page, in order; filtered-out files drop their
+      // entry by index.
+      val locations = JSArray()
+      if (reported.size == raw.size) {
+        for (i in raw.indices) {
+          val path = raw[i]
+          val keep = try {
+            val file = File(path)
+            file.isFile && file.length() > 0L
+          } catch (_: Exception) {
+            false
+          }
+          if (keep) locations.put(if (reported[i] == GpsLocation.LOCATION_WRITTEN) "written" else "none")
+        }
+      } else {
+        for (path in kept) {
+          locations.put(if (CameraCapture.hasLocation(File(path))) "written" else "none")
+        }
+      }
       val array = JSArray()
       for (path in kept) array.put(path)
       val ret = JSObject()
       ret.put("paths", array)
+      ret.put("locations", locations)
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("onDocumentSessionResult failed: ${e.message}")
@@ -428,8 +509,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   private fun doCapturePhoto(invoke: Invoke) {
     val file = CameraCapture.newPhotoFile(activity, "photo")
     pendingPhotoFile = file.absolutePath
+    val gpsEnabled = readGpsEnabled(invoke)
     val intent = Intent(activity, CameraXCaptureActivity::class.java)
       .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATH, file.absolutePath)
+      .putExtra(CameraXCaptureActivity.EXTRA_GPS_ENABLED, gpsEnabled)
     startActivityForResult(invoke, intent, "onPhotoResult")
   }
 
@@ -450,8 +533,14 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("No se pudo tomar la foto")
         return
       }
+      val reported = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_LOCATION)
+      val location = if (reported == GpsLocation.LOCATION_WRITTEN) "written" else {
+        // Fallback to EXIF when the activity predates the location extra.
+        if (CameraCapture.hasLocation(file)) "written" else "none"
+      }
       val ret = JSObject()
       ret.put("path", file.absolutePath)
+      ret.put("location", location)
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("onPhotoResult failed: ${e.message}")
@@ -502,6 +591,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val rotation = args.optInt("rotationDegrees", 0)
     val straighten = args.optDouble("straightenDegrees", 0.0)
     val quality = args.optInt("quality", ImageEdit.DEFAULT_QUALITY)
+    val gpsEnabled = try { args.getBoolean("gpsEnabled", false) } catch (_: Exception) { false }
     val crop = args.optJSONObject("crop")?.let { obj ->
       ImageEdit.CropRect(
         x = obj.optDouble("x", 0.0),
@@ -533,13 +623,15 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           quad = quad,
           rotationDegrees = rotation,
           straightenDegrees = straighten,
-          quality = quality
+          quality = quality,
+          preserveGpsFrom = if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) src else null
         )
         val ret = JSObject()
         ret.put("path", dest.absolutePath)
         ret.put("width", result.width)
         ret.put("height", result.height)
         ret.put("bytes", result.bytes)
+        ret.put("location", if (CameraCapture.hasLocation(dest)) "written" else "none")
         invoke.resolve(ret)
       } catch (e: ImageEdit.EditFailure) {
         invoke.reject(e.message ?: "No se pudo editar la foto")

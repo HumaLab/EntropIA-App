@@ -3,6 +3,7 @@
   import { friendlyBackendError } from "./errors";
   import {
     applyLanguage,
+    ensurePreciseLocation,
     loadConsentFormula,
     loadFichaDefaultsForm,
     loadGpsEnabled,
@@ -14,6 +15,7 @@
     saveGpsEnabled,
     type FichaDefaultsForm,
   } from "./settings";
+  import { resolveGpsToggleAfterPermission } from "./gps";
   import type { Lang } from "./i18n";
 
   const s = currentStrings();
@@ -111,8 +113,21 @@
     gpsError = null;
     try {
       const next = !gps;
-      await saveGpsEnabled(next);
-      gps = next;
+      if (!next) {
+        await saveGpsEnabled(false);
+        gps = false;
+        return;
+      }
+      // Turning on needs precise location through the plugin permission
+      // mechanism; denying precise keeps GPS off with a clear message.
+      const permission = await ensurePreciseLocation();
+      const decision = resolveGpsToggleAfterPermission(true, permission.precise);
+      if (!decision.enabled) {
+        gpsError = s.gpsPermissionDenied;
+        return;
+      }
+      await saveGpsEnabled(true);
+      gps = true;
     } catch (failure) {
       gpsError = friendlyBackendError(failure, getLang());
     } finally {
@@ -200,7 +215,6 @@
     <section aria-label={s.gpsLabel}>
       <h3>{s.gpsLabel}: {gps ? s.gpsOn : s.gpsOff}</h3>
       <p class="hint">{s.gpsHelp}</p>
-      <p class="hint">{s.gpsSoon}</p>
       <button onclick={() => void toggleGps()} disabled={gpsBusy}>
         {gps ? s.gpsTurnOff : s.gpsTurnOn}
       </button>

@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "capture_document_session",
     "capture_photo",
+    "request_location_permission",
     "thumbnail_photo",
     "edit_photo",
     "start_recording",

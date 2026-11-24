@@ -5,6 +5,8 @@
 
 import { getSetting, setSetting, storeSetConsentFormula } from "./store";
 import { setLang, type Lang } from "./i18n";
+import { requestLocationPermission } from "./capture";
+import type { LocationPermissionResult } from "./capture";
 
 /** Max chars of the consent formula (mirrors the Rust rule + contract). */
 export const FORMULA_MAX_CHARS = 2000;
@@ -144,6 +146,42 @@ export async function loadGpsEnabled(): Promise<boolean> {
 
 export async function saveGpsEnabled(on: boolean): Promise<void> {
   await setSetting("gps.enabled", on ? "true" : "false");
+}
+
+/**
+ * True when the Tauri IPC bridge is present (`window.__TAURI_INTERNALS__`
+ * in Tauri v2, `__TAURI__` legacy). In plain `vite dev` / desktop without
+ * the shell both markers are absent and every `invoke` throws.
+ */
+export function isTauriBridgePresent(): boolean {
+  try {
+    const scope = globalThis as unknown as Record<string, unknown>;
+    if (scope.__TAURI_INTERNALS__ != null) return true;
+    if (scope.__TAURI__ != null) return true;
+    if (typeof window !== "undefined") {
+      const view = window as unknown as Record<string, unknown>;
+      if (view.__TAURI_INTERNALS__ != null) return true;
+      if (view.__TAURI__ != null) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * T4 S2: ask the native side for precise location (Settings GPS switch).
+ * The dev fallback (granted) applies ONLY when the Tauri bridge is absent
+ * (desktop/`vite dev`); any real `invoke` rejection with the bridge present
+ * propagates so GPS stays off and Settings shows the error message.
+ */
+export async function ensurePreciseLocation(): Promise<LocationPermissionResult> {
+  try {
+    return await requestLocationPermission();
+  } catch (error) {
+    if (!isTauriBridgePresent()) return { granted: true, precise: true };
+    throw error;
+  }
 }
 
 const LANG_STORAGE_KEY = "entropia.lang";
