@@ -49,3 +49,9 @@ Fuentes: `PLAN.md` «Fase 3» (líneas 450-505), `spec/package-v1.md` (contrato)
   - Pasan 73 tests de Vitest y 24 de Rust.
   - Agregado por el parent: protocolo `asset` habilitado solo para `$APPCACHE/thumbs/**`, y `img-src` con `asset: http://asset.localhost`, para que se vean las miniaturas.
   - Pendiente: tocarla en el S22 (T9).
+- L5: Prueba del usuario en el S22, con capturas, y correcciones:
+  - Error «metadata.title is required»: las capturas nuevas toman un título por defecto (246aeb7).
+  - Botones de CameraX bajo la barra del sistema, vista previa recortada al 20:9 cuando se guardaba en 4:3, y miniatura de 512 px agrandada que se veía borrosa. Corregido con insets, 4:3 de lo que se ve a lo que se guarda, vista de 2048 px y visor con zoom (c64be87). El archivo guardado tiene 12,5 MP y pesa 2,3 MB con calidad 90.
+  - Los ítems de la lista no se podían abrir: ahora son enlaces (1794c34).
+  - «no deberia guardarse un registro sin foto» (textual): documentos y fotos se crean solo después de una captura; cancelar no crea nada (b470e82).
+  - El usuario confirmó que todo lo demás funciona: «ok todo».
