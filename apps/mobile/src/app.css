@@ -32,6 +32,8 @@
  *                          icon/dot + .row-text + chevron
  *            .row-text     <strong> title + <small> meta, ellipsis
  *            .row-actions  secondary per-row buttons (rename/delete…)
+ *            .batch-row    Lotes row: .row link + overflow icon button
+ *            .batch-menu   collapsible per-row rename/delete actions
  *            .b-dot        10px status dot in batch rows
  *            .chev         chevron (render Icon "back" rotated)
  *            .chip         small state pill with text AND icon
@@ -222,6 +224,15 @@ label {
   min-height: 100vh;
   min-height: 100dvh;
   padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+  /* R1 polish: every screen keeps the same horizontal inset so titles,
+     rows and buttons never touch the screen edge. Sticky bars that
+     must stay full-bleed (.topbar) break out with negative margins
+     below; fixed overlays (the photo viewer) are unaffected. */
+  padding-inline: max(
+    var(--sp-5),
+    env(safe-area-inset-left, 0px),
+    env(safe-area-inset-right, 0px)
+  );
   padding-bottom: calc(var(--touch-min) + env(safe-area-inset-bottom, 0px));
   gap: var(--sp-2);
 }
@@ -233,6 +244,16 @@ label {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  /* Full-bleed bar over the page inset: the background spans the
+     whole width while the content stays aligned with .page. */
+  margin-inline: calc(
+    max(var(--sp-5), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) * -1
+  );
+  padding-inline: max(
+    var(--sp-5),
+    env(safe-area-inset-left, 0px),
+    env(safe-area-inset-right, 0px)
+  );
   padding-top: max(var(--sp-2), env(safe-area-inset-top, 0px));
   padding-bottom: var(--sp-2);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
@@ -454,7 +475,10 @@ label {
   display: grid;
   gap: var(--sp-2);
   position: sticky;
-  bottom: 0;
+  /* Stuck to the viewport bottom: clear the system nav overlay with
+     the same inset the page reserves, so the primary action and its
+     hint never slide under translucent navigation bars. */
+  bottom: env(safe-area-inset-bottom, 0px);
   background: linear-gradient(transparent, var(--bg) 30%);
 }
 
@@ -538,6 +562,35 @@ button.row:hover:not(:disabled) {
   align-items: center;
   gap: var(--sp-2);
   padding: 0 0 var(--sp-3);
+}
+
+/* Batch rows: a single clean row (dot, name, meta, chevron) that opens
+   the batch, plus an overflow button. Rename/delete live in the
+   collapsible .batch-menu below the row, never as permanent buttons. */
+.batch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.batch-row .batch-main {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.batch-menu {
+  display: grid;
+  gap: var(--sp-1);
+  padding-bottom: var(--sp-2);
+}
+
+.batch-menu .field {
+  margin-top: var(--sp-1);
+}
+
+.batch-menu .row-actions {
+  padding-bottom: 0;
 }
 
 .b-dot {

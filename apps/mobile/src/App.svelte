@@ -69,6 +69,8 @@
   let editName = $state("");
   let editError = $state<string | null>(null);
   let rowBusy = $state(false);
+  // Lotes overflow: at most one row reveals its rename/delete actions.
+  let openMenuId = $state<string | null>(null);
 
   // Lote screen.
   let batchDetail = $state<BatchSummary | null>(null);
@@ -233,6 +235,22 @@
     editError = null;
   }
 
+  /** Overflow toggle: one open menu at a time; leaving a row drops
+      its rename draft so a hidden form never keeps stale state. */
+  function toggleMenu(id: string): void {
+    if (openMenuId === id) {
+      openMenuId = null;
+      editingId = null;
+      editError = null;
+    } else {
+      openMenuId = id;
+      if (editingId !== null && editingId !== id) {
+        editingId = null;
+        editError = null;
+      }
+    }
+  }
+
   async function submitRename(id: string): Promise<void> {
     const invalid = validationMessage(editName);
     editError = invalid;
@@ -242,6 +260,7 @@
       await renameBatch(id, editName.trim());
       editingId = null;
       editName = "";
+      openMenuId = null;
       await loadBatches();
     } catch (error) {
       editError = message(error);
@@ -255,10 +274,13 @@
     rowBusy = true;
     try {
       await deleteBatch(id);
+      openMenuId = null;
       await loadBatches();
     } catch (error) {
-      // Surface the failure on the row being deleted.
+      // Surface the failure on the row being deleted (keep its menu
+      // open so the message stays visible).
       editingId = id;
+      openMenuId = id;
       editError = message(error);
     } finally {
       rowBusy = false;
@@ -349,14 +371,13 @@
         <span class="brand">
           <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
           <span class="brand-text">
-            <strong>{s.appTitle}</strong><small>{s.appTagline}</small>
+            <strong>{s.appTitle}</strong>
           </span>
         </span>
         <a class="icon-btn" href={hashFor({ screen: "settings" })} aria-label={s.settings}>
           <Icon name="settings" />
         </a>
       </header>
-      <p class="hello">{s.lotsGreeting}<small>{s.lotsSubtitle}</small></p>
       <p class="version">{s.versionLabel} {appVersion}</p>
       <h2 class="eyebrow">{s.batches}</h2>
       {#if batchesLoading}
@@ -373,77 +394,97 @@
           <ul class="list">
             {#each batches as batch, i (batch.id)}
               <li>
-                <a class="row" href={hashFor({ screen: "batch", batchId: batch.id })}>
-                  <span
-                    class="b-dot"
-                    style:background={dots[i % dots.length]}
-                    aria-hidden="true"
-                  ></span>
-                  <span class="row-text">
-                    <strong>{batch.name}</strong>
-                    <small>
-                      {batch.itemCount} {s.itemsCount} · {s.spaceUsed}:
-                      {formatSpace(batch.spaceBytes)} · {formatItemDate(batch.createdAt)}
-                    </small>
-                  </span>
-                  <span class="chev" aria-hidden="true"><Icon name="back" /></span>
-                </a>
-                {#if editingId === batch.id}
-                  <form
-                    class="field"
-                    onsubmit={(event) => {
-                      event.preventDefault();
-                      void submitRename(batch.id);
-                    }}
+                <div class="batch-row">
+                  <a
+                    class="row batch-main"
+                    href={hashFor({ screen: "batch", batchId: batch.id })}
                   >
-                    <input
-                      type="text"
-                      bind:value={editName}
-                      maxlength={100}
-                      disabled={rowBusy}
-                      aria-label={s.batchNamePrompt}
-                    />
-                    <div class="row-actions">
-                      <button type="submit" class="btn btn-secondary" disabled={rowBusy}>
-                        {s.save}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-ghost"
-                        disabled={rowBusy}
-                        onclick={() => {
-                          editingId = null;
-                          editError = null;
+                    <span
+                      class="b-dot"
+                      style:background={dots[i % dots.length]}
+                      aria-hidden="true"
+                    ></span>
+                    <span class="row-text">
+                      <strong>{batch.name}</strong>
+                      <small>
+                        {batch.itemCount} {s.itemsCount} · {s.spaceUsed}:
+                        {formatSpace(batch.spaceBytes)} · {formatItemDate(batch.createdAt)}
+                      </small>
+                    </span>
+                    <span class="chev" aria-hidden="true"><Icon name="back" /></span>
+                  </a>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    aria-label={s.moreOptions}
+                    aria-expanded={openMenuId === batch.id}
+                    aria-controls={`batch-menu-${batch.id}`}
+                    onclick={() => toggleMenu(batch.id)}
+                    disabled={rowBusy}
+                  >
+                    <Icon name="dots" />
+                  </button>
+                </div>
+                {#if openMenuId === batch.id}
+                  <div class="batch-menu" id={`batch-menu-${batch.id}`}>
+                    {#if editingId === batch.id}
+                      <form
+                        class="field"
+                        onsubmit={(event) => {
+                          event.preventDefault();
+                          void submitRename(batch.id);
                         }}
                       >
-                        {s.cancel}
-                      </button>
-                    </div>
-                  </form>
-                  {#if editError}
-                    <p class="form-error" role="alert">{editError}</p>
-                  {/if}
-                {:else}
-                  <div class="row-actions">
-                    <button
-                      type="button"
-                      class="btn btn-ghost"
-                      onclick={() => beginRename(batch)}
-                      disabled={rowBusy}
-                    >
-                      {s.rename}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-ghost"
-                      onclick={() => void submitDelete(batch.id)}
-                      disabled={rowBusy || batch.itemCount > 0}
-                      title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
-                    >
-                      {s.delete}
-                    </button>
-                    {#if batch.itemCount > 0}
-                      <span class="hint">{s.deleteBatchDisabled}</span>
+                        <input
+                          type="text"
+                          bind:value={editName}
+                          maxlength={100}
+                          disabled={rowBusy}
+                          aria-label={s.batchNamePrompt}
+                        />
+                        <div class="row-actions">
+                          <button type="submit" class="btn btn-secondary" disabled={rowBusy}>
+                            {s.save}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-ghost"
+                            disabled={rowBusy}
+                            onclick={() => {
+                              editingId = null;
+                              editError = null;
+                            }}
+                          >
+                            {s.cancel}
+                          </button>
+                        </div>
+                      </form>
+                      {#if editError}
+                        <p class="form-error" role="alert">{editError}</p>
+                      {/if}
+                    {:else}
+                      <div class="row-actions">
+                        <button
+                          type="button"
+                          class="btn btn-ghost"
+                          onclick={() => beginRename(batch)}
+                          disabled={rowBusy}
+                        >
+                          {s.rename}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost"
+                          onclick={() => void submitDelete(batch.id)}
+                          disabled={rowBusy || batch.itemCount > 0}
+                          title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
+                        >
+                          {s.delete}
+                        </button>
+                        {#if batch.itemCount > 0}
+                          <span class="hint">{s.deleteBatchDisabled}</span>
+                        {/if}
+                      </div>
                     {/if}
                   </div>
                 {/if}
@@ -474,7 +515,6 @@
             <button type="submit" class="btn btn-primary" disabled={creating}>
               <Icon name="plus" /> {s.newBatch}
             </button>
-            <p class="thumb-hint">{s.newBatchHint}</p>
           </div>
         </form>
       {/if}
@@ -612,7 +652,7 @@
               class="btn btn-ghost"
               onclick={() => go({ screen: "export", batchId: detail.id })}
             >
-              <Icon name="export" /> {s.exportPackage}
+              <Icon name="export" /> {s.exportTitle}
             </button>
           </div>
         {/if}

@@ -321,7 +321,10 @@
 
     <footer class="version-footer">
       <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
-      <p class="version">{s.versionLabel} {appVersion}</p>
+      <div>
+        <p class="version">{s.appTitle} · {s.versionLabel} {appVersion}</p>
+        <p class="version">{s.developedBy} · hlab.com.ar</p>
+      </div>
     </footer>
   {/if}
 </div>

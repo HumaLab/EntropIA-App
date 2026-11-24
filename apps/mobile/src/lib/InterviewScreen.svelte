@@ -850,7 +850,7 @@
             {#if recorder.state === "recording"}
               <span class="rec-dot" aria-hidden="true">REC</span>
             {/if}
-            <span>{stateLabel(recorder.state, starting, lang)} · {s.originalKept}</span>
+            <span>{stateLabel(recorder.state, starting, lang)}</span>
           </p>
           <div class="wave" role="img" aria-label={s.levelLabel}>
             {#each bars as height, index (index)}
@@ -982,7 +982,6 @@
         </section>
         <div class="thumb-zone">
           <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy}><Icon name="interview" size={20} />{s.startRecording}</button>
-          <p class="thumb-hint">{s.originalKept}</p>
         </div>
       {/if}
     {:else}
