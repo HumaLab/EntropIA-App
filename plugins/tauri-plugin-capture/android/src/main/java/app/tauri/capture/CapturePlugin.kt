@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
@@ -1044,6 +1045,130 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (e: Exception) {
         Logger.error("deleteTestData failed: ${e.message}")
         invoke.reject("No se pudo borrar los datos de prueba")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  // ------------------------------------------------------------------
+  // T6 Export (S2f): share/save the v1 package from cache/export/.
+  // Same approach as the phase-0 ZipTest: FileProvider for the share
+  // sheet, SAF ACTION_CREATE_DOCUMENT for save, 1 MiB streaming copy.
+  // The zip is NOT deleted when the share sheet returns; it stays until
+  // the receipt is confirmed or the user deletes it (T7).
+  // ------------------------------------------------------------------
+
+  /** Only `<name>.entropia.zip` inside `cacheDir/export/`, no traversal. */
+  private fun resolveExportFile(arg: String?): File? {
+    if (arg.isNullOrEmpty()) return null
+    if (arg.contains('/') || arg.contains('\\') || arg.contains("..")) return null
+    if (!arg.endsWith(".entropia.zip")) return null
+    return try {
+      val base = File(activity.cacheDir, ZipTest.EXPORT_DIR).canonicalPath
+      val candidate = File(File(activity.cacheDir, ZipTest.EXPORT_DIR), arg).canonicalPath
+      if (!candidate.startsWith(base + File.separator)) null else File(candidate)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private var pendingExportSave: String? = null
+
+  @Command
+  fun shareExport(invoke: Invoke) {
+    try {
+      val fileName = invoke.getArgs().getString("fileName", null)
+      val zip = resolveExportFile(fileName)
+      if (zip == null || !zip.exists() || zip.length() == 0L) {
+        invoke.reject("No se encontró el paquete para compartir")
+        return
+      }
+      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", zip)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/zip"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivity(Intent.createChooser(send, "Compartir paquete"))
+      invoke.resolve()
+    } catch (e: Exception) {
+      Logger.error("shareExport failed: ${e.message}")
+      invoke.reject("No se pudo compartir el paquete")
+    }
+  }
+
+  @Command
+  fun saveExport(invoke: Invoke) {
+    try {
+      val fileName = invoke.getArgs().getString("fileName", null)
+      val zip = resolveExportFile(fileName)
+      if (zip == null || !zip.exists() || zip.length() == 0L) {
+        invoke.reject("No se encontró el paquete para guardar")
+        return
+      }
+      pendingExportSave = zip.absolutePath
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/zip"
+        putExtra(Intent.EXTRA_TITLE, zip.name)
+      }
+      // No resolveActivity() pre-check: on Android 11+ package visibility
+      // hides the system document picker without a <queries> entry, so the
+      // check reported «no picker» on a phone that has one (phase-0 fix).
+      try {
+        startActivityForResult(invoke, intent, "onSaveExportResult")
+      } catch (e: android.content.ActivityNotFoundException) {
+        pendingExportSave = null
+        Logger.error("saveExport: no document picker: ${e.message}")
+        invoke.reject("No hay selector de archivos disponible")
+      }
+    } catch (e: Exception) {
+      pendingExportSave = null
+      Logger.error("saveExport failed: ${e.message}")
+      invoke.reject("No se pudo guardar el paquete")
+    }
+  }
+
+  @ActivityCallback
+  fun onSaveExportResult(invoke: Invoke, result: ActivityResult) {
+    val zipPath = pendingExportSave
+    pendingExportSave = null
+    val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (uri == null) {
+      invoke.reject("Guardado cancelado")
+      return
+    }
+    val zip = if (zipPath != null) File(zipPath) else null
+    if (zip == null || !zip.exists() || zip.length() == 0L) {
+      invoke.reject("No se encontró el paquete para guardar")
+      return
+    }
+    Thread {
+      try {
+        var bytes = 0L
+        val start = SystemClock.elapsedRealtime()
+        val output = activity.contentResolver.openOutputStream(uri)
+          ?: throw ZipTestFailure("No se pudo abrir el destino elegido")
+        output.buffered(ZipTest.CHUNK).use { out ->
+          zip.inputStream().buffered(ZipTest.CHUNK).use { input ->
+            val chunk = ByteArray(ZipTest.CHUNK)
+            while (true) {
+              val n = input.read(chunk)
+              if (n < 0) break
+              out.write(chunk, 0, n)
+              bytes += n
+            }
+            out.flush()
+          }
+        }
+        val ret = JSObject()
+        ret.put("bytesWritten", bytes)
+        ret.put("elapsedMs", SystemClock.elapsedRealtime() - start)
+        invoke.resolve(ret)
+      } catch (e: ZipTestFailure) {
+        invoke.reject(e.message ?: "No se pudo guardar el paquete")
+      } catch (e: Exception) {
+        Logger.error("onSaveExportResult failed: ${e.message}")
+        invoke.reject("No se pudo guardar el paquete")
       }
     }.apply { isDaemon = true; start() }
   }

@@ -207,4 +207,18 @@ impl<R: Runtime> Capture<R> {
     pub async fn delete_test_data(&self) -> Result<TestDeleteReport> {
         self.invoke("deleteTestData", serde_json::json!({})).await
     }
+
+    /// Shares a T6 export package from `cache/export/` (FileProvider).
+    pub async fn share_export(&self, file_name: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("shareExport", serde_json::json!({ "fileName": file_name }))
+            .await?;
+        Ok(())
+    }
+
+    /// Saves a T6 export package through SAF (`ACTION_CREATE_DOCUMENT`).
+    pub async fn save_export(&self, file_name: &str) -> Result<TestSaveReport> {
+        self.invoke("saveExport", serde_json::json!({ "fileName": file_name }))
+            .await
+    }
 }

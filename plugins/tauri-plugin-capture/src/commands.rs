@@ -169,6 +169,28 @@ pub(crate) async fn delete_test_data<R: Runtime>(app: AppHandle<R>) -> Result<Te
     app.capture().delete_test_data().await
 }
 
+/// Shares a T6 export package from `cache/export/` through the Android
+/// share sheet (FileProvider). The zip stays when the sheet returns; it
+/// leaves only on receipt confirmation or user delete (T7).
+#[command]
+pub(crate) async fn share_export<R: Runtime>(
+    app: AppHandle<R>,
+    file_name: String,
+) -> Result<()> {
+    app.capture().share_export(&file_name).await
+}
+
+/// Saves a T6 export package through the Storage Access Framework
+/// (`ACTION_CREATE_DOCUMENT`). No `resolveActivity` pre-check: on Android
+/// 11+ package visibility hides the picker without a `<queries>` entry.
+#[command]
+pub(crate) async fn save_export<R: Runtime>(
+    app: AppHandle<R>,
+    file_name: String,
+) -> Result<TestSaveReport> {
+    app.capture().save_export(&file_name).await
+}
+
 #[command]
 pub(crate) async fn list_recordings<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecordingInfo>> {
     app.capture().list_recordings().await

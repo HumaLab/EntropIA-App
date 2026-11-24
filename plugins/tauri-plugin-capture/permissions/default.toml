@@ -27,4 +27,6 @@ permissions = [
     "allow-share-test-zip",
     "allow-save-test-zip",
     "allow-delete-test-data",
+    "allow-share-export",
+    "allow-save-export",
 ]

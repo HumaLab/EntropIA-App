@@ -23,6 +23,8 @@ const COMMANDS: &[&str] = &[
     "share_test_zip",
     "save_test_zip",
     "delete_test_data",
+    "share_export",
+    "save_export",
 ];
 
 fn main() {

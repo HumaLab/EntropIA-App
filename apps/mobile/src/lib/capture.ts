@@ -194,3 +194,24 @@ export function editPhoto(srcPath: string, options?: EditOptions): Promise<Edite
     quality: options?.quality ?? null,
   });
 }
+
+export interface ExportSaveReport {
+  bytesWritten: number;
+  elapsedMs: number;
+}
+
+/**
+ * T6 Export (S2f): share the v1 package from `cache/export/` through the
+ * Android share sheet (FileProvider). The zip stays when the sheet returns.
+ */
+export function shareExport(fileName: string): Promise<void> {
+  return invoke<void>("plugin:capture|share_export", { fileName });
+}
+
+/**
+ * T6 Export (S2f): save the v1 package through SAF
+ * (`ACTION_CREATE_DOCUMENT`). No `resolveActivity` pre-check (phase-0 fix).
+ */
+export function saveExport(fileName: string): Promise<ExportSaveReport> {
+  return invoke<ExportSaveReport>("plugin:capture|save_export", { fileName });
+}

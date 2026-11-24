@@ -1,6 +1,7 @@
 use tauri::Manager;
 
-mod store;
+pub mod export;
+pub mod store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,6 +19,9 @@ pub fn run() {
                 .expect("files dir");
             let db_path = app_data.join("entropia.db");
             let store = store::Store::open(&db_path, &files_dir).expect("open store");
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                store.set_cache_dir(&cache_dir);
+            }
             app.manage(store);
             Ok(())
         })
@@ -45,6 +49,8 @@ pub fn run() {
             store::commands::store_get_export,
             store::commands::store_confirm_receipt,
             store::commands::store_bulk_delete_candidates,
+            export::commands::export_plan,
+            export::commands::export_build,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -13,6 +13,7 @@
   import DocumentScreen from "./lib/DocumentScreen.svelte";
   import InterviewScreen from "./lib/InterviewScreen.svelte";
   import PhotoScreen from "./lib/PhotoScreen.svelte";
+  import ExportScreen from "./lib/ExportScreen.svelte";
   import { currentStrings } from "./lib/i18n";
   import { captureDocumentSession, capturePhoto } from "./lib/capture";
   import { isCancelled } from "./lib/items";
@@ -385,7 +386,7 @@
         <h2>{detail.name}</h2>
         <p>{s.spaceUsed}: {formatSpace(detail.spaceBytes)}</p>
         {#if route.screen === "export"}
-          <p class="placeholder">{s.exportPlaceholder}</p>
+          <ExportScreen batchId={detail.id} />
         {:else}
           <div class="buttons">
             <button

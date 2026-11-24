@@ -9,4 +9,4 @@ pub mod models;
 #[cfg(test)]
 mod tests;
 
-pub use logic::Store;
+pub use logic::{ConsentUpdate, Store};

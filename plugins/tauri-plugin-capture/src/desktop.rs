@@ -132,4 +132,12 @@ impl<R: Runtime> Capture<R> {
     pub async fn delete_test_data(&self) -> Result<TestDeleteReport> {
         Self::unsupported().await
     }
+
+    pub async fn share_export(&self, _file_name: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn save_export(&self, _file_name: &str) -> Result<TestSaveReport> {
+        Self::unsupported().await
+    }
 }

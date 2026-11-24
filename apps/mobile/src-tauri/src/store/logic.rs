@@ -41,6 +41,7 @@ pub struct ConsentUpdate {
 pub struct Store {
     conn: Mutex<Connection>,
     files_dir: PathBuf,
+    cache_dir: Mutex<Option<PathBuf>>,
 }
 
 fn now_rfc3339() -> String {
@@ -224,10 +225,11 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             files_dir: files_dir.to_path_buf(),
+            cache_dir: Mutex::new(None),
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub fn open_in_memory(files_dir: &Path) -> StoreResult<Self> {
         std::fs::create_dir_all(files_dir)
             .map_err(|e| format!("cannot create files dir: {e}"))?;
@@ -238,7 +240,30 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             files_dir: files_dir.to_path_buf(),
+            cache_dir: Mutex::new(None),
         })
+    }
+
+    /// Directory for export zips (`cache/export`). The store keeps it only
+    /// to validate `record_export` and to count export zips in space used:
+    /// T6 writes the package to the app cache dir, not to `files_dir`.
+    pub fn set_cache_dir(&self, dir: &Path) {
+        if let Ok(mut guard) = self.cache_dir.lock() {
+            *guard = Some(dir.to_path_buf());
+        }
+    }
+
+    pub fn files_dir(&self) -> PathBuf {
+        self.files_dir.clone()
+    }
+
+    pub fn cache_dir(&self) -> Option<PathBuf> {
+        self.cache_dir.lock().map(|g| g.clone()).unwrap_or(None)
+    }
+
+    pub fn get_batch(&self, id: &str) -> StoreResult<Batch> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        self.get_batch_locked(&conn, id)
     }
 
     // -- batches --------------------------------------------------------
@@ -330,6 +355,14 @@ impl Store {
                 let abs = self.files_dir.join(&zip);
                 if let Ok(meta) = std::fs::metadata(&abs) {
                     space += meta.len();
+                    continue;
+                }
+                // T6 packages live in cache/export; they pin the batch too.
+                if let Some(cache) = self.cache_dir.lock().map(|g| g.clone()).unwrap_or(None) {
+                    let cabs = cache.join(&zip);
+                    if let Ok(meta) = std::fs::metadata(&cabs) {
+                        space += meta.len();
+                    }
                 }
             }
             out.push(BatchSummary {
@@ -1141,9 +1174,18 @@ impl Store {
         let mut unique: Vec<String> = item_ids;
         unique.sort();
         unique.dedup();
-        // The zip the exporter just wrote must already sit in the files dir.
+        // The zip the exporter just wrote must already sit in the files dir
+        // (T1) or in the cache export dir (T6 packages live in cache/export).
         let zip_abs = self.files_dir.join(zip_rel_path);
-        if !zip_abs.is_file() {
+        let in_files = zip_abs.is_file();
+        let in_cache = self
+            .cache_dir
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or(None)
+            .map(|cache| cache.join(zip_rel_path).is_file())
+            .unwrap_or(false);
+        if !in_files && !in_cache {
             return Err("export zip is missing from the app files dir".to_string());
         }
         let conn = self.conn.lock().map_err(lock_err)?;
