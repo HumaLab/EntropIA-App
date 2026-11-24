@@ -3,6 +3,7 @@
   import { capturePhoto, editPhoto, previewPhoto, type EditOptions } from "./capture";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import { parseCaptureLocation } from "./gps";
@@ -114,65 +115,99 @@
     {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
-  {#if error}
-    <p class="error" role="alert">{error}</p>
+  {#if error && !editing}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
   {/if}
   {#if gpsNotice}
-    <p class="hint" role="status">{gpsNotice}</p>
+    <div class="banner banner-warning" role="status">
+      <Icon name="warning" size={18} /><span>{gpsNotice}</span>
+    </div>
   {/if}
   {#if !original()}
-    <div class="buttons">
-      <button onclick={() => void takePhoto()} disabled={busy}>{s.takePhoto}</button>
-    </div>
+    <button
+      type="button"
+      class="btn btn-secondary capture-btn"
+      onclick={() => void takePhoto()}
+      disabled={busy}
+    >
+      <Icon name="photo" size={20} />{s.takePhoto}
+    </button>
   {:else}
     {@const shown = edited() ?? original()}
+    {@const badge = edited() ? s.editedBadge : s.originalBadge}
     {#if thumbsLoading}
-      <p>{s.thumbnailLoading}</p>
+      <p class="loading" role="status">{s.thumbnailLoading}</p>
     {/if}
-    {#if shown && thumbs[shown.relPath]}
-      <button type="button" class="zoom" onclick={() => (viewerOpen = true)} aria-label={s.viewPhoto}>
-        <img
-          src={thumbs[shown.relPath]}
-          alt={`${resolveItemTitle(item.itemType, null, lang)} (${edited() ? s.editedBadge : s.originalBadge})`}
-        />
-      </button>
-    {/if}
-    <p class="badges">
-      {#if edited()}
-        <span>{s.editedBadge}</span>
-      {:else}
-        <span>{s.originalBadge}</span>
-      {/if}
-    </p>
-    <div class="buttons">
-      <button
-        onclick={() => {
-          editing = !editing;
-        }}
-        disabled={busy}>{s.editPage}</button
-      >
-      <ItemDelete
-        itemId={item.id}
-        revision={item.revision}
-        batchId={item.batchId}
-        label={s.deletePhotoItem}
-        onDeleted={goBatch}
-      />
-    </div>
-    {#if editing}
-      {@const editShown = edited() ?? original()}
-      <PageEditor
-        busy={busy}
-        previewSrc={editShown && thumbs[editShown.relPath] ? thumbs[editShown.relPath] : null}
-        hasPriorEdit={edited() != null}
-        onApply={(options) => void applyEdit(options)}
-        onClose={() => {
-          editing = false;
-        }}
-      />
-    {/if}
+    <ul class="list">
+      <li>
+        <button
+          type="button"
+          class="row photo-main"
+          onclick={() => (viewerOpen = true)}
+          disabled={busy || !(shown && thumbs[shown.relPath])}
+          aria-label={`${resolveItemTitle(item.itemType, null, lang)} · ${s.viewPhoto}`}
+        >
+          <span class="photo-thumb" aria-hidden="true">
+            {#if shown && thumbs[shown.relPath]}
+              <img
+                src={thumbs[shown.relPath]}
+                alt=""
+              />
+            {:else}
+              <Icon name="photo" size={28} />
+            {/if}
+          </span>
+          <span class="row-text">
+            <strong>{resolveItemTitle(item.itemType, null, lang)}</strong>
+            <small>{badge}</small>
+            <span class="chip">
+              {#if edited()}<Icon name="check" size={12} />{/if}{badge}
+            </span>
+          </span>
+          <span class="chev" aria-hidden="true"><Icon name="back" /></span>
+        </button>
+        <div class="row-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            onclick={() => {
+              editing = !editing;
+            }}
+            disabled={busy}
+            aria-label={s.editPage}
+            aria-expanded={editing}
+          >
+            <Icon name="crop" />
+          </button>
+        </div>
+        {#if editing}
+          {@const editShown = edited() ?? original()}
+          <PageEditor
+            busy={busy}
+            previewSrc={editShown && thumbs[editShown.relPath] ? thumbs[editShown.relPath] : null}
+            hasPriorEdit={edited() != null}
+            error={error}
+            onApply={(options) => void applyEdit(options)}
+            onClose={() => {
+              editing = false;
+            }}
+          />
+        {/if}
+      </li>
+    </ul>
   {/if}
   <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+  {#if original()}
+    <ItemDelete
+      itemId={item.id}
+      revision={item.revision}
+      batchId={item.batchId}
+      label={s.deletePhotoItem}
+      onDeleted={goBatch}
+    />
+  {/if}
   {#if viewerOpen}
     {@const vshown = edited() ?? original()}
     {#if vshown && thumbs[vshown.relPath]}
@@ -190,56 +225,35 @@
   .photo {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--sp-2);
   }
 
-  .meta {
-    margin: 0;
-    color: #555;
+  .capture-btn {
+    width: 100%;
   }
 
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+  .row.photo-main {
+    min-height: 88px;
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
+  .photo-thumb {
+    width: 64px;
+    height: 64px;
+    border-radius: var(--r8);
+    flex: none;
+    overflow: hidden;
+    background: var(--elevated);
+    border: 1px solid var(--hair);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
   }
 
-  .error {
-    color: #ff7a7a;
-  }
-
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
-  }
-
-  img {
-    max-width: 100%;
-    height: auto;
+  .photo-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
     display: block;
-    margin: 0.25rem 0;
-  }
-
-  .zoom {
-    padding: 0;
-    border: none;
-    background: none;
-    display: block;
-    max-width: 100%;
-  }
-
-  .zoom img {
-    margin: 0.25rem 0;
-  }
-
-  .badges {
-    margin: 0;
-    font-size: 0.85rem;
-    color: #555;
   }
 </style>

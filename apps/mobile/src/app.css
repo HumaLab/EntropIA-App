@@ -737,12 +737,11 @@ button.row:hover:not(:disabled) {
  * that are unreadable on the dark tokens above. Scoped component styles
  * beat plain global selectors on ties, so these overrides use !important
  * to keep the old screens readable until their own task lands.
- * R2 owns: DocumentScreen, PhotoScreen, PageEditor.
- * R3 owns: InterviewScreen. R4 owns: the rest.
+ * R2 done (badges retired with it): DocumentScreen, PhotoScreen,
+ * PageEditor. R3 owns: InterviewScreen. R4 owns: the rest.
  * ========================================================================== */
 .meta,
-.hint,
-.badges {
+.hint {
   color: var(--muted) !important;
 }
 

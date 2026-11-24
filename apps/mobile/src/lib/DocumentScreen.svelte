@@ -5,6 +5,7 @@
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import { parseCaptureLocation } from "./gps";
@@ -37,6 +38,7 @@
   let error = $state<string | null>(null);
   let gpsNotice = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
+  let armedDeletePageId = $state<string | null>(null);
   let viewer = $state<{ src: string; alt: string } | null>(null);
 
   function message(failure: unknown): string {
@@ -147,6 +149,7 @@
     try {
       await deletePage(pageId);
       if (editingPageId === pageId) editingPageId = null;
+      armedDeletePageId = null;
       await refresh();
     } catch (failure) {
       error = message(failure);
@@ -184,72 +187,143 @@
     {resolveItemTitle(item.itemType, null, lang)} · {s.revisionLabel} {item.revision} ·
     {formatItemDate(item.capturedAt)}
   </p>
-  <div class="buttons">
-    <button onclick={() => void capturePages()} disabled={busy}>{s.capturePages}</button>
-  </div>
-  {#if error}
-    <p class="error" role="alert">{error}</p>
+  <button
+    type="button"
+    class="btn btn-secondary capture-btn"
+    onclick={() => void capturePages()}
+    disabled={busy}
+  >
+    <Icon name="document" size={20} />{s.capturePages}
+  </button>
+  {#if error && editingPageId === null}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
   {/if}
   {#if gpsNotice}
-    <p class="hint" role="status">{gpsNotice}</p>
+    <div class="banner banner-warning" role="status">
+      <Icon name="warning" size={18} /><span>{gpsNotice}</span>
+    </div>
   {/if}
   {#if thumbsLoading}
-    <p>{s.thumbnailLoading}</p>
+    <p class="loading" role="status">{s.thumbnailLoading}</p>
   {/if}
-  <ol>
+  <ol class="list">
     {#each item.pages as page, index (page.pageId)}
       {@const edited = page.files.find((file) => file.role === "edited")}
       {@const original = page.files.find((file) => file.role === "original")}
       {@const shown = edited ?? original}
+      {@const label = pageLabel(index, item.pages.length, lang)}
+      {@const badge = edited ? s.editedBadge : s.originalBadge}
       <li>
-        <p>{pageLabel(index, item.pages.length, lang)}</p>
-        {#if shown && thumbs[shown.relPath]}
+        <button
+          type="button"
+          class="row page-main"
+          onclick={() =>
+            shown && thumbs[shown.relPath]
+              ? (viewer = {
+                  src: thumbs[shown.relPath],
+                  alt: `${label} (${badge})`,
+                })
+              : null}
+          disabled={busy || !(shown && thumbs[shown.relPath])}
+          aria-label={`${label} · ${s.viewPhoto}`}
+        >
+          <span class="page-thumb" aria-hidden="true">
+            {#if shown && thumbs[shown.relPath]}
+              <img
+                src={thumbs[shown.relPath]}
+                alt=""
+              />
+            {:else}
+              <Icon name="document" size={28} />
+            {/if}
+          </span>
+          <span class="row-text">
+            <strong>{label}</strong>
+            <small>{badge}</small>
+            <span class="chip">
+              {#if edited}<Icon name="check" size={12} />{/if}{badge}
+            </span>
+          </span>
+          <span class="chev" aria-hidden="true"><Icon name="back" /></span>
+        </button>
+        <div class="row-actions">
           <button
             type="button"
-            class="zoom"
-            onclick={() =>
-              viewer = {
-                src: thumbs[shown.relPath],
-                alt: `${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`,
-              }}
-            aria-label={s.viewPhoto}
-          >
-            <img
-              src={thumbs[shown.relPath]}
-              alt={`${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`}
-            />
-          </button>
-        {/if}
-        <p class="badges">
-          {#if edited}
-            <span>{s.editedBadge}</span>
-          {:else}
-            <span>{s.originalBadge}</span>
-          {/if}
-        </p>
-        <div class="buttons">
-          <button
-            onclick={() => void move(page.pageId, -1)}
-            disabled={busy || !canMoveUp(pageIds(), page.pageId)}>{s.moveUp}</button
-          >
-          <button
-            onclick={() => void move(page.pageId, 1)}
-            disabled={busy || !canMoveDown(pageIds(), page.pageId)}>{s.moveDown}</button
-          >
-          <button
-            onclick={() => void removePage(page.pageId)}
-            disabled={busy || item.pages.length <= 1}
-            title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
-            >{s.deletePage}</button
-          >
-          <button onclick={() => void retakePage()} disabled={busy}>{s.retakePage}</button>
-          <button
+            class="icon-btn"
             onclick={() => {
               editingPageId = editingPageId === page.pageId ? null : page.pageId;
+              armedDeletePageId = null;
             }}
-            disabled={busy}>{s.editPage}</button
+            disabled={busy}
+            aria-label={s.editPage}
+            aria-expanded={editingPageId === page.pageId}
           >
+            <Icon name="crop" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn move-up"
+            onclick={() => void move(page.pageId, -1)}
+            disabled={busy || !canMoveUp(pageIds(), page.pageId)}
+            aria-label={s.moveUp}
+          >
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn move-down"
+            onclick={() => void move(page.pageId, 1)}
+            disabled={busy || !canMoveDown(pageIds(), page.pageId)}
+            aria-label={s.moveDown}
+          >
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            onclick={() => void retakePage()}
+            disabled={busy}
+            aria-label={s.retakePage}
+          >
+            <Icon name="photo" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            onclick={() => {
+              armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
+            }}
+            disabled={busy || item.pages.length <= 1}
+            title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
+            aria-label={s.deletePage}
+            aria-expanded={armedDeletePageId === page.pageId}
+          >
+            <Icon name="trash" />
+          </button>
         </div>
+        {#if armedDeletePageId === page.pageId}
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn btn-danger"
+              onclick={() => void removePage(page.pageId)}
+              disabled={busy}
+            >
+              {s.deleteItemArmed}
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              onclick={() => (armedDeletePageId = null)}
+              disabled={busy}
+              aria-label={s.cancel}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        {/if}
         {#if editingPageId === page.pageId}
           {@const editSrc = latestFile(page)}
           <PageEditor
@@ -259,6 +333,7 @@
             previewSrc={shown && thumbs[shown.relPath] ? thumbs[shown.relPath] : null}
             srcPath={editSrc}
             hasPriorEdit={edited != null}
+            error={error}
             onApply={(options) => void applyEdit(page.pageId, options)}
             onClose={() => {
               editingPageId = null;
@@ -285,64 +360,44 @@
   .doc {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--sp-2);
   }
 
-  .meta {
-    margin: 0;
-    color: #555;
+  .capture-btn {
+    width: 100%;
   }
 
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+  .row.page-main {
+    min-height: 88px;
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
+  .page-thumb {
+    width: 64px;
+    height: 64px;
+    border-radius: var(--r8);
+    flex: none;
+    overflow: hidden;
+    background: var(--elevated);
+    border: 1px solid var(--hair);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
   }
 
-  .error {
-    color: #ff7a7a;
-  }
-
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
-  }
-
-  ol {
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
-  img {
-    max-width: 100%;
-    height: auto;
+  .page-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
     display: block;
-    margin: 0.25rem 0;
   }
 
-  .zoom {
-    padding: 0;
-    border: none;
-    background: none;
-    display: block;
-    max-width: 100%;
+  /* Move up/down reuse the back chevron, rotated (Icon renders the svg). */
+  .move-up > :global(svg) {
+    transform: rotate(90deg);
   }
 
-  .zoom img {
-    margin: 0.25rem 0;
-  }
-
-  .badges {
-    margin: 0;
-    font-size: 0.85rem;
-    color: #555;
+  .move-down > :global(svg) {
+    transform: rotate(-90deg);
   }
 </style>

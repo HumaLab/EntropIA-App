@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { currentStrings } from "./i18n";
+  import Icon from "./ui/Icon.svelte";
   import {
     clampQuadPoint,
     defaultInsetQuad,
@@ -10,7 +11,23 @@
     buildEditOptions,
     type EditMode,
   } from "./quad-editor";
-  import { parseEditFilter, type EditFilter, type Point } from "./image-edit";
+  import { parseEditFilter, type EditFilter, type Point, type Rect } from "./image-edit";
+  import {
+    clampCropRect,
+    cropRectToPercent,
+    defaultFullCrop,
+    dragCropRect,
+    type CropHandle,
+  } from "./crop-box";
+  import {
+    PX_PER_DEGREE,
+    STRAIGHTEN_MAX,
+    STRAIGHTEN_MIN,
+    angleFromDrag,
+    clampStraightenAngle,
+    formatStraightenAngle,
+    snapStraightenAngle,
+  } from "./straighten-dial";
   import { suggestCorners, type EditOptions, type EditQuad, type SuggestCornersResult } from "./capture";
 
   interface Props {
@@ -25,7 +42,7 @@
     showFilter?: boolean;
     /** Filter persisted with the page edit; re-editing shows this one. */
     initialFilter?: EditFilter;
-    /** Screen-size preview URL for the quad overlay (null hides it). */
+    /** Screen-size preview URL for the overlays (null shows a skeleton). */
     previewSrc?: string | null;
     /** Native path for `suggest_corners` (null skips the suggestion). */
     srcPath?: string | null;
@@ -33,6 +50,8 @@
     hasPriorEdit?: boolean;
     /** Prior quad for re-editing (null starts from suggestion/inset). */
     initialQuad?: EditQuad | null;
+    /** Error from the last apply (banner); null hides it. */
+    error?: string | null;
     /** Injectable for tests; defaults to the native `suggestCorners`. */
     suggestFn?: (path: string) => Promise<SuggestCornersResult>;
   }
@@ -47,21 +66,21 @@
     srcPath = null,
     hasPriorEdit = false,
     initialQuad = null,
+    error = null,
     suggestFn = suggestCorners,
   }: Props = $props();
   const s = currentStrings();
 
   let quarterTurns = $state(0);
   let straighten = $state(0);
-  let useCrop = $state(false);
+  // No crop is sent until the user drags the box: rectangle mode with
+  // no changes builds exactly the legacy EditOptions (no crop key).
+  let crop = $state<Rect>(defaultFullCrop());
+  let cropTouched = $state(false);
   // The editor instance is recreated on every open, so the initial
   // filter is read once (untrack: later prop identity must not reset
   // the user's in-progress choice).
   let filter = $state<EditFilter>(untrack(() => parseEditFilter(initialFilter)));
-  let cropX = $state(0);
-  let cropY = $state(0);
-  let cropW = $state(100);
-  let cropH = $state(100);
 
   // T10 S6c perspective state. The prior quad (re-edit) wins; otherwise
   // the suggestion preloads the handles; otherwise the inset default.
@@ -72,19 +91,42 @@
   let suggesting = $state(false);
   let suggestTried = $state(false);
   let dragged = $state<number | null>(null);
-  let previewBox: HTMLDivElement | null = $state(null);
+  let stageEl: HTMLDivElement | null = $state(null);
+
+  interface CropDrag {
+    handle: CropHandle;
+    startX: number;
+    startY: number;
+    startRect: Rect;
+    pointerId: number;
+  }
+  let cropDrag = $state<CropDrag | null>(null);
+
+  interface RulerDrag {
+    x0: number;
+    a0: number;
+    pointerId: number;
+  }
+  let rulerDrag = $state<RulerDrag | null>(null);
+
+  const RULER_TICKS: number[] = Array.from({ length: 61 }, (_, i) => -15 + i * 0.5);
+
+  function seedQuad(): [Point, Point, Point, Point] {
+    if (initialQuad) {
+      try {
+        const pts = pointsFromEditQuad(initialQuad);
+        if (isUsableQuad(pts)) return pts;
+      } catch {
+        // Fall through to the inset default on malformed input.
+      }
+    }
+    return defaultInsetQuad();
+  }
 
   // Seed from the prior quad (re-edit) when provided.
   $effect(() => {
     if (initialQuad) {
-      try {
-        const pts = pointsFromEditQuad(initialQuad);
-        if (isUsableQuad(pts)) {
-          quad = pts;
-        }
-      } catch {
-        // Keep the inset default on malformed input.
-      }
+      quad = seedQuad();
     }
   });
 
@@ -123,23 +165,88 @@
   });
 
   function enterPerspective(): void {
+    if (!previewSrc) return;
     mode = "perspective";
     if (!userDragged && !suggestTried && !hasPriorEdit && srcPath) {
       void runSuggestion();
     }
   }
 
-  function pointFromEvent(event: PointerEvent): Point | null {
-    if (!previewBox) return null;
-    const rect = previewBox.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
-    return clampQuadPoint({ x, y });
+  function resetAll(): void {
+    quarterTurns = 0;
+    straighten = 0;
+    crop = defaultFullCrop();
+    cropTouched = false;
+    filter = parseEditFilter(initialFilter);
+    mode = "rectangle";
+    quad = seedQuad();
+    fromSuggestion = false;
+    userDragged = false;
+    dragged = null;
+    cropDrag = null;
+    rulerDrag = null;
   }
 
-  function onHandlePointerDown(index: number, event: PointerEvent): void {
+  function stagePoint(event: PointerEvent): { x: number; y: number } | null {
+    if (!stageEl) return null;
+    const rect = stageEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: (event.clientX - rect.left) / rect.width,
+      y: (event.clientY - rect.top) / rect.height,
+    };
+  }
+
+  function onCropHandleDown(handle: CropHandle, event: PointerEvent): void {
+    if (busy || !previewSrc) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const p = stagePoint(event);
+    if (!p) return;
+    cropDrag = {
+      handle,
+      startX: p.x,
+      startY: p.y,
+      startRect: { ...crop },
+      pointerId: event.pointerId,
+    };
+    try {
+      (event.currentTarget as HTMLElement)?.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture is best-effort (mouse vs touch).
+    }
+  }
+
+  function onCropMove(event: PointerEvent): void {
+    if (!cropDrag || event.pointerId !== cropDrag.pointerId) return;
+    const p = stagePoint(event);
+    if (!p) return;
+    const next = dragCropRect(
+      cropDrag.startRect,
+      cropDrag.handle,
+      p.x - cropDrag.startX,
+      p.y - cropDrag.startY,
+    );
+    const changed =
+      next.x !== crop.x ||
+      next.y !== crop.y ||
+      next.width !== crop.width ||
+      next.height !== crop.height;
+    if (changed) {
+      crop = next;
+      // A tap without travel leaves the rect untouched, so no crop
+      // is sent: rectangle mode with no changes stays legacy-clean.
+      cropTouched = true;
+    }
+  }
+
+  function onCropUp(event: PointerEvent): void {
+    if (cropDrag && event.pointerId === cropDrag.pointerId) cropDrag = null;
+  }
+
+  function onQuadHandleDown(index: number, event: PointerEvent): void {
     if (busy) return;
+    event.preventDefault();
     userDragged = true;
     fromSuggestion = false;
     dragged = index;
@@ -148,26 +255,69 @@
     } catch {
       // Pointer capture is best-effort (mouse vs touch).
     }
-    const p = pointFromEvent(event);
+    const p = stagePoint(event);
     if (p) {
       const next = [...quad] as [Point, Point, Point, Point];
-      next[index] = p;
+      next[index] = clampQuadPoint(p);
       quad = next;
     }
   }
 
-  function onHandlePointerMove(index: number, event: PointerEvent): void {
+  function onQuadMove(index: number, event: PointerEvent): void {
     if (dragged !== index) return;
-    const p = pointFromEvent(event);
+    const p = stagePoint(event);
     if (p) {
       const next = [...quad] as [Point, Point, Point, Point];
-      next[index] = p;
+      next[index] = clampQuadPoint(p);
       quad = next;
     }
   }
 
-  function onHandlePointerUp(index: number): void {
+  function onQuadUp(index: number): void {
     if (dragged === index) dragged = null;
+  }
+
+  function onRulerDown(event: PointerEvent): void {
+    if (busy || !previewSrc) return;
+    event.preventDefault();
+    rulerDrag = { x0: event.clientX, a0: straighten, pointerId: event.pointerId };
+    try {
+      (event.currentTarget as HTMLElement)?.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture is best-effort (mouse vs touch).
+    }
+  }
+
+  function onRulerMove(event: PointerEvent): void {
+    if (!rulerDrag || event.pointerId !== rulerDrag.pointerId) return;
+    straighten = angleFromDrag(rulerDrag.a0, event.clientX - rulerDrag.x0, PX_PER_DEGREE);
+  }
+
+  function onRulerUp(event: PointerEvent): void {
+    if (!rulerDrag || event.pointerId !== rulerDrag.pointerId) return;
+    rulerDrag = null;
+    // Encaje al centro: release inside ±0.5° snaps back to 0.
+    straighten = snapStraightenAngle(straighten);
+  }
+
+  function onRulerKeyDown(event: KeyboardEvent): void {
+    if (busy || !previewSrc) return;
+    const step = event.shiftKey ? 2 : 0.5;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = straighten - step;
+    else if (event.key === "ArrowRight") next = straighten + step;
+    else if (event.key === "Home") next = 0;
+    if (next === null) return;
+    event.preventDefault();
+    straighten = clampStraightenAngle(Math.round(next * 2) / 2);
+  }
+
+  function rotateLeft(): void {
+    quarterTurns = (quarterTurns + 3) % 4;
+  }
+
+  function rotateRight(): void {
+    quarterTurns = (quarterTurns + 1) % 4;
   }
 
   function quadPointsAttr(): string {
@@ -175,14 +325,18 @@
   }
 
   let quadOk = $derived(isUsableQuad(quad));
+  let totalRotation = $derived(quarterTurns * 90 + straighten);
+  // Without a preview only quarter-turn rotation applies (rect stays
+  // the full image); perspective needs visible corners to drag.
+  let canApply = $derived(mode === "perspective" ? quadOk && previewSrc != null : true);
 
   function submit(): void {
     const options = buildEditOptions({
       mode,
       rotationDegrees: quarterTurns * 90,
       straightenDegrees: straighten || 0,
-      useCrop,
-      crop: { x: cropX, y: cropY, width: cropW, height: cropH },
+      useCrop: cropTouched,
+      crop: cropRectToPercent(clampCropRect(crop)),
       quad,
       filter,
       showFilter,
@@ -193,239 +347,422 @@
     if (mode === "perspective" && !quadOk) return;
     onApply(options);
   }
+
+  const CROP_HANDLES: CropHandle[] = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
 </script>
 
-<div class="editor">
-  <div class="row" role="group" aria-label={s.editMode}>
-    <button
-      type="button"
-      disabled={busy}
-      aria-pressed={mode === "rectangle"}
-      class:active={mode === "rectangle"}
-      onclick={() => (mode = "rectangle")}>{s.editModeRect}</button
+<section class="editor" aria-label={s.editPage}>
+  <header class="topbar editor-top">
+    <button type="button" class="icon-btn" onclick={onClose} disabled={busy} aria-label={s.cancel}>
+      <Icon name="close" />
+    </button>
+    <div class="topbar-text">
+      <strong>{s.editPage}</strong>
+      <small>{s.originalKept}</small>
+    </div>
+  </header>
+
+  {#if previewSrc}
+    <div class="seg" role="group" aria-label={s.editMode}>
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={mode === "rectangle"}
+        onclick={() => (mode = "rectangle")}>{s.editModeRect}</button
+      >
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={mode === "perspective"}
+        onclick={enterPerspective}>{s.editModePersp}</button
+      >
+    </div>
+    <div
+      class="ed-stage"
+      class:dragging={cropDrag !== null || dragged !== null || rulerDrag !== null}
+      bind:this={stageEl}
     >
-    <button
-      type="button"
-      disabled={busy}
-      aria-pressed={mode === "perspective"}
-      class:active={mode === "perspective"}
-      onclick={enterPerspective}>{s.editModePersp}</button
-    >
-  </div>
-  <div class="row">
-    <button
-      type="button"
-      disabled={busy}
-      onclick={() => {
-        quarterTurns = (quarterTurns + 1) % 4;
-      }}>{s.rotate90} ({quarterTurns * 90}°)</button
-    >
-    <button type="button" disabled={busy} onclick={() => (quarterTurns = 0)}>0°</button>
-  </div>
-  <label>
-    {s.straighten}
-    <input
-      type="number"
-      min="-15"
-      max="15"
-      step="0.5"
-      bind:value={straighten}
-      disabled={busy}
-    />
-  </label>
-  {#if mode === "rectangle"}
-    <label class="check">
-      <input type="checkbox" bind:checked={useCrop} disabled={busy} />
-      {s.useCrop}
-    </label>
-    {#if useCrop}
-      <div class="grid">
-        <label>{s.cropX}<input type="number" min="0" max="100" bind:value={cropX} disabled={busy} /></label>
-        <label>{s.cropY}<input type="number" min="0" max="100" bind:value={cropY} disabled={busy} /></label>
-        <label>{s.cropW}<input type="number" min="1" max="100" bind:value={cropW} disabled={busy} /></label>
-        <label>{s.cropH}<input type="number" min="1" max="100" bind:value={cropH} disabled={busy} /></label>
+      <div class="ed-rot" style={`transform: rotate(${totalRotation}deg);`}>
+        <img
+          src={previewSrc}
+          alt=""
+          draggable="false"
+          class:filter-enhanced={showFilter && filter === "enhanced"}
+          class:filter-bw={showFilter && filter === "bw"}
+        />
       </div>
-    {/if}
-  {:else}
-    <p class="hint">{s.quadHint}</p>
-    {#if suggesting}
-      <p class="hint" role="status">{s.suggestingCorners}</p>
-    {:else if fromSuggestion}
-      <p class="hint" role="status">{s.cornersSuggested}</p>
-    {/if}
-    {#if previewSrc}
-      <div class="preview" bind:this={previewBox}>
-        <img src={previewSrc} alt="" draggable="false" />
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <polygon points={quadPointsAttr()} class="quad" />
-          {#each quad as corner, i}
-            <circle cx={corner.x * 100} cy={corner.y * 100} r="1.2" class="dot" />
+      {#if mode === "rectangle"}
+        {@const box = clampCropRect(crop)}
+        <div
+          class="shade"
+          style={`left:0;top:0;width:100%;height:${(box.y * 100).toFixed(2)}%;`}
+          aria-hidden="true"
+        ></div>
+        <div
+          class="shade"
+          style={`left:0;top:${((box.y + box.height) * 100).toFixed(2)}%;width:100%;bottom:0;`}
+          aria-hidden="true"
+        ></div>
+        <div
+          class="shade"
+          style={`left:0;top:${(box.y * 100).toFixed(2)}%;width:${(box.x * 100).toFixed(2)}%;height:${(box.height * 100).toFixed(2)}%;`}
+          aria-hidden="true"
+        ></div>
+        <div
+          class="shade"
+          style={`left:${((box.x + box.width) * 100).toFixed(2)}%;top:${(box.y * 100).toFixed(2)}%;right:0;height:${(box.height * 100).toFixed(2)}%;`}
+          aria-hidden="true"
+        ></div>
+        <div
+          class="crop"
+          style={`left:${(box.x * 100).toFixed(2)}%;top:${(box.y * 100).toFixed(2)}%;width:${(box.width * 100).toFixed(2)}%;height:${(box.height * 100).toFixed(2)}%;`}
+        >
+          <div
+            class="crop-body"
+            role="presentation"
+            onpointerdown={(event) => onCropHandleDown("move", event)}
+            onpointermove={onCropMove}
+            onpointerup={onCropUp}
+            onpointercancel={onCropUp}
+          ></div>
+          <div class="grid" aria-hidden="true"></div>
+          {#each CROP_HANDLES as handle (handle)}
+            <button
+              type="button"
+              class="h"
+              class:edge={handle === "n" || handle === "s" || handle === "e" || handle === "w"}
+              data-h={handle}
+              disabled={busy}
+              aria-label={s.cropHint}
+              onpointerdown={(event) => onCropHandleDown(handle, event)}
+              onpointermove={onCropMove}
+              onpointerup={onCropUp}
+              onpointercancel={onCropUp}
+            ><i aria-hidden="true"></i></button>
           {/each}
+        </div>
+      {:else}
+        <svg class="persp" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points={quadPointsAttr()} vector-effect="non-scaling-stroke" />
         </svg>
-        {#each quad as corner, i}
+        {#each quad as corner, i (i)}
           <button
             type="button"
-            class="handle"
+            class="pp"
             class:dragged={dragged === i}
             style={`left: ${(corner.x * 100).toFixed(2)}%; top: ${(corner.y * 100).toFixed(2)}%;`}
             disabled={busy}
             aria-label={`E${i + 1} ${(corner.x * 100).toFixed(0)}%, ${(corner.y * 100).toFixed(0)}%`}
-            onpointerdown={(event) => onHandlePointerDown(i, event)}
-            onpointermove={(event) => onHandlePointerMove(i, event)}
-            onpointerup={() => onHandlePointerUp(i)}
-            onpointercancel={() => onHandlePointerUp(i)}
-          >{i + 1}</button>
+            onpointerdown={(event) => onQuadHandleDown(i, event)}
+            onpointermove={(event) => onQuadMove(i, event)}
+            onpointerup={() => onQuadUp(i)}
+            onpointercancel={() => onQuadUp(i)}
+          ><i aria-hidden="true"></i></button>
         {/each}
         {#if dragged !== null && previewSrc}
           {@const loupeCorner = quad[dragged]}
           <div
             class="loupe"
             style={`
-              background-image: url(\"${previewSrc}\");
+              background-image: url("${previewSrc}");
               background-position: ${(loupeCorner.x * 100).toFixed(1)}% ${(loupeCorner.y * 100).toFixed(1)}%;
             `}
             aria-hidden="true"
-          ></div>
+          ><span class="loupe-tx">x {(loupeCorner.x * 100).toFixed(0)} · y {(loupeCorner.y * 100).toFixed(0)}</span></div>
         {/if}
-      </div>
-    {:else}
-      <div class="grid">
-        {#each quad as corner, i}
-          <label>E{i + 1} x<input type="number" min="0" max="100" step="0.5" value={(corner.x * 100).toFixed(1)} disabled={busy} oninput={(e) => {
-            const v = parseFloat((e.currentTarget as HTMLInputElement).value);
-            if (!Number.isNaN(v)) {
-              const next = [...quad] as [Point, Point, Point, Point];
-              next[i] = clampQuadPoint({ x: v / 100, y: next[i].y });
-              quad = next;
-              userDragged = true;
-              fromSuggestion = false;
-            }
-          }} /></label>
-          <label>E{i + 1} y<input type="number" min="0" max="100" step="0.5" value={(corner.y * 100).toFixed(1)} disabled={busy} oninput={(e) => {
-            const v = parseFloat((e.currentTarget as HTMLInputElement).value);
-            if (!Number.isNaN(v)) {
-              const next = [...quad] as [Point, Point, Point, Point];
-              next[i] = clampQuadPoint({ x: next[i].x, y: v / 100 });
-              quad = next;
-              userDragged = true;
-              fromSuggestion = false;
-            }
-          }} /></label>
+      {/if}
+      {#if mode === "rectangle"}
+        <p class="ed-hint">{s.cropHint}</p>
+      {:else if suggesting}
+        <p class="ed-hint" role="status">{s.suggestingCorners}</p>
+      {:else if fromSuggestion}
+        <p class="ed-hint" role="status">{s.cornersSuggested}</p>
+      {:else}
+        <p class="ed-hint">{s.quadHint}</p>
+      {/if}
+    </div>
+  {:else}
+    <div class="ed-stage ed-empty">
+      <div class="skeleton" aria-hidden="true"></div>
+      <p class="loading" role="status">{s.previewLoading}</p>
+    </div>
+  {/if}
+
+  {#if error}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
+  {/if}
+  {#if mode === "perspective" && previewSrc && !quadOk}
+    <p class="form-error" role="alert">{s.quadInvalid}</p>
+  {/if}
+
+  <div class="ruler-block">
+    <div class="ruler-head">
+      <span id="ruler-label">{s.straighten} · {s.straightenHint}</span>
+      <output for="ruler" class:snap={straighten === 0} aria-live="polite"
+        >{formatStraightenAngle(straighten)}</output
+      >
+    </div>
+    <div
+      id="ruler"
+      class="ruler"
+      class:disabled={!previewSrc}
+      role="slider"
+      tabindex={previewSrc ? 0 : -1}
+      aria-labelledby="ruler-label"
+      aria-valuemin={STRAIGHTEN_MIN}
+      aria-valuemax={STRAIGHTEN_MAX}
+      aria-valuenow={straighten}
+      aria-valuetext={`${formatStraightenAngle(straighten)}`}
+      aria-disabled={!previewSrc || busy ? "true" : undefined}
+      onpointerdown={onRulerDown}
+      onpointermove={onRulerMove}
+      onpointerup={onRulerUp}
+      onpointercancel={onRulerUp}
+      onkeydown={onRulerKeyDown}
+    >
+      <div
+        class="ticks"
+        style={`transform: translateX(${(-straighten * PX_PER_DEGREE).toFixed(1)}px);`}
+        aria-hidden="true"
+      >
+        {#each RULER_TICKS as tick (tick)}
+          {@const major = tick % 2 === 0}
+          {@const zero = tick === 0}
+          <span class="tick" class:major class:zero>
+            <i></i>
+            {#if tick % 5 === 0}<em>{tick}°</em>{/if}
+          </span>
         {/each}
       </div>
-    {/if}
-    {#if !quadOk}
-      <p class="error" role="alert">{s.quadInvalid}</p>
-    {/if}
-  {/if}
-  {#if showFilter}
-    <fieldset>
-      <legend>{s.filterLabel}</legend>
-      <label class="check">
-        <input type="radio" name="edit-filter" value="original" bind:group={filter} disabled={busy} />
-        {s.filterOriginal}
-      </label>
-      <label class="check">
-        <input type="radio" name="edit-filter" value="enhanced" bind:group={filter} disabled={busy} />
-        {s.filterEnhanced}
-      </label>
-      <label class="check">
-        <input type="radio" name="edit-filter" value="bw" bind:group={filter} disabled={busy} />
-        {s.filterBw}
-      </label>
-    </fieldset>
-  {/if}
-  <div class="row">
-    <button type="button" disabled={busy || (mode === "perspective" && !quadOk)} onclick={submit}>{s.applyEdit}</button>
-    <button type="button" disabled={busy} onclick={onClose}>{s.cancel}</button>
+      <span class="needle" aria-hidden="true"></span>
+    </div>
   </div>
-</div>
+
+  <div class="rot-row">
+    <button type="button" disabled={busy} onclick={rotateLeft} aria-label={s.rotateLeft}>
+      <Icon name="rotate-left" size={20} /><span>{s.rotateLeft}</span>
+    </button>
+    <button type="button" disabled={busy} onclick={rotateRight} aria-label={s.rotateRight}>
+      <span>{s.rotateRight}</span><Icon name="rotate-right" size={20} />
+    </button>
+  </div>
+
+  {#if showFilter}
+    <div class="chips" role="group" aria-label={s.filterLabel}>
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={filter === "original"}
+        onclick={() => (filter = "original")}>{s.filterOriginal}</button
+      >
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={filter === "enhanced"}
+        onclick={() => (filter = "enhanced")}>{s.filterEnhanced}</button
+      >
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={filter === "bw"}
+        onclick={() => (filter = "bw")}>{s.filterBw}</button
+      >
+    </div>
+  {/if}
+
+  <div class="edit-foot">
+    <button type="button" class="btn btn-ghost" disabled={busy} onclick={resetAll}>
+      {s.resetEdit}
+    </button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      disabled={busy || !canApply}
+      onclick={submit}
+    >
+      <Icon name="check" size={20} />{s.applyEdit}
+    </button>
+  </div>
+  {#if busy}
+    <p class="loading" role="status">{s.applyingEdit}</p>
+  {/if}
+</section>
 
 <style>
   .editor {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    border: 1px solid #ccc;
-    padding: 0.5rem;
-    margin-top: 0.5rem;
+    gap: var(--sp-2);
+    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: var(--r12);
+    padding: var(--sp-3);
+    margin-top: var(--sp-2);
   }
 
-  .row {
+  .editor-top {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  /* ---- mode segmented ---- */
+  .seg {
     display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+    background: var(--ambient);
+    border: 1px solid var(--hair);
+    border-radius: var(--rfull);
+    padding: 4px;
+    gap: 4px;
   }
 
-  .grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
+  .seg button {
+    flex: 1;
+    border: 0;
+    border-radius: var(--rfull);
+    background: transparent;
+    color: var(--muted);
+    min-height: var(--touch-min);
+    font-size: var(--fs-base);
+    font-weight: 600;
+    cursor: pointer;
+    padding: var(--sp-2);
   }
 
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
+  .seg button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--text);
+    box-shadow: 0 0 0 1px rgba(154, 164, 199, 0.35) inset;
   }
 
-  .check {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  fieldset {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    border: 1px solid #ccc;
-    padding: 0.5rem;
-    margin: 0;
-  }
-
-  fieldset label {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  input {
-    padding: 0.5rem;
-    font-size: 1rem;
-  }
-
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-  }
-
-  button.active {
-    outline: 2px solid currentColor;
-  }
-
-  .hint {
-    margin: 0;
-    font-size: 0.85rem;
-    color: #555;
-  }
-
-  .error {
-    color: #ff7a7a;
-  }
-
-  .preview {
+  /* ---- stage: full-bleed image with overlays, dimmed outside ---- */
+  .ed-stage {
     position: relative;
+    border-radius: var(--r10);
+    overflow: hidden;
+    background: #101319;
+    border: 1px solid var(--hair);
     touch-action: none;
-    user-select: none;
   }
 
-  .preview img {
+  .ed-rot {
+    transition: transform var(--dur-fast) ease-out;
+  }
+
+  .ed-rot img {
     display: block;
     width: 100%;
     height: auto;
     pointer-events: none;
+    user-select: none;
   }
 
-  .preview svg {
+  .ed-rot img.filter-enhanced {
+    filter: contrast(1.12) saturate(1.18) brightness(1.05);
+  }
+
+  .ed-rot img.filter-bw {
+    filter: grayscale(1) contrast(1.1) brightness(1.03);
+  }
+
+  .ed-empty {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-4);
+    min-height: 240px;
+    align-content: center;
+  }
+
+  .ed-empty .skeleton {
+    min-height: 160px;
+  }
+
+  .ed-empty .loading {
+    text-align: center;
+  }
+
+  .shade {
+    position: absolute;
+    background: rgba(4, 5, 8, 0.62);
+    pointer-events: none;
+  }
+
+  .crop {
+    position: absolute;
+    border: 2px solid var(--accent);
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(7, 8, 12, 0.6);
+    touch-action: none;
+  }
+
+  .crop-body {
+    position: absolute;
+    inset: 0;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .crop .grid {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity var(--dur-fast);
+    pointer-events: none;
+    background:
+      linear-gradient(rgba(178, 187, 216, 0.55) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(178, 187, 216, 0.55) 1px, transparent 1px);
+    background-size: 33.34% 33.34%;
+  }
+
+  .ed-stage.dragging .crop .grid {
+    opacity: 1;
+  }
+
+  .h {
+    position: absolute;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    cursor: grab;
+    background: transparent;
+    border: 0;
+    border-radius: var(--r8);
+    padding: 0;
+    min-height: var(--touch-min);
+  }
+
+  .h i {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--accent);
+    border: 2px solid #07080c;
+    box-shadow: 0 0 0 1px var(--accent);
+    pointer-events: none;
+  }
+
+  .h.edge i {
+    border-radius: 9px;
+  }
+
+  .h[data-h="nw"] { left: -24px; top: -24px; }
+  .h[data-h="ne"] { right: -24px; top: -24px; }
+  .h[data-h="sw"] { left: -24px; bottom: -24px; }
+  .h[data-h="se"] { right: -24px; bottom: -24px; }
+  .h[data-h="n"] { left: 50%; top: -24px; transform: translateX(-50%); }
+  .h[data-h="s"] { left: 50%; bottom: -24px; transform: translateX(-50%); }
+  .h[data-h="w"] { left: -24px; top: 50%; transform: translateY(-50%); }
+  .h[data-h="e"] { right: -24px; top: 50%; transform: translateY(-50%); }
+
+  .h:hover:not(:disabled) {
+    border-color: transparent;
+  }
+
+  .persp {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -433,50 +770,263 @@
     pointer-events: none;
   }
 
-  .preview .quad {
-    fill: rgba(0, 128, 255, 0.12);
-    stroke: #08f;
-    stroke-width: 0.8;
-    vector-effect: non-scaling-stroke;
+  .persp polygon {
+    fill: rgba(154, 164, 199, 0.1);
+    stroke: var(--accent);
+    stroke-width: 2;
   }
 
-  .preview .dot {
-    fill: #08f;
-  }
-
-  .handle {
+  .pp {
     position: absolute;
     transform: translate(-50%, -50%);
-    min-width: 44px;
-    min-height: 44px;
-    width: 44px;
-    height: 44px;
-    padding: 0;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 0;
     border-radius: 50%;
-    border: 2px solid #08f;
-    background: rgba(255, 255, 255, 0.9);
-    color: #000;
-    font-weight: bold;
+    padding: 0;
     touch-action: none;
     cursor: grab;
   }
 
-  .handle.dragged {
-    background: #08f;
-    color: #fff;
-    cursor: grabbing;
+  .pp i {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #07080c;
+    box-shadow:
+      0 0 0 1px var(--accent),
+      0 0 0 7px rgba(154, 164, 199, 0.18);
+    pointer-events: none;
+  }
+
+  .pp.dragged i {
+    background: var(--accent-hover);
   }
 
   .loupe {
     position: absolute;
-    left: 0.5rem;
-    top: 0.5rem;
-    width: 96px;
-    height: 96px;
-    border: 2px solid #08f;
+    left: var(--sp-2);
+    top: var(--sp-2);
+    width: 104px;
+    height: 104px;
+    border: 2px solid var(--accent-hover);
     border-radius: 50%;
     background-repeat: no-repeat;
     background-size: 200% 200%;
+    background-color: #0a0c11;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     pointer-events: none;
+    z-index: 5;
+  }
+
+  .loupe-tx {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 6px;
+    text-align: center;
+    font-size: 10px;
+    color: #fff;
+    text-shadow: 0 1px 3px #000;
+  }
+
+  .ed-hint {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: #f0e7d2;
+    background: rgba(7, 8, 12, 0.72);
+    padding: 6px 10px;
+    border-radius: var(--rfull);
+    border: 1px solid rgba(216, 173, 106, 0.5);
+    pointer-events: none;
+  }
+
+  /* ---- straighten ruler ---- */
+  .ruler-block {
+    display: grid;
+    gap: 6px;
+  }
+
+  .ruler-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+
+  .ruler-head span {
+    font-size: var(--fs-xs);
+    letter-spacing: var(--tracking-caps);
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .ruler-head output {
+    font-size: var(--fs-base);
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .ruler-head output.snap {
+    color: var(--success);
+  }
+
+  .ruler {
+    position: relative;
+    height: 56px;
+    background: var(--ambient);
+    border: 1px solid var(--hair);
+    border-radius: var(--r10);
+    overflow: hidden;
+    touch-action: none;
+    cursor: ew-resize;
+  }
+
+  .ruler.disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .ticks {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1500px;
+    display: flex;
+    align-items: flex-end;
+  }
+
+  .tick {
+    flex: none;
+    width: 8px;
+    text-align: center;
+  }
+
+  .tick i {
+    display: block;
+    width: 2px;
+    height: 14px;
+    background: #3a4152;
+    margin: 0 auto;
+    border-radius: 1px;
+  }
+
+  .tick.major i {
+    height: 24px;
+    background: var(--accent);
+  }
+
+  .tick.zero i {
+    height: 30px;
+    background: var(--success);
+  }
+
+  .tick em {
+    display: block;
+    font-style: normal;
+    font-size: 9px;
+    color: var(--muted);
+    padding: 2px 0 5px;
+  }
+
+  .needle {
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background: var(--warning);
+    transform: translateX(-50%);
+  }
+
+  .needle::before {
+    content: "";
+    position: absolute;
+    top: -2px;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top: 7px solid var(--warning);
+  }
+
+  /* ---- rotate + filters ---- */
+  .rot-row {
+    display: flex;
+    gap: 10px;
+  }
+
+  .rot-row button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    min-height: var(--touch-min);
+    border-radius: var(--r10);
+    border: 1px solid var(--hair);
+    background: var(--raised);
+    color: var(--text);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    padding: var(--sp-2);
+  }
+
+  .rot-row button:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  .chips {
+    display: flex;
+    gap: var(--sp-2);
+  }
+
+  .chips button {
+    flex: 1;
+    min-height: var(--touch-min);
+    border-radius: var(--rfull);
+    border: 1px solid var(--hair);
+    background: transparent;
+    color: var(--secondary);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: var(--sp-2);
+  }
+
+  .chips button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
+  /* ---- foot ---- */
+  .edit-foot {
+    display: flex;
+    gap: 10px;
+    margin-top: var(--sp-1);
+  }
+
+  .edit-foot .btn-ghost {
+    flex: 1;
+    min-height: 52px;
+  }
+
+  .edit-foot .btn-primary {
+    flex: 2;
+    min-height: 52px;
+    font-size: var(--fs-md);
   }
 </style>
