@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { getVersion } from "@tauri-apps/api/app";
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
+  import Logo from "./ui/Logo.svelte";
   import {
     applyLanguage,
     disableNativeGps,
@@ -51,15 +54,18 @@
   let languageBusy = $state(false);
   let languageSaved = $state(false);
 
+  let appVersion = $state("…");
+
   async function load(): Promise<void> {
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedLang] = await Promise.all([
+      const [storedFormula, storedDefaults, storedGps, storedLang, version] = await Promise.all([
         loadConsentFormula(),
         loadFichaDefaultsForm(),
         loadGpsEnabled(),
         loadLanguage(),
+        getVersion().catch(() => "dev"),
       ]);
       formula = storedFormula.formula;
       savedFormula = storedFormula.formula;
@@ -67,6 +73,7 @@
       defaults = storedDefaults;
       gps = storedGps;
       language = parseLanguage(storedLang);
+      appVersion = version;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
     } finally {
@@ -160,166 +167,231 @@
   });
 </script>
 
-<section aria-label={s.settings}>
-  <h2>{s.settings}</h2>
+<div class="settings">
   {#if loading}
-    <p>{s.loading}</p>
+    <p class="loading" role="status">{s.loading}</p>
+    <div class="skeleton" aria-hidden="true"></div>
   {:else if loadError}
-    <p class="error" role="alert">{loadError}</p>
-    <button onclick={() => void load()}>{s.retry}</button>
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{loadError}</span>
+    </div>
+    <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
-    <section aria-label={s.consentFormulaLabel}>
-      <h3>{s.consentFormulaLabel}</h3>
+    <section class="card" aria-label={s.consentFormulaLabel}>
+      <h3 class="eyebrow">{s.consentFormulaLabel}</h3>
       <p class="hint">{s.consentFormulaHelp}</p>
-      <label>
-        {s.consentFormulaLabel}
-        <textarea bind:value={formula} rows="4" disabled={formulaBusy}></textarea>
-      </label>
-      <p>{s.formulaVersionLabel}: {formulaVersion}</p>
-      <button onclick={() => void saveFormula()} disabled={formulaBusy}>{s.save}</button>
+      <div class="field">
+        <label class="field-label" for="consent-formula">{s.consentFormulaLabel}</label>
+        <textarea
+          id="consent-formula"
+          class="quote-input"
+          bind:value={formula}
+          rows="4"
+          disabled={formulaBusy}
+        ></textarea>
+      </div>
+      <p class="meta">{s.formulaVersionLabel}: {formulaVersion}</p>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        onclick={() => void saveFormula()}
+        disabled={formulaBusy}
+      >
+        {s.save}
+      </button>
       {#if formulaError}
-        <p class="error" role="alert">{formulaError}</p>
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{formulaError}</span>
+        </div>
       {/if}
       {#if formulaSaved}
-        <p class="ok">{s.formulaSaved}</p>
+        <div class="banner banner-success" role="status">
+          <Icon name="check" size={18} /><span>{s.formulaSaved}</span>
+        </div>
       {/if}
     </section>
 
-    <section aria-label={s.defaultsTitle}>
-      <h3>{s.defaultsTitle}</h3>
-      <label>
-        {s.defaultName}
-        <input type="text" bind:value={defaults.name} maxlength={200} disabled={defaultsBusy} />
-      </label>
-      <label>
-        {s.defaultCoverage}
-        <input type="text" bind:value={defaults.coverage} maxlength={500} disabled={defaultsBusy} />
-      </label>
-      <label>
-        {s.defaultLanguage}
-        <input type="text" bind:value={defaults.language} maxlength={64} disabled={defaultsBusy} />
-      </label>
-      <label>
-        {s.defaultSource}
-        <input type="text" bind:value={defaults.source} maxlength={500} disabled={defaultsBusy} />
-      </label>
-      <label>
-        {s.defaultRights}
-        <input type="text" bind:value={defaults.rights} maxlength={2000} disabled={defaultsBusy} />
-      </label>
-      <button onclick={() => void saveDefaults()} disabled={defaultsBusy}>{s.save}</button>
+    <section class="card" aria-label={s.defaultsTitle}>
+      <h3 class="eyebrow">{s.defaultsTitle}</h3>
+      <div class="field">
+        <label class="field-label" for="defaults-name">{s.defaultName}</label>
+        <input id="defaults-name" type="text" bind:value={defaults.name} maxlength={200} disabled={defaultsBusy} />
+      </div>
+      <div class="field">
+        <label class="field-label" for="defaults-coverage">{s.defaultCoverage}</label>
+        <input id="defaults-coverage" type="text" bind:value={defaults.coverage} maxlength={500} disabled={defaultsBusy} />
+      </div>
+      <div class="field">
+        <label class="field-label" for="defaults-language">{s.defaultLanguage}</label>
+        <input id="defaults-language" type="text" bind:value={defaults.language} maxlength={64} disabled={defaultsBusy} />
+      </div>
+      <div class="field">
+        <label class="field-label" for="defaults-source">{s.defaultSource}</label>
+        <input id="defaults-source" type="text" bind:value={defaults.source} maxlength={500} disabled={defaultsBusy} />
+      </div>
+      <div class="field">
+        <label class="field-label" for="defaults-rights">{s.defaultRights}</label>
+        <input id="defaults-rights" type="text" bind:value={defaults.rights} maxlength={2000} disabled={defaultsBusy} />
+      </div>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        onclick={() => void saveDefaults()}
+        disabled={defaultsBusy}
+      >
+        {s.save}
+      </button>
       {#if defaultsError}
-        <p class="error" role="alert">{defaultsError}</p>
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{defaultsError}</span>
+        </div>
       {/if}
       {#if defaultsSaved}
-        <p class="ok">{s.defaultsSaved}</p>
+        <div class="banner banner-success" role="status">
+          <Icon name="check" size={18} /><span>{s.defaultsSaved}</span>
+        </div>
       {/if}
     </section>
 
-    <section aria-label={s.gpsLabel}>
-      <h3>{s.gpsLabel}: {gps ? s.gpsOn : s.gpsOff}</h3>
-      <p class="hint">{s.gpsHelp}</p>
-      <button onclick={() => void toggleGps()} disabled={gpsBusy}>
-        {gps ? s.gpsTurnOff : s.gpsTurnOn}
-      </button>
+    <section class="card" aria-label={s.gpsLabel}>
+      <h3 class="eyebrow">{s.gpsLabel}</h3>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.gpsLabel} · {gps ? s.gpsOn : s.gpsOff}</strong>
+          <small>{s.gpsHelp}</small>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={gps}
+          disabled={gpsBusy}
+          onchange={() => void toggleGps()}
+          aria-label={`${s.gpsLabel} · ${gps ? s.gpsOn : s.gpsOff}`}
+        />
+      </label>
       {#if gpsError}
-        <p class="error" role="alert">{gpsError}</p>
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{gpsError}</span>
+        </div>
       {/if}
     </section>
 
-    <section aria-label={s.languageLabel}>
-      <h3>{s.languageLabel}</h3>
-      <div class="buttons">
+    <section class="card" aria-label={s.languageLabel}>
+      <h3 class="eyebrow">{s.languageLabel}</h3>
+      <div class="seg" role="group" aria-label={s.languageLabel}>
         <button
+          type="button"
+          aria-pressed={language === "es"}
           onclick={() => void switchLanguage("es")}
-          disabled={languageBusy || language === "es"}
+          disabled={languageBusy}
         >
           Español
         </button>
         <button
+          type="button"
+          aria-pressed={language === "en"}
           onclick={() => void switchLanguage("en")}
-          disabled={languageBusy || language === "en"}
+          disabled={languageBusy}
         >
           English
         </button>
       </div>
       {#if languageSaved}
-        <p class="ok">{s.languageSaved}</p>
+        <div class="banner banner-success" role="status">
+          <Icon name="check" size={18} /><span>{s.languageSaved}</span>
+        </div>
       {/if}
     </section>
 
-    <section aria-label={s.licensesTitle}>
-      <h3>{s.licensesTitle}</h3>
+    <section class="card" aria-label={s.licensesTitle}>
+      <h3 class="eyebrow">{s.licensesTitle}</h3>
       {#each THIRD_PARTY_LICENSES as entry (entry.id)}
-        <h4>{entry.project} · {entry.license}</h4>
-        <p class="hint">{entry.notice}</p>
-        <p class="hint">{entry.repository} · {entry.commit}</p>
-        <details>
-          <summary>{s.licensesShowLicense}</summary>
+        <details class="disclosure">
+          <summary>
+            <span class="row-text">
+              <strong>{entry.project} · {entry.license}</strong>
+              <small>{entry.repository} · {entry.commit}</small>
+            </span>
+          </summary>
+          <p class="hint">{entry.notice}</p>
           <pre>{APACHE_2_0_TEXT}</pre>
         </details>
       {/each}
     </section>
+
+    <footer class="version-footer">
+      <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
+      <p class="version">{s.versionLabel} {appVersion}</p>
+    </footer>
   {/if}
-</section>
+</div>
 
 <style>
-  section {
-    width: min(28rem, 100%);
-  }
-
-  h3 {
-    font-size: 1rem;
-    margin: 1rem 0 0;
-  }
-
-  h4 {
-    font-size: 0.95rem;
-    margin: 0.75rem 0 0;
-  }
-
-  pre {
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 0.75rem;
-  }
-
-  label {
+  .settings {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin-top: 0.5rem;
+    gap: var(--sp-3);
   }
 
-  input,
-  textarea {
-    padding: 0.5rem;
-    font-size: 1rem;
+  .quote-input {
+    font-family: var(--serif);
+    font-size: var(--fs-md);
+    line-height: var(--lh-body);
+    border-left: 4px solid var(--accent);
+    white-space: pre-wrap;
   }
 
-  .buttons {
+  .switch-text {
     display: flex;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
+    flex-direction: column;
+    gap: var(--sp-1);
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-    align-self: start;
-    margin-top: 0.5rem;
+  .switch-text strong {
+    font-size: var(--fs-base);
   }
 
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
+  .switch-text small {
+    font-size: var(--fs-sm);
+    color: var(--muted);
   }
 
-  .error {
-    color: #ff7a7a;
+  .disclosure {
+    border-top: 1px solid var(--hair);
+    padding: var(--sp-2) 0;
   }
 
-  .ok {
-    color: #1b6b2f;
+  .disclosure summary {
+    min-height: var(--touch-min);
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .disclosure summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .disclosure pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: var(--fs-xs);
+    color: var(--secondary);
+    background: var(--ambient);
+    border: 1px solid var(--hair);
+    border-radius: var(--r8);
+    padding: var(--sp-3);
+    max-height: 12rem;
+    overflow: auto;
+  }
+
+  .version-footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    padding: var(--sp-3) 0 var(--sp-2);
   }
 </style>

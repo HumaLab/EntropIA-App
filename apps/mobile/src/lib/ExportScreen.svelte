@@ -4,6 +4,7 @@
   import { formatSpace } from "./batches";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
   import {
     buildBulkNotice,
     buildExportPackage,
@@ -348,274 +349,444 @@
   });
 </script>
 
-<section aria-label={s.exportTitle}>
-  <h2>{s.exportTitle}</h2>
+<div class="exp">
   {#if loading}
-    <p>{s.loading}</p>
+    <p class="loading" role="status">{s.loading}</p>
+    <div class="skeleton" aria-hidden="true"></div>
   {:else if loadError || !plan}
-    <p class="error" role="alert">{loadError ?? s.loadError}</p>
-    <button onclick={() => void load()}>{s.retry}</button>
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{loadError ?? s.loadError}</span>
+    </div>
+    <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
     {@const p = plan}
-    <p>{exportSummaryLine(p, lang)}</p>
-    <h3>{s.exportToExport} ({p.toExport.length})</h3>
-    {#if p.toExport.length === 0}
-      <p>{s.exportNoContent}</p>
-    {:else}
-      <ul>
-        {#each p.toExport as item (item.id)}
-          <li>
-            {itemTypeLabel(item.itemType, lang)} · {item.title} · {s.revisionLabel}
-            {item.revision} · {formatSpace(item.bytes)}
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <h3>{s.exportExcluded} ({p.excluded.length})</h3>
-    {#if p.excluded.length === 0}
-      <p>{s.exportEmptyExcluded}</p>
-    {:else}
-      <ul>
-        {#each p.excluded as item (item.id)}
-          <li>{itemTypeLabel(item.itemType, lang)} · {item.title} · {item.reason}</li>
-        {/each}
-      </ul>
-    {/if}
-    <p>{s.exportTotalSize}: {formatSpace(p.totalBytes)}</p>
-    <p>{s.exportFreeSpace}: {formatSpace(p.freeBytes)}</p>
-    <button onclick={() => void build()} disabled={building || !canBuildPackage(p)}>
-      {building ? s.exportGenerating : s.exportGenerate}
+    <section class="card" aria-label={s.exportTitle}>
+      <h3 class="eyebrow">{s.exportTitle}</h3>
+      <p class="summary">{exportSummaryLine(p, lang)}</p>
+      <dl class="facts">
+        <div>
+          <dt>{s.exportToExport}</dt>
+          <dd>{p.toExport.length}</dd>
+        </div>
+        <div>
+          <dt>{s.exportTotalSize}</dt>
+          <dd>{formatSpace(p.totalBytes)}</dd>
+        </div>
+        <div>
+          <dt>{s.exportFreeSpace}</dt>
+          <dd>{formatSpace(p.freeBytes)}</dd>
+        </div>
+      </dl>
+      {#if p.toExport.length === 0}
+        <p class="empty">{s.exportNoContent}</p>
+      {:else}
+        <ul class="list">
+          {#each p.toExport as item (item.id)}
+            <li class="line">
+              <span class="row-text">
+                <strong>{itemTypeLabel(item.itemType, lang)} · {item.title}</strong>
+                <small>{s.revisionLabel} {item.revision} · {formatSpace(item.bytes)}</small>
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.exportExcluded}>
+      <h3 class="eyebrow">{s.exportExcluded} ({p.excluded.length})</h3>
+      {#if p.excluded.length === 0}
+        <div class="banner banner-success" role="status">
+          <Icon name="check" size={18} /><span>{s.exportEmptyExcluded}</span>
+        </div>
+      {:else}
+        <ul class="list">
+          {#each p.excluded as item (item.id)}
+            <li class="line">
+              <span class="row-text">
+                <strong>{itemTypeLabel(item.itemType, lang)} · {item.title}</strong>
+                <small>{item.reason}</small>
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <button
+      type="button"
+      class="btn btn-primary build-btn"
+      onclick={() => void build()}
+      disabled={building || !canBuildPackage(p)}
+    >
+      <Icon name="export" size={20} />{building ? s.exportGenerating : s.exportGenerate}
     </button>
     {#if building}
-      <p>{progressPercent(progress.current, progress.total)} %</p>
-      <progress value={progress.current} max={Math.max(1, progress.total)}></progress>
+      {@const pct = progressPercent(progress.current, progress.total)}
+      <div
+        class="meter"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        aria-label={s.exportGenerating}
+      >
+        <i style={`width: ${pct}%`}></i>
+      </div>
+      <p class="meta progress-line" aria-live="polite">{pct} %</p>
     {/if}
     {#if buildError}
-      <p class="error" role="alert">{buildError}</p>
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{buildError}</span>
+      </div>
     {/if}
     {#if done}
       {@const result = done}
-      <h3>{exportFileName(result.zipRelPath)}</h3>
-      <p>{s.exportFingerprint}: {formatFingerprint(result.fingerprint)}</p>
-      <p>{s.exportSize}: {formatSpace(result.sizeBytes)}</p>
-      <p>{s.exportReceipt}: {formatFingerprint(result.expectedReceipt)}</p>
-      <div class="buttons">
-        <button onclick={() => void share()} disabled={shareBusy}>{s.exportShare}</button>
-        <button onclick={() => void save()} disabled={shareBusy}>{s.exportSave}</button>
-      </div>
-      {#if shareError}
-        <p class="error" role="alert">{shareError}</p>
-      {/if}
-      {#if savedNote}
-        <p>{savedNote}</p>
-      {/if}
+      <section class="card result" aria-label={exportFileName(result.zipRelPath)}>
+        <h3 class="eyebrow">{s.packagesTitle}</h3>
+        <p class="mono pkg-name">{exportFileName(result.zipRelPath)}</p>
+        <dl class="facts">
+          <div>
+            <dt>{s.exportFingerprint}</dt>
+            <dd class="mono">{formatFingerprint(result.fingerprint)}</dd>
+          </div>
+          <div>
+            <dt>{s.exportSize}</dt>
+            <dd>{formatSpace(result.sizeBytes)}</dd>
+          </div>
+          <div>
+            <dt>{s.exportReceipt}</dt>
+            <dd class="mono">{formatFingerprint(result.expectedReceipt)}</dd>
+          </div>
+        </dl>
+        <div class="share-row">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => void share()}
+            disabled={shareBusy}
+          >
+            <Icon name="export" size={20} />{s.exportShare}
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void save()}
+            disabled={shareBusy}
+          >
+            {s.exportSave}
+          </button>
+        </div>
+        {#if shareError}
+          <div class="banner banner-danger" role="alert">
+            <Icon name="warning" size={18} /><span>{shareError}</span>
+          </div>
+        {/if}
+        {#if savedNote}
+          <div class="banner banner-success" role="status">
+            <Icon name="check" size={18} /><span>{savedNote}</span>
+          </div>
+        {/if}
+      </section>
     {/if}
 
-    <h3>{s.packagesTitle} ({packages.length})</h3>
+    <h3 class="eyebrow">{s.packagesTitle} ({packages.length})</h3>
     {#if packagesNote}
-      <p>{packagesNote}</p>
+      <div class="banner banner-success" role="status">
+        <Icon name="check" size={18} /><span>{packagesNote}</span>
+      </div>
     {/if}
     {#if packages.length === 0}
-      <p>{s.noPackages}</p>
+      <p class="empty">{s.noPackages}</p>
     {:else}
-      <ul class="packages">
+      <ul class="pkg-list">
         {#each packages as view (view.pkg.id)}
-          <li>
-            <p class="pkg-name">{exportFileName(view.pkg.zipRelPath)}</p>
+          <li class="card pkg">
+            <p class="mono pkg-name">{exportFileName(view.pkg.zipRelPath)}</p>
+            <p class="meta">
+              {s.packageDate}: {formatItemDate(view.pkg.createdAt)}
+            </p>
+            <dl class="facts">
+              <div>
+                <dt>{s.exportFingerprint}</dt>
+                <dd class="mono">{formatFingerprint(view.pkg.fingerprint)}</dd>
+              </div>
+              <div>
+                <dt>{s.exportSize}</dt>
+                <dd>{formatSpace(view.pkg.sizeBytes)}</dd>
+              </div>
+              <div>
+                <dt>{s.exportReceipt}</dt>
+                <dd class="mono">{formatFingerprint(view.pkg.expectedReceipt)}</dd>
+              </div>
+            </dl>
             <p>
-              {s.packageDate}: {formatItemDate(view.pkg.createdAt)} ·
-              {s.exportFingerprint}: {formatFingerprint(view.pkg.fingerprint)} ·
-              {s.exportSize}: {formatSpace(view.pkg.sizeBytes)} ·
-              {s.exportReceipt}: {formatFingerprint(view.pkg.expectedReceipt)} ·
-              {view.pkg.confirmedAt !== null ? s.packageConfirmed : s.packageUnconfirmed}
+              <span class="chip" class:ok={view.pkg.confirmedAt !== null}>
+                {#if view.pkg.confirmedAt !== null}<Icon name="check" size={12} />{/if}
+                {view.pkg.confirmedAt !== null ? s.packageConfirmed : s.packageUnconfirmed}
+              </span>
             </p>
             {#if view.detailLoaded && view.itemsGone}
-              <p>{s.itemsGone}</p>
+              <div class="banner banner-info" role="status">
+                <Icon name="info" size={18} /><span>{s.itemsGone}</span>
+              </div>
             {:else if view.pkg.confirmedAt === null}
-              <label>
-                {s.receiptPrompt}
+              <div class="field">
+                <label class="field-label" for={`receipt-${view.pkg.id}`}>{s.receiptPrompt}</label>
                 <input
+                  id={`receipt-${view.pkg.id}`}
+                  class="input-mono"
                   type="text"
                   bind:value={view.code}
                   placeholder={s.receiptPlaceholder}
                   maxlength={8}
                   inputmode="text"
                   autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck={false}
                   disabled={view.confirmBusy}
                 />
-              </label>
-              <div class="buttons">
-                <button onclick={() => void confirm(view)} disabled={view.confirmBusy}>
-                  {s.confirmReceipt}
-                </button>
               </div>
+              <button
+                type="button"
+                class="btn btn-secondary confirm-btn"
+                onclick={() => void confirm(view)}
+                disabled={view.confirmBusy}
+              >
+                <Icon name="check" size={20} />{s.confirmReceipt}
+              </button>
               {#if view.mismatch}
-                <p class="error" role="alert">{s.receiptMismatch}</p>
+                <div class="banner banner-danger" role="alert">
+                  <Icon name="warning" size={18} /><span>{s.receiptMismatch}</span>
+                </div>
               {/if}
               {#if view.confirmError}
-                <p class="error" role="alert">{view.confirmError}</p>
+                <div class="banner banner-danger" role="alert">
+                  <Icon name="warning" size={18} /><span>{view.confirmError}</span>
+                </div>
               {/if}
             {:else}
-              <p>{s.receiptConfirmedNote}</p>
+              <div class="banner banner-success" role="status">
+                <Icon name="check" size={18} /><span>{s.receiptConfirmedNote}</span>
+              </div>
               {#if view.detailError}
-                <p class="error" role="alert">{view.detailError}</p>
+                <div class="banner banner-danger" role="alert">
+                  <Icon name="warning" size={18} /><span>{view.detailError}</span>
+                </div>
               {:else if !view.detailLoaded}
-                <p>{s.loading}</p>
+                <p class="loading" role="status">{s.loading}</p>
               {:else if view.itemsGone}
-                <p>{s.itemsGone}</p>
+                <div class="banner banner-info" role="status">
+                  <Icon name="info" size={18} /><span>{s.itemsGone}</span>
+                </div>
               {:else}
-                <h4>{s.bulkDelete}</h4>
+                <h4 class="eyebrow">{s.bulkDelete}</h4>
                 {#if view.candidates.length === 0}
-                  <p>{s.bulkNothing}</p>
+                  <div class="banner banner-info" role="status">
+                    <Icon name="info" size={18} /><span>{s.bulkNothing}</span>
+                  </div>
                 {:else if !view.bulkArmed}
-                  <p>{s.confirmBulkQ}</p>
-                  <p>{s.bulkWillDelete}:</p>
-                  <ul>
+                  <div class="banner banner-warning" role="note">
+                    <Icon name="warning" size={18} />
+                    <span>{s.confirmBulkQ} {s.bulkWillDelete}:</span>
+                  </div>
+                  <ul class="list">
                     {#each view.candidates as candidate (candidate.id)}
-                      <li>
-                        {candidate.title} · {s.revisionLabel}
-                        {candidate.revision}
+                      <li class="line">
+                        <span class="row-text">
+                          <strong>{candidate.title}</strong>
+                          <small>{s.revisionLabel} {candidate.revision}</small>
+                        </span>
                       </li>
                     {/each}
                   </ul>
                 {:else}
-                  <p>{formatBulkConfirm(view.candidates.length, p.batchName, lang)}</p>
-                  <ul>
+                  <div class="banner banner-warning" role="alert">
+                    <Icon name="warning" size={18} />
+                    <span>{formatBulkConfirm(view.candidates.length, p.batchName, lang)}</span>
+                  </div>
+                  <ul class="list">
                     {#each view.candidates as candidate (candidate.id)}
-                      <li>
-                        {candidate.title} · {s.revisionLabel}
-                        {candidate.revision}
+                      <li class="line">
+                        <span class="row-text">
+                          <strong>{candidate.title}</strong>
+                          <small>{s.revisionLabel} {candidate.revision}</small>
+                        </span>
                       </li>
                     {/each}
                   </ul>
                 {/if}
                 {#if view.stays.length > 0}
-                  <p>{s.bulkStays}:</p>
-                  <ul>
+                  <p class="meta">{s.bulkStays}:</p>
+                  <ul class="list">
                     {#each view.stays as stay (stay.id)}
-                      <li>{stay.title} · {stayReason(stay)}</li>
+                      <li class="line">
+                        <span class="row-text">
+                          <strong>{stay.title}</strong>
+                          <small>{stayReason(stay)}</small>
+                        </span>
+                      </li>
                     {/each}
                   </ul>
                 {/if}
                 {#if view.candidates.length > 0}
-                  <div class="buttons">
+                  <div class="pkg-actions">
                     <button
+                      type="button"
+                      class="btn {view.bulkArmed ? 'btn-danger' : 'btn-secondary'}"
                       onclick={() => void runBulkDelete(view)}
                       disabled={view.bulkBusy}
                     >
+                      <Icon name="trash" size={20} />
                       {view.bulkArmed ? s.bulkDeleteArmed : s.bulkDelete}
                     </button>
                     {#if view.bulkArmed}
                       <button
                         type="button"
+                        class="icon-btn"
                         onclick={() => {
                           view.bulkArmed = false;
                           packages = [...packages];
                         }}
-                        disabled={view.bulkBusy}>{s.cancel}</button
+                        disabled={view.bulkBusy}
+                        aria-label={s.cancel}
                       >
+                        <Icon name="close" />
+                      </button>
                     {/if}
                   </div>
                 {/if}
                 {#if view.bulkDone}
-                  <p>{s.bulkDeleted}</p>
+                  <div class="banner banner-success" role="status">
+                    <Icon name="check" size={18} /><span>{s.bulkDeleted}</span>
+                  </div>
                 {/if}
               {/if}
             {/if}
-            <div class="buttons">
-              <button onclick={() => void runDeletePackage(view)} disabled={view.deleteBusy}>
+            <div class="pkg-actions">
+              <button
+                type="button"
+                class="btn {view.deleteArmed ? 'btn-danger' : 'btn-ghost'}"
+                onclick={() => void runDeletePackage(view)}
+                disabled={view.deleteBusy}
+              >
+                <Icon name="trash" size={20} />
                 {view.deleteArmed ? s.deletePackageArmed : s.deletePackage}
               </button>
               {#if view.deleteArmed}
                 <button
                   type="button"
+                  class="icon-btn"
                   onclick={() => {
                     view.deleteArmed = false;
                     packages = [...packages];
                   }}
-                  disabled={view.deleteBusy}>{s.cancel}</button
+                  disabled={view.deleteBusy}
+                  aria-label={s.cancel}
                 >
+                  <Icon name="close" />
+                </button>
               {/if}
             </div>
             {#if view.deleteArmed && !view.pkg.confirmedAt}
-              <p class="hint">{s.confirmPackageQ}</p>
+              <div class="banner banner-warning" role="note">
+                <Icon name="warning" size={18} /><span>{s.confirmPackageQ}</span>
+              </div>
             {/if}
           </li>
         {/each}
       </ul>
     {/if}
   {/if}
-</section>
+</div>
 
 <style>
-  section {
-    width: min(28rem, 100%);
-  }
-
-  h3 {
-    font-size: 1rem;
-    margin: 1rem 0 0;
-  }
-
-  h4 {
-    font-size: 0.95rem;
-    margin: 0.75rem 0 0;
-  }
-
-  .buttons {
-    display: flex;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-  }
-
-  label {
+  .exp {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin-top: 0.5rem;
+    gap: var(--sp-3);
   }
 
-  input {
-    padding: 0.5rem;
-    font-size: 1rem;
-    font-family: monospace;
+  .summary {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: var(--fs-md);
   }
 
-  .error {
-    color: #ff7a7a;
+  .facts {
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-1);
   }
 
-  .hint {
-    font-size: 0.85rem;
-    color: #555;
+  .facts > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-2) 0;
+    border-top: 1px solid var(--hair);
   }
 
-  ul {
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
+  .facts dt {
+    color: var(--muted);
+    font-size: var(--fs-sm);
+    flex: none;
   }
 
-  li {
-    margin-bottom: 0.25rem;
+  .facts dd {
+    margin: 0;
+    font-size: var(--fs-base);
+    text-align: right;
+    overflow-wrap: anywhere;
   }
 
-  .packages {
+  .line {
+    padding: var(--sp-2) var(--sp-1);
+  }
+
+  .build-btn {
+    width: 100%;
+    min-height: 56px;
+    font-size: var(--fs-md);
+  }
+
+  .progress-line {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .result .share-row {
+    display: grid;
+    gap: var(--sp-2);
+  }
+
+  .pkg-list {
     list-style: none;
-    padding-left: 0;
-  }
-
-  .packages > li {
-    border-top: 1px solid #ccc;
-    padding-top: 0.5rem;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-3);
   }
 
   .pkg-name {
-    font-family: monospace;
     overflow-wrap: anywhere;
+  }
+
+  .confirm-btn {
+    width: 100%;
+  }
+
+  .pkg-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+
+  .pkg-actions .btn {
+    flex: 1;
+    min-width: 12rem;
   }
 </style>

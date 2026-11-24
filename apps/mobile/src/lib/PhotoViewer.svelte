@@ -1,5 +1,6 @@
 <script lang="ts">
   import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
+  import Icon from "./ui/Icon.svelte";
 
   interface Props {
     src: string;
@@ -162,7 +163,9 @@
     draggable="false"
     style={`transform: translate(${pan.x}px, ${pan.y}px) scale(${scale});`}
   />
-  <button type="button" class="close" onclick={requestClose}>{closeLabel}</button>
+  <button type="button" class="icon-btn viewer-close" onclick={requestClose} aria-label={closeLabel}>
+    <Icon name="close" />
+  </button>
 </div>
 
 <style>
@@ -173,13 +176,11 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.92);
+    background: rgba(4, 5, 8, 0.96);
     touch-action: none;
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
   }
 
-  img {
+  .viewer img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
@@ -188,12 +189,17 @@
     -webkit-user-select: none;
   }
 
-  .close {
+  .viewer-close {
     position: absolute;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 0.75rem 1.5rem;
-    font-size: 1rem;
+    top: calc(max(var(--sp-2), env(safe-area-inset-top, 0px)) + var(--sp-1));
+    right: max(var(--sp-2), env(safe-area-inset-right, 0px));
+    background: rgba(13, 16, 23, 0.8);
+    border: 1px solid var(--hair);
+    color: var(--text);
+  }
+
+  .viewer-close:hover:not(:disabled) {
+    background: var(--elevated);
+    color: var(--text);
   }
 </style>

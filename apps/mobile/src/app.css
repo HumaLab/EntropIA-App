@@ -41,6 +41,12 @@
  *            .capture-row  3-column grid of .cap
  *            .meter        thin space meter (+ <i> fill)
  *   Forms    .field / .field-label / .form-error / .hint
+ *            .input-mono  large mono input (receipt codes, hashes)
+ *            .mono        inline mono readout (fingerprints, filenames)
+ *            .switch-row / .switch  labeled on/off row (GPS…)
+ *            .seg         segmented control (language, edit modes…)
+ *   Cards    .card        grouped settings/export section
+ *            .danger-zone destructive-action card
  *   Feedback .banner (+ .banner-info/.banner-warning/.banner-danger/
  *              .banner-success) icon + text notice
  *            .form-error   inline validation message (role="alert")
@@ -719,6 +725,142 @@ button.row:hover:not(:disabled) {
   flex: 1;
 }
 
+/* ---- R4 shared: section cards, mono readouts, switch, segmented ---- */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+}
+
+.card .eyebrow {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: rgba(226, 111, 127, 0.06);
+  border: 1px solid rgba(226, 111, 127, 0.5);
+  border-radius: var(--r12);
+}
+
+/* Mono readouts: fingerprints, receipt codes, zip filenames. */
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* The receipt code is a typed code by design: keep it big and mono. */
+.input-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.08em;
+  min-height: 56px;
+  text-transform: lowercase;
+}
+
+/* Segmented control (artboard: editor mode switch, language switch). */
+.seg {
+  display: flex;
+  background: var(--ambient);
+  border: 1px solid var(--hair);
+  border-radius: var(--rfull);
+  padding: 4px;
+  gap: 4px;
+}
+
+.seg button {
+  flex: 1;
+  border: 0;
+  border-radius: var(--rfull);
+  background: transparent;
+  color: var(--muted);
+  min-height: var(--touch-min);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgba(154, 164, 199, 0.35) inset;
+}
+
+.seg button:disabled {
+  opacity: 0.45;
+}
+
+/* Switch row: label + description left, 56px-high switch right (GPS…). */
+.switch-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-1);
+  border-top: 1px solid var(--hair);
+  font-size: var(--fs-base);
+  cursor: pointer;
+}
+
+.switch-row span {
+  flex: 1;
+}
+
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 56px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--rfull);
+  border: 1px solid var(--hair);
+  background: var(--elevated);
+  position: relative;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease-out;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--secondary);
+  transition: transform var(--dur-fast) ease-out;
+}
+
+.switch:checked {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.switch:checked::after {
+  transform: translateX(24px);
+  background: var(--accent-hover);
+}
+
+.switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* ---- motion ---- */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -727,36 +869,4 @@ button.row:hover:not(:disabled) {
     animation: none !important;
     transition: none !important;
   }
-}
-
-/* ==========================================================================
- * LEGACY COMPAT (R1 only — delete per screen as R2-R4 restyle it)
- *
- * Screens not yet restyled scope light-theme colors (#555 body text,
- * #1b6b2f ok-green, #7a4a00 warning, #ddd meter track, #ccc hairlines)
- * that are unreadable on the dark tokens above. Scoped component styles
- * beat plain global selectors on ties, so these overrides use !important
- * to keep the old screens readable until their own task lands.
- * R2 done (badges retired with it): DocumentScreen, PhotoScreen,
- * PageEditor. R3 done: InterviewScreen. R4 owns: the rest.
- * ========================================================================== */
-.meta,
-.hint {
-  color: var(--muted) !important;
-}
-
-.ok {
-  color: var(--success) !important;
-}
-
-.warning {
-  color: var(--warning) !important;
-}
-
-fieldset {
-  border-color: var(--hair) !important;
-}
-
-.packages > li {
-  border-top-color: var(--hair) !important;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
   import { needsTravelWarning } from "./export";
   import { deleteItem, listExports } from "./store";
 
@@ -54,50 +55,63 @@
   }
 </script>
 
-<div class="item-delete">
+<div class="danger-zone">
   {#if !armed}
-    <button onclick={() => void arm()}>{label}</button>
+    <button type="button" class="btn btn-ghost danger-ghost" onclick={() => void arm()}>
+      <Icon name="trash" size={20} />{label}
+    </button>
   {:else}
     {#if warning}
-      <p class="warning" role="note">{s.travelWarning}</p>
+      <div class="banner banner-warning" role="note">
+        <Icon name="warning" size={18} /><span>{s.travelWarning}</span>
+      </div>
     {/if}
-    <div class="buttons">
-      <button onclick={() => void confirm()} disabled={busy}>{s.deleteItemArmed}</button>
-      <button type="button" onclick={disarm} disabled={busy}>{s.cancel}</button>
+    <div class="danger-actions">
+      <button
+        type="button"
+        class="btn btn-danger"
+        onclick={() => void confirm()}
+        disabled={busy}
+      >
+        <Icon name="trash" size={20} />{s.deleteItemArmed}
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        onclick={disarm}
+        disabled={busy}
+        aria-label={s.cancel}
+      >
+        <Icon name="close" />
+      </button>
     </div>
     {#if error}
-      <p class="error" role="alert">{error}</p>
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{error}</span>
+      </div>
     {/if}
   {/if}
 </div>
 
 <style>
-  .item-delete {
+  .danger-actions {
     display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
+    align-items: center;
+    gap: var(--sp-2);
   }
 
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+  .danger-actions .btn {
+    flex: 1;
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-    align-self: start;
+  .danger-ghost {
+    width: 100%;
+    color: var(--danger);
+    border-color: rgba(226, 111, 127, 0.5);
   }
 
-  .warning {
-    margin: 0;
-    color: #7a4a00;
-    font-weight: bold;
-  }
-
-  .error {
-    color: #ff7a7a;
+  .danger-ghost:hover:not(:disabled) {
+    background: rgba(226, 111, 127, 0.12);
+    border-color: var(--danger);
   }
 </style>

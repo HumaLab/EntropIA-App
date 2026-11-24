@@ -1,6 +1,7 @@
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
   import {
     FICHA_FIELDS,
     applyFichaDefaults,
@@ -135,117 +136,161 @@
   }
 </script>
 
-<section aria-label={s.fichaTitle}>
-  <h3>{s.fichaTitle}</h3>
+<section class="ficha" aria-label={s.fichaTitle}>
+  <h3 class="eyebrow">{s.fichaTitle}</h3>
   {#if itemType === "interview"}
     <fieldset>
       <legend>{s.participants}</legend>
       {#each participants as row, index (index)}
         <div class="participant">
-          <label>
-            {s.participantName}
-            <input type="text" bind:value={row.name} disabled={saving} />
-          </label>
-          <label>
-            {s.participantRole}
-            <select bind:value={row.role} disabled={saving}>
+          <div class="field participant-name">
+            <label class="field-label" for={`participant-name-${index}`}>{s.participantName}</label>
+            <input
+              id={`participant-name-${index}`}
+              type="text"
+              bind:value={row.name}
+              disabled={saving}
+            />
+          </div>
+          <div class="field participant-role">
+            <label class="field-label" for={`participant-role-${index}`}>{s.participantRole}</label>
+            <select id={`participant-role-${index}`} bind:value={row.role} disabled={saving}>
               <option value="interviewer">{s.interviewerRole}</option>
               <option value="interviewee">{s.intervieweeRole}</option>
             </select>
-          </label>
+          </div>
           <button
             type="button"
+            class="icon-btn remove-btn"
             onclick={() => {
               participants = participants.filter((_, i) => i !== index);
             }}
-            disabled={saving}>{s.removeParticipant}</button
+            disabled={saving}
+            aria-label={s.removeParticipant}
           >
+            <Icon name="close" />
+          </button>
         </div>
       {/each}
       <button
         type="button"
+        class="btn btn-ghost add-btn"
         onclick={() => {
           participants = [...participants, { name: "", role: "interviewee" }];
         }}
-        disabled={saving}>{s.addParticipant}</button
+        disabled={saving}
       >
+        <Icon name="plus" size={20} />{s.addParticipant}
+      </button>
     </fieldset>
   {/if}
   {#each FICHA_FIELDS[itemType] as field (field)}
-    <label>
-      {FIELD_LABEL[field]}
+    <div class="field">
+      <label class="field-label" for={`ficha-${item.id}-${field}`}>{FIELD_LABEL[field]}</label>
       {#if field === "description" || field === "rights"}
-        <textarea bind:value={values[field]} rows="3" disabled={saving}></textarea>
+        <textarea id={`ficha-${item.id}-${field}`} bind:value={values[field]} rows="3" disabled={saving}></textarea>
       {:else}
-        <input type="text" bind:value={values[field]} disabled={saving} />
+        <input id={`ficha-${item.id}-${field}`} type="text" bind:value={values[field]} disabled={saving} />
       {/if}
-    </label>
+    </div>
   {/each}
-  <button onclick={() => void submitSave()} disabled={saving}>{s.saveFicha}</button>
+  <button
+    type="button"
+    class="btn btn-primary save-btn"
+    onclick={() => void submitSave()}
+    disabled={saving}
+  >
+    {s.saveFicha}
+  </button>
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
   {/if}
   {#if saved}
-    <p class="ok">{s.fichaSaved}</p>
+    <div class="banner banner-success" role="status">
+      <Icon name="check" size={18} /><span>{s.fichaSaved}</span>
+    </div>
   {/if}
 </section>
 
 <style>
-  section {
+  .ficha {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    margin-top: 1rem;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+    padding: var(--sp-3);
+    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: var(--r12);
   }
 
-  h3 {
-    margin: 0;
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  input,
-  textarea,
-  select {
-    padding: 0.5rem;
-    font-size: 1rem;
+  .ficha .eyebrow {
+    margin-top: 0;
   }
 
   fieldset {
-    border: 1px solid #ccc;
-    border-radius: 0.25rem;
+    border: 1px solid var(--hair);
+    border-radius: var(--r10);
+    background: var(--raised);
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.5rem;
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+    margin: 0;
+    min-width: 0;
+  }
+
+  legend {
+    font-size: var(--fs-base);
+    font-weight: 600;
+    padding: 0 var(--sp-2);
   }
 
   .participant {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: var(--sp-2);
     align-items: end;
+    padding-bottom: var(--sp-3);
+    border-bottom: 1px solid var(--hair);
   }
 
-  .participant label {
-    flex: 1 1 8rem;
+  .participant:last-of-type {
+    border-bottom: 0;
+    padding-bottom: 0;
   }
 
-  button {
-    padding: 0.5rem 1rem;
-    font-size: 1rem;
-    align-self: start;
+  .participant .field {
+    margin-top: 0;
+    min-width: 0;
   }
 
-  .error {
-    color: #ff7a7a;
+  .participant-name {
+    flex: 1 1 auto;
   }
 
-  .ok {
-    color: #1b6b2f;
+  .participant-role {
+    flex: 0 1 10rem;
+  }
+
+  .remove-btn {
+    flex: none;
+    color: var(--danger);
+  }
+
+  .remove-btn:hover:not(:disabled) {
+    background: rgba(226, 111, 127, 0.12);
+    color: var(--danger);
+  }
+
+  .add-btn,
+  .save-btn {
+    width: 100%;
+  }
+
+  .save-btn {
+    min-height: 56px;
+    font-size: var(--fs-md);
   }
 </style>
