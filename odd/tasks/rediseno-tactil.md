@@ -25,6 +25,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
   - S9d en segundo plano después de cada captura, con un aviso «Corrigiendo…» y después «Corregida automáticamente»; el resultado es la versión editada, ajustable en el editor y reversible con «Restablecer»; el original no cambia;
   - S9e interruptor en Ajustes: activado para documentos y desactivado para fotos. Quedan fuera la orientación de 90° o 180° y el realce automático.
 - S10 (textual): «una portada con el logo grande en el centro, arriba el nombre abajo iconos chicos para acceder a foto y grabar comoa cceso directo». Decisión del usuario: las capturas de la portada van al lote «Capturas rápidas» (se crea solo la primera vez), y desde ahí se pueden mover a otro lote o renombrar.
+- S11 (textual): «cuando esta en foto para tomar foto cada tama me lleva a la captura y no me deja seguri tomado foto es es muy malo y muy poco práctico, tengo que poder seguir sacando fortos una tras otra sin pausa, por otor laso lso botones de captura rectangulares on bastante aniestéticos, bucar icono clasico o moderno pero al estilo de la app para reemplazarlos botones rectangualres feos».
 
 ## Tasks
 
@@ -43,6 +44,7 @@ Fuentes: pedido del usuario (L1), mapa de la interfaz actual (L2) y tokens del e
 | R7c | Correcciones de la revisión de R7a: «Listo» guarda lo pendiente en lugar de descartarlo; una página editada antes de R7a, sin parámetros guardados, no pierde su edición; reintento sin duplicados ni orden invertido; reset en una transacción; borrar \`edit_state\` junto con la página o el ítem | S7, S5 | worker | hecha | 552d279 |
 | R9 | Corrección automática al capturar (perspectiva y recorte, enderezado, bordes) | S9 | worker | hecha (falta probar con capturas reales) | 6ad2552 |
 | R10 | Portada: nombre arriba, logo grande al centro, accesos directos chicos a Foto y Grabar que guardan en «Capturas rápidas»; mover un ítem a otro lote | S10 | worker | hecha | 3a70001 |
+| R11 | Fotos en ráfaga: la cámara queda abierta y cada disparo crea una foto nueva; botón de disparo circular y controles de la cámara con íconos en el estilo de la app | S11 | worker | en curso | — |
 
 ## Log
 
