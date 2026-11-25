@@ -66,6 +66,17 @@ describe("parseEditParams", () => {
     // A degenerate quad never persists: the editor reopens on the inset.
     expect(params.quad).toEqual(emptyEditParams().quad);
   });
+
+  it("round-trips the auto mark for automatic corrections", () => {
+    const auto = parseEditParams(
+      serializeEditParams({ ...emptyEditParams(), useCrop: true, auto: true }),
+    );
+    expect(auto.auto).toBe(true);
+    expect(auto.useCrop).toBe(true);
+    // Old rows and manual saves without the key read as not-auto.
+    expect(parseEditParams("{}").auto).toBe(false);
+    expect(parseEditParams({ useCrop: true }).auto).toBe(false);
+  });
 });
 
 describe("resolveInitialEdit", () => {
@@ -101,8 +112,7 @@ describe("resolveInitialEdit", () => {
     const params = serializeEditParams({
       ...emptyEditParams(),
       quarterTurns: 1,
-    });
-    const stored = resolveInitialEdit({
+    });    const stored = resolveInitialEdit({
       initialParamsJson: params,
       hasEditedFile: true,
       storedFilter: "bw",
@@ -118,6 +128,22 @@ describe("resolveInitialEdit", () => {
     });
     expect(fresh.legacy).toBe(false);
     expect(fresh.params).toEqual(emptyEditParams());
+  });
+
+  it("R9b: the editor takes ownership, so the auto mark is cleared on open", () => {
+    const autoJson = serializeEditParams({
+      ...emptyEditParams(),
+      useCrop: true,
+      auto: true,
+    });
+    const resolved = resolveInitialEdit({
+      initialParamsJson: autoJson,
+      hasEditedFile: true,
+    });
+    expect(resolved.legacy).toBe(false);
+    expect(resolved.params.useCrop).toBe(true);
+    // Later saves from here are the user's, never auto corrections.
+    expect(resolved.params.auto).toBe(false);
   });
 });
 

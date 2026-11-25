@@ -49,7 +49,15 @@ object CornerDetect {
 
   internal data class HoughLine(val rho: Double, val thetaDeg: Double, val votes: Int)
 
-  fun suggest(pixels: IntArray, w: Int, h: Int): SuggestResult? {
+  fun suggest(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    roi: BooleanArray? = null,
+    maxLines: Int = 8,
+    parallelTolDeg: Double = 20.0,
+    peakFloor: Double = 0.25
+  ): SuggestResult? {
     if (w <= 0 || h <= 0 || pixels.size < w * h) return null
     if (w < 40 || h < 40) return null
     try {
@@ -61,29 +69,83 @@ object CornerDetect {
       if (!maxMag.isFinite() || maxMag < MIN_EDGE_STRENGTH) return null
 
       val edges = otsuEdges(mag, w, h, maxMag)
+      // R9b: an optional region of interest (e.g. the paper mask
+      // boundary ring) focuses Hough on the sheet edges and hides the
+      // text interior and the far background that drown the full-frame
+      // vote. Null keeps the legacy full-frame behavior.
+      if (roi != null) {
+        if (roi.size < w * h) return null
+        for (i in edges.indices) if (!roi[i]) edges[i] = false
+      }
       var edgeCount = 0
       for (e in edges) if (e) edgeCount++
       // Too few or nearly all edges: no usable lines.
       if (edgeCount < 100 || edgeCount > w * h * 0.5) return null
 
-      val lines = houghLines(edges, w, h)
-      if (lines.isEmpty()) return null
-      val horizontals = lines.filter { it.thetaDeg in 60.0..120.0 }.take(8)
-      val verticals = lines.filter { it.thetaDeg <= 30.0 || it.thetaDeg >= 150.0 }.take(8)
-      if (horizontals.size < 2 || verticals.size < 2) return null
+      // R9b: the combo enumeration is shared with the paper-region
+      // scorer, which re-scores every geometric quad instead of only
+      // the max-support one (clutter lines often outvote a hand-held
+      // sheet's soft edges).
+      val ranked = quadCandidates(pixels, w, h, roi, maxLines, parallelTolDeg, peakFloor)
+      return ranked.maxByOrNull { it.confidence }
+    } catch (_: Exception) {
+      return null
+    }
+  }
 
-      var best: SuggestResult? = null
+  /**
+   * R9b: every Hough 2H x 2V quad passing the geometric gates, each with
+   * its edge support as the confidence. [suggest] returns the max of
+   * this list; the paper-region scorer re-scores all of them with
+   * photometric terms instead.
+   */
+  internal fun quadCandidates(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    roi: BooleanArray? = null,
+    maxLines: Int = 8,
+    parallelTolDeg: Double = 20.0,
+    peakFloor: Double = 0.25
+  ): List<SuggestResult> {
+    if (w <= 0 || h <= 0 || pixels.size < w * h) return emptyList()
+    if (w < 40 || h < 40) return emptyList()
+    try {
+      val gray = toGrayscale(pixels, w, h)
+      val blurred = gaussianBlur5(gray, w, h)
+      val mag = sobelMagnitude(blurred, w, h)
+      var maxMag = 0.0
+      for (v in mag) if (v > maxMag) maxMag = v
+      if (!maxMag.isFinite() || maxMag < MIN_EDGE_STRENGTH) return emptyList()
+
+      val edges = otsuEdges(mag, w, h, maxMag)
+      if (roi != null) {
+        if (roi.size < w * h) return emptyList()
+        for (i in edges.indices) if (!roi[i]) edges[i] = false
+      }
+      var edgeCount = 0
+      for (e in edges) if (e) edgeCount++
+      if (edgeCount < 100 || edgeCount > w * h * 0.5) return emptyList()
+
+      val lines = houghLines(edges, w, h, peakFloor)
+      if (lines.isEmpty()) return emptyList()
+      val take = maxLines.coerceIn(4, 20)
+      val horizontals = lines.filter { it.thetaDeg in 60.0..120.0 }.take(take)
+      val verticals = lines.filter { it.thetaDeg <= 30.0 || it.thetaDeg >= 150.0 }.take(take)
+      if (horizontals.size < 2 || verticals.size < 2) return emptyList()
+
+      val out = mutableListOf<SuggestResult>()
       for (hi in horizontals.indices) {
         for (hj in hi + 1 until horizontals.size) {
           val h1 = horizontals[hi]
           val h2 = horizontals[hj]
-          if (!nearParallel(h1.thetaDeg, h2.thetaDeg, 20.0)) continue
+          if (!nearParallel(h1.thetaDeg, h2.thetaDeg, parallelTolDeg)) continue
           if (lineSeparation(h1, h2, w, h) < 0.08 * minOf(w, h)) continue
           for (vi in verticals.indices) {
             for (vj in vi + 1 until verticals.size) {
               val v1 = verticals[vi]
               val v2 = verticals[vj]
-              if (!nearParallel(v1.thetaDeg, v2.thetaDeg, 20.0)) continue
+              if (!nearParallel(v1.thetaDeg, v2.thetaDeg, parallelTolDeg)) continue
               if (lineSeparation(v1, v2, w, h) < 0.08 * minOf(w, h)) continue
               val quadPx = intersectQuad(h1, h2, v1, v2, w, h) ?: continue
               val norm = quadPx.map { EditMath.NPoint((it.first / (w - 1)).coerceIn(0.0, 1.0), (it.second / (h - 1)).coerceIn(0.0, 1.0)) }
@@ -99,16 +161,14 @@ object CornerDetect {
               if (!area.isFinite() || area < 0.15 || area > 0.98) continue
               val support = edgeSupport(ordered, edges, w, h)
               if (!support.isFinite() || support < MIN_CONFIDENCE) continue
-              if (best == null || support > best.confidence) {
-                best = SuggestResult(ordered, support)
-              }
+              out.add(SuggestResult(ordered, support))
             }
           }
         }
       }
-      return best
+      return out
     } catch (_: Exception) {
-      return null
+      return emptyList()
     }
   }
 
@@ -204,7 +264,7 @@ object CornerDetect {
     return out
   }
 
-  internal fun houghLines(edges: BooleanArray, w: Int, h: Int): List<HoughLine> {
+  internal fun houghLines(edges: BooleanArray, w: Int, h: Int, floorFrac: Double = 0.25): List<HoughLine> {
     val thetaBins = 180
     val diag = sqrt((w * w + h * h).toDouble())
     val rhoMax = diag
@@ -229,7 +289,11 @@ object CornerDetect {
     // Peak picking with 5x5 (theta × rho) non-max suppression.
     data class Peak(val t: Int, val r: Int, val votes: Int)
     val peaks = mutableListOf<Peak>()
-    val thresh = maxOf((maxVotes * 0.25).toInt(), 30)
+    // R9b: the vote floor travels as a parameter. Hand-held sheets hide
+    // behind text and clutter peaks, so the region scorer digs deeper
+    // (0.15); the legacy editor path keeps 0.25.
+    val floor = floorFrac.coerceIn(0.05, 0.9)
+    val thresh = maxOf((maxVotes * floor).toInt(), 30)
     for (t in 0 until thetaBins) {
       for (r in 0 until rhoBins) {
         val v = acc[t * rhoBins + r]

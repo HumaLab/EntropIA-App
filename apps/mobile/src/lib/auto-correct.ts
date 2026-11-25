@@ -34,10 +34,23 @@ import { clampCropRect, defaultFullCrop } from "./crop-box";
 import { defaultInsetQuad, pointsFromEditQuad } from "./quad-editor";
 import { loadAutoCorrectSettings, loadGpsEnabled, type AutoCorrectSettings } from "./settings";
 import { clampStraightenAngle } from "./straighten-dial";
-import { addEdited, registerFile, setEditState } from "./store";
+import {
+  addEdited,
+  getEditState,
+  getItem,
+  getSetting,
+  listBatches,
+  listItems,
+  registerFile,
+  removePageEdited,
+  removePhotoEdited,
+  setEditState,
+  setSetting,
+} from "./store";
 import {
   editParamsToOptions,
   emptyEditParams,
+  parseEditParams,
   serializeEditParams,
   type EditParams,
 } from "./edit-params";
@@ -90,17 +103,27 @@ function currentEpoch(targetId: string): number {
   return epochs.get(targetId) ?? 0;
 }
 
+/**
+ * R9b: the removed-area fraction that counts as a correction (mirrors
+ * the native `TRIM_MIN_SIGNIFICANT_AREA = 0.02`). Sub-percent slivers
+ * are measurement noise: no chip, no edited file.
+ */
+export const AUTO_CORRECT_MIN_SIGNIFICANT_AREA = 0.02;
+
 /** True when the native result changes the output (else apply nothing). */
 export function hasAutoCorrection(result: NativeAutoCorrect): boolean {
   if (result.quad != null) return true;
   const crop = result.crop;
-  if (
-    crop != null &&
-    crop.width > 0 &&
-    crop.height > 0 &&
-    (crop.x > 0 || crop.y > 0 || crop.x + crop.width < 1 || crop.y + crop.height < 1)
-  ) {
-    return true;
+  if (crop != null && crop.width > 0 && crop.height > 0) {
+    const trimmed =
+      crop.x > 0 ||
+      crop.y > 0 ||
+      crop.x + crop.width < 1 ||
+      crop.y + crop.height < 1;
+    // R9b: a crop that barely shaves the frame is noise, not a fix.
+    if (trimmed && 1 - crop.width * crop.height >= AUTO_CORRECT_MIN_SIGNIFICANT_AREA) {
+      return true;
+    }
   }
   return Math.abs(result.straightenDegrees ?? 0) >= 0.5;
 }
@@ -109,7 +132,8 @@ export function hasAutoCorrection(result: NativeAutoCorrect): boolean {
  * Native params → editor params. Quarter turns stay 0 and the filter
  * stays `original` (S9 never rotates 90°/180° and never applies
  * filters); the trim travels either folded in the quad (perspective)
- * or as a plain rectangle crop.
+ * or as a plain rectangle crop. R9b: the result is marked `auto: true`
+ * so the one-time repair can tell it apart from a manual crop.
  */
 export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditParams {
   const base = emptyEditParams();
@@ -121,6 +145,7 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
       straighten,
       mode: "perspective",
       quad: [tl, tr, br, bl],
+      auto: true,
     };
   }
   if (result.crop != null) {
@@ -134,9 +159,10 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
         width: result.crop.width,
         height: result.crop.height,
       }),
+      auto: true,
     };
   }
-  return { ...base, straighten };
+  return { ...base, straighten, auto: true };
 }
 
 async function defaultPersistEdited(target: AutoCorrectTarget, editedPath: string): Promise<void> {
@@ -241,4 +267,199 @@ export function cancelAutoCorrectFor(
 /** Drop the chip (the editor now owns the params). */
 export function clearAutoCorrectFor(targetId: string): void {
   autoCorrectStatuses.delete(targetId);
+}
+
+/** R9b repair guard: the bogus-trim sweep runs once per phone. */
+export const AUTO_CORRECT_REPAIR_DONE_KEY = "autocorrect.repairR9bDone";
+
+/**
+ * R9b: true for a stored edit that is ONLY a trim (rectangle mode with a
+ * plain crop, no rotation, no straightening, original filter). With no
+ * quad the trim could never have measured a warped page: this is the
+ * exact shape of the field-report bogus edits (`quad=null` + the 8 %
+ * trim on every side).
+ */
+export function isTrimOnlyEdit(params: EditParams): boolean {
+  if (params.mode !== "rectangle" || !params.useCrop) return false;
+  if (params.quarterTurns !== 0) return false;
+  if (Math.abs(params.straighten ?? 0) >= 0.5) return false;
+  if (params.filter !== "original") return false;
+  const crop = params.crop;
+  if (!(crop.width > 0 && crop.height > 0)) return false;
+  return (
+    crop.x > 0 || crop.y > 0 || crop.x + crop.width < 1 || crop.y + crop.height < 1
+  );
+}
+
+/**
+ * R9b: true for a stored AUTO edit that is only a trim. The `auto`
+ * mark (written since R9b, absent on every older row) tells a bogus
+ * auto trim apart from a manual crop: without the mark the two look
+ * identical, so unmarked rows are never touched.
+ */
+export function isRepairableBogusAutoTrim(params: EditParams): boolean {
+  return params.auto === true && isTrimOnlyEdit(params);
+}
+
+export interface RepairTargetFile {
+  role: string;
+  relPath: string;
+}
+
+export interface RepairDeps {
+  listBatches?: () => Promise<{ id: string }[]>;
+  listItems?: (batchId: string) => Promise<{ id: string; itemType: string }[]>;
+  getItem?: (itemId: string) => Promise<{
+    pages: { pageId: string; files: RepairTargetFile[] }[];
+    files: RepairTargetFile[];
+  }>;
+  getEditState?: (targetId: string) => Promise<string | null>;
+  removePageEdited?: (pageId: string) => Promise<boolean>;
+  removePhotoEdited?: (itemId: string) => Promise<boolean>;
+  reenqueue?: (originalPath: string, target: AutoCorrectTarget) => void;
+  getSetting?: (key: string) => Promise<string | null>;
+  setSetting?: (key: string, value: string) => Promise<void>;
+  log?: (message: string) => void;
+}
+
+export interface RepairReport {
+  scanned: number;
+  repaired: string[];
+  /**
+   * True when trim-only edits WITHOUT the auto mark were seen. The R9
+   * field pages look exactly like this, so they are deliberately left
+   * alone (indistinguishable from manual crops) and only reported here.
+   */
+  skippedUnmarked: boolean;
+}
+
+function originalOf(files: RepairTargetFile[] | undefined): string | null {
+  return files?.find((file) => file.role === "original")?.relPath ?? null;
+}
+
+/**
+ * R9b one-time repair, run on app start (fire and forget, never
+ * blocking): drops the edited file of every stored auto trim-only edit
+ * (the same path as «Restablecer») and re-enqueues the correction with
+ * the fixed native pipeline. Old rows without the `auto` mark —
+ * including the three R9 field pages — are skipped and reported: they
+ * cannot be told apart from manual crops.
+ */
+export async function repairBogusAutoTrims(deps: RepairDeps = {}): Promise<RepairReport> {
+  const report: RepairReport = { scanned: 0, repaired: [], skippedUnmarked: false };
+  const log = deps.log ?? ((message: string) => console.info(message));
+  const getSettingFn = deps.getSetting ?? getSetting;
+  const setSettingFn = deps.setSetting ?? setSetting;
+  try {
+    if ((await getSettingFn(AUTO_CORRECT_REPAIR_DONE_KEY).catch(() => null)) === "true") {
+      return report;
+    }
+  } catch {
+    return report;
+  }
+  const markDone = async (): Promise<void> => {
+    try {
+      await setSettingFn(AUTO_CORRECT_REPAIR_DONE_KEY, "true");
+    } catch {
+      // A storage failure just reruns the (idempotent) sweep next time.
+    }
+  };
+  try {
+    const batches = await (deps.listBatches ?? listBatches)();
+    for (const batch of batches) {
+      const items = await (deps.listItems ?? listItems)(batch.id).catch(
+        (): { id: string; itemType: string }[] => [],
+      );
+      for (const item of items) {
+        if (item.itemType !== "document" && item.itemType !== "photo") continue;
+        const detail = await (deps.getItem ?? getItem)(item.id).catch(() => null);
+        if (!detail) continue;
+        if (item.itemType === "document") {
+          for (const page of detail.pages) {
+            await repairOne(
+              page.pageId,
+              { kind: "document", pageId: page.pageId },
+              originalOf(page.files),
+              deps,
+              report,
+              log,
+            );
+          }
+        } else {
+          await repairOne(
+            item.id,
+            { kind: "photo", itemId: item.id },
+            originalOf(detail.files),
+            deps,
+            report,
+            log,
+          );
+        }
+      }
+    }
+  } catch (error) {
+    log(`[auto-correct] repair sweep failed ${String(error)}`);
+  }
+  await markDone();
+  if (report.skippedUnmarked) {
+    log(
+      "[auto-correct] repair skipped trim-only edits without the auto mark " +
+        "(pre-R9b rows look like manual crops; left alone)",
+    );
+  }
+  if (report.repaired.length > 0) {
+    log(`[auto-correct] repair re-enqueued ${report.repaired.length} target(s)`);
+  }
+  return report;
+}
+
+async function repairOne(
+  targetId: string,
+  target: AutoCorrectTarget,
+  originalPath: string | null,
+  deps: RepairDeps,
+  report: RepairReport,
+  log: (message: string) => void,
+): Promise<void> {
+  let raw: string | null;
+  try {
+    raw = await (deps.getEditState ?? getEditState)(targetId);
+  } catch {
+    return;
+  }
+  if (raw == null) return;
+  const params = parseEditParams(raw);
+  report.scanned += 1;
+  if (isRepairableBogusAutoTrim(params)) {
+    if (originalPath == null) {
+      log(`[auto-correct] repair target=${targetId} skipped (no original)`);
+      return;
+    }
+    try {
+      if (target.kind === "document") {
+        await (deps.removePageEdited ?? removePageEdited)(target.pageId);
+      } else {
+        await (deps.removePhotoEdited ?? removePhotoEdited)(target.itemId);
+      }
+    } catch (error) {
+      log(`[auto-correct] repair target=${targetId} reset failed ${String(error)}`);
+      return;
+    }
+    report.repaired.push(targetId);
+    try {
+      (deps.reenqueue ?? defaultReenqueue)(originalPath, target);
+    } catch (error) {
+      log(`[auto-correct] repair target=${targetId} re-enqueue failed ${String(error)}`);
+    }
+    return;
+  }
+  if (isTrimOnlyEdit(params)) {
+    // A manual-looking trim: possibly a pre-R9b bogus auto edit, but
+    // indistinguishable from a user crop — never touch it.
+    report.skippedUnmarked = true;
+  }
+}
+
+function defaultReenqueue(originalPath: string, target: AutoCorrectTarget): void {
+  void enqueueAutoCorrect(originalPath, target);
 }

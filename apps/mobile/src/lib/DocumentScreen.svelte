@@ -50,6 +50,9 @@
   /** Persisted edit params per page (`undefined` = not fetched yet). */
   let pageParams = $state<Record<string, string | null | undefined>>({});
   let armedDeletePageId = $state<string | null>(null);
+  /** R9b: one open per-page «Más» menu at a time (mirrors the batch
+   * row overflow): the row itself stays clean, every action is labeled. */
+  let openMenuPageId = $state<string | null>(null);
   let viewer = $state<{ src: string; alt: string; pageId: string } | null>(null);
 
   function message(failure: unknown): string {
@@ -167,6 +170,7 @@
       await deletePage(pageId);
       if (editingPageId === pageId) editingPageId = null;
       armedDeletePageId = null;
+      if (openMenuPageId === pageId) openMenuPageId = null;
       await refresh();
     } catch (failure) {
       error = message(failure);
@@ -175,9 +179,20 @@
     }
   }
 
+  /** R9b: one open per-page menu at a time; leaving the row drops its
+   * delete arm so a hidden confirm never survives. */
+  function togglePageMenu(pageId: string): void {
+    if (openMenuPageId === pageId) {
+      openMenuPageId = null;
+      armedDeletePageId = null;
+    } else {
+      openMenuPageId = pageId;
+      armedDeletePageId = null;
+    }
+  }
+
   /** Open the editor: the persisted params restore its previous state. */
-  async function openEditor(pageId: string): Promise<void> {
-    if (editingPageId === pageId) {
+  async function openEditor(pageId: string): Promise<void> {    if (editingPageId === pageId) {
       editingPageId = null;
       return;
     }
@@ -288,64 +303,76 @@
         <div class="row-actions">
           <button
             type="button"
-            class="icon-btn move-up"
-            onclick={() => void move(page.pageId, -1)}
-            disabled={busy || !canMoveUp(pageIds(), page.pageId)}
-            aria-label={s.moveUp}
-          >
-            <Icon name="back" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn move-down"
-            onclick={() => void move(page.pageId, 1)}
-            disabled={busy || !canMoveDown(pageIds(), page.pageId)}
-            aria-label={s.moveDown}
-          >
-            <Icon name="back" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            onclick={() => void retakePage()}
+            class="btn btn-ghost page-more"
+            onclick={() => togglePageMenu(page.pageId)}
             disabled={busy}
-            aria-label={s.retakePage}
+            aria-label={s.moreOptions}
+            aria-expanded={openMenuPageId === page.pageId}
+            aria-controls={`page-menu-${page.pageId}`}
           >
-            <Icon name="photo" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            onclick={() => {
-              armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
-            }}
-            disabled={busy || item.pages.length <= 1}
-            title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
-            aria-label={s.deletePage}
-            aria-expanded={armedDeletePageId === page.pageId}
-          >
-            <Icon name="trash" />
+            <Icon name="dots" size={20} />{s.moreOptions}
           </button>
         </div>
-        {#if armedDeletePageId === page.pageId}
-          <div class="row-actions">
-            <button
-              type="button"
-              class="btn btn-danger"
-              onclick={() => void removePage(page.pageId)}
-              disabled={busy}
-            >
-              {s.deleteItemArmed}
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              onclick={() => (armedDeletePageId = null)}
-              disabled={busy}
-              aria-label={s.cancel}
-            >
-              <Icon name="close" />
-            </button>
+        {#if openMenuPageId === page.pageId}
+          <div class="page-menu" id={`page-menu-${page.pageId}`}>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn-ghost move-up"
+                onclick={() => void move(page.pageId, -1)}
+                disabled={busy || !canMoveUp(pageIds(), page.pageId)}
+              >
+                <Icon name="back" size={18} />{s.moveUp}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost move-down"
+                onclick={() => void move(page.pageId, 1)}
+                disabled={busy || !canMoveDown(pageIds(), page.pageId)}
+              >
+                <Icon name="back" size={18} />{s.moveDown}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => void retakePage()}
+                disabled={busy}
+              >
+                <Icon name="photo" size={18} />{s.retakePage}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => {
+                  armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
+                }}
+                disabled={busy || item.pages.length <= 1}
+                title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
+                aria-expanded={armedDeletePageId === page.pageId}
+              >
+                <Icon name="trash" size={18} />{s.deletePage}
+              </button>
+            </div>
+            {#if armedDeletePageId === page.pageId}
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-danger"
+                  onclick={() => void removePage(page.pageId)}
+                  disabled={busy}
+                >
+                  {s.deleteItemArmed}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  onclick={() => (armedDeletePageId = null)}
+                  disabled={busy}
+                >
+                  {s.cancel}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
         {#if editingPageId === page.pageId}
@@ -460,6 +487,22 @@
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+
+  /* R9b: per-page «Más» menu (mirrors the batch-row overflow): the row
+     stays clean and every action carries its short label. */
+  .page-more {
+    width: 100%;
+  }
+
+  .page-menu {
+    display: grid;
+    gap: var(--sp-1);
+    padding-bottom: var(--sp-2);
+  }
+
+  .page-menu .row-actions {
+    padding-bottom: 0;
   }
 
   /* Move up/down reuse the back chevron, rotated (Icon renders the svg). */

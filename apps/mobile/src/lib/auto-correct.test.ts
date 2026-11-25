@@ -20,14 +20,20 @@ vi.mock("@tauri-apps/api/core", () => ({
 import {
   autoCorrectStatuses,
   autoCorrectResultToEditParams,
+  AUTO_CORRECT_REPAIR_DONE_KEY,
   cancelAutoCorrectFor,
   clearAutoCorrectFor,
   enqueueAutoCorrect,
   hasAutoCorrection,
+  isRepairableBogusAutoTrim,
+  isTrimOnlyEdit,
+  repairBogusAutoTrims,
   type AutoCorrectDeps,
   type AutoCorrectTarget,
   type NativeAutoCorrect,
+  type RepairDeps,
 } from "./auto-correct";
+import { emptyEditParams, serializeEditParams } from "./edit-params";
 import type { EditOptions, EditedPhoto } from "./capture";
 import type { AutoCorrectSettings } from "./settings";
 
@@ -107,7 +113,7 @@ beforeEach(() => {
 });
 
 describe("hasAutoCorrection (S9d)", () => {
-  it("is true for a quad, a trim crop, or a sharp straightening", () => {
+  it("is true for a quad, a significant trim crop, or a sharp straightening", () => {
     expect(hasAutoCorrection(nativeQuad())).toBe(true);
     expect(
       hasAutoCorrection({
@@ -128,6 +134,27 @@ describe("hasAutoCorrection (S9d)", () => {
     expect(hasAutoCorrection({ quad: null, straightenDegrees: 0.2, crop: null, confidence: 0 })).toBe(
       false,
     );
+  });
+
+  it("R9b: a sub-percent trim sliver is noise, not a correction", () => {
+    // Removes ~1 % of the frame: below the significance floor.
+    expect(
+      hasAutoCorrection({
+        quad: null,
+        straightenDegrees: 0,
+        crop: { x: 0.01, y: 0, width: 0.99, height: 1 },
+        confidence: 0,
+      }),
+    ).toBe(false);
+    // A full-frame crop removes nothing at all.
+    expect(
+      hasAutoCorrection({
+        quad: null,
+        straightenDegrees: 0,
+        crop: { x: 0, y: 0, width: 1, height: 1 },
+        confidence: 0,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -159,6 +186,19 @@ describe("autoCorrectResultToEditParams (S9d)", () => {
     const params = autoCorrectResultToEditParams(nativeQuad());
     expect(params.quarterTurns).toBe(0);
     expect(params.filter).toBe("original");
+  });
+
+  it("R9b: marks every auto result so the repair can tell it from a manual crop", () => {
+    expect(autoCorrectResultToEditParams(nativeQuad()).auto).toBe(true);
+    expect(
+      autoCorrectResultToEditParams({
+        quad: null,
+        straightenDegrees: 0,
+        crop: { x: 0.02, y: 0, width: 0.96, height: 1 },
+        confidence: 0,
+      }).auto,
+    ).toBe(true);
+    expect(autoCorrectResultToEditParams(emptyNative()).auto).toBe(true);
   });
 });
 
@@ -325,5 +365,166 @@ describe("enqueueAutoCorrect diagnostics (R9 field log)", () => {
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     const lines = spies.log.mock.calls.map((call) => String(call[0]));
     expect(lines.some((line) => line.includes("none") && line.includes("failed"))).toBe(true);
+  });
+});
+
+describe("isTrimOnlyEdit / isRepairableBogusAutoTrim (R9b repair)", () => {
+  // The field-report shape: an 8 % trim on every side, rectangle mode.
+  function bogusTrim(auto: boolean) {
+    return serializeEditParams({
+      ...emptyEditParams(),
+      useCrop: true,
+      crop: { x: 0.08, y: 0.08, width: 0.84, height: 0.84 },
+      auto,
+    });
+  }
+
+  it("recognizes a trim-only edit with or without the auto mark", async () => {
+    const { parseEditParams } = await import("./edit-params");
+    expect(isTrimOnlyEdit(parseEditParams(bogusTrim(true)))).toBe(true);
+    expect(isTrimOnlyEdit(parseEditParams(bogusTrim(false)))).toBe(true);
+    // A perspective auto edit is not trim-only.
+    expect(isTrimOnlyEdit(autoCorrectResultToEditParams(nativeQuad()))).toBe(false);
+    // The identity edit trims nothing.
+    expect(isTrimOnlyEdit(emptyEditParams())).toBe(false);
+  });
+
+  it("repairs only auto-marked trim-only edits, never manual crops", async () => {
+    const { parseEditParams } = await import("./edit-params");
+    expect(isRepairableBogusAutoTrim(parseEditParams(bogusTrim(true)))).toBe(true);
+    // Same shape without the mark (a manual crop, or a pre-R9b row):
+    // not repairable.
+    expect(isRepairableBogusAutoTrim(parseEditParams(bogusTrim(false)))).toBe(false);
+    expect(isRepairableBogusAutoTrim(autoCorrectResultToEditParams(nativeQuad()))).toBe(false);
+  });
+});
+
+describe("repairBogusAutoTrims (R9b one-time repair)", () => {
+  function repairDeps(overrides: Partial<RepairDeps> = {}): {
+    deps: RepairDeps;
+    spies: {
+      getEditState: ReturnType<typeof vi.fn>;
+      removePageEdited: ReturnType<typeof vi.fn>;
+      removePhotoEdited: ReturnType<typeof vi.fn>;
+      reenqueue: ReturnType<typeof vi.fn>;
+      getSetting: ReturnType<typeof vi.fn>;
+      setSetting: ReturnType<typeof vi.fn>;
+      log: ReturnType<typeof vi.fn>;
+    };
+  } {
+    const getEditState = vi.fn(overrides.getEditState ?? (async () => null));
+    const removePageEdited = vi.fn(overrides.removePageEdited ?? (async () => true));
+    const removePhotoEdited = vi.fn(overrides.removePhotoEdited ?? (async () => true));
+    const reenqueue = vi.fn(overrides.reenqueue ?? (() => {}));
+    const settings = new Map<string, string>();
+    const getSetting = vi.fn(
+      overrides.getSetting ??
+        (async (key: string) => settings.get(key) ?? null),
+    );
+    const setSetting = vi.fn(
+      overrides.setSetting ??
+        (async (key: string, value: string) => {
+          settings.set(key, value);
+        }),
+    );
+    const log = vi.fn(overrides.log ?? ((_message: string) => {}));
+    const listBatches = vi.fn(overrides.listBatches ?? (async () => [{ id: "b1" }]));
+    const listItems = vi.fn(
+      overrides.listItems ?? (async () => [{ id: "doc1", itemType: "document" }]),
+    );
+    const getItem = vi.fn(
+      overrides.getItem ??
+        (async () => ({
+          id: "doc1",
+          pages: [
+            {
+              pageId: "page-1",
+              files: [{ role: "original", relPath: "/data/p.jpg" }],
+            },
+          ],
+          files: [],
+        })),
+    );
+    return {
+      deps: {
+        listBatches,
+        listItems,
+        getItem,
+        getEditState,
+        removePageEdited,
+        removePhotoEdited,
+        reenqueue,
+        getSetting,
+        setSetting,
+        log,
+      } as RepairDeps,
+      spies: {
+        getEditState,
+        removePageEdited,
+        removePhotoEdited,
+        reenqueue,
+        getSetting,
+        setSetting,
+        log,
+      },
+    };
+  }
+
+  function autoTrimJson(): string {
+    return serializeEditParams({
+      ...emptyEditParams(),
+      useCrop: true,
+      crop: { x: 0.08, y: 0.08, width: 0.84, height: 0.84 },
+      auto: true,
+    });
+  }
+
+  function manualTrimJson(): string {
+    return serializeEditParams({
+      ...emptyEditParams(),
+      useCrop: true,
+      crop: { x: 0.08, y: 0.08, width: 0.84, height: 0.84 },
+      auto: false,
+    });
+  }
+
+  it("resets and re-enqueues an auto trim-only edit, then marks itself done", async () => {
+    const { deps, spies } = repairDeps({ getEditState: async () => autoTrimJson() });
+    const report = await repairBogusAutoTrims(deps);
+    expect(report.scanned).toBe(1);
+    expect(report.repaired).toEqual(["page-1"]);
+    expect(report.skippedUnmarked).toBe(false);
+    expect(spies.removePageEdited).toHaveBeenCalledWith("page-1");
+    expect(spies.reenqueue).toHaveBeenCalledWith("/data/p.jpg", {
+      kind: "document",
+      pageId: "page-1",
+    });
+    expect(spies.setSetting).toHaveBeenCalledWith(AUTO_CORRECT_REPAIR_DONE_KEY, "true");
+    // Second run is a no-op (guard set).
+    const again = await repairBogusAutoTrims(deps);
+    expect(again.scanned).toBe(0);
+    expect(spies.removePageEdited).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an unmarked trim-only edit alone and reports the skip", async () => {
+    const { deps, spies } = repairDeps({ getEditState: async () => manualTrimJson() });
+    const report = await repairBogusAutoTrims(deps);
+    expect(report.scanned).toBe(1);
+    expect(report.repaired).toEqual([]);
+    // Pre-R9b rows look exactly like manual crops: never touch them.
+    expect(spies.removePageEdited).not.toHaveBeenCalled();
+    expect(spies.reenqueue).not.toHaveBeenCalled();
+    expect(report.skippedUnmarked).toBe(true);
+    const lines = spies.log.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("without the auto mark"))).toBe(true);
+  });
+
+  it("leaves perspective auto edits and clean pages alone", async () => {
+    const quadJson = serializeEditParams(autoCorrectResultToEditParams(nativeQuad()));
+    const { deps, spies } = repairDeps({ getEditState: async () => quadJson });
+    const report = await repairBogusAutoTrims(deps);
+    expect(report.repaired).toEqual([]);
+    expect(report.skippedUnmarked).toBe(false);
+    expect(spies.removePageEdited).not.toHaveBeenCalled();
   });
 });

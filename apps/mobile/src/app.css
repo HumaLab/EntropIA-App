@@ -254,7 +254,11 @@ label {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 5;
+  /* R9b: opaque and above everything. The bar used to be translucent
+     (`color-mix(... 92%, transparent)`), so scrolled content
+     («Capturar páginas», dates) showed through and overlapped the
+     title. An academic app keeps plain labels on a solid bar. */
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -270,7 +274,8 @@ label {
   );
   padding-top: max(var(--sp-2), env(safe-area-inset-top, 0px));
   padding-bottom: var(--sp-2);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  background: var(--surface);
+  border-bottom: 1px solid var(--hair);
 }
 
 .topbar-text {

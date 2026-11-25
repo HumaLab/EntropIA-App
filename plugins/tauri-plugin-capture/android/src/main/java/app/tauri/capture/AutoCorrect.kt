@@ -66,7 +66,7 @@ object AutoCorrect {
    */
   fun describe(result: Result): String {
     val decision = if (
-      result.quad != null || !result.trim.isZero() ||
+      result.quad != null || isSignificantTrim(result.trim) ||
         kotlin.math.abs(result.straightenDegrees) >= DESKEW_MIN_DEGREES
     ) "apply" else "none"
     val quad = if (result.quad != null) "4pts" else "null"
@@ -79,17 +79,39 @@ object AutoCorrect {
   /** Margin trim cap per side (fraction of the warped image). */
   const val TRIM_MAX_FRACTION = 0.08
 
+  /**
+   * R9b: true when the trim removes enough to matter. Sub-percent
+   * slivers are measurement noise: they must not mark the page
+   * «Corregida automáticamente» nor write an edited file. The gate is
+   * on the removed area: 1 - (1-l-r) * (1-t-b) >= 2 %.
+   */
+  const val TRIM_MIN_SIGNIFICANT_AREA = 0.02
+
   /** A band trims while its dark-rate is at least this multiple of the paper's. */
   const val TRIM_DARK_RATE_FACTOR = 2.0
 
   /** ...or while the paper-to-band mean luma gap reaches this (0-255). */
   const val TRIM_MIN_LUMA_GAP = 25.0
 
+  /**
+   * R9b: a trim band must average below this luma to count as
+   * background. Shadowed paper (~140) is darker than lit paper but is
+   * still content: trimming it eats margins and text edges.
+   */
+  const val TRIM_BG_MAX_LUMA = 120.0
+
+  /**
+   * R9b: a trim band carrying text (ink dark fraction in this range) is
+   * never trimmed, even when dark overall. Deep-shadowed text would
+   * otherwise be cropped away.
+   */
+  const val TRIM_TEXT_MIN_DARK = 0.02
+  const val TRIM_TEXT_MAX_DARK = 0.60
+
   /** Fixed dark threshold for the trim (table vs paper, not Otsu). */
   const val TRIM_DARK_LUMA = 128
 
-  /** Trim fractions of the measured (warped, or original) image. */
-  data class CropFractions(
+  /** Trim fractions of the measured (warped, or original) image. */  data class CropFractions(
     val left: Double,
     val top: Double,
     val right: Double,
@@ -125,18 +147,60 @@ object AutoCorrect {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
     }
     try {
-      val suggest = CornerDetect.suggest(pixels, w, h)
-      val quad = suggest?.takeIf { acceptQuad(it) }?.quad
-      val confidence = suggest?.confidence ?: 0.0
-      // S9b/S9c measure on the warped page when a quad was accepted,
-      // else on the oriented original itself.
+      // R9b: the paper-region detector runs first (photometry survives
+      // cluttered desks where Hough lines drown); CornerDetect stays as
+      // the fallback for clean high-contrast scans.
+      val paper = try {
+        PaperRegion.detect(pixels, w, h)
+      } catch (_: Exception) {
+        null
+      }
+      val paperQuad = paper?.takeIf { acceptQuad(it) }?.quad
+      val paperConfidence = paper?.confidence ?: 0.0
+      val suggest = if (paperQuad != null) {
+        paper
+      } else {
+        try {
+          CornerDetect.suggest(pixels, w, h)
+        } catch (_: Exception) {
+          null
+        }
+      }
+      val accepted = if (paperQuad != null) {
+        paper
+      } else {
+        suggest?.takeIf { acceptQuad(it) }
+      }
+      val quad = accepted?.quad
+      val confidence = accepted?.confidence ?: 0.0
+      // R9b S9c: the trim measures the WARPED page and only exists when
+      // a quad was accepted. Without a quad there is no warp to measure
+      // on, so a standalone trim is never emitted (it was the bogus 8 %
+      // symmetric crop of the field report).
       val warped = if (quad != null) warpQuad(pixels, w, h, quad) else null
+      if (quad != null && warped == null) {
+        // The quad failed to warp: report the quad alone rather than a
+        // trim measured on the unwarped frame.
+        return Result(quad, 0.0, CropFractions.ZERO, confidence)
+      }
       val mw = warped?.width ?: w
       val mh = warped?.height ?: h
       val mp = warped?.pixels ?: pixels
       if (interrupted()) return Result(null, 0.0, CropFractions.ZERO, 0.0)
+      // R9b S9b: with a quad accepted the skew is read on the warped
+      // page; without one the straight frame has nothing to deskew
+      // beyond the sharp-peak gate inside estimateSkew.
       val skew = estimateSkew(mp, mw, mh)
-      val trim = estimateTrim(mp, mw, mh)
+      var trim = if (quad != null && warped != null) estimateTrim(mp, mw, mh) else CropFractions.ZERO
+      // R9b: a trim pinned at the cap on 3+ sides is a measurement
+      // failure (dark desk on every side), never a correction.
+      if (!trim.isZero() && sidesAtCap(trim) >= 3) trim = CropFractions.ZERO
+      // R9b: sub-percent slivers are noise, not a correction.
+      if (!trim.isZero() && !isSignificantTrim(trim)) trim = CropFractions.ZERO
+      // R9b S9c «not eat text»: a trim band carrying ink stays. The
+      // mean gate above already spares shadowed paper; this veto keeps
+      // deep-shadowed text from being cropped away.
+      if (!trim.isZero() && quad != null && warped != null) trim = vetoTextBands(mp, mw, mh, trim)
       if (quad != null && !trim.isZero()) {
         // ImageEdit applies quad OR crop (quad wins), so the trim folds
         // into the quad corners; the result carries a quad only.
@@ -146,9 +210,16 @@ object AutoCorrect {
           quad
         }
         val valid = if (EditMath.isValidQuad(folded)) folded else quad
-        return Result(valid, skew, CropFractions.ZERO, confidence)
+        return Result(valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence)
       }
-      return Result(quad, skew, trim, confidence)
+      // R9b S9d: a result with only tiny or no corrections is none: no
+      // chip, no edited file. Zero anything below the significance gates
+      // so describe() and the TS side agree.
+      val tinySkew = if (abs(skew) < DESKEW_MIN_DEGREES) 0.0 else skew
+      if (quad == null && trim.isZero() && tinySkew == 0.0) {
+        return Result(null, 0.0, CropFractions.ZERO, confidence)
+      }
+      return Result(quad, tinySkew, trim, if (paperQuad != null) paperConfidence else confidence)
     } catch (_: Exception) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
     }
@@ -183,6 +254,33 @@ object AutoCorrect {
       if (abs(quad[i].y - refY[i]) > IDENTITY_MARGIN) return false
     }
     return true
+  }
+
+  /**
+   * R9b: how many trim sides sit at the measurement cap. Three or four
+   * sides pinned at 8 % means the bands never found clean paper (dark
+   * desk all around), so the trim is a measurement failure, not a fix.
+   */
+  fun sidesAtCap(trim: CropFractions): Int {
+    var n = 0
+    if (trim.left >= TRIM_MAX_FRACTION - 1e-9) n++
+    if (trim.top >= TRIM_MAX_FRACTION - 1e-9) n++
+    if (trim.right >= TRIM_MAX_FRACTION - 1e-9) n++
+    if (trim.bottom >= TRIM_MAX_FRACTION - 1e-9) n++
+    return n
+  }
+
+  /**
+   * R9b: true when the trim removes at least [TRIM_MIN_SIGNIFICANT_AREA]
+   * of the frame. Anything smaller is noise and reports as no correction.
+   */
+  fun isSignificantTrim(trim: CropFractions): Boolean {
+    if (trim.isZero()) return false
+    if (trim.left < 0.0 || trim.top < 0.0 || trim.right < 0.0 || trim.bottom < 0.0) return false
+    val keptW = 1.0 - trim.left - trim.right
+    val keptH = 1.0 - trim.top - trim.bottom
+    if (keptW <= 0.0 || keptH <= 0.0) return true
+    return (1.0 - keptW * keptH) >= TRIM_MIN_SIGNIFICANT_AREA
   }
 
   /**
@@ -315,7 +413,12 @@ object AutoCorrect {
             else -> Quadruple(x0, y1 - k * fullH / 100, x1, y1 - (k - 1) * fullH / 100)
           }
           val (rate, mean) = sliceStats(sx0, sy0, sx1, sy1)
-          val clearlyDarker = rate >= rateFloor || (interiorMean - mean) >= TRIM_MIN_LUMA_GAP
+          // R9b: the band must be background-dark, not just darker than
+          // paper. Shadowed paper margins (luma ~140) used to trim and
+          // eat into the text; only true background (mean < 120) trims.
+          // A text-bearing band is vetoed separately in [correct].
+          val clearlyDarker = (rate >= rateFloor || (interiorMean - mean) >= TRIM_MIN_LUMA_GAP) &&
+            mean < TRIM_BG_MAX_LUMA
           if (!clearlyDarker) return (k - 1) / 100.0
         }
         return TRIM_MAX_FRACTION
@@ -333,6 +436,52 @@ object AutoCorrect {
       return CropFractions(left = left, top = top, right = right, bottom = bottom)
     } catch (_: Exception) {
       return CropFractions.ZERO
+    }
+  }
+
+  /**
+   * R9b S9c: zero the trim sides whose warped band carries text (ink
+   * dark fraction in [TRIM_TEXT_MIN_DARK, TRIM_TEXT_MAX_DARK]). Uniform
+   * dark (background) still trims; text never does.
+   */
+  fun vetoTextBands(pixels: IntArray, w: Int, h: Int, trim: CropFractions): CropFractions {
+    if (trim.isZero()) return trim
+    if (w < 8 || h < 8 || pixels.size < w * h) return trim
+    try {
+      val gray = CornerDetect.toGrayscale(pixels, w, h)
+      fun bandDarkFrac(x0: Int, y0: Int, x1: Int, y1: Int): Double {
+        val cx0 = x0.coerceIn(0, w)
+        val cx1 = x1.coerceIn(0, w)
+        val cy0 = y0.coerceIn(0, h)
+        val cy1 = y1.coerceIn(0, h)
+        if (cx1 <= cx0 || cy1 <= cy0) return 0.0
+        var dark = 0L
+        var n = 0L
+        var y = cy0
+        while (y < cy1) {
+          var x = cx0
+          while (x < cx1) {
+            if (gray[y * w + x] <= TRIM_DARK_LUMA) dark++
+            n++
+            x += 2
+          }
+          y += 2
+        }
+        if (n == 0L) return 0.0
+        return dark.toDouble() / n
+      }
+      fun hasText(frac: Double): Boolean = frac >= TRIM_TEXT_MIN_DARK && frac <= TRIM_TEXT_MAX_DARK
+      var left = trim.left
+      var top = trim.top
+      var right = trim.right
+      var bottom = trim.bottom
+      if (left > 0.0 && hasText(bandDarkFrac(0, 0, (left * w).roundToInt(), h))) left = 0.0
+      if (right > 0.0 && hasText(bandDarkFrac(w - (right * w).roundToInt(), 0, w, h))) right = 0.0
+      if (top > 0.0 && hasText(bandDarkFrac(0, 0, w, (top * h).roundToInt()))) top = 0.0
+      if (bottom > 0.0 && hasText(bandDarkFrac(0, h - (bottom * h).roundToInt(), w, h))) bottom = 0.0
+      return CropFractions(left, top, right, bottom)
+    } catch (_: Exception) {
+      return trim
     }
   }
 

@@ -34,6 +34,13 @@ export interface EditParams {
   mode: EditMode;
   quad: [Point, Point, Point, Point];
   filter: EditFilter;
+  /**
+   * R9b: true when these params were produced by the automatic
+   * correction (never by a user gesture). Lets the one-time repair
+   * tell a bogus auto trim apart from a manual crop; the editor clears
+   * it on open (from then on the params are the user's).
+   */
+  auto: boolean;
 }
 
 /** Identity edit: reopening shows the original untouched. */
@@ -46,6 +53,7 @@ export function emptyEditParams(): EditParams {
     mode: "rectangle",
     quad: defaultInsetQuad(),
     filter: "original",
+    auto: false,
   };
 }
 
@@ -124,6 +132,10 @@ export function parseEditParams(raw: unknown): EditParams {
     mode: source.mode === "perspective" ? "perspective" : "rectangle",
     quad: parseQuad(source.quad),
     filter: parseEditFilter(source.filter),
+    // R9b: only an explicit `auto: true` marks an auto edit. Old rows
+    // (and manual crops) read `false`, so the repair never confuses a
+    // user crop with a bogus auto trim.
+    auto: source.auto === true,
   };
 }
 
@@ -161,11 +173,15 @@ export interface ResolvedInitialEdit {
 
 export function resolveInitialEdit(input: LegacyEditInput): ResolvedInitialEdit {
   const params = parseEditParams(input.initialParamsJson);
+  // R9b: the editor now owns the params (the «corregida» chip goes with
+  // it): a user-owned edit is never marked auto, so later saves from
+  // here cannot be mistaken for automatic corrections.
+  const owned = { ...params, auto: false };
   if (input.initialParamsJson !== null || !input.hasEditedFile) {
-    return { params, legacy: false };
+    return { params: owned, legacy: false };
   }
   return {
-    params: { ...params, filter: parseEditFilter(input.storedFilter) },
+    params: { ...owned, filter: parseEditFilter(input.storedFilter) },
     legacy: true,
   };
 }
@@ -180,6 +196,8 @@ export function serializeEditParams(params: EditParams): string {
     mode: params.mode,
     quad: params.quad,
     filter: params.filter,
+    // R9b: explicit so the repair can tell auto trims from user crops.
+    auto: params.auto === true,
   });
 }
 

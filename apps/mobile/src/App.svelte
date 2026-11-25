@@ -37,8 +37,7 @@
     quickBatchName,
     resolveQuickBatchId,
   } from "./lib/quick-batch";
-  import { enqueueAutoCorrect } from "./lib/auto-correct";
-  import { isCancelled } from "./lib/items";
+  import { enqueueAutoCorrect, repairBogusAutoTrims } from "./lib/auto-correct";  import { isCancelled } from "./lib/items";
   import {
     addPage,
     registerFile,
@@ -495,6 +494,12 @@
         langCur = getLang();
       }
       syncFromHash();
+      // R9b one-time repair: drops edited files left by the bogus
+      // trim-only auto edits and re-enqueues the fixed correction.
+      // Fire and forget: it never blocks startup, and pre-R9b rows
+      // without the auto mark are deliberately left alone (reported in
+      // the log, indistinguishable from manual crops).
+      void repairBogusAutoTrims().catch(() => {});
     }
     void init();
     const unsubscribeLang = subscribeLang(() => {
