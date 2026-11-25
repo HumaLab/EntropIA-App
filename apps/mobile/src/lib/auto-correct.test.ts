@@ -57,6 +57,7 @@ interface FlowSpies {
   persistEdited: (target: AutoCorrectTarget, editedPath: string) => Promise<void>;
   saveParams: (targetId: string, json: string) => Promise<void>;
   cancelFn: (jobKey: string) => Promise<void>;
+  log: (message: string) => void;
 }
 
 function flowDeps(
@@ -66,6 +67,7 @@ function flowDeps(
     persistEdited: FlowSpies["persistEdited"];
     saveParams: FlowSpies["saveParams"];
     cancelFn: FlowSpies["cancelFn"];
+    log: FlowSpies["log"];
     settings: AutoCorrectSettings;
   }> = {},
 ): { deps: AutoCorrectDeps; spies: Record<keyof FlowSpies, ReturnType<typeof vi.fn>> } {
@@ -82,6 +84,7 @@ function flowDeps(
   const persistEdited = vi.fn(overrides.persistEdited ?? (async () => {}));
   const saveParams = vi.fn(overrides.saveParams ?? (async () => {}));
   const cancelFn = vi.fn(overrides.cancelFn ?? (async () => {}));
+  const log = vi.fn(overrides.log ?? ((_message: string) => {}));
   const settings = overrides.settings ?? { documents: true, photos: false };
   return {
     deps: {
@@ -92,8 +95,9 @@ function flowDeps(
       persistEdited,
       saveParams,
       cancelFn,
+      log,
     },
-    spies: { correctFn, editFn, persistEdited, saveParams, cancelFn },
+    spies: { correctFn, editFn, persistEdited, saveParams, cancelFn, log },
   };
 }
 
@@ -284,5 +288,42 @@ describe("clearAutoCorrectFor (S9d)", () => {
     expect(autoCorrectStatuses.get("page-1")).toBe("done");
     clearAutoCorrectFor("page-1");
     expect(autoCorrectStatuses.has("page-1")).toBe(false);
+  });
+});
+
+describe("enqueueAutoCorrect diagnostics (R9 field log)", () => {
+  it("logs the enqueue, the native result and the applied edit", async () => {
+    const { deps, spies } = flowDeps();
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    const lines = spies.log.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("enqueue") && line.includes("page-1"))).toBe(true);
+    expect(lines.some((line) => line.includes("applied") && line.includes("/data/p.jpg.edited.jpg"))).toBe(true);
+  });
+
+  it("logs the skipped setting without calling the native job", async () => {
+    const { deps, spies } = flowDeps({ settings: { documents: false, photos: false } });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(spies.correctFn).not.toHaveBeenCalled();
+    const lines = spies.log.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("skipped-setting") && line.includes("document"))).toBe(true);
+  });
+
+  it("logs a none decision when the native result carries no correction", async () => {
+    const { deps, spies } = flowDeps({ correctFn: vi.fn(async () => emptyNative()) });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(spies.editFn).not.toHaveBeenCalled();
+    const lines = spies.log.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("none"))).toBe(true);
+  });
+
+  it("logs a none decision when the native job fails", async () => {
+    const { deps, spies } = flowDeps({
+      correctFn: vi.fn(async () => {
+        throw new Error("No se pudo leer la foto");
+      }),
+    });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    const lines = spies.log.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("none") && line.includes("failed"))).toBe(true);
   });
 });

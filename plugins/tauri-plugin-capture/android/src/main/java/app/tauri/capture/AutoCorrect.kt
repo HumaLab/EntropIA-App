@@ -57,6 +57,25 @@ object AutoCorrect {
   /** Long edge of the warped image the deskew/trim measure on (px). */
   const val MEASURE_LONG_EDGE = 800
 
+  /**
+   * R9 field diagnosis: one-line summary of an auto-correct decision,
+   * logged with tag `EntropiaAutoCorrect` (see `CapturePlugin`). Pure
+   * and JVM-tested: `apply` when the result would change the output
+   * (quad, non-zero trim or |skew| >= 0.5°), else `none`, always with
+   * the confidence, the quad presence, the skew and the trim bands.
+   */
+  fun describe(result: Result): String {
+    val decision = if (
+      result.quad != null || !result.trim.isZero() ||
+        kotlin.math.abs(result.straightenDegrees) >= DESKEW_MIN_DEGREES
+    ) "apply" else "none"
+    val quad = if (result.quad != null) "4pts" else "null"
+    val t = result.trim
+    return "decision=$decision confidence=${result.confidence} " +
+      "quad=$quad skew=${result.straightenDegrees} " +
+      "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom}"
+  }
+
   /** Margin trim cap per side (fraction of the warped image). */
   const val TRIM_MAX_FRACTION = 0.08
 

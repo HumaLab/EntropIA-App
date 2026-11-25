@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
@@ -1420,6 +1421,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       null
     }
     if (arg.isNullOrEmpty()) {
+      Log.i(AUTO_CORRECT_TAG, "enqueue none reason=missing-path")
       invoke.reject("Falta la ruta de la foto")
       return
     }
@@ -1428,19 +1430,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (_: Exception) {
       null
     } ?: arg
+    Log.i(AUTO_CORRECT_TAG, "enqueue job=$jobKey path=${File(arg).name}")
     val slot = arrayOfNulls<java.util.concurrent.Future<*>>(1)
     val task = Runnable {
       try {
         val src = CameraCapture.resolveEditableFile(activity, arg)
         if (src == null) {
+          Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=src-missing")
           invoke.reject("No se encontró la foto")
           return@Runnable
         }
-        if (Thread.currentThread().isInterrupted) return@Runnable
+        if (Thread.currentThread().isInterrupted) {
+          Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=cancelled-before-decode")
+          return@Runnable
+        }
         // One decode feeds every stage; the downscale bakes EXIF
         // exactly like ImageEdit, so normalized coords transfer.
         val bitmap = decodeDownscaled(src, AutoCorrect.MEASURE_LONG_EDGE)
         if (bitmap == null) {
+          Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=decode-failed")
           invoke.reject("No se pudo leer la foto")
           return@Runnable
         }
@@ -1448,13 +1456,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           val w = bitmap.width
           val h = bitmap.height
           if (w <= 0 || h <= 0) {
+            Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=decode-failed")
             invoke.reject("No se pudo leer la foto")
             return@Runnable
           }
           val pixels = IntArray(w * h)
           bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
           val result = AutoCorrect.correct(pixels, w, h)
-          if (Thread.currentThread().isInterrupted) return@Runnable
+          if (Thread.currentThread().isInterrupted) {
+            Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=cancelled-after-compute")
+            return@Runnable
+          }
+          Log.i(AUTO_CORRECT_TAG, "result job=$jobKey ${AutoCorrect.describe(result)}")
           val ret = JSObject()
           if (result.quad != null) {
             fun point(x: Double, y: Double): JSObject {
@@ -1492,6 +1505,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         }
       } catch (e: Exception) {
         Logger.error("autoCorrect failed: ${e.message}")
+        Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=failed ${e.message}")
         try {
           invoke.reject("No se pudo corregir automáticamente")
         } catch (_: Exception) {
@@ -1521,9 +1535,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (_: Exception) {
         null
       }
-      if (!jobKey.isNullOrEmpty()) {
-        autoCorrectJobs.remove(jobKey)?.cancel(true)
-      }
+      val dropped = if (!jobKey.isNullOrEmpty()) autoCorrectJobs.remove(jobKey)?.cancel(true) else null
+      Log.i(AUTO_CORRECT_TAG, "cancel job=$jobKey dropped=${dropped ?: false}")
       invoke.resolve()
     } catch (e: Exception) {
       Logger.error("cancelAutoCorrect failed: ${e.message}")
@@ -1532,6 +1545,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   companion object {
+    /** R9 field-diagnosis logcat tag: every auto-correct decision lands here. */
+    const val AUTO_CORRECT_TAG = "EntropiaAutoCorrect"
+
     /**
      * R8 file names the share/save export commands accept: only our own
      * export zips (the EntropIA package and the readable PC zip), never a

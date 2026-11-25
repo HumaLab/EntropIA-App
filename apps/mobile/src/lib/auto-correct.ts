@@ -71,6 +71,12 @@ export interface AutoCorrectDeps {
   persistEdited?: (target: AutoCorrectTarget, editedPath: string) => Promise<void>;
   saveParams?: (targetId: string, json: string) => Promise<void>;
   cancelFn?: (jobKey: string) => Promise<void>;
+  /**
+   * R9 field diagnosis: every enqueue decision lands here (logcat shows
+   * it via the Tauri console bridge). Defaults to `console.info`; tests
+   * inject a silent spy. The capture flow itself stays silent by design.
+   */
+  log?: (message: string) => void;
 }
 
 /** Latest-wins epoch per target: stale jobs never apply. */
@@ -155,6 +161,8 @@ export async function enqueueAutoCorrect(
   const epoch = currentEpoch(targetId) + 1;
   epochs.set(targetId, epoch);
   autoCorrectStatuses.set(targetId, "working");
+  const log = deps.log ?? ((message: string) => console.info(message));
+  log(`[auto-correct] enqueue target=${targetId} kind=${target.kind} path=${originalPath}`);
   const settled = (status: AutoCorrectStatus | "none"): void => {
     if (currentEpoch(targetId) !== epoch) return;
     autoCorrectStatuses.delete(targetId);
@@ -165,13 +173,22 @@ export async function enqueueAutoCorrect(
     const settings = await loadSettings().catch(() => ({ documents: true, photos: false }));
     const enabled = target.kind === "document" ? settings.documents : settings.photos;
     if (!enabled) {
+      log(`[auto-correct] skipped-setting kind=${target.kind} target=${targetId}`);
       settled("none");
       return;
     }
     const correctFn = deps.correctFn ?? autoCorrectPhoto;
     const native = await correctFn(originalPath, targetId);
-    if (currentEpoch(targetId) !== epoch) return;
+    if (currentEpoch(targetId) !== epoch) {
+      log(`[auto-correct] none target=${targetId} reason=stale`);
+      return;
+    }
     if (!hasAutoCorrection(native)) {
+      log(
+        `[auto-correct] none target=${targetId} reason=no-correction ` +
+          `confidence=${native.confidence} quad=${native.quad ? "yes" : "no"} ` +
+          `skew=${native.straightenDegrees} crop=${native.crop ? "yes" : "no"}`,
+      );
       settled("none");
       return;
     }
@@ -179,17 +196,31 @@ export async function enqueueAutoCorrect(
     const options = editParamsToOptions(params, target.kind === "document");
     const loadGps = deps.loadGps ?? loadGpsEnabled;
     const gps = await loadGps().catch(() => false);
-    if (currentEpoch(targetId) !== epoch) return;
+    if (currentEpoch(targetId) !== epoch) {
+      log(`[auto-correct] none target=${targetId} reason=stale`);
+      return;
+    }
     const editFn = deps.editFn ?? editPhoto;
     const edited = await editFn(originalPath, options, gps);
-    if (currentEpoch(targetId) !== epoch) return;
+    if (currentEpoch(targetId) !== epoch) {
+      log(`[auto-correct] none target=${targetId} reason=stale`);
+      return;
+    }
     await (deps.persistEdited ?? defaultPersistEdited)(target, edited.path);
-    if (currentEpoch(targetId) !== epoch) return;
+    if (currentEpoch(targetId) !== epoch) {
+      log(`[auto-correct] none target=${targetId} reason=stale`);
+      return;
+    }
     await (deps.saveParams ?? setEditState)(targetId, serializeEditParams(params));
-    if (currentEpoch(targetId) !== epoch) return;
+    if (currentEpoch(targetId) !== epoch) {
+      log(`[auto-correct] none target=${targetId} reason=stale`);
+      return;
+    }
+    log(`[auto-correct] applied target=${targetId} edited=${edited.path}`);
     settled("done");
-  } catch {
+  } catch (error) {
     // A failure just leaves the original (log, no scary error).
+    log(`[auto-correct] none target=${targetId} reason=failed ${String(error)}`);
     settled("none");
   }
 }

@@ -315,4 +315,38 @@ class AutoCorrectTest {
     assertEquals(0, luma(px, 1, 0, 2))
     assertTrue(abs(0) == 0)
   }
+
+  // ---- R9 field diagnostics: one-line decision summary ----------------
+
+  @Test
+  fun `describe reports an empty result as no correction`() {
+    val summary = AutoCorrect.describe(AutoCorrect.Result(null, 0.0, AutoCorrect.CropFractions.ZERO, 0.0))
+    assertTrue("empty result must read as none, got: $summary", summary.contains("none"))
+    assertTrue(summary.contains("confidence=0.0"))
+  }
+
+  @Test
+  fun `describe reports a quad result as apply with its gates`() {
+    val quad = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val summary = AutoCorrect.describe(
+      AutoCorrect.Result(quad, -3.5, AutoCorrect.CropFractions.ZERO, 0.87)
+    )
+    assertTrue("quad result must read as apply, got: $summary", summary.contains("apply"))
+    assertTrue(summary.contains("confidence=0.87"))
+    assertTrue(summary.contains("skew=-3.5"))
+  }
+
+  @Test
+  fun `describe reports a trim-only result as apply with its bands`() {
+    val trim = AutoCorrect.CropFractions(left = 0.02, top = 0.0, right = 0.0, bottom = 0.04)
+    val summary = AutoCorrect.describe(AutoCorrect.Result(null, 0.0, trim, 0.0))
+    assertTrue("trim result must read as apply, got: $summary", summary.contains("apply"))
+    assertTrue(summary.contains("left=0.02"))
+    assertTrue(summary.contains("bottom=0.04"))
+  }
 }
