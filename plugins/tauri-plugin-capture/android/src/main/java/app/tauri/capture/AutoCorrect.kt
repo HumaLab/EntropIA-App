@@ -263,10 +263,31 @@ object AutoCorrect {
       val mh = warped?.height ?: h
       val mp = warped?.pixels ?: pixels
       if (interrupted()) return Result(null, 0.0, CropFractions.ZERO, 0.0)
-      // R9d S9a/S9e: orientation on the warped page (as the existing
-      // rotationDegrees edit param). Below the family/ascender gates
-      // the rotation stays 0 with the reason logged.
-      val orientation = if (quad != null && warped != null) {
+      // R9e S9a/S9e: orientation on a full-detail warp (as the
+      // existing rotationDegrees edit param). The measure warp above
+      // is capped at 800 px, where bleed and blur erase the ascender
+      // stalks; warping the ~1600 px refine decode again at 1600 keeps
+      // ~1:1 sampling so the ascender vote sees real stroke detail.
+      // Below the family/ascender gates the rotation stays 0 with the
+      // reason logged.
+      val orientWarped = if (quad != null && hasRef) {
+        try {
+          warpQuad(rp, rw, rh, quad, focalPx, PageOrientation.ORIENTATION_LONG_EDGE)
+        } catch (_: Exception) {
+          null
+        }
+      } else {
+        null
+      }
+      val orientation = if (quad != null && orientWarped != null) {
+        try {
+          PageOrientation.estimate(orientWarped.pixels, orientWarped.width, orientWarped.height)
+        } catch (_: Exception) {
+          PageOrientation.Result(0, 0.0, "failed", 1.0, 0.0)
+        }
+      } else if (quad != null && warped != null) {
+        // No refine decode: fall back to the measure warp (the family
+        // vote still works at 800 px; only the ascender signal is weak).
         try {
           PageOrientation.estimate(mp, mw, mh)
         } catch (_: Exception) {
@@ -697,17 +718,20 @@ object AutoCorrect {
 
   /**
    * Perspective warp of `quad` into an upright image (nearest neighbor,
-   * long edge capped at [MEASURE_LONG_EDGE]). Null when the quad is
+   * long edge capped at [maxLongEdge]). Null when the quad is
    * degenerate. Corner-exact: output corners sample the quad corners.
    * R9c S9a: [focalPx] sizes the output through the known-f aspect
-   * (null keeps the unknown-f path).
+   * (null keeps the unknown-f path). R9e: the orientation stage warps
+   * at [PageOrientation.ORIENTATION_LONG_EDGE] so the ascender vote
+   * sees real stroke detail.
    */
   fun warpQuad(
     pixels: IntArray,
     w: Int,
     h: Int,
     quad: List<EditMath.NPoint>,
-    focalPx: Double? = null
+    focalPx: Double? = null,
+    maxLongEdge: Int = MEASURE_LONG_EDGE
   ): Warped? {
     try {
       if (quad.size != 4 || w <= 0 || h <= 0 || pixels.size < w * h) return null
@@ -715,7 +739,8 @@ object AutoCorrect {
       val (tw0, th0) = EditMath.quadTargetSize(quad, w, h, focalPx)
       if (tw0 <= 0 || th0 <= 0) return null
       val longest = maxOf(tw0, th0)
-      val scale = if (longest > MEASURE_LONG_EDGE) MEASURE_LONG_EDGE.toDouble() / longest else 1.0
+      val cap = if (maxLongEdge > 0) maxLongEdge else MEASURE_LONG_EDGE
+      val scale = if (longest > cap) cap.toDouble() / longest else 1.0
       val tw = maxOf(1, (tw0 * scale).roundToInt())
       val th = maxOf(1, (th0 * scale).roundToInt())
       if (tw.toLong() * th > 4_000_000L) return null

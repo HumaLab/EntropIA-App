@@ -14,6 +14,7 @@
     cancelAutoCorrectFor,
     clearAutoCorrectFor,
     enqueueAutoCorrect,
+    needsReplaceConfirm,
   } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
@@ -170,6 +171,7 @@
       await deletePage(pageId);
       if (editingPageId === pageId) editingPageId = null;
       armedDeletePageId = null;
+      armedRecorrectPageId = null;
       if (openMenuPageId === pageId) openMenuPageId = null;
       await refresh();
     } catch (failure) {
@@ -179,16 +181,69 @@
     }
   }
 
+  /** R9e: armed «Reemplaza la edición actual» per page (two-tap confirm
+   * for re-running the auto-correct over a manual edit). */
+  let armedRecorrectPageId = $state<string | null>(null);
+
   /** R9b: one open per-page menu at a time; leaving the row drops its
    * delete arm so a hidden confirm never survives. */
   function togglePageMenu(pageId: string): void {
     if (openMenuPageId === pageId) {
       openMenuPageId = null;
       armedDeletePageId = null;
+      armedRecorrectPageId = null;
     } else {
       openMenuPageId = pageId;
       armedDeletePageId = null;
+      armedRecorrectPageId = null;
     }
+  }
+
+  /** R9e manual re-run of the auto-correct from the ORIGINAL (always
+   * from the original file, never stacking edits). A manual edit asks
+   * «Reemplaza la edición actual» first (two-tap arm); an auto edit or
+   * no edit re-runs immediately. The Documents/Photos toggle is
+   * bypassed: the user asked explicitly. The chip shows progress and
+   * the list refreshes when the job settles. */
+  async function recorrectPage(page: PageDetail): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      const raw = await getEditState(page.pageId).catch(() => null);
+      const hasEdited = page.files.some((file) => file.role === "edited");
+      if (needsReplaceConfirm(raw, hasEdited)) {
+        armedRecorrectPageId =
+          armedRecorrectPageId === page.pageId ? null : page.pageId;
+        return;
+      }
+    } catch (failure) {
+      error = message(failure);
+      return;
+    } finally {
+      busy = false;
+    }
+    // The job itself runs unlocked: the «Corrigiendo…» chip shows
+    // progress and the epoch guard drops overlapping runs.
+    await runRecorrect(page);
+  }
+
+  async function confirmRecorrect(page: PageDetail): Promise<void> {
+    if (busy) return;
+    await runRecorrect(page);
+  }
+
+  async function runRecorrect(page: PageDetail): Promise<void> {
+    const original = originalFile(page);
+    openMenuPageId = null;
+    armedRecorrectPageId = null;
+    if (original === null) return;
+    await enqueueAutoCorrect(
+      original,
+      { kind: "document", pageId: page.pageId },
+      { manual: true },
+    );
+    await refresh();
   }
 
   /** Open the editor: the persisted params restore its previous state. */
@@ -200,6 +255,7 @@
     clearAutoCorrectFor(pageId);
     editingPageId = pageId;
     armedDeletePageId = null;
+    armedRecorrectPageId = null;
     if (pageParams[pageId] === undefined) {
       try {
         pageParams[pageId] = await getEditState(pageId);
@@ -343,6 +399,15 @@
               <button
                 type="button"
                 class="btn btn-ghost"
+                onclick={() => void recorrectPage(page)}
+                disabled={busy}
+                aria-expanded={armedRecorrectPageId === page.pageId}
+              >
+                <Icon name="perspective" size={18} />{s.recorrect}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
                 onclick={() => {
                   armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
                 }}
@@ -353,6 +418,26 @@
                 <Icon name="trash" size={18} />{s.deletePage}
               </button>
             </div>
+            {#if armedRecorrectPageId === page.pageId}
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  onclick={() => void confirmRecorrect(page)}
+                  disabled={busy}
+                >
+                  {s.replaceEditConfirm}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  onclick={() => (armedRecorrectPageId = null)}
+                  disabled={busy}
+                >
+                  {s.cancel}
+                </button>
+              </div>
+            {/if}
             {#if armedDeletePageId === page.pageId}
               <div class="row-actions">
                 <button

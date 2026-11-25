@@ -94,6 +94,11 @@ export interface AutoCorrectDeps {
   saveParams?: (targetId: string, json: string) => Promise<void>;
   cancelFn?: (jobKey: string) => Promise<void>;
   /**
+   * R9e manual re-run from the «Más opciones» menu: the user asked
+   * explicitly, so the Documents/Photos settings toggle is bypassed.
+   */
+  manual?: boolean;
+  /**
    * R9 field diagnosis: every enqueue decision lands here (logcat shows
    * it via the Tauri console bridge). Defaults to `console.info`; tests
    * inject a silent spy. The capture flow itself stays silent by design.
@@ -103,6 +108,19 @@ export interface AutoCorrectDeps {
 
 /** Latest-wins epoch per target: stale jobs never apply. */
 const epochs = new Map<string, number>();
+
+/**
+ * R9e: true when replacing the current edit needs the plain «Reemplaza
+ * la edición actual» confirmation first. No edited file means nothing to
+ * replace; an `auto: true` edit is just refreshed silently; anything else
+ * (a manual crop/straightening, or a legacy edit without stored params)
+ * belongs to the user and asks first.
+ */
+export function needsReplaceConfirm(paramsJson: string | null, hasEdited: boolean): boolean {
+  if (!hasEdited) return false;
+  if (paramsJson == null) return true;
+  return parseEditParams(paramsJson).auto !== true;
+}
 
 function targetIdOf(target: AutoCorrectTarget): string {
   return target.kind === "document" ? target.pageId : target.itemId;
@@ -214,7 +232,10 @@ export async function enqueueAutoCorrect(
     const loadSettings = deps.loadSettings ?? loadAutoCorrectSettings;
     const settings = await loadSettings().catch(() => ({ documents: true, photos: false }));
     const enabled = target.kind === "document" ? settings.documents : settings.photos;
-    if (!enabled) {
+    if (deps.manual === true && !enabled) {
+      log(`[auto-correct] manual target=${targetId} kind=${target.kind} (settings bypassed)`);
+    }
+    if (!enabled && deps.manual !== true) {
       log(`[auto-correct] skipped-setting kind=${target.kind} target=${targetId}`);
       settled("none");
       return;

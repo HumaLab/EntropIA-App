@@ -13,6 +13,7 @@
     cancelAutoCorrectFor,
     clearAutoCorrectFor,
     enqueueAutoCorrect,
+    needsReplaceConfirm,
   } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
@@ -46,6 +47,9 @@
   let viewerOpen = $state(false);
   /** Persisted edit params (`undefined` = not fetched yet). */
   let storedParams = $state<string | null | undefined>(undefined);
+  /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
+  let photoMenuOpen = $state(false);
+  let armedRecorrect = $state(false);
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -133,6 +137,49 @@
   /** «Restablecer»: drop the photo edit and return to the original. */
   async function resetPhotoEdit(): Promise<boolean> {
     return removePhotoEdited(item.id);
+  }
+
+  /** R9e manual re-run of the auto-correct from the ORIGINAL (always
+   * from the original file, never stacking edits). A manual edit asks
+   * «Reemplaza la edición actual» first (two-tap arm); an auto edit or
+   * no edit re-runs immediately. The Documents/Photos toggle is
+   * bypassed: the user asked explicitly. */
+  async function recorrectPhoto(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      const raw = await getEditState(item.id).catch(() => null);
+      if (needsReplaceConfirm(raw, edited() !== undefined)) {
+        armedRecorrect = !armedRecorrect;
+        return;
+      }
+    } catch (failure) {
+      error = message(failure);
+      return;
+    } finally {
+      busy = false;
+    }
+    await runRecorrect();
+  }
+
+  async function confirmRecorrect(): Promise<void> {
+    if (busy) return;
+    await runRecorrect();
+  }
+
+  async function runRecorrect(): Promise<void> {
+    const source = original();
+    photoMenuOpen = false;
+    armedRecorrect = false;
+    if (source === undefined) return;
+    // Manual: bypasses the Documents/Photos toggle; the chip shows progress.
+    await enqueueAutoCorrect(
+      source.relPath,
+      { kind: "photo", itemId: item.id },
+      { manual: true },
+    );
+    await refresh();
   }
 </script>
 
@@ -225,6 +272,55 @@
       </li>
     </ul>
   {/if}
+  {#if original()}
+    <button
+      type="button"
+      class="btn btn-ghost capture-btn"
+      onclick={() => {
+        photoMenuOpen = !photoMenuOpen;
+        armedRecorrect = false;
+      }}
+      aria-expanded={photoMenuOpen}
+      disabled={busy}
+    >
+      <Icon name="dots" size={20} />{s.moreOptions}
+    </button>
+    {#if photoMenuOpen}
+      <div class="photo-menu">
+        <div class="row-actions">
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void recorrectPhoto()}
+            disabled={busy}
+            aria-expanded={armedRecorrect}
+          >
+            <Icon name="perspective" size={18} />{s.recorrect}
+          </button>
+        </div>
+        {#if armedRecorrect}
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void confirmRecorrect()}
+              disabled={busy}
+            >
+              {s.replaceEditConfirm}
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onclick={() => (armedRecorrect = false)}
+              disabled={busy}
+            >
+              {s.cancel}
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {/if}
   <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
   {#if original()}
     <button
@@ -313,5 +409,16 @@
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+
+  /* R9e per-photo «Más opciones» menu (mirrors the document page menu). */
+  .photo-menu {
+    display: grid;
+    gap: var(--sp-1);
+    padding-bottom: var(--sp-2);
+  }
+
+  .photo-menu .row-actions {
+    padding-bottom: 0;
   }
 </style>

@@ -20,11 +20,16 @@ import kotlin.random.Random
  */
 class PageOrientationTest {
 
-  private fun paintUprightText(w: Int, h: Int, seed: Long = 7L): IntArray {
+  private fun paintUprightText(
+    w: Int,
+    h: Int,
+    seed: Long = 7L,
+    lines: Int = 12,
+    degrade: Boolean = false
+  ): IntArray {
     val px = IntArray(w * h) { 0xFFFFFFFF.toInt() }
     val rnd = Random(seed)
-    // 12 text lines across the height (margins 10% top/bottom).
-    val lines = 12
+    // Text lines across the height (margins 10% top/bottom).
     val top = (h * 0.10).toInt()
     val bottom = (h * 0.90).toInt()
     val lineH = (bottom - top) / lines
@@ -72,6 +77,21 @@ class PageOrientationTest {
           cx += 6
         }
         x = x1 + 8 + rnd.nextInt(14)
+      }
+    }
+    if (degrade) {
+      // R9e field look: uneven light (top brighter), sensor noise and
+      // ink dropout, like a real 800 px warp with bleed and shadows.
+      for (y in 0 until h) {
+        for (x in 0 until w) {
+          val idx = y * w + x
+          val v0 = (px[idx] and 0xFF) - (y * 30 / h)
+          val noise = ((rnd.nextDouble() + rnd.nextDouble() + rnd.nextDouble()) - 1.5) * 24.0
+          var v = (v0 + noise).toInt()
+          if (v < 128 && rnd.nextDouble() < 0.08) v = 200
+          val c = v.coerceIn(0, 255)
+          px[idx] = (0xFF shl 24) or (c shl 16) or (c shl 8) or c
+        }
       }
     }
     return px
@@ -170,6 +190,101 @@ class PageOrientationTest {
     val r = PageOrientation.estimate(px, w, h)
     assertEquals(0, r.rotationDegrees)
     assertTrue("noise confidence must stay below gate, got ${r.confidence}", r.confidence < 0.25)
+  }
+
+  @Test
+  fun `small text sideways at warp scale needs 270`() {
+    // R9e field case: a real ~800 px warp carries ~40 small lines
+    // (x-height ~5 px). Photographed turned 90 deg clockwise, the
+    // family gate must still see the vertical line structure.
+    val up = paintUprightText(566, 800, lines = 40)
+    val (sideways, sw, sh) = rotateCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("small-text CW input must correct with 270, reason=${r.reason} ratio=${r.familyRatio}", 270, r.rotationDegrees)
+  }
+
+  @Test
+  fun `small text sideways at warp scale needs 90`() {
+    // Mirror of the field case, turned the other way.
+    val up = paintUprightText(566, 800, seed = 21L, lines = 40)
+    val (sideways, sw, sh) = rotateCCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("small-text CCW input must correct with 90, reason=${r.reason} ratio=${r.familyRatio}", 90, r.rotationDegrees)
+  }
+
+  /**
+   * R9e residual skew: a few degrees of uncorrected tilt (keystone left
+   * by the coarse warp — the deskew stage reads 0 on mushy profiles and
+   * lets it through). Bilinear resampling around the center, white fill.
+   */
+  private fun skewBilinear(px: IntArray, w: Int, h: Int, degrees: Double): IntArray {
+    val out = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+    val rad = Math.toRadians(degrees)
+    val cos = kotlin.math.cos(rad)
+    val sin = kotlin.math.sin(rad)
+    val cx = (w - 1) / 2.0
+    val cy = (h - 1) / 2.0
+    for (y in 0 until h) {
+      for (x in 0 until w) {
+        val dx = x - cx
+        val dy = y - cy
+        val sx = cos * dx + sin * dy + cx
+        val sy = -sin * dx + cos * dy + cy
+        val x0 = kotlin.math.floor(sx).toInt()
+        val y0 = kotlin.math.floor(sy).toInt()
+        val fx = sx - x0
+        val fy = sy - y0
+        fun lumAt(xx: Int, yy: Int): Double {
+          if (xx !in 0 until w || yy !in 0 until h) return 255.0
+          return (px[yy * w + xx] and 0xFF).toDouble()
+        }
+        val v = (lumAt(x0, y0) * (1 - fx) * (1 - fy) +
+          lumAt(x0 + 1, y0) * fx * (1 - fy) +
+          lumAt(x0, y0 + 1) * (1 - fx) * fy +
+          lumAt(x0 + 1, y0 + 1) * fx * fy).toInt().coerceIn(0, 255)
+        out[y * w + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+      }
+    }
+    return out
+  }
+
+  @Test
+  fun `small degraded sideways text at warp scale needs 270`() {
+    // R9e field case, faithful: ~40 small lines at warp scale with
+    // uneven light, noise and dropout, photographed turned 90 deg CW.
+    val up = paintUprightText(566, 800, seed = 7L, lines = 40, degrade = true)
+    val (sideways, sw, sh) = rotateCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("degraded small-text CW input must correct with 270, reason=${r.reason} ratio=${r.familyRatio}", 270, r.rotationDegrees)
+  }
+
+  @Test
+  fun `small degraded sideways text at warp scale needs 90`() {
+    // Mirror of the field case, turned the other way.
+    val up = paintUprightText(566, 800, seed = 21L, lines = 40, degrade = true)
+    val (sideways, sw, sh) = rotateCCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("degraded small-text CCW input must correct with 90, reason=${r.reason} ratio=${r.familyRatio}", 90, r.rotationDegrees)
+  }
+
+  @Test
+  fun `small skewed text at warp scale needs 270`() {
+    // R9e field replica: 64 small degraded lines plus 3 deg of residual
+    // skew (the coarse warp's keystone), photographed turned 90 deg CW.
+    // The projection-variance family gate reads ~1.0 here and gives up.
+    val up = skewBilinear(paintUprightText(566, 800, seed = 7L, lines = 64, degrade = true), 566, 800, 3.0)
+    val (sideways, sw, sh) = rotateCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("skewed small-text CW input must correct with 270, reason=${r.reason} ratio=${r.familyRatio}", 270, r.rotationDegrees)
+  }
+
+  @Test
+  fun `small skewed text at warp scale needs 90`() {
+    // Mirror of the field replica, turned the other way (3 deg skew).
+    val up = skewBilinear(paintUprightText(566, 800, seed = 21L, lines = 64, degrade = true), 566, 800, 3.0)
+    val (sideways, sw, sh) = rotateCCW(up, 566, 800)
+    val r = PageOrientation.estimate(sideways, sw, sh)
+    assertEquals("skewed small-text CCW input must correct with 90, reason=${r.reason} ratio=${r.familyRatio}", 90, r.rotationDegrees)
   }
 
   @Test

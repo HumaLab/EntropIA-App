@@ -27,6 +27,7 @@ import {
   hasAutoCorrection,
   isRepairableBogusAutoTrim,
   isTrimOnlyEdit,
+  needsReplaceConfirm,
   repairBogusAutoTrims,
   type AutoCorrectDeps,
   type AutoCorrectTarget,
@@ -348,6 +349,51 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
     // Only the latest job applies; the stale one is dropped silently.
     expect(spies.editFn).toHaveBeenCalledTimes(1);
     expect(spies.editFn.mock.calls[0][0]).toBe("/data/b.jpg");
+  });
+});
+
+describe("R9e manual re-run (Corregir automáticamente)", () => {
+  it("needsReplaceConfirm stays silent without an edited file", () => {
+    expect(needsReplaceConfirm(null, false)).toBe(false);
+    expect(needsReplaceConfirm(serializeEditParams(emptyEditParams()), false)).toBe(false);
+  });
+
+  it("needsReplaceConfirm stays silent over an auto edit", () => {
+    const auto = serializeEditParams({ ...emptyEditParams(), auto: true });
+    expect(needsReplaceConfirm(auto, true)).toBe(false);
+  });
+
+  it("needsReplaceConfirm asks over a manual edit", () => {
+    const manual = serializeEditParams({ ...emptyEditParams(), auto: false });
+    expect(needsReplaceConfirm(manual, true)).toBe(true);
+  });
+
+  it("needsReplaceConfirm asks over a legacy edit without stored params", () => {
+    expect(needsReplaceConfirm(null, true)).toBe(true);
+  });
+
+  it("manual re-run bypasses the Documents toggle", async () => {
+    const { deps, spies } = flowDeps({ settings: { documents: false, photos: false } });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, { ...deps, manual: true });
+    expect(spies.correctFn).toHaveBeenCalledTimes(1);
+    expect(spies.editFn).toHaveBeenCalledTimes(1);
+    expect(autoCorrectStatuses.get("page-1")).toBe("done");
+  });
+
+  it("manual re-run bypasses the Photos toggle", async () => {
+    const { deps, spies } = flowDeps({ settings: { documents: true, photos: false } });
+    const photoTarget: AutoCorrectTarget = { kind: "photo", itemId: "item-9" };
+    await enqueueAutoCorrect("/data/f.jpg", photoTarget, { ...deps, manual: true });
+    expect(spies.correctFn).toHaveBeenCalledTimes(1);
+    expect(spies.persistEdited).toHaveBeenCalledWith(photoTarget, "/data/f.jpg.edited.jpg");
+    expect(autoCorrectStatuses.get("item-9")).toBe("done");
+  });
+
+  it("without the manual flag the toggle still applies", async () => {
+    const { deps, spies } = flowDeps({ settings: { documents: false, photos: false } });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(spies.correctFn).not.toHaveBeenCalled();
+    expect(autoCorrectStatuses.has("page-1")).toBe(false);
   });
 });
 

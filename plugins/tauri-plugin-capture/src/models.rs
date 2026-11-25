@@ -205,6 +205,14 @@ pub struct AutoCorrectResult {
     #[serde(default)]
     pub crop: Option<EditCrop>,
     pub confidence: f64,
+    /// R9e quarter-turn correction that makes the page upright
+    /// (0/90/180/270, 0 when the orientation gate fails). Older
+    /// natives omit it: None means no rotation.
+    #[serde(default)]
+    pub rotation_degrees: i32,
+    /// R9e |ascender score| for the decision log (0 when gated).
+    #[serde(default)]
+    pub orientation_confidence: f64,
 }
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
@@ -781,6 +789,28 @@ mod tests {
         assert_eq!(value["quad"]["topLeft"]["x"], 0.2);
         assert_eq!(value["straightenDegrees"], -3.5);
         assert!(value["crop"].is_null());
+    }
+
+    #[test]
+    fn auto_correct_result_carries_rotation_and_orientation_confidence() {
+        // R9e: the quarter-turn correction and the ascender confidence
+        // survive the native bridge (they used to be dropped, so a 270
+        // stayed a sideways page on the device).
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":1.5,"confidence":0.85,"rotationDegrees":270,"orientationConfidence":0.28}"#,
+        )
+        .unwrap();
+        assert_eq!(result.rotation_degrees, 270);
+        assert_eq!(result.orientation_confidence, 0.28);
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["rotationDegrees"], 270);
+        assert_eq!(value["orientationConfidence"], 0.28);
+        // Older natives omit both: None means no rotation.
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0}"#)
+                .unwrap();
+        assert_eq!(legacy.rotation_degrees, 0);
+        assert_eq!(legacy.orientation_confidence, 0.0);
     }
 
     #[test]
