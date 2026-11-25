@@ -10,11 +10,13 @@
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
+    autoCorrectRefreshAction,
     autoCorrectStatuses,
     cancelAutoCorrectFor,
     clearAutoCorrectFor,
     enqueueAutoCorrect,
     needsReplaceConfirm,
+    onAutoCorrectDone,
   } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
@@ -48,6 +50,9 @@
   let moveOpen = $state(false);
   let gpsNotice = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
+  /** S9d: «done» events that arrived while the editor owned the page.
+   * The editor close already refreshes, so this only records intent. */
+  let deferredPages = $state<string[]>([]);
   /** Persisted edit params per page (`undefined` = not fetched yet). */
   let pageParams = $state<Record<string, string | null | undefined>>({});
   let armedDeletePageId = $state<string | null>(null);
@@ -93,6 +98,49 @@
   $effect(() => {
     void item.revision;
     void loadThumbs();
+  });
+
+  // S9d live refresh: a background job for a shown page reached «done».
+  // Reload the item silently (the parent keeps this component mounted,
+  // so scroll is kept) and re-fetch previews for the new edited file
+  // (new relPath, no stale cached thumbnail URL). While the editor owns
+  // the page, defer until it closes.
+  $effect(() => {
+    const unsubscribe = onAutoCorrectDone((event) => {
+      const action = autoCorrectRefreshAction(event, {
+        kind: "document",
+        pageIds: pageIds(),
+        editingPageId,
+      });
+      if (action === "ignore") return;
+      if (action === "defer") {
+        if (!deferredPages.includes(event.targetId)) {
+          deferredPages = [...deferredPages, event.targetId];
+        }
+        return;
+      }
+      void (async () => {
+        await refresh();
+        await loadThumbs();
+      })();
+    });
+    return unsubscribe;
+  });
+
+  // An open viewer follows the freshest preview: after the silent reload
+  // the edited file has a new relPath, so point the viewer at it instead
+  // of the stale original (the viewer stays open, no scroll loss).
+  $effect(() => {
+    const currentViewer = viewer;
+    if (!currentViewer) return;
+    const page = item.pages.find((candidate) => candidate.pageId === currentViewer.pageId);
+    const edited = page?.files.find((file) => file.role === "edited");
+    const original = page?.files.find((file) => file.role === "original");
+    const shown = edited ?? original;
+    const url = shown ? thumbs[shown.relPath] : undefined;
+    if (url && url !== currentViewer.src) {
+      viewer = { ...currentViewer, src: url };
+    }
   });
 
   async function capturePages(): Promise<void> {
@@ -473,11 +521,20 @@
               storedFilter={edited?.filter ?? "original"}
               showFilter
               onClose={() => {
+                const closedId = page.pageId;
                 editingPageId = null;
                 // Drop the cached params so reopening refetches the
                 // stored edit, then show the new badge/revision.
                 pageParams[page.pageId] = undefined;
-                void refresh();
+                // S9d: a correction deferred while the editor owned this
+                // page lands now (the refresh below picks it up).
+                if (deferredPages.includes(closedId)) {
+                  deferredPages = deferredPages.filter((id) => id !== closedId);
+                }
+                void (async () => {
+                  await refresh();
+                  await loadThumbs();
+                })();
               }}
               persistEdited={(editedPath, filter) =>
                 persistPageEdit(page.pageId, editedPath, filter)}

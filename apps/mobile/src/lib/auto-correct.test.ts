@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  autoCorrectRefreshAction,
   autoCorrectStatuses,
   autoCorrectResultToEditParams,
   AUTO_CORRECT_REPAIR_DONE_KEY,
@@ -28,8 +29,10 @@ import {
   isRepairableBogusAutoTrim,
   isTrimOnlyEdit,
   needsReplaceConfirm,
+  onAutoCorrectDone,
   repairBogusAutoTrims,
   type AutoCorrectDeps,
+  type AutoCorrectDoneEvent,
   type AutoCorrectTarget,
   type NativeAutoCorrect,
   type RepairDeps,
@@ -602,5 +605,132 @@ describe("repairBogusAutoTrims (R9b one-time repair)", () => {
     expect(report.repaired).toEqual([]);
     expect(report.skippedUnmarked).toBe(false);
     expect(spies.removePageEdited).not.toHaveBeenCalled();
+  });
+});
+
+describe("onAutoCorrectDone subscription (S9d live refresh)", () => {
+  it("fires once per completed job with the right target", async () => {
+    const seen: AutoCorrectDoneEvent[] = [];
+    const unsubscribe = onAutoCorrectDone((event) => {
+      seen.push(event);
+    });
+    try {
+      const { deps } = flowDeps();
+      await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.targetId).toBe("page-1");
+      expect(seen[0]?.target).toEqual(pageTarget);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not fire for a photo job when listening for another target", async () => {
+    const seen: AutoCorrectDoneEvent[] = [];
+    const unsubscribe = onAutoCorrectDone((event) => {
+      seen.push(event);
+    });
+    try {
+      const { deps } = flowDeps({ settings: { documents: true, photos: true } });
+      const photoTarget: AutoCorrectTarget = { kind: "photo", itemId: "item-9" };
+      await enqueueAutoCorrect("/data/f.jpg", photoTarget, deps);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.targetId).toBe("item-9");
+      expect(seen[0]?.target).toEqual(photoTarget);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not fire when the setting is off, the native finds nothing, or the job fails", async () => {
+    const seen: AutoCorrectDoneEvent[] = [];
+    const unsubscribe = onAutoCorrectDone((event) => {
+      seen.push(event);
+    });
+    try {
+      const off = flowDeps({ settings: { documents: false, photos: false } });
+      await enqueueAutoCorrect("/data/p.jpg", pageTarget, off.deps);
+      const none = flowDeps({ correctFn: vi.fn(async () => emptyNative()) });
+      await enqueueAutoCorrect("/data/p.jpg", pageTarget, none.deps);
+      const failed = flowDeps({
+        correctFn: vi.fn(async () => {
+          throw new Error("No se pudo leer la foto");
+        }),
+      });
+      await enqueueAutoCorrect("/data/p.jpg", pageTarget, failed.deps);
+      expect(seen).toHaveLength(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not fire for a stale (cancelled or superseded) job", async () => {
+    const seen: AutoCorrectDoneEvent[] = [];
+    const unsubscribe = onAutoCorrectDone((event) => {
+      seen.push(event);
+    });
+    try {
+      let release!: (value: ReturnType<typeof nativeQuad>) => void;
+      const gate = new Promise<ReturnType<typeof nativeQuad>>((resolve) => {
+        release = resolve;
+      });
+      const { deps } = flowDeps({ correctFn: vi.fn(() => gate) });
+      const pending = enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+      cancelAutoCorrectFor("page-1", { cancelFn: deps.cancelFn });
+      release(nativeQuad());
+      await pending;
+      expect(seen).toHaveLength(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("unsubscribe stops further notifications", async () => {
+    const seen: AutoCorrectDoneEvent[] = [];
+    const unsubscribe = onAutoCorrectDone((event) => {
+      seen.push(event);
+    });
+    unsubscribe();
+    const { deps } = flowDeps();
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe("autoCorrectRefreshAction (S9d screen decision)", () => {
+  it("reloads the open document page, defers while its editor is open", async () => {
+    const { autoCorrectRefreshAction: action } = await import("./auto-correct");
+    const event: AutoCorrectDoneEvent = { target: pageTarget, targetId: "page-1" };
+    expect(
+      action(event, { kind: "document", pageIds: ["page-1", "page-2"], editingPageId: null }),
+    ).toBe("reload");
+    expect(
+      action(event, { kind: "document", pageIds: ["page-1"], editingPageId: "page-1" }),
+    ).toBe("defer");
+    // Editing another page does not block the reload.
+    expect(
+      action(event, { kind: "document", pageIds: ["page-1"], editingPageId: "page-2" }),
+    ).toBe("reload");
+  });
+
+  it("ignores pages that are not on screen and kind mismatches", async () => {
+    const { autoCorrectRefreshAction: action } = await import("./auto-correct");
+    const event: AutoCorrectDoneEvent = { target: pageTarget, targetId: "page-1" };
+    expect(action(event, { kind: "document", pageIds: ["page-2"], editingPageId: null })).toBe(
+      "ignore",
+    );
+    expect(action(event, { kind: "photo", itemId: "page-1", editing: false })).toBe("ignore");
+  });
+
+  it("reloads the open photo, defers while its editor is open", async () => {
+    const { autoCorrectRefreshAction: action } = await import("./auto-correct");
+    const photoTarget: AutoCorrectTarget = { kind: "photo", itemId: "item-9" };
+    const event: AutoCorrectDoneEvent = { target: photoTarget, targetId: "item-9" };
+    expect(action(event, { kind: "photo", itemId: "item-9", editing: false })).toBe("reload");
+    expect(action(event, { kind: "photo", itemId: "item-9", editing: true })).toBe("defer");
+    expect(action(event, { kind: "photo", itemId: "other", editing: false })).toBe("ignore");
+    expect(
+      action(event, { kind: "document", pageIds: ["item-9"], editingPageId: null }),
+    ).toBe("ignore");
   });
 });

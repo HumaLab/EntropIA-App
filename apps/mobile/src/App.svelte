@@ -37,7 +37,12 @@
     quickBatchName,
     resolveQuickBatchId,
   } from "./lib/quick-batch";
-  import { enqueueAutoCorrect, repairBogusAutoTrims } from "./lib/auto-correct";  import { isCancelled } from "./lib/items";
+  import {
+    enqueueAutoCorrect,
+    onAutoCorrectDone,
+    repairBogusAutoTrims,
+  } from "./lib/auto-correct";
+  import { isCancelled } from "./lib/items";
   import {
     addPage,
     registerFile,
@@ -199,6 +204,64 @@
       openItem = null;
     } finally {
       if (token === loadToken) openItemLoading = false;
+    }
+  }
+
+  /**
+   * S9d live refresh: silent item reload for background auto-correct
+   * completions. Unlike `loadItem` (initial navigation, with a loading
+   * state that unmounts the screen), this keeps the open screen mounted
+   * so scroll position and an open editor survive; the screens own the
+   * defer decision and call this only when no editor owns the target.
+   */
+  async function refreshOpenItemSilent(itemId: string): Promise<void> {
+    const token = ++loadToken;
+    try {
+      const detail = await getItem(itemId);
+      if (token !== loadToken) return;
+      if (
+        route.screen !== "document" &&
+        route.screen !== "photo" &&
+        route.screen !== "interview"
+      )
+        return;
+      if (route.itemId !== itemId) return;
+      openItem = detail;
+    } catch {
+      // Background refresh keeps the old data; the next explicit
+      // refresh retries.
+    }
+  }
+
+  /**
+   * S9d live refresh for the batch detail list: re-list items and page
+   * counts in place (no loading state, no scroll loss). Thumbnails shown
+   * there are icon rows today; the fresh counts keep the list correct
+   * when a background job lands while the batch is open.
+   */
+  async function refreshBatchSilent(batchId: string): Promise<void> {
+    const token = ++loadToken;
+    try {
+      const rows = await listItems(batchId);
+      if (token !== loadToken) return;
+      if (route.screen !== "batch" || route.batchId !== batchId) return;
+      items = rows;
+      const documents = rows.filter((item) => item.itemType === "document");
+      const counts = await Promise.all(
+        documents.map(async (item) => {
+          try {
+            const detail = await getItem(item.id);
+            return [item.id, detail.pages.length] as const;
+          } catch {
+            return [item.id, pageCounts[item.id] ?? 0] as const;
+          }
+        }),
+      );
+      if (token !== loadToken) return;
+      if (route.screen !== "batch" || route.batchId !== batchId) return;
+      pageCounts = Object.fromEntries(counts);
+    } catch {
+      // Background refresh keeps the old list.
     }
   }
 
@@ -505,10 +568,18 @@
     const unsubscribeLang = subscribeLang(() => {
       langCur = getLang();
     });
+    // S9d live refresh: a background correction that lands while the
+    // batch detail is open re-lists it silently (no loading flicker, no
+    // scroll loss). Document/photo routes refresh via their own screens,
+    // which own the editor-defer decision; App only keeps the list fresh.
+    const unsubscribeAutoCorrect = onAutoCorrectDone(() => {
+      if (route.screen === "batch") void refreshBatchSilent(route.batchId);
+    });
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
       unsubscribeLang();
+      unsubscribeAutoCorrect();
     };
   });
 </script>
@@ -897,19 +968,19 @@
         {#if route.screen === "document"}
           <DocumentScreen
             item={openItem}
-            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            refresh={() => (openItem ? refreshOpenItemSilent(openItem.id) : Promise.resolve())}
             goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {:else if route.screen === "photo"}
           <PhotoScreen
             item={openItem}
-            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            refresh={() => (openItem ? refreshOpenItemSilent(openItem.id) : Promise.resolve())}
             goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {:else}
           <InterviewScreen
             item={openItem}
-            refresh={() => (openItem ? loadItem(openItem.id) : Promise.resolve())}
+            refresh={() => (openItem ? refreshOpenItemSilent(openItem.id) : Promise.resolve())}
             goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {/if}

@@ -9,11 +9,13 @@
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
+    autoCorrectRefreshAction,
     autoCorrectStatuses,
     cancelAutoCorrectFor,
     clearAutoCorrectFor,
     enqueueAutoCorrect,
     needsReplaceConfirm,
+    onAutoCorrectDone,
   } from "./auto-correct";
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
@@ -45,6 +47,9 @@
   let gpsNotice = $state<string | null>(null);
   let editing = $state(false);
   let viewerOpen = $state(false);
+  /** S9d: a «done» that arrived while the editor owned the photo;
+   * the editor close already refreshes, so this only records intent. */
+  let deferredPhoto = $state(false);
   /** Persisted edit params (`undefined` = not fetched yet). */
   let storedParams = $state<string | null | undefined>(undefined);
   /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
@@ -87,6 +92,32 @@
   $effect(() => {
     void item.revision;
     void loadThumbs();
+  });
+
+  // S9d live refresh: a background job for this photo reached «done».
+  // Reload silently (parent keeps this component mounted, so scroll is
+  // kept) and re-fetch previews for the new edited file (new relPath,
+  // no stale cached thumbnail URL). While the editor is open, defer
+  // until it closes. The viewer derives from item+thumbs, so it follows
+  // the edited preview on its own once the reload lands.
+  $effect(() => {
+    const unsubscribe = onAutoCorrectDone((event) => {
+      const action = autoCorrectRefreshAction(event, {
+        kind: "photo",
+        itemId: item.id,
+        editing,
+      });
+      if (action === "ignore") return;
+      if (action === "defer") {
+        deferredPhoto = true;
+        return;
+      }
+      void (async () => {
+        await refresh();
+        await loadThumbs();
+      })();
+    });
+    return unsubscribe;
   });
 
   async function takePhoto(): Promise<void> {
@@ -260,7 +291,13 @@
                 // Drop the cached params so reopening refetches the
                 // stored edit, then show the new badge/revision.
                 storedParams = undefined;
-                void refresh();
+                // S9d: a correction deferred while the editor owned the
+                // photo lands now (the refresh below picks it up).
+                deferredPhoto = false;
+                void (async () => {
+                  await refresh();
+                  await loadThumbs();
+                })();
               }}
               persistEdited={(editedPath, filter) => persistPhotoEdit(editedPath, filter)}
               removeEdited={() => resetPhotoEdit()}

@@ -106,6 +106,72 @@ export interface AutoCorrectDeps {
   log?: (message: string) => void;
 }
 
+/**
+ * S9d live-refresh event: a background job for this target reached
+ * «done» (edited file + stored params). Screens showing the target
+ * reload it (getItem) and re-fetch its previews; the editor defers
+ * while it owns the page (see `autoCorrectRefreshAction`).
+ */
+export interface AutoCorrectDoneEvent {
+  target: AutoCorrectTarget;
+  targetId: string;
+}
+
+export type AutoCorrectDoneListener = (event: AutoCorrectDoneEvent) => void;
+
+const doneListeners = new Set<AutoCorrectDoneListener>();
+
+/**
+ * S9d: subscribe to background completions. Returns an unsubscribe.
+ * Listeners never throw into the job (failures are swallowed).
+ */
+export function onAutoCorrectDone(listener: AutoCorrectDoneListener): () => void {
+  doneListeners.add(listener);
+  return () => {
+    doneListeners.delete(listener);
+  };
+}
+
+function notifyAutoCorrectDone(target: AutoCorrectTarget): void {
+  const targetId = targetIdOf(target);
+  const event: AutoCorrectDoneEvent = { target, targetId };
+  for (const listener of Array.from(doneListeners)) {
+    try {
+      listener(event);
+    } catch {
+      // A screen refresh failure never breaks the job or other screens.
+    }
+  }
+}
+
+/**
+ * S9d screen decision: should this open screen reload now, defer until
+ * its editor closes, or ignore the event? Pure (tested in vitest):
+ * - kind mismatch or a target not on screen → "ignore";
+ * - the editor owns exactly this target → "defer" (its close refreshes);
+ * - otherwise → "reload" (silent getItem + fresh previews, scroll kept).
+ */
+export type AutoCorrectOpenView =
+  | { kind: "document"; pageIds: string[]; editingPageId: string | null }
+  | { kind: "photo"; itemId: string; editing: boolean };
+
+export function autoCorrectRefreshAction(
+  event: AutoCorrectDoneEvent,
+  open: AutoCorrectOpenView,
+): "reload" | "defer" | "ignore" {
+  if (event.target.kind !== open.kind) return "ignore";
+  if (open.kind === "document") {
+    if (event.target.kind !== "document") return "ignore";
+    if (!open.pageIds.includes(event.targetId)) return "ignore";
+    if (open.editingPageId === event.targetId) return "defer";
+    return "reload";
+  }
+  if (event.target.kind !== "photo") return "ignore";
+  if (event.targetId !== open.itemId) return "ignore";
+  if (open.editing) return "defer";
+  return "reload";
+}
+
 /** Latest-wins epoch per target: stale jobs never apply. */
 const epochs = new Map<string, number>();
 
@@ -282,6 +348,9 @@ export async function enqueueAutoCorrect(
     }
     log(`[auto-correct] applied target=${targetId} edited=${edited.path}`);
     settled("done");
+    // S9d live refresh: exactly one «done» per applied job; stale jobs
+    // returned above and never reach here, none/failed settle to "none".
+    if (currentEpoch(targetId) === epoch) notifyAutoCorrectDone(target);
   } catch (error) {
     // A failure just leaves the original (log, no scary error).
     log(`[auto-correct] none target=${targetId} reason=failed ${String(error)}`);
