@@ -75,3 +75,14 @@ describe("friendlyBackendError", () => {
     expect(friendlyBackendError(es, "en")).toContain("microphone");
   });
 });
+
+describe("move errors", () => {
+  it("maps a same-batch move in both languages", () => {
+    expect(friendlyBackendError("item is already in that batch", "es")).toBe(
+      "El registro ya está en ese lote.",
+    );
+    expect(friendlyBackendError("item is already in that batch", "en")).toBe(
+      "The record is already in that batch.",
+    );
+  });
+});

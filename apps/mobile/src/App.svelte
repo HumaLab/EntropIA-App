@@ -32,6 +32,11 @@
     parseBulkNotice,
   } from "./lib/export";
   import { captureFirstDocument, captureFirstPhoto } from "./lib/first-capture";
+  import {
+    QUICK_BATCH_SETTING_KEY,
+    quickBatchName,
+    resolveQuickBatchId,
+  } from "./lib/quick-batch";
   import { enqueueAutoCorrect } from "./lib/auto-correct";
   import { isCancelled } from "./lib/items";
   import {
@@ -63,7 +68,7 @@
   // Displayed in the Lotes header. Falls back to a placeholder until the
   // Tauri bridge answers (e.g. plain `vite dev` without the shell).
   let appVersion = $state("…");
-  let route = $state<Route>({ screen: "batches" });
+  let route = $state<Route>({ screen: "cover" });
 
   // Lotes screen.
   let batches = $state<BatchSummary[]>([]);
@@ -78,6 +83,14 @@
   let rowBusy = $state(false);
   // Lotes overflow: at most one row reveals its rename/delete actions.
   let openMenuId = $state<string | null>(null);
+
+  // R10 S10 cover: quick-capture shortcuts into «Capturas rápidas».
+  let quickBusy = $state(false);
+  let quickError = $state<string | null>(null);
+  let quickNotice = $state<string | null>(null);
+  // Settings remember where they were opened from (cover or batches)
+  // so their back button returns there.
+  let settingsReturn = $state<Route>({ screen: "cover" });
 
   // Lote screen.
   let batchDetail = $state<BatchSummary | null>(null);
@@ -192,6 +205,8 @@
 
   function loadRoute(next: Route): void {
     switch (next.screen) {
+      case "cover":
+        break;
       case "batches":
         void loadBatches();
         break;
@@ -294,6 +309,108 @@
     }
   }
 
+  /**
+   * Shared capture pipeline (R10 S10): the batch screen and the cover
+   * quick shortcuts run the exact same flow — first capture, R6 defaults
+   * with numbered titles, GPS, R9 auto-correct. Returns the route to open
+   * (`null` when the capture was cancelled) plus whether the GPS fix was
+   * missing, so each caller shows its own notice. Throws on real errors
+   * (cancelled captures resolve, never throw).
+   */
+  async function createCaptureItem(
+    batchId: string,
+    itemType: "document" | "photo" | "interview",
+  ): Promise<{ route: Route | null; noFix: boolean }> {
+    // Capture first: a document or photo record is created only when the
+    // camera returned at least one image, so a cancelled shot leaves no
+    // empty item behind. The GPS setting travels on this first capture
+    // too, and a missing fix shows the same notice as the item screens.
+    // R6 S6: the ficha defaults to the capture date/place plus the
+    // Ajustes defaults; the Rust store numbers the title. GPS off never
+    // yields coordinates (the extractors return null then).
+    const now = new Date();
+    const capturedAt = now.toISOString();
+    const appLang = getLang();
+    const settings = await loadFichaDefaultsForm().catch(() => ({
+      name: "",
+      coverage: "",
+      language: "",
+      source: "",
+      rights: "",
+    }));
+    let noFix = false;
+    if (itemType === "document") {
+      const first = await captureFirstDocument();
+      if (first.paths.length === 0) return { route: null, noFix: false };
+      noFix = first.noFix;
+      const defaults = buildNewItemDefaults({
+        itemType,
+        now,
+        coords: first.coords,
+        settings,
+        appLang,
+      });
+      const item = await createItem(
+        batchId,
+        "document",
+        capturedAt,
+        JSON.stringify(defaults.metadata),
+        undefined,
+        defaults.provisional,
+      );
+      for (const path of first.paths) {
+        const page = await addPage(item.id, path);
+        // S9d: background correction, never blocking the camera flow.
+        void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
+      }
+      return { route: { screen: "document", itemId: item.id }, noFix };
+    }
+    if (itemType === "photo") {
+      const first = await captureFirstPhoto();
+      if (!first.path) return { route: null, noFix: false };
+      noFix = first.noFix;
+      const defaults = buildNewItemDefaults({
+        itemType,
+        now,
+        coords: first.coords,
+        settings,
+        appLang,
+      });
+      const item = await createItem(
+        batchId,
+        "photo",
+        capturedAt,
+        JSON.stringify(defaults.metadata),
+        undefined,
+        defaults.provisional,
+      );
+      await registerFile(item.id, "original", first.path);
+      // S9d: background correction, never blocking the camera flow.
+      void enqueueAutoCorrect(first.path, { kind: "photo", itemId: item.id });
+      return { route: { screen: "photo", itemId: item.id }, noFix };
+    }
+    // Interviews trust the recording time and place (S6b, unmarked):
+    // the fix is read now so the pre-recording ficha already shows it.
+    const gpsEnabled = await loadGpsEnabled().catch(() => false);
+    const coords = gpsEnabled ? await currentLocation() : null;
+    const defaults = buildNewItemDefaults({
+      itemType,
+      now,
+      coords,
+      settings,
+      appLang,
+    });
+    const item = await createItem(
+      batchId,
+      itemType,
+      capturedAt,
+      JSON.stringify(defaults.metadata),
+      defaults.participants.length > 0 ? JSON.stringify(defaults.participants) : undefined,
+      undefined,
+    );
+    return { route: { screen: "interview", itemId: item.id }, noFix };
+  }
+
   async function submitNewItem(
     batchId: string,
     itemType: "document" | "photo" | "interview",
@@ -303,98 +420,54 @@
     batchError = null;
     captureNotice = null;
     try {
-      // Capture first: a document or photo record is created only when the
-      // camera returned at least one image, so a cancelled shot leaves no
-      // empty item behind. The GPS setting travels on this first capture
-      // too, and a missing fix shows the same notice as the item screens.
-      // R6 S6: the ficha defaults to the capture date/place plus the
-      // Ajustes defaults; the Rust store numbers the title. GPS off never
-      // yields coordinates (the extractors return null then).
-      const now = new Date();
-      const capturedAt = now.toISOString();
-      const appLang = getLang();
-      const settings = await loadFichaDefaultsForm().catch(() => ({
-        name: "",
-        coverage: "",
-        language: "",
-        source: "",
-        rights: "",
-      }));
-      if (itemType === "document") {
-        const first = await captureFirstDocument();
-        if (first.paths.length === 0) return;
-        if (first.noFix) captureNotice = s.gpsNoFixNotice;
-        const defaults = buildNewItemDefaults({
-          itemType,
-          now,
-          coords: first.coords,
-          settings,
-          appLang,
-        });
-        const item = await createItem(
-          batchId,
-          "document",
-          capturedAt,
-          JSON.stringify(defaults.metadata),
-          undefined,
-          defaults.provisional,
-        );
-        for (const path of first.paths) {
-          const page = await addPage(item.id, path);
-          // S9d: background correction, never blocking the camera flow.
-          void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
-        }
-        go({ screen: "document", itemId: item.id });
-      } else if (itemType === "photo") {
-        const first = await captureFirstPhoto();
-        if (!first.path) return;
-        if (first.noFix) captureNotice = s.gpsNoFixNotice;
-        const defaults = buildNewItemDefaults({
-          itemType,
-          now,
-          coords: first.coords,
-          settings,
-          appLang,
-        });
-        const item = await createItem(
-          batchId,
-          "photo",
-          capturedAt,
-          JSON.stringify(defaults.metadata),
-          undefined,
-          defaults.provisional,
-        );
-        await registerFile(item.id, "original", first.path);
-        // S9d: background correction, never blocking the camera flow.
-        void enqueueAutoCorrect(first.path, { kind: "photo", itemId: item.id });
-        go({ screen: "photo", itemId: item.id });
-      } else {
-        // Interviews trust the recording time and place (S6b, unmarked):
-        // the fix is read now so the pre-recording ficha already shows it.
-        const gpsEnabled = await loadGpsEnabled().catch(() => false);
-        const coords = gpsEnabled ? await currentLocation() : null;
-        const defaults = buildNewItemDefaults({
-          itemType,
-          now,
-          coords,
-          settings,
-          appLang,
-        });
-        const item = await createItem(
-          batchId,
-          itemType,
-          capturedAt,
-          JSON.stringify(defaults.metadata),
-          defaults.participants.length > 0 ? JSON.stringify(defaults.participants) : undefined,
-          undefined,
-        );
-        go({ screen: "interview", itemId: item.id });
-      }
+      const created = await createCaptureItem(batchId, itemType);
+      if (created.noFix) captureNotice = s.gpsNoFixNotice;
+      if (created.route) go(created.route);
     } catch (error) {
       if (isCancelled(error)) return;
       batchError = message(error);
     } finally {
       itemBusy = false;
+    }
+  }
+
+  /**
+   * R10 S10: resolve the «Capturas rápidas» batch — the stored id when it
+   * still exists, otherwise a fresh batch named in the current app
+   * language. Identified by setting, never by name; a deleted batch is
+   * simply created again.
+   */
+  async function ensureQuickBatch(): Promise<string> {
+    const stored = await getSetting(QUICK_BATCH_SETTING_KEY).catch(() => null);
+    const rows = await listBatches();
+    const kept = resolveQuickBatchId(stored, rows);
+    if (kept) return kept;
+    const batch = await createBatch(quickBatchName(getLang()));
+    await setSetting(QUICK_BATCH_SETTING_KEY, batch.id);
+    return batch.id;
+  }
+
+  /**
+   * R10 S10 cover shortcuts: «Foto» captures like a photo item (GPS, R9,
+   * R6 defaults) into «Capturas rápidas» and opens that photo; «Grabar»
+   * creates an interview there and opens it at the pre-recording step,
+   * where the consent flow still runs before any recording.
+   */
+  async function submitQuickCapture(itemType: "photo" | "interview"): Promise<void> {
+    if (quickBusy) return;
+    quickBusy = true;
+    quickError = null;
+    quickNotice = null;
+    try {
+      const batchId = await ensureQuickBatch();
+      const created = await createCaptureItem(batchId, itemType);
+      if (created.noFix) quickNotice = s.gpsNoFixNotice;
+      if (created.route) go(created.route);
+    } catch (error) {
+      if (isCancelled(error)) return;
+      quickError = message(error);
+    } finally {
+      quickBusy = false;
     }
   }
 
@@ -437,16 +510,76 @@
 
 <main>
   {#key langCur}
-  {#if route.screen === "batches"}
+  {#if route.screen === "cover"}
+    <!-- R10 S10 portada: name on top, large geometric logo centered in
+      the remaining space, small icon shortcuts at the bottom plus the
+      batch list entry. No slogans: an academic app with plain labels. -->
+    <section class="page cover" aria-label={s.appTitle}>
+      <header class="cover-top">
+        <span class="cover-sp" aria-hidden="true"></span>
+        <a
+          class="icon-btn"
+          href={hashFor({ screen: "settings" })}
+          aria-label={s.settings}
+          onclick={() => (settingsReturn = { screen: "cover" })}
+        >
+          <Icon name="settings" />
+        </a>
+      </header>
+      <h1 class="cover-title">{s.appTitle}</h1>
+      <div class="cover-logo" aria-hidden="true">
+        <Logo size={180} />
+      </div>
+      {#if quickError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{quickError}</span>
+        </div>
+      {/if}
+      {#if quickNotice}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{quickNotice}</span>
+        </div>
+      {/if}
+      <nav class="cover-row" aria-label={s.coverShortcuts}>
+        <button
+          type="button"
+          class="cover-shortcut"
+          onclick={() => void submitQuickCapture("photo")}
+          disabled={quickBusy}
+        >
+          <Icon name="photo" size={26} /><span>{s.newPhoto}</span>
+        </button>
+        <button
+          type="button"
+          class="cover-shortcut"
+          onclick={() => void submitQuickCapture("interview")}
+          disabled={quickBusy}
+        >
+          <Icon name="record" size={26} /><span>{s.recordInterview}</span>
+        </button>
+        <a class="cover-shortcut" href={hashFor({ screen: "batches" })}>
+          <Icon name="document" size={26} /><span>{s.batches}</span>
+        </a>
+      </nav>
+    </section>
+  {:else if route.screen === "batches"}
     <section class="page" aria-label={s.batches}>
       <header class="brandbar">
+        <a class="icon-btn" href={hashFor({ screen: "cover" })} aria-label={s.backToCover}>
+          <Icon name="back" />
+        </a>
         <span class="brand">
           <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
           <span class="brand-text">
             <strong>{s.appTitle}</strong>
           </span>
         </span>
-        <a class="icon-btn" href={hashFor({ screen: "settings" })} aria-label={s.settings}>
+        <a
+          class="icon-btn"
+          href={hashFor({ screen: "settings" })}
+          aria-label={s.settings}
+          onclick={() => (settingsReturn = { screen: "batches" })}
+        >
           <Icon name="settings" />
         </a>
       </header>
@@ -785,8 +918,8 @@
   {:else if route.screen === "settings"}
     <section class="page" aria-label={s.settings}>
       <TopBar
-        backHref={hashFor({ screen: "batches" })}
-        backLabel={s.backToBatches}
+        backHref={hashFor(settingsReturn)}
+        backLabel={settingsReturn.screen === "cover" ? s.backToCover : s.backToBatches}
         title={s.settings}
       />
       <SettingsScreen />

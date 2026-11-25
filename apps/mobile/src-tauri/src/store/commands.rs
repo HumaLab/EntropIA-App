@@ -98,6 +98,17 @@ pub fn store_delete_item(app: AppHandle<tauri::Wry>, item_id: String) -> Result<
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn store_move_item(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+    target_batch_id: String,
+) -> Result<ItemDetail, String> {
+    store(&app)
+        .map_err(err)?
+        .move_item(&item_id, &target_batch_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_add_page(
     app: AppHandle<tauri::Wry>,
     item_id: String,

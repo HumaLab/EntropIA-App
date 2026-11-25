@@ -80,6 +80,10 @@ const KNOWN: Record<string, Entry> = {
     en: "The record cannot be exported.",
   },
   "item is deleted": { es: "El registro ya está borrado.", en: "The record is deleted." },
+  "item is already in that batch": {
+    es: "El registro ya está en ese lote.",
+    en: "The record is already in that batch.",
+  },
   "nothing to update": { es: "No hay nada para guardar.", en: "Nothing to save." },
   "only documents take pages": {
     es: "Solo los documentos llevan páginas.",

@@ -5,6 +5,7 @@
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -43,6 +44,7 @@
   let thumbsLoading = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let moveOpen = $state(false);
   let gpsNotice = $state<string | null>(null);
   let editingPageId = $state<string | null>(null);
   /** Persisted edit params per page (`undefined` = not fetched yet). */
@@ -377,6 +379,26 @@
     {/each}
   </ol>
   <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
+  <button
+    type="button"
+    class="btn btn-ghost capture-btn"
+    onclick={() => (moveOpen = !moveOpen)}
+    aria-expanded={moveOpen}
+    disabled={busy}
+  >
+    <Icon name="dots" size={20} />{s.moveItem}
+  </button>
+  {#if moveOpen}
+    <MoveItemSheet
+      itemId={item.id}
+      currentBatchId={item.batchId}
+      onMoved={() => {
+        moveOpen = false;
+        void refresh();
+      }}
+      onClosed={() => (moveOpen = false)}
+    />
+  {/if}
   <ItemDelete
     itemId={item.id}
     revision={item.revision}

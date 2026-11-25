@@ -916,6 +916,61 @@ impl Store {
         Ok(())
     }
 
+    /// R10 S10 «Mover a otro lote»: reassigns the item to another batch.
+    /// Only `items.batch_id` changes, in one transaction with the revision
+    /// bump, so a failure leaves the item exactly where it was.
+    ///
+    /// Storage layout decision: file paths are NOT batch-scoped. Every
+    /// `files.rel_path` is relative to the app files dir root (see
+    /// `resolve_inside`), with no batch prefix anywhere, and pages/files
+    /// rows key to `item_id`/`page_id` — never to the batch. The rows
+    /// therefore move with the item untouched: no bytes are copied and
+    /// nothing on disk changes. Export history is keyed by `item_id`
+    /// (`export_items`), so it follows the item automatically; `list_exports`
+    /// resolves the batch through the item's current `batch_id`, which
+    /// means the record now shows under the target batch. The revision
+    /// bump keeps `bulk_delete_candidates` consistent: an item exported
+    /// before the move no longer sits at the exported revision.
+    pub fn move_item(&self, item_id: &str, target_batch_id: &str) -> StoreResult<ItemDetail> {
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let (batch_id, deleted): (String, i64) = tx
+            .query_row(
+                "SELECT batch_id, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        let target: Option<String> = tx
+            .query_row(
+                "SELECT id FROM batches WHERE id = ?1",
+                rusqlite::params![target_batch_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if target.is_none() {
+            return Err("batch not found".to_string());
+        }
+        if batch_id == target_batch_id {
+            return Err("item is already in that batch".to_string());
+        }
+        tx.execute(
+            "UPDATE items SET batch_id = ?1 WHERE id = ?2",
+            rusqlite::params![target_batch_id, item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        bump_revision(&tx, item_id)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        self.get_item(item_id)
+    }
+
     // -- pages ----------------------------------------------------------
 
     pub fn add_page(&self, item_id: &str, original_src_path: &str) -> StoreResult<PageDetail> {

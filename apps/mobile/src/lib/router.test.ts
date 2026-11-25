@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { hashFor, parseHash } from "./router";
 
 describe("parseHash", () => {
-  it("defaults to batches on empty or unknown hashes", () => {
-    expect(parseHash("")).toEqual({ screen: "batches" });
-    expect(parseHash("#/")).toEqual({ screen: "batches" });
-    expect(parseHash("#/no-existe")).toEqual({ screen: "batches" });
+  it("defaults to the cover on empty or unknown hashes", () => {
+    expect(parseHash("")).toEqual({ screen: "cover" });
+    expect(parseHash("#/")).toEqual({ screen: "cover" });
+    expect(parseHash("#/no-existe")).toEqual({ screen: "cover" });
+  });
+
+  it("parses the batch list at #/lotes", () => {
+    expect(parseHash("#/lotes")).toEqual({ screen: "batches" });
   });
 
   it("parses the batch screen with its id", () => {
@@ -23,15 +27,16 @@ describe("parseHash", () => {
     expect(parseHash("#/ajustes")).toEqual({ screen: "settings" });
   });
 
-  it("falls back to batches when an id segment is missing", () => {
-    expect(parseHash("#/lote/")).toEqual({ screen: "batches" });
-    expect(parseHash("#/documento/")).toEqual({ screen: "batches" });
+  it("falls back to the cover when an id segment is missing", () => {
+    expect(parseHash("#/lote/")).toEqual({ screen: "cover" });
+    expect(parseHash("#/documento/")).toEqual({ screen: "cover" });
   });
 });
 
 describe("hashFor", () => {
   it("round-trips every route through parseHash", () => {
     const routes = [
+      { screen: "cover" },
       { screen: "batches" },
       { screen: "batch", batchId: "b-1" },
       { screen: "document", itemId: "it-1" },

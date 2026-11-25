@@ -213,6 +213,18 @@ export function deleteItem(itemId: string): Promise<void> {
   return invoke<void>("store_delete_item", { item_id: itemId });
 }
 
+/**
+ * R10 S10 «Mover a otro lote»: reassigns the item, keeping its pages and
+ * file rows untouched (paths are files-dir-relative, never batch-scoped)
+ * and its export history keyed by item id. Bumps the revision.
+ */
+export function moveItem(itemId: string, targetBatchId: string): Promise<ItemDetail> {
+  return invoke<ItemDetail>("store_move_item", {
+    item_id: itemId,
+    target_batch_id: targetBatchId,
+  });
+}
+
 export function addPage(itemId: string, originalSrcPath: string): Promise<PageDetail> {
   return invoke<PageDetail>("store_add_page", {
     item_id: itemId,

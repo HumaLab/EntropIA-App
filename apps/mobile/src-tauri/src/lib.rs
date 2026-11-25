@@ -46,6 +46,7 @@ pub fn run() {
             store::commands::store_list_items,
             store::commands::store_update_ficha,
             store::commands::store_delete_item,
+            store::commands::store_move_item,
             store::commands::store_add_page,
             store::commands::store_add_edited,
             store::commands::store_reorder_pages,

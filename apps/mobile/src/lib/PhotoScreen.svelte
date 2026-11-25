@@ -4,6 +4,7 @@
   import type { EditFilter } from "./image-edit";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -39,6 +40,7 @@
   let thumbsLoading = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let moveOpen = $state(false);
   let gpsNotice = $state<string | null>(null);
   let editing = $state(false);
   let viewerOpen = $state(false);
@@ -224,6 +226,28 @@
     </ul>
   {/if}
   <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+  {#if original()}
+    <button
+      type="button"
+      class="btn btn-ghost capture-btn"
+      onclick={() => (moveOpen = !moveOpen)}
+      aria-expanded={moveOpen}
+      disabled={busy}
+    >
+      <Icon name="dots" size={20} />{s.moveItem}
+    </button>
+    {#if moveOpen}
+      <MoveItemSheet
+        itemId={item.id}
+        currentBatchId={item.batchId}
+        onMoved={() => {
+          moveOpen = false;
+          void refresh();
+        }}
+        onClosed={() => (moveOpen = false)}
+      />
+    {/if}
+  {/if}
   {#if original()}
     <ItemDelete
       itemId={item.id}

@@ -959,6 +959,80 @@ button.row:hover:not(:disabled) {
   cursor: default;
 }
 
+/* ---- R10 S10 cover: name on top, large logo centered in the
+   remaining space, small icon shortcuts at the bottom. The page
+   column already reserves the safe areas; the logo block grows to
+   fill whatever space is left so it stays optically centered. ---- */
+.cover-top {
+  display: flex;
+  align-items: center;
+  padding: var(--sp-2) 0;
+}
+
+.cover-sp {
+  flex: 1;
+}
+
+.cover-title {
+  font-family: var(--serif);
+  font-size: var(--fs-xxl);
+  line-height: var(--lh-tight);
+  text-align: center;
+  margin: var(--sp-4) 0 0;
+}
+
+.cover-logo {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  padding: var(--sp-4) 0;
+  min-height: 0;
+}
+
+.cover-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
+}
+
+.cover-shortcut {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-height: 76px;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-1);
+  background: var(--raised);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.cover-shortcut svg {
+  color: var(--accent);
+  flex: none;
+}
+
+a.cover-shortcut:hover,
+button.cover-shortcut:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--elevated);
+}
+
+.cover-shortcut:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 /* ---- motion ---- */
 @media (prefers-reduced-motion: reduce) {
   *,

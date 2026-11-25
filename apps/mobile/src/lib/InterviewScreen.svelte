@@ -17,6 +17,7 @@
   } from "./capture";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
+  import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -111,6 +112,8 @@
 
   // Denied flow: confirm deletion inline, asked again on every open.
   let confirmDelete = $state(false);
+  // R10 S10 overflow: the move sheet lists every batch but the current one.
+  let moveOpen = $state(false);
 
   // Resume join point, mirrored into the store markers on stop.
   let joiningMs = $state<number | null>(null);
@@ -1085,6 +1088,26 @@
         {/if}
       </section>
       <FichaForm item={item} itemType="interview" heading={s.interviewFinal} onSaved={() => void refresh()} />
+      <button
+        type="button"
+        class="btn btn-ghost capture-btn"
+        onclick={() => (moveOpen = !moveOpen)}
+        aria-expanded={moveOpen}
+        disabled={busy}
+      >
+        <Icon name="dots" size={20} />{s.moveItem}
+      </button>
+      {#if moveOpen}
+        <MoveItemSheet
+          itemId={item.id}
+          currentBatchId={item.batchId}
+          onMoved={() => {
+            moveOpen = false;
+            void refresh();
+          }}
+          onClosed={() => (moveOpen = false)}
+        />
+      {/if}
       <ItemDelete
         itemId={item.id}
         revision={item.revision}
@@ -1101,6 +1124,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
+  }
+
+  .capture-btn {
+    width: 100%;
   }
 
   .iv-card {

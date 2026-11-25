@@ -1619,3 +1619,136 @@ fn remove_photo_edited_restores_the_original() {
     assert!(!f.store.remove_photo_edited(&photo_id).unwrap());
     assert_eq!(f.store.get_item(&photo_id).unwrap().revision, rev + 1);
 }
+
+#[test]
+fn move_item_reassigns_document_with_pages_and_files_untouched() {
+    let f = Fixture::new();
+    let source = f.batch("caja 12");
+    let target = f.batch("prensa 1923");
+    let doc = f.doc(&source);
+    let p1 = f.capture("p1.jpg", &[1, 2, 3, 4]);
+    let p2 = f.capture("p2.jpg", &[5, 6, 7, 8]);
+    let page1 = f.store.add_page(&doc, &p1).unwrap();
+    f.store.add_page(&doc, &p2).unwrap();
+    let ed = f.capture("p1-edited.jpg", &[9, 10]);
+    f.store.add_edited(&page1.page_id, &ed, None).unwrap();
+    let before = f.store.get_item(&doc).unwrap();
+    let before_rel_paths: Vec<String> = before
+        .pages
+        .iter()
+        .flat_map(|p| p.files.iter().map(|x| x.rel_path.clone()))
+        .collect();
+    let before_sha: Vec<String> = before
+        .pages
+        .iter()
+        .flat_map(|p| p.files.iter().map(|x| x.sha256.clone()))
+        .collect();
+    let rev = before.revision;
+
+    let moved = f.store.move_item(&doc, &target).unwrap();
+    assert_eq!(moved.batch_id, target);
+    assert_eq!(moved.revision, rev + 1);
+    // Pages and file rows travel with the item, byte-identical on disk.
+    assert_eq!(moved.pages.len(), before.pages.len());
+    let after_rel_paths: Vec<String> = moved
+        .pages
+        .iter()
+        .flat_map(|p| p.files.iter().map(|x| x.rel_path.clone()))
+        .collect();
+    let after_sha: Vec<String> = moved
+        .pages
+        .iter()
+        .flat_map(|p| p.files.iter().map(|x| x.sha256.clone()))
+        .collect();
+    assert_eq!(after_rel_paths, before_rel_paths);
+    assert_eq!(after_sha, before_sha);
+    for rel in &after_rel_paths {
+        assert!(f.files_dir.join(rel).is_file(), "missing on disk: {rel}");
+    }
+    // Batch membership follows the move.
+    assert!(f.store.list_items(&source).unwrap().is_empty());
+    let in_target = f.store.list_items(&target).unwrap();
+    assert_eq!(in_target.len(), 1);
+    assert_eq!(in_target[0].id, doc);
+    assert_eq!(in_target[0].batch_id, target);
+}
+
+#[test]
+fn move_item_keeps_interview_consent_markers_and_export_history() {
+    let f = Fixture::new();
+    let source = f.batch("barrio sur");
+    let target = f.batch("entrevistas 2024");
+    let iv = f.interview(&source);
+    let audio = f.capture("iv.aac", &[7; 64]);
+    f.store
+        .register_file(&iv, None, "audio", &audio, Some(60_000))
+        .unwrap();
+    f.store.add_marker(&iv, 12_000, "habla del puerto").unwrap();
+    f.consent_grant(&iv, 48_200);
+    let zip = f.capture("exports/lote.zip", &[0; 512]);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    let export = f.store.record_export(&rel, "01234567", vec![iv.clone()]).unwrap();
+    let rev = f.store.get_item(&iv).unwrap().revision;
+
+    let moved = f.store.move_item(&iv, &target).unwrap();
+    assert_eq!(moved.batch_id, target);
+    assert_eq!(moved.revision, rev + 1);
+    // Consent, markers and audio survive the move.
+    let consent = moved.consent.expect("interview keeps its consent");
+    assert_eq!(consent.status, "granted");
+    assert_eq!(moved.markers.len(), 1);
+    assert_eq!(moved.files.len(), 1);
+    assert_eq!(moved.files[0].role, "audio");
+    assert!(f.files_dir.join(&moved.files[0].rel_path).is_file());
+    // The export record still names the item; it now lists under the target.
+    let kept = f.store.get_export(&export.id).unwrap();
+    assert_eq!(kept.items.len(), 1);
+    assert_eq!(kept.items[0].item_id, iv);
+    assert!(f.store.list_exports(&source).unwrap().is_empty());
+    let listed = f.store.list_exports(&target).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, export.id);
+    // The bumped revision no longer matches the exported snapshot, so the
+    // moved item is not a bulk-delete candidate for the old export.
+    f.store.confirm_receipt(&export.id, &export.expected_receipt).unwrap();
+    assert!(f.store.bulk_delete_candidates(&export.id).unwrap().is_empty());
+}
+
+#[test]
+fn move_item_failures_leave_everything_untouched() {
+    let f = Fixture::new();
+    let source = f.batch("caja 12");
+    let target = f.batch("prensa 1923");
+    let doc = f.doc(&source);
+    let photo = f.capture("p.jpg", &[1, 2, 3]);
+    f.store.add_page(&doc, &photo).unwrap();
+    let rev = f.store.get_item(&doc).unwrap().revision;
+
+    // Unknown target batch.
+    let err = f.store.move_item(&doc, "missing-batch").unwrap_err();
+    assert_eq!(err, "batch not found");
+    // Same batch.
+    let err = f.store.move_item(&doc, &source).unwrap_err();
+    assert_eq!(err, "item is already in that batch");
+    // Unknown item.
+    let err = f.store.move_item("missing-item", &target).unwrap_err();
+    assert_eq!(err, "item not found");
+    // Failed moves never touch the bytes on disk.
+    assert!(f.files_dir.join("p.jpg").is_file());
+    // Deleted item.
+    f.store.delete_item(&doc).unwrap();
+    let err = f.store.move_item(&doc, &target).unwrap_err();
+    assert_eq!(err, "item is deleted");
+
+    // Atomicity: the tombstoned item kept its batch and no extra bump
+    // happened on any failed move (delete_item bumps once, moves zero).
+    // (delete_item removes the item bytes from disk by design, so the
+    // disk check for failed moves ran before the delete above.)
+    let tombstone = f.store.get_item(&doc).unwrap();
+    assert_eq!(tombstone.batch_id, source);
+    assert_eq!(tombstone.revision, rev + 1);
+}

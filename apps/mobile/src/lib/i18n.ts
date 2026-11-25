@@ -217,6 +217,11 @@ export const es = {
   packageDeleted: "Paquete borrado (solo el zip).",
   deleteItemArmed: "Tocá de nuevo para borrar",
   deleteDocument: "Borrar documento",
+  moveItem: "Mover a otro lote",
+  moveToBatch: "Mover a…",
+  moveNoOtherBatch: "Todavía no hay otro lote: crealo en Lotes.",
+  backToCover: "Volver a la portada",
+  coverShortcuts: "Accesos directos",
   travelWarning:
     "Este registro nunca viajó en un paquete confirmado: si lo borrás, se pierde.",
   consentFormulaLabel: "Fórmula de consentimiento",
@@ -480,6 +485,11 @@ export const en: Strings = {
   packageDeleted: "Package deleted (zip only).",
   deleteItemArmed: "Tap again to delete",
   deleteDocument: "Delete document",
+  moveItem: "Move to another batch",
+  moveToBatch: "Move to…",
+  moveNoOtherBatch: "No other batch yet: create one in Batches.",
+  backToCover: "Back to cover",
+  coverShortcuts: "Shortcuts",
   travelWarning:
     "This record never travelled in a confirmed package: deleting it loses it.",
   consentFormulaLabel: "Consent formula",
