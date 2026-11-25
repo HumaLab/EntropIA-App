@@ -16,7 +16,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.AspectRatio
@@ -184,9 +183,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
     root.addView(closeButton)
 
     if (session) {
-      val bar = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+      // R11 feedback: a FrameLayout, not a horizontal LinearLayout, so the
+      // shutter sits at the exact horizontal center whatever the side
+      // controls measure (thumbnail on the left, «Listo» on the right).
+      val bar = FrameLayout(this).apply {
         val params = FrameLayout.LayoutParams(
           FrameLayout.LayoutParams.MATCH_PARENT,
           FrameLayout.LayoutParams.WRAP_CONTENT
@@ -198,8 +198,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
       // Left: last-shot thumbnail with count badge (invisible until
       // the first shot confirms without blocking).
       val thumbWrap = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP) + dp(18)).apply {
-          marginEnd = dp(20)
+        layoutParams = FrameLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP) + dp(18)).apply {
+          gravity = Gravity.START or Gravity.CENTER_VERTICAL
+          marginStart = dp(28)
         }
       }
       thumbView = ImageView(this).apply {
@@ -228,7 +229,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
       // Center: the classic round shutter.
       val shutter = makeShutter { captureSessionPage() }
       val shutterHolder = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP))
+        layoutParams = FrameLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP)).apply {
+          gravity = Gravity.CENTER
+        }
       }
       shutterHolder.addView(shutter)
       bar.addView(shutterHolder)
@@ -242,8 +245,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
         setTextColor(Color.parseColor("#6B7280"))
         contentDescription = BurstCapture.doneDescription(appLang, 0)
         isEnabled = false
-        layoutParams = LinearLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP)).apply {
-          marginStart = dp(20)
+        layoutParams = FrameLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP)).apply {
+          gravity = Gravity.END or Gravity.CENTER_VERTICAL
+          marginEnd = dp(28)
         }
       }
       bar.addView(doneButton)
