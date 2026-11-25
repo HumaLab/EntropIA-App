@@ -61,6 +61,15 @@ export interface NativeAutoCorrect {
   straightenDegrees: number;
   crop?: EditCrop | null;
   confidence: number;
+  /**
+   * R9d quarter-turn correction that makes the page upright
+   * (0/90/180/270, the existing `rotationDegrees` edit param; 0 when
+   * the orientation gate fails). The editor shows it and Restablecer
+   * undoes it.
+   */
+  rotationDegrees?: number;
+  /** R9d |ascender score| for the decision log (0 when gated). */
+  orientationConfidence?: number;
 }
 
 export type AutoCorrectTarget =
@@ -113,6 +122,8 @@ export const AUTO_CORRECT_MIN_SIGNIFICANT_AREA = 0.02;
 /** True when the native result changes the output (else apply nothing). */
 export function hasAutoCorrection(result: NativeAutoCorrect): boolean {
   if (result.quad != null) return true;
+  // R9d: a quarter-turn rotation is a correction on its own.
+  if ((result.rotationDegrees ?? 0) !== 0) return true;
   const crop = result.crop;
   if (crop != null && crop.width > 0 && crop.height > 0) {
     const trimmed =
@@ -129,19 +140,23 @@ export function hasAutoCorrection(result: NativeAutoCorrect): boolean {
 }
 
 /**
- * Native params → editor params. Quarter turns stay 0 and the filter
- * stays `original` (S9 never rotates 90°/180° and never applies
- * filters); the trim travels either folded in the quad (perspective)
- * or as a plain rectangle crop. R9b: the result is marked `auto: true`
- * so the one-time repair can tell it apart from a manual crop.
+ * Native params → editor params. R9d: the quarter-turn correction
+ * travels as `quarterTurns` (the existing `rotationDegrees` edit
+ * param); the filter stays `original` (never applies filters); the
+ * trim travels either folded in the quad (perspective) or as a plain
+ * rectangle crop. R9b: the result is marked `auto: true` so the
+ * one-time repair can tell it apart from a manual crop.
  */
 export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditParams {
   const base = emptyEditParams();
   const straighten = clampStraightenAngle(result.straightenDegrees ?? 0);
+  const rawTurns = Math.round((result.rotationDegrees ?? 0) / 90) % 4;
+  const quarterTurns = ((rawTurns + 4) % 4) as 0 | 1 | 2 | 3;
   if (result.quad != null) {
     const [tl, tr, br, bl] = pointsFromEditQuad(result.quad);
     return {
       ...base,
+      quarterTurns,
       straighten,
       mode: "perspective",
       quad: [tl, tr, br, bl],
@@ -151,6 +166,7 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
   if (result.crop != null) {
     return {
       ...base,
+      quarterTurns,
       straighten,
       useCrop: true,
       crop: clampCropRect({
@@ -162,7 +178,7 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
       auto: true,
     };
   }
-  return { ...base, straighten, auto: true };
+  return { ...base, quarterTurns, straighten, auto: true };
 }
 
 async function defaultPersistEdited(target: AutoCorrectTarget, editedPath: string): Promise<void> {
@@ -213,7 +229,8 @@ export async function enqueueAutoCorrect(
       log(
         `[auto-correct] none target=${targetId} reason=no-correction ` +
           `confidence=${native.confidence} quad=${native.quad ? "yes" : "no"} ` +
-          `skew=${native.straightenDegrees} crop=${native.crop ? "yes" : "no"}`,
+          `skew=${native.straightenDegrees} rotation=${native.rotationDegrees ?? 0} ` +
+          `orientationConfidence=${native.orientationConfidence ?? 0} crop=${native.crop ? "yes" : "no"}`,
       );
       settled("none");
       return;

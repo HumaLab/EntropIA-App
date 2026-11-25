@@ -196,7 +196,32 @@ class PaperRegionTest {
     }
     val result = AutoCorrect.correct(px, w, h)
     assertNotNull("auto-correct must accept the paper quad", result.quad)
-    val err = cornerError(result.quad!!, EditMath.orderCorners(want), maxOf(w, h))
-    assertTrue("corner error $err exceeds 3%", err <= 0.03)
+    // R9d: the warped page carries the skin blob on its left edge, so
+    // the skin trim folds into the quad (left inset up to 6 %): the
+    // clean right side must still land within 3 %, the left side may
+    // sit inward by the folded skin trim, never outward.
+    val ordered = EditMath.orderCorners(result.quad!!)
+    val ref = EditMath.orderCorners(want)
+    val size = maxOf(w, h).toDouble()
+    for (i in listOf(1, 2)) {
+      val dx = (ordered[i].x - ref[i].x) * size
+      val dy = (ordered[i].y - ref[i].y) * size
+      val e = kotlin.math.sqrt(dx * dx + dy * dy) / size
+      assertTrue("clean corner $i error $e exceeds 3%", e <= 0.03)
+    }
+    assertTrue(
+      "skin trim must fire on the thumb side, got ${result.skinTrim}",
+      result.skinTrim.left > 0.0
+    )
+    assertTrue(
+      "skin trim caps at 6 %, got ${result.skinTrim.left}",
+      result.skinTrim.left <= 0.06 + 1e-9
+    )
+    for (i in listOf(0, 3)) {
+      // Left corners: inward only (x grows), by at most the skin cap.
+      val inset = ordered[i].x - ref[i].x
+      assertTrue("left corner $i must not move outward, inset=$inset", inset >= -0.01)
+      assertTrue("left corner $i inset $inset exceeds 6 %", inset <= 0.06 + 0.01)
+    }
   }
 }

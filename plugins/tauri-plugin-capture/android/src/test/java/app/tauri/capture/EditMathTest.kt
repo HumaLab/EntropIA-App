@@ -302,4 +302,125 @@ class EditMathTest {
     assertTrue(EditMath.isValidQuad(inset))
     assertTrue(EditMath.quadArea(inset) < EditMath.quadArea(full))
   }
+
+  // R9c S9a: Zhang & He with a known focal length (EXIF) + standard-paper
+  // snap. Shared fixtures with apps/mobile/src/lib/image-edit.test.ts:
+  // same inputs, same results. The steep-tilt loose quad is a synthetic
+  // S22 shot (f35 = 24 mm, pitch 45 deg + yaw 8 deg, A4 210x297, corners
+  // pushed outward 3 % with the left side 3 % further out, like a thumb
+  // over the margin): the unknown-f path returns null while known-f lands
+  // within 2 % of 1/sqrt(2).
+  private val looseSteepQuad = listOf(
+    EditMath.NPoint(0.3894340030603214, 0.4269410881652562),
+    EditMath.NPoint(0.5833676885092378, 0.4267122299199624),
+    EditMath.NPoint(0.5912894181462264, 0.5608056092281803),
+    EditMath.NPoint(0.4309021496034363, 0.5612572246566437)
+  )
+  private val looseW = 765
+  private val looseH = 1020
+  private val looseFocalPx = 680.0
+  private val a4Ratio = 210.0 / 297.0
+
+  @Test
+  fun `estimateAspect unknown returns null on the asymmetrically loose steep quad`() {
+    assertNull(EditMath.estimateAspect(looseSteepQuad, looseW, looseH))
+  }
+
+  @Test
+  fun `estimateAspect with known focal recovers A4 within two percent`() {
+    val aspect = EditMath.estimateAspect(looseSteepQuad, looseW, looseH, looseFocalPx)
+    assertNotNull(aspect)
+    assertEquals(a4Ratio, aspect!!, 0.02 * a4Ratio)
+  }
+
+  @Test
+  fun `estimateAspect known focal with null NaN or non-positive falls back`() {
+    val fr = EditMath.rectToQuad(0.25, 0.1, 0.282842712474619, 0.4)
+    val want = 1.0 / kotlin.math.sqrt(2.0)
+    assertEquals(want, EditMath.estimateAspect(fr, 1000, 1000, null)!!, 1e-6)
+    assertEquals(want, EditMath.estimateAspect(fr, 1000, 1000, Double.NaN)!!, 1e-6)
+    assertEquals(want, EditMath.estimateAspect(fr, 1000, 1000, 0.0)!!, 1e-6)
+    assertEquals(want, EditMath.estimateAspect(fr, 1000, 1000, -5.0)!!, 1e-6)
+  }
+
+  @Test
+  fun `estimateAspect with known focal keeps the existing tilted fixture`() {
+    val quad = listOf(
+      EditMath.NPoint(0.3769475955253341, 0.3639262889028854),
+      EditMath.NPoint(0.5996114437352287, 0.35846532218972293),
+      EditMath.NPoint(0.6102468604828234, 0.6219130947237376),
+      EditMath.NPoint(0.4170650851203298, 0.6178395374723953)
+    )
+    val aspect = EditMath.estimateAspect(quad, 1000, 1000, 1000.0)
+    assertNotNull(aspect)
+    assertEquals(a4Ratio, aspect!!, 0.02 * a4Ratio)
+  }
+
+  @Test
+  fun `snapAspect snaps A4 Oficio and Carta within four percent both orientations`() {
+    assertEquals(1.0 / kotlin.math.sqrt(2.0), EditMath.snapAspect(0.7071), 0.0)
+    assertEquals(kotlin.math.sqrt(2.0), EditMath.snapAspect(1.4142), 0.0)
+    assertEquals(1.0 / kotlin.math.sqrt(2.0), EditMath.snapAspect(0.7071 * 1.03), 0.0)
+    assertEquals(216.0 / 340.0, EditMath.snapAspect(0.6353), 0.0)
+    assertEquals(340.0 / 216.0, EditMath.snapAspect(1.574), 0.0)
+    assertEquals(8.5 / 11.0, EditMath.snapAspect(0.7727), 0.0)
+    assertEquals(11.0 / 8.5, EditMath.snapAspect(1.2941), 0.0)
+  }
+
+  @Test
+  fun `snapAspect leaves non-paper ratios alone`() {
+    assertEquals(1.0, EditMath.snapAspect(1.0), 0.0)
+    assertEquals(0.5, EditMath.snapAspect(0.5), 0.0)
+    assertEquals(2.0, EditMath.snapAspect(2.0), 0.0)
+  }
+
+  @Test
+  fun `quadTargetSize without focal falls back to landscape side lengths`() {
+    // The field bug: side-length mean on the loose steep quad.
+    val (w, h) = EditMath.quadTargetSize(looseSteepQuad, looseW, looseH)
+    assertTrue("expected landscape fallback, got ${w}x${h}", w > h)
+  }
+
+  @Test
+  fun `quadTargetSize with known focal recovers portrait A4`() {
+    val (w, h) = EditMath.quadTargetSize(looseSteepQuad, looseW, looseH, looseFocalPx)
+    assertTrue("expected portrait, got ${w}x${h}", h > w)
+    assertEquals(1.0 / kotlin.math.sqrt(2.0), w.toDouble() / h, 0.02)
+  }
+
+  @Test
+  fun `isNearFullFrame detects the whole frame`() {
+    assertTrue(EditMath.isNearFullFrame(EditMath.rectToQuad(0.0, 0.0, 1.0, 1.0)))
+    assertTrue(EditMath.isNearFullFrame(EditMath.rectToQuad(0.02, 0.02, 0.96, 0.96)))
+    assertFalse(EditMath.isNearFullFrame(EditMath.rectToQuad(0.2, 0.2, 0.6, 0.6)))
+  }
+
+  @Test
+  fun `quadTargetSize skips the snap on a full frame`() {
+    // 120x90 (4:3, within 4 % of the Carta reciprocal): identity wins.
+    val full = EditMath.rectToQuad(0.0, 0.0, 1.0, 1.0)
+    assertEquals(Pair(120, 90), EditMath.quadTargetSize(full, 120, 90))
+  }
+
+  @Test
+  fun `focalRatioFromExif reads 35mm equivalent first`() {
+    assertEquals(24.0 / 36.0, ImageEdit.focalRatioFromExif(24, Double.NaN, Double.NaN, 0, 4080)!!, 1e-9)
+    assertEquals(26.0 / 36.0, ImageEdit.focalRatioFromExif(26, 5.4, 100.0, 2, 4080)!!, 1e-9)
+  }
+
+  @Test
+  fun `focalRatioFromExif falls back to focal length plus sensor pitch`() {
+    // 5.4 mm lens, 2540 px/in focal-plane pitch: 100 px/mm, 540 px at
+    // full width 1080 -> ratio 0.5.
+    val ratio = ImageEdit.focalRatioFromExif(0, 5.4, 2540.0, 2, 1080)
+    assertNotNull(ratio)
+    assertEquals(0.5, ratio!!, 1e-9)
+  }
+
+  @Test
+  fun `focalRatioFromExif rejects garbage`() {
+    assertNull(ImageEdit.focalRatioFromExif(0, Double.NaN, Double.NaN, 0, 4080))
+    assertNull(ImageEdit.focalRatioFromExif(500, Double.NaN, Double.NaN, 0, 4080))
+    assertNull(ImageEdit.focalRatioFromExif(0, -2.0, 100.0, 2, 4080))
+  }
 }

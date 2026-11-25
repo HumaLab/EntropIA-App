@@ -50,11 +50,20 @@ function nativeQuad() {
     straightenDegrees: -3.5,
     crop: null,
     confidence: 0.87,
+    rotationDegrees: 0,
+    orientationConfidence: 0,
   };
 }
 
 function emptyNative() {
-  return { quad: null, straightenDegrees: 0, crop: null, confidence: 0 };
+  return {
+    quad: null,
+    straightenDegrees: 0,
+    crop: null,
+    confidence: 0,
+    rotationDegrees: 0,
+    orientationConfidence: 0,
+  };
 }
 
 interface FlowSpies {
@@ -136,6 +145,15 @@ describe("hasAutoCorrection (S9d)", () => {
     );
   });
 
+  it("R9d: a quarter-turn rotation alone is a correction", () => {
+    expect(
+      hasAutoCorrection({ quad: null, straightenDegrees: 0, crop: null, confidence: 0, rotationDegrees: 90 }),
+    ).toBe(true);
+    expect(
+      hasAutoCorrection({ quad: null, straightenDegrees: 0, crop: null, confidence: 0, rotationDegrees: 270 }),
+    ).toBe(true);
+  });
+
   it("R9b: a sub-percent trim sliver is noise, not a correction", () => {
     // Removes ~1 % of the frame: below the significance floor.
     expect(
@@ -182,10 +200,22 @@ describe("autoCorrectResultToEditParams (S9d)", () => {
     expect(params.crop.width).toBeCloseTo(0.96, 6);
   });
 
-  it("never rotates a quarter turn and never picks a filter", () => {
+  it("never picks a filter", () => {
     const params = autoCorrectResultToEditParams(nativeQuad());
-    expect(params.quarterTurns).toBe(0);
     expect(params.filter).toBe("original");
+  });
+
+  it("R9d: maps a quarter-turn rotation to quarterTurns", () => {
+    expect(autoCorrectResultToEditParams({ ...nativeQuad(), rotationDegrees: 90 }).quarterTurns).toBe(
+      1,
+    );
+    expect(autoCorrectResultToEditParams({ ...nativeQuad(), rotationDegrees: 180 }).quarterTurns).toBe(
+      2,
+    );
+    expect(autoCorrectResultToEditParams({ ...nativeQuad(), rotationDegrees: 270 }).quarterTurns).toBe(
+      3,
+    );
+    expect(autoCorrectResultToEditParams({ ...nativeQuad(), rotationDegrees: 0 }).quarterTurns).toBe(0);
   });
 
   it("R9b: marks every auto result so the repair can tell it from a manual crop", () => {

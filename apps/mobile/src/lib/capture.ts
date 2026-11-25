@@ -366,6 +366,10 @@ export interface AutoCorrectResult {
   straightenDegrees: number;
   crop?: EditCrop | null;
   confidence: number;
+  /** R9d quarter-turn correction (0/90/180/270, 0 when gated). */
+  rotationDegrees: number;
+  /** R9d |ascender score| for the log (0 when gated). */
+  orientationConfidence: number;
 }
 
 export async function autoCorrectPhoto(path: string, jobKey: string): Promise<AutoCorrectResult> {
@@ -374,12 +378,16 @@ export async function autoCorrectPhoto(path: string, jobKey: string): Promise<Au
     straightenDegrees?: number;
     crop?: EditCrop | null;
     confidence?: number;
+    rotationDegrees?: number;
+    orientationConfidence?: number;
   }>(`plugin:capture|auto_correct`, { path, jobKey });
   return {
     quad: raw?.quad ?? null,
     straightenDegrees: raw?.straightenDegrees ?? 0,
     crop: raw?.crop ?? null,
     confidence: raw?.confidence ?? 0,
+    rotationDegrees: raw?.rotationDegrees ?? 0,
+    orientationConfidence: raw?.orientationConfidence ?? 0,
   };
 }
 

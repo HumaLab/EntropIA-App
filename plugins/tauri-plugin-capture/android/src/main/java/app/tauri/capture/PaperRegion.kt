@@ -118,10 +118,14 @@ object PaperRegion {
         // edge has text on both bands, a desk/clutter edge on neither.
         // "Text" means dark pixels (ink) WITH high variance (strokes
         // over paper): uniform dark (shadow, shelf, hand) or uniform
-        // bright (desk, margin) is not text. Probed at three depths so
-        // wide margins still catch the text block. Averaged over the
-        // four sides this separates sheet quads from text-block and
-        // desk quads even when edge support ties.
+        // bright (desk, margin) is not text. R9c S9b: probed at five
+        // depths (up to ~7.5 % of the width) so wide margins and footnote
+        // insets still catch the text block — with only shallow probes a
+        // text-column line scores "text inside only" while the true
+        // sheet side, margin-clean at every shallow depth, scores as
+        // desk and loses. Averaged over the four sides this separates
+        // sheet quads from text-block and desk quads even when edge
+        // support ties.
         if (quad.size != 4) return 0.0
         var cx = 0.0
         var cy = 0.0
@@ -147,7 +151,7 @@ object PaperRegion {
           vy /= vlen
           var insideText = false
           var outsideText = false
-          for (depth in intArrayOf(8, 16, 24)) {
+          for (depth in intArrayOf(8, 16, 24, 32, 48)) {
             var inDark = 0
             var inN = 0
             var inSum = 0L

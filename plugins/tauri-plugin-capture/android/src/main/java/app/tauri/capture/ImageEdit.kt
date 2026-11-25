@@ -222,20 +222,35 @@ object EditMath {
   /**
    * T9 S6b: width/height of the photographed sheet (Zhang & He,
    * "Whiteboard scanning and image enhancement", 2007, rectangle from a
-   * single view with the principal point at the image center and unknown
-   * focal length). Own implementation from the paper (idea only from
-   * DocuScan's `WarpTarget`, which ports Apache code and is not copied).
+   * single view with the principal point at the image center). Own
+   * implementation from the paper (idea only from DocuScan's `WarpTarget`,
+   * which ports Apache code and is not copied).
    *
    * The unit square (0,0)-(1,1) maps to the centered quad through a
    * homography H = [a b c; d e f; g h 1]. Orthogonality of the sheet
-   * sides gives f² = -(a·b + d·e)/(g·h); the aspect is then
-   * |K⁻¹h₁| / |K⁻¹h₂|. Returns null when the estimate is degenerate so
-   * the caller falls back to side lengths: wrong point count or image
-   * size, tiny edges (< 1 px), an unsolvable homography, a vanishing
-   * point at infinity (f² ≤ 0 or g·h ≈ 0 — the affine case included),
-   * a non-finite value, or a ratio outside [0.2, 5].
+   * sides gives the aspect |K⁻¹h₁| / |K⁻¹h₂|.
+   *
+   * R9c S9a: with a KNOWN focal length in pixels ([focalPx], from the
+   * original's EXIF, principal point = image center after orientation
+   * bake) the estimate is well-conditioned: aspect² =
+   * ((a²+d²)/f² + g²) / ((b²+e²)/f² + h²). This stays valid with a
+   * single vanishing point at infinity (strong foreshortening along one
+   * axis), where the unknown-f path below must give up: the focal length
+   * is what that geometry leaves undetermined. A null/NaN/non-positive
+   * [focalPx] keeps the legacy unknown-f path: f² = -(a·b + d·e)/(g·h).
+   *
+   * Returns null when the estimate is degenerate so the caller falls back
+   * to side lengths: wrong point count or image size, tiny edges
+   * (< 1 px), an unsolvable homography, a non-finite value, a ratio
+   * outside [0.2, 5], or (unknown-f only) a vanishing point at infinity
+   * (f² ≤ 0 or g·h ≈ 0 — the affine case included).
    */
-  fun estimateAspect(quad: List<NPoint>, imageW: Int, imageH: Int): Double? {
+  fun estimateAspect(
+    quad: List<NPoint>,
+    imageW: Int,
+    imageH: Int,
+    focalPx: Double? = null
+  ): Double? {
     if (quad.size != 4 || imageW <= 0 || imageH <= 0) return null
     try {
       val xs = DoubleArray(4) { quad[it].x * imageW - imageW / 2.0 }
@@ -273,13 +288,22 @@ object EditMath {
         if (!ratio.isFinite() || ratio < 0.2 || ratio > 5.0) return null
         return ratio
       }
-      // Single vanishing point at infinity: focal length undetermined.
-      if (abs(g) < 1e-9 || abs(h) < 1e-9) return null
       val a = (g + 1.0) * x1 - x0
       val d = (g + 1.0) * y1 - y0
       val b = (h + 1.0) * x3 - x0
       val e = (h + 1.0) * y3 - y0
       if (!a.isFinite() || !d.isFinite() || !b.isFinite() || !e.isFinite()) return null
+      if (focalPx != null && focalPx.isFinite() && focalPx > 0.0) {
+        val fSq = focalPx * focalPx
+        val num = (a * a + d * d) / fSq + g * g
+        val den = (b * b + e * e) / fSq + h * h
+        if (!num.isFinite() || !den.isFinite() || den < 1e-12 || num <= 0.0) return null
+        val ratio = sqrt(num / den)
+        if (!ratio.isFinite() || ratio < 0.2 || ratio > 5.0) return null
+        return ratio
+      }
+      // Single vanishing point at infinity: focal length undetermined.
+      if (abs(g) < 1e-9 || abs(h) < 1e-9) return null
       val denom = g * h
       if (!denom.isFinite() || abs(denom) < 1e-12) return null
       val fSq = -(a * b + d * e) / denom
@@ -302,17 +326,78 @@ object EditMath {
     return sqrt(dx * dx + dy * dy)
   }
 
+  /**
+   * R9c S9a: true when the quad is the whole frame within [IDENTITY_MARGIN].
+   * A full-frame quad carries no sheet information (the perspective fix
+   * is the identity), so [quadTargetSize] skips the paper snap for it:
+   * resizing an untouched frame would betray the no-op. Any strictly
+   * interior quad still snaps. Mirrors `isNearFullFrame` in
+   * `image-edit.ts`; [AutoCorrect.isNearFullFrame] delegates here.
+   */
+  const val IDENTITY_MARGIN = 0.03
+
+  fun isNearFullFrame(quad: List<NPoint>, margin: Double = IDENTITY_MARGIN): Boolean {
+    if (quad.size != 4) return true
+    val refX = doubleArrayOf(0.0, 1.0, 1.0, 0.0)
+    val refY = doubleArrayOf(0.0, 0.0, 1.0, 1.0)
+    for (i in 0 until 4) {
+      if (abs(quad[i].x - refX[i]) > margin) return false
+      if (abs(quad[i].y - refY[i]) > margin) return false
+    }
+    return true
+  }
+
+  /**
+   * R9c S9a: snap a sheet aspect to a standard paper ratio when it is
+   * close (within ±[SNAP_TOLERANCE]): A4/A5 (1:√2), Oficio/Legal-AR
+   * (216x340 → 1:1.574) and Carta/US-Letter (1:1.294). The estimate
+   * carries the orientation: a landscape estimate snaps against the
+   * reciprocals. Anything else (or a non-finite/non-positive input)
+   * passes through unchanged. Mirrors `snapAspect` in `image-edit.ts`.
+   */
+  const val SNAP_TOLERANCE = 0.04
+
+  fun snapAspect(aspect: Double): Double {
+    if (!aspect.isFinite() || aspect <= 0.0) return aspect
+    // Portrait w/h ratios of the standard sheets.
+    val papers = doubleArrayOf(1.0 / sqrt(2.0), 216.0 / 340.0, 8.5 / 11.0)
+    var best = aspect
+    var bestErr = SNAP_TOLERANCE
+    var found = false
+    for (paper in papers) {
+      for (c in doubleArrayOf(paper, 1.0 / paper)) {
+        val err = abs(aspect - c) / c
+        if (err <= SNAP_TOLERANCE && (!found || err < bestErr)) {
+          best = c
+          bestErr = err
+          found = true
+        }
+      }
+    }
+    return best
+  }
+
   /** Destination size with the projective aspect (T9 S6b). */
   fun quadTargetSize(quad: List<NPoint>, imageW: Int, imageH: Int): Pair<Int, Int> =
-    quadTargetSize(quad, imageW, imageH, ImageEdit.MAX_PIXELS)
+    quadTargetSize(quad, imageW, imageH, null, ImageEdit.MAX_PIXELS)
 
   /**
    * Destination rectangle for a perspective fix: the longer measured
-   * edge keeps its length, the other side derives from [estimateAspect];
-   * a degenerate estimate falls back to the legacy max-edge size.
-   * Never exceeds [maxPixels] (scales down preserving the ratio).
+   * edge keeps its length, the other side derives from the projective
+   * aspect ([estimateAspect], R9c S9a with a known [focalPx] in pixels
+   * from EXIF when available), snapped to standard paper ratios when
+   * within ±4 %; a degenerate estimate falls back to the legacy max-edge
+   * size. Never exceeds [maxPixels] (scales down preserving the ratio).
+   * The estimate carries the orientation: aspect >= 1 → landscape,
+   * aspect < 1 → portrait.
    */
-  fun quadTargetSize(quad: List<NPoint>, imageW: Int, imageH: Int, maxPixels: Long): Pair<Int, Int> {
+  fun quadTargetSize(
+    quad: List<NPoint>,
+    imageW: Int,
+    imageH: Int,
+    focalPx: Double?,
+    maxPixels: Long = ImageEdit.MAX_PIXELS
+  ): Pair<Int, Int> {
     if (quad.size != 4 || imageW <= 0 || imageH <= 0) return Pair(1, 1)
     try {
       val top = edgePx(quad[0], quad[1], imageW, imageH)
@@ -322,7 +407,11 @@ object EditMath {
       if (!top.isFinite() || !bot.isFinite() || !left.isFinite() || !right.isFinite()) return Pair(1, 1)
       val longPx = maxOf(top, bot, left, right)
       if (!longPx.isFinite() || longPx < 1.0) return Pair(1, 1)
-      val aspect = estimateAspect(quad, imageW, imageH)
+      val aspect = estimateAspect(quad, imageW, imageH, focalPx)?.let {
+        // A full-frame quad IS the frame: the fix is the identity, so no
+        // paper snap (it would resize an untouched frame).
+        if (isNearFullFrame(quad)) it else snapAspect(it)
+      }
       val outW: Int
       val outH: Int
       if (aspect == null) {
@@ -446,9 +535,12 @@ object ImageEdit {
       ?: throw EditFailure("No se pudo leer la foto")
     try {
       bitmap = bakeOrientation(bitmap, orientation)
+      // R9c S9a: focal length in pixels of the oriented image for the
+      // projective aspect (null keeps the unknown-f path).
+      val focalPx = readFocalPixels(src, bitmap.width, bitmap.height)
       var working = bitmap
       if (active != null) {
-        working = applyQuad(working, active)
+        working = applyQuad(working, active, focalPx)
         if (working !== bitmap) bitmap.recycle()
       }
       // Quarter-turn rotation first, then the small straightening angle.
@@ -536,12 +628,13 @@ object ImageEdit {
   }
 
   /** Maps the normalized quad to an upright rectangle (perspective fix). */
-  private fun applyQuad(bitmap: Bitmap, quad: List<EditMath.NPoint>): Bitmap {
+  private fun applyQuad(bitmap: Bitmap, quad: List<EditMath.NPoint>, focalPx: Double? = null): Bitmap {
     val w = bitmap.width.toFloat()
     val h = bitmap.height.toFloat()
-    // T9 S6b: destination keeps the long measured edge, the other side
-    // derives from the projective aspect (fallback: legacy max edges).
-    val (finalW, finalH) = EditMath.quadTargetSize(quad, bitmap.width, bitmap.height, MAX_PIXELS)
+    // T9 S6b (R9c S9a with focal): destination keeps the long measured
+    // edge, the other side derives from the snapped projective aspect
+    // (fallback: legacy max edges).
+    val (finalW, finalH) = EditMath.quadTargetSize(quad, bitmap.width, bitmap.height, focalPx, MAX_PIXELS)
     val srcPts = floatArrayOf(
       (quad[0].x * w).toFloat(), (quad[0].y * h).toFloat(),
       (quad[1].x * w).toFloat(), (quad[1].y * h).toFloat(),
@@ -663,6 +756,74 @@ object ImageEdit {
       exif.saveAttributes()
     } catch (_: Exception) {
     }
+  }
+
+  /**
+   * R9c S9a: focal length in pixels for an image of [imageW] x [imageH]
+   * px (the size the normalized quads refer to), read from the ORIGINAL's
+   * EXIF (orientation already baked, so the principal point is the image
+   * center as [EditMath.estimateAspect] assumes). Prefers
+   * `FocalLengthIn35mmFilm` (f_px ≈ f35/36 · long edge, the 36 mm film
+   * width standing in for the long edge); falls back to `FocalLength`
+   * plus the focal-plane pitch when the sensor tags exist. Null when
+   * nothing usable is present: the caller keeps the unknown-f path.
+   * Pure except for the EXIF + bounds reads; the ratio math lives in
+   * [focalRatioFromExif] so it stays unit-testable.
+   */
+  fun readFocalPixels(src: File, imageW: Int, imageH: Int): Double? {
+    if (imageW <= 0 || imageH <= 0) return null
+    return try {
+      val exif = ExifInterface(src.absolutePath)
+      val f35 = exif.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)
+      val focalMm = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, Double.NaN)
+      val planeXRes = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_PLANE_X_RESOLUTION, Double.NaN)
+      val planeUnit = exif.getAttributeInt(ExifInterface.TAG_FOCAL_PLANE_RESOLUTION_UNIT, 0)
+      // Full-res long edge for the sensor-pitch scale: bounds only.
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(src.absolutePath, bounds)
+      val fullMax = maxOf(bounds.outWidth, bounds.outHeight)
+      val ratio = focalRatioFromExif(f35, focalMm, planeXRes, planeUnit, fullMax)
+        ?: return null
+      val focalPx = ratio * maxOf(imageW, imageH)
+      if (!focalPx.isFinite() || focalPx <= 0.0) null else focalPx
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * Pure EXIF focal-ratio math (f_px per unit of image long edge).
+   * [f35mm]: `FocalLengthIn35mmFilm` (0/absent = missing); [focalMm]:
+   * `FocalLength` in mm (NaN = missing); [planeXRes]/[planeUnit]:
+   * `FocalPlaneXResolution` + `...ResolutionUnit` (2 = inch, 3 = cm,
+   * 4 = mm, 5 = micron); [fullMaxPx]: full-res long edge in px (0/negative
+   * = unknown). Returns null unless the f35 value is sane (10..200 mm)
+   * or the sensor ratio lands in [0.2, 3.0].
+   */
+  fun focalRatioFromExif(
+    f35mm: Int,
+    focalMm: Double,
+    planeXRes: Double,
+    planeUnit: Int,
+    fullMaxPx: Int
+  ): Double? {
+    if (f35mm in 10..200) return f35mm / 36.0
+    if (focalMm.isFinite() && focalMm > 0.0 &&
+      planeXRes.isFinite() && planeXRes > 0.0 && fullMaxPx > 0
+    ) {
+      val perMm = when (planeUnit) {
+        2 -> planeXRes / 25.4
+        3 -> planeXRes / 10.0
+        4 -> planeXRes
+        5 -> planeXRes * 1000.0
+        else -> return null
+      }
+      if (!perMm.isFinite() || perMm <= 0.0) return null
+      val ratio = focalMm * perMm / fullMaxPx
+      if (ratio.isFinite() && ratio in 0.2..3.0) return ratio
+      return null
+    }
+    return null
   }
 }
 

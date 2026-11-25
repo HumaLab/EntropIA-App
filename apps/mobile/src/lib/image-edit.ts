@@ -173,21 +173,31 @@ function edgePx(a: Point, b: Point, imageW: number, imageH: number): number {
 /**
  * T9 S6b: width/height of the photographed sheet (Zhang & He,
  * "Whiteboard scanning and image enhancement", 2007, rectangle from a
- * single view with the principal point at the image center and unknown
- * focal length). Own implementation from the paper (idea only from
- * DocuScan's `WarpTarget`, which ports Apache code and is not copied).
+ * single view with the principal point at the image center). Own
+ * implementation from the paper (idea only from DocuScan's `WarpTarget`,
+ * which ports Apache code and is not copied).
  *
  * The unit square maps to the centered quad through H = [a b c; d e f;
- * g h 1]. Orthogonality gives f² = -(a·b + d·e)/(g·h); the aspect is
- * |K⁻¹h₁| / |K⁻¹h₂|. Returns null when degenerate so the caller falls
- * back to side lengths: bad input, tiny edges, unsolvable homography,
- * vanishing at infinity, non-finite, or ratio outside [0.2, 5].
- * Mirrors `EditMath.estimateAspect` exactly (same order, same epsilons).
+ * g h 1]. Orthogonality gives the aspect |K⁻¹h₁| / |K⁻¹h₂|.
+ *
+ * R9c S9a: with a KNOWN focal length in pixels (`focalPx`, from the
+ * original's EXIF, principal point = image center after orientation
+ * bake) the estimate is well-conditioned: aspect² =
+ * ((a²+d²)/f² + g²) / ((b²+e²)/f² + h²). This stays valid with a single
+ * vanishing point at infinity (strong foreshortening along one axis),
+ * where the unknown-f path must give up. A null/NaN/non-positive
+ * `focalPx` keeps the legacy unknown-f path: f² = -(a·b + d·e)/(g·h).
+ *
+ * Returns null when degenerate so the caller falls back to side lengths:
+ * bad input, tiny edges, unsolvable homography, non-finite, or ratio
+ * outside [0.2, 5]. Mirrors `EditMath.estimateAspect` exactly (same
+ * order, same epsilons).
  */
 export function estimateAspect(
   quad: Point[],
   imageW: number,
   imageH: number,
+  focalPx?: number | null,
 ): number | null {
   try {
     if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) return null;
@@ -226,12 +236,23 @@ export function estimateAspect(
       if (!Number.isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
       return ratio;
     }
-    if (Math.abs(g) < 1e-9 || Math.abs(h) < 1e-9) return null;
     const a = (g + 1) * x1 - x0;
     const d = (g + 1) * y1 - y0;
     const b = (h + 1) * x3 - x0;
     const e = (h + 1) * y3 - y0;
     if (![a, d, b, e].every((v) => Number.isFinite(v))) return null;
+    if (focalPx != null && Number.isFinite(focalPx) && focalPx > 0) {
+      const fSq = focalPx * focalPx;
+      const num = ((a * a + d * d) / fSq) + g * g;
+      const den = ((b * b + e * e) / fSq) + h * h;
+      if (!Number.isFinite(num) || !Number.isFinite(den) || den < 1e-12 || num <= 0) {
+        return null;
+      }
+      const ratio = Math.sqrt(num / den);
+      if (!Number.isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
+      return ratio;
+    }
+    if (Math.abs(g) < 1e-9 || Math.abs(h) < 1e-9) return null;
     const denom = g * h;
     if (!Number.isFinite(denom) || Math.abs(denom) < 1e-12) return null;
     const fSq = -(a * b + d * e) / denom;
@@ -250,15 +271,68 @@ export function estimateAspect(
 }
 
 /**
- * Destination rectangle for a perspective fix (T9 S6b): the longer measured
- * edge keeps its length, the other derives from `estimateAspect`; a null
- * estimate falls back to the legacy max-edge size. Never exceeds
- * `maxPixels`. Mirrors `EditMath.quadTargetSize` exactly.
+ * R9c S9a: true when the quad is the whole frame within
+ * `IDENTITY_MARGIN`. A full-frame quad carries no sheet information (the
+ * perspective fix is the identity), so `quadTargetSize` skips the paper
+ * snap for it. Mirrors `EditMath.isNearFullFrame` exactly.
+ */
+export const IDENTITY_MARGIN = 0.03;
+
+export function isNearFullFrame(quad: Point[], margin: number = IDENTITY_MARGIN): boolean {
+  if (quad.length !== 4) return true;
+  const refX = [0, 1, 1, 0];
+  const refY = [0, 0, 1, 1];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(quad[i].x - refX[i]) > margin) return false;
+    if (Math.abs(quad[i].y - refY[i]) > margin) return false;
+  }
+  return true;
+}
+
+/**
+ * R9c S9a: snap a sheet aspect to a standard paper ratio when it is
+ * close (within ±`SNAP_TOLERANCE`): A4/A5 (1:√2), Oficio/Legal-AR
+ * (216x340 → 1:1.574) and Carta/US-Letter (1:1.294). The estimate carries
+ * the orientation: a landscape estimate snaps against the reciprocals.
+ * Anything else (or a non-finite/non-positive input) passes through
+ * unchanged. Mirrors `EditMath.snapAspect` exactly.
+ */
+export const SNAP_TOLERANCE = 0.04;
+
+export function snapAspect(aspect: number): number {
+  if (!Number.isFinite(aspect) || aspect <= 0) return aspect;
+  // Portrait w/h ratios of the standard sheets.
+  const papers = [1 / Math.sqrt(2), 216 / 340, 8.5 / 11];
+  let best = aspect;
+  let bestErr = SNAP_TOLERANCE;
+  let found = false;
+  for (const paper of papers) {
+    for (const c of [paper, 1 / paper]) {
+      const err = Math.abs(aspect - c) / c;
+      if (err <= SNAP_TOLERANCE && (!found || err < bestErr)) {
+        best = c;
+        bestErr = err;
+        found = true;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Destination rectangle for a perspective fix (T9 S6b, R9c S9a with a
+ * known `focalPx` in pixels from EXIF when available): the longer
+ * measured edge keeps its length, the other derives from the snapped
+ * projective aspect; a null estimate falls back to the legacy max-edge
+ * size. Never exceeds `maxPixels`. The estimate carries the orientation:
+ * aspect ≥ 1 → landscape, aspect < 1 → portrait.
+ * Mirrors `EditMath.quadTargetSize` exactly.
  */
 export function quadTargetSize(
   quad: Point[],
   imageW: number,
   imageH: number,
+  focalPx?: number | null,
   maxPixels: number = MAX_PIXELS,
 ): { width: number; height: number } {
   try {
@@ -274,7 +348,10 @@ export function quadTargetSize(
     }
     const longPx = Math.max(top, bot, left, right);
     if (!Number.isFinite(longPx) || longPx < 1) return { width: 1, height: 1 };
-    const aspect = estimateAspect(quad, imageW, imageH);
+    const estimated = estimateAspect(quad, imageW, imageH, focalPx);
+    // A full-frame quad IS the frame: the fix is the identity, so no
+    // paper snap (it would resize an untouched frame).
+    const aspect = estimated === null ? null : isNearFullFrame(quad) ? estimated : snapAspect(estimated);
     let outW: number;
     let outH: number;
     if (aspect === null) {

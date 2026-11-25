@@ -127,8 +127,36 @@ class AutoCorrectTest {
   }
 
   @Test
-  fun `blank page yields no quad and no deskew`() {
-    val w = 320
+  fun `correct with a refine decode keeps the accepted quad`() {
+    // R9c: detection runs on the small decode, refinement/warp on the
+    // larger one; the decision must not move.
+    val w = 480
+    val h = 360
+    val want = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val px = paintPage(w, h, want)
+    val rw = w * 2
+    val rh = h * 2
+    val ref = IntArray(rw * rh) { i -> px[(i / rw / 2) * w + (i % rw / 2)] }
+    val a = AutoCorrect.correct(px, w, h)
+    val b = AutoCorrect.correct(px, w, h, null, ref, rw, rh)
+    assertNotNull(a.quad)
+    assertNotNull(b.quad)
+    var worst = 0.0
+    for (i in 0 until 4) {
+      val dx = (a.quad!![i].x - b.quad!![i].x) * maxOf(w, h)
+      val dy = (a.quad!![i].y - b.quad!![i].y) * maxOf(w, h)
+      worst = maxOf(worst, kotlin.math.sqrt(dx * dx + dy * dy))
+    }
+    assertTrue("refine decode moved the quad by ${worst / maxOf(w, h)}", worst / maxOf(w, h) <= 0.02)
+  }
+
+  @Test
+  fun `blank page yields no quad and no deskew`() {    val w = 320
     val h = 240
     val px = IntArray(w * h) { 0xFF808080.toInt() }
     val result = AutoCorrect.correct(px, w, h)
@@ -308,6 +336,108 @@ class AutoCorrectTest {
     assertTrue("identity warp differs in $diff px", diff.toDouble() / px.size <= 0.01)
   }
 
+  // ---- R9c S9a: focal-aware warp size ---------------------------------
+  // Same steep-tilt loose fixture as EditMathTest (S22 f35 = 24 mm,
+  // downscaled 4x to 765x1020, fPx = 680): without focal the size falls
+  // back to the landscape side-length mean (the field bug), with focal
+  // it recovers a portrait A4-snapped rectangle.
+
+  private val steepLooseQuad = listOf(
+    EditMath.NPoint(0.3894340030603214, 0.4269410881652562),
+    EditMath.NPoint(0.5833676885092378, 0.4267122299199624),
+    EditMath.NPoint(0.5912894181462264, 0.5608056092281803),
+    EditMath.NPoint(0.4309021496034363, 0.5612572246566437)
+  )
+
+  @Test
+  fun `paperConsistent vetoes a refinement that changes the snapped paper`() {
+    // Field o3 (1200x1600 work, fPx = 1066.7): the coarse quad snaps to
+    // √2 while the clutter-locked refinement (keyboard row) snaps to
+    // Carta — the refinement must lose.
+    val coarse = listOf(
+      EditMath.NPoint(0.0392, 0.2301),
+      EditMath.NPoint(0.9232, 0.2368),
+      EditMath.NPoint(0.9598, 0.6752),
+      EditMath.NPoint(0.0691, 0.7299)
+    )
+    val clutter = listOf(
+      EditMath.NPoint(0.0266, 0.2294),
+      EditMath.NPoint(0.9342, 0.2354),
+      EditMath.NPoint(0.8585, 0.6818),
+      EditMath.NPoint(0.1150, 0.7274)
+    )
+    assertFalse(AutoCorrect.paperConsistent(coarse, clutter, 1200, 1600, 1066.67))
+  }
+
+  @Test
+  fun `paperConsistent keeps a refinement on the same paper`() {
+    // Field o2: coarse and refined both snap to √2.
+    val coarse = listOf(
+      EditMath.NPoint(0.0564, 0.2567),
+      EditMath.NPoint(0.9395, 0.2551),
+      EditMath.NPoint(0.9687, 0.7042),
+      EditMath.NPoint(0.0647, 0.7340)
+    )
+    val refined = listOf(
+      EditMath.NPoint(0.0491, 0.2435),
+      EditMath.NPoint(0.9369, 0.2563),
+      EditMath.NPoint(0.9661, 0.7066),
+      EditMath.NPoint(0.1278, 0.7363)
+    )
+    assertTrue(AutoCorrect.paperConsistent(coarse, refined, 1200, 1600, 1066.67))
+  }
+
+  @Test
+  fun `paperConsistent passes without a focal length or an opinion`() {
+    val coarse = listOf(
+      EditMath.NPoint(0.0392, 0.2301),
+      EditMath.NPoint(0.9232, 0.2368),
+      EditMath.NPoint(0.9598, 0.6752),
+      EditMath.NPoint(0.0691, 0.7299)
+    )
+    val clutter = listOf(
+      EditMath.NPoint(0.0266, 0.2294),
+      EditMath.NPoint(0.9342, 0.2354),
+      EditMath.NPoint(0.8585, 0.6818),
+      EditMath.NPoint(0.1150, 0.7274)
+    )
+    // No focal: no paper opinion, never vetoes.
+    assertTrue(AutoCorrect.paperConsistent(coarse, clutter, 1200, 1600, null))
+    // Identical quads trivially agree.
+    assertTrue(AutoCorrect.paperConsistent(coarse, coarse, 1200, 1600, 1066.67))
+  }
+
+  @Test
+  fun `warpQuad without focal falls back to landscape on the steep loose quad`() {
+    val w = 765
+    val h = 1020
+    val px = paintPage(w, h, steepLooseQuad)
+    val warped = AutoCorrect.warpQuad(px, w, h, steepLooseQuad)
+    assertNotNull(warped)
+    assertTrue(
+      "expected landscape fallback, got ${warped!!.width}x${warped.height}",
+      warped.width > warped.height
+    )
+  }
+
+  @Test
+  fun `warpQuad with focal recovers portrait A4 on the steep loose quad`() {
+    val w = 765
+    val h = 1020
+    val px = paintPage(w, h, steepLooseQuad)
+    val warped = AutoCorrect.warpQuad(px, w, h, steepLooseQuad, 680.0)
+    assertNotNull(warped)
+    assertTrue(
+      "expected portrait, got ${warped!!.width}x${warped.height}",
+      warped.height > warped.width
+    )
+    assertEquals(
+      1.0 / kotlin.math.sqrt(2.0),
+      warped.width.toDouble() / warped.height,
+      0.02
+    )
+  }
+
   @Test
   fun `luma helper sanity`() {
     val px = intArrayOf(0xFFFFFFFF.toInt(), 0xFF000000.toInt())
@@ -348,5 +478,69 @@ class AutoCorrectTest {
     assertTrue("trim result must read as apply, got: $summary", summary.contains("apply"))
     assertTrue(summary.contains("left=0.02"))
     assertTrue(summary.contains("bottom=0.04"))
+  }
+
+  // ---- R9d: rotation + skin trim plumbing --------------------------
+
+  @Test
+  fun `rotateWarped maps quarter turns exactly`() {
+    // 2x1 image: [a b]; 90 CW -> 1x2 [b / a]? Verify index remap.
+    val px = intArrayOf(0xFF0000FF.toInt(), 0xFF00FF00.toInt())
+    val r90 = AutoCorrect.rotateWarped(px, 2, 1, 90)
+    assertNotNull(r90)
+    assertEquals(1, r90!!.width)
+    assertEquals(2, r90.height)
+    assertEquals(px[0], r90.pixels[0])
+    assertEquals(px[1], r90.pixels[1])
+    val r270 = AutoCorrect.rotateWarped(px, 2, 1, 270)
+    assertNotNull(r270)
+    assertEquals(1, r270!!.width)
+    assertEquals(2, r270.height)
+    assertEquals(px[1], r270.pixels[0])
+    assertEquals(px[0], r270.pixels[1])
+    val r180 = AutoCorrect.rotateWarped(px, 2, 1, 180)
+    assertNotNull(r180)
+    assertEquals(2, r180!!.width)
+    assertEquals(1, r180.height)
+    assertEquals(px[1], r180.pixels[0])
+    assertEquals(px[0], r180.pixels[1])
+  }
+
+  @Test
+  fun `correct on a clean page returns no rotation`() {
+    // White quad, no text: orientation has no ink to read.
+    val w = 480
+    val h = 360
+    val want = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val px = paintPage(w, h, want)
+    val result = AutoCorrect.correct(px, w, h)
+    assertNotNull(result.quad)
+    assertEquals(0, result.rotationDegrees)
+    assertTrue(result.skinTrim.isZero())
+  }
+
+  @Test
+  fun `describe reports rotation and skin trim`() {
+    val quad = listOf(
+      EditMath.NPoint(0.20, 0.15),
+      EditMath.NPoint(0.82, 0.22),
+      EditMath.NPoint(0.75, 0.88),
+      EditMath.NPoint(0.12, 0.80)
+    )
+    val skin = AutoCorrect.CropFractions(left = 0.05, top = 0.0, right = 0.0, bottom = 0.0)
+    val applied = AutoCorrect.CropFractions(left = 0.05, top = 0.0, right = 0.0, bottom = 0.0)
+    val summary = AutoCorrect.describe(
+      AutoCorrect.Result(quad, 0.0, AutoCorrect.CropFractions.ZERO, 0.87, 270, 0.58, "sideways-ccw", skin, applied)
+    )
+    assertTrue("rotation result must read as apply, got: $summary", summary.contains("apply"))
+    assertTrue(summary.contains("rotation=270"))
+    assertTrue(summary.contains("orientationConfidence=0.58"))
+    assertTrue(summary.contains("sideways-ccw"))
+    assertTrue(summary.contains("skinTrim=left=0.05"))
   }
 }

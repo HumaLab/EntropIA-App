@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clampUnit,
   estimateAspect,
+  isNearFullFrame,
   isValidQuad,
   normalizeRotation,
   orderCorners,
@@ -9,6 +10,7 @@ import {
   quadTargetSize,
   rectToQuad,
   rotationSteps,
+  snapAspect,
 } from "./image-edit";
 
 describe("clampUnit", () => {
@@ -169,6 +171,113 @@ describe("quadTargetSize", () => {
     const quad = rectToQuad({ x: 0, y: 0, width: 1, height: 1 });
     const { width, height } = quadTargetSize(quad, 15000, 15000);
     expect(width * height).toBeLessThanOrEqual(100_000_000);
+  });
+});
+
+// R9c S9a: Zhang & He with a known focal length (EXIF) + standard-paper
+// snap. Shared fixtures with the JVM EditMathTest: same inputs, same
+// results. The steep-tilt loose quad below is a synthetic S22 shot
+// (f35 = 24 mm, pitch 45 deg + yaw 8 deg, A4 210x297, corners pushed
+// outward 3 % with the left side 3 % further out, like a thumb
+describe("estimateAspect with known focal", () => {
+  // Synthetic S22 frame (3060x4080 downscaled to 765x1020, fPx = 680):
+  // the unknown-f path returns null here while the known-f path lands
+  // within 2 % of 1/sqrt(2). Same numbers in the JVM mirror.
+  const looseQuad = [
+    { x: 0.3894340030603214, y: 0.4269410881652562 },
+    { x: 0.5833676885092378, y: 0.4267122299199624 },
+    { x: 0.5912894181462264, y: 0.5608056092281803 },
+    { x: 0.4309021496034363, y: 0.5612572246566437 },
+  ];
+  const W = 765;
+  const H = 1020;
+  const F_PX = 680;
+  const A4 = 210 / 297;
+
+  it("unknown focal returns null on the asymmetrically loose steep quad", () => {
+    expect(estimateAspect(looseQuad, W, H)).toBeNull();
+  });
+
+  it("known focal recovers A4 within 2% on the same quad", () => {
+    const aspect = estimateAspect(looseQuad, W, H, F_PX);
+    expect(aspect).not.toBeNull();
+    expect(Math.abs(aspect! - A4) / A4).toBeLessThan(0.02);
+  });
+
+  it("null, NaN or non-positive focal falls back to the unknown-f path", () => {
+    const fr = rectToQuad({ x: 0.25, y: 0.1, width: 0.282842712474619, height: 0.4 });
+    expect(estimateAspect(fr, 1000, 1000, null)).toBeCloseTo(1 / Math.sqrt(2), 6);
+    expect(estimateAspect(fr, 1000, 1000, NaN)).toBeCloseTo(1 / Math.sqrt(2), 6);
+    expect(estimateAspect(fr, 1000, 1000, 0)).toBeCloseTo(1 / Math.sqrt(2), 6);
+    expect(estimateAspect(fr, 1000, 1000, -5)).toBeCloseTo(1 / Math.sqrt(2), 6);
+  });
+
+  it("known focal keeps the exact ratio on the existing tilted fixture", () => {
+    const quad = [
+      { x: 0.3769475955253341, y: 0.3639262889028854 },
+      { x: 0.5996114437352287, y: 0.35846532218972293 },
+      { x: 0.6102468604828234, y: 0.6219130947237376 },
+      { x: 0.4170650851203298, y: 0.6178395374723953 },
+    ];
+    const aspect = estimateAspect(quad, 1000, 1000, 1000);
+    expect(aspect).not.toBeNull();
+    expect(Math.abs(aspect! - 210 / 297) / (210 / 297)).toBeLessThan(0.02);
+  });
+});
+
+describe("snapAspect", () => {
+  it("snaps A4, Oficio and Carta within +-4% (both orientations)", () => {
+    expect(snapAspect(0.7071)).toBe(1 / Math.sqrt(2));
+    expect(snapAspect(1.4142)).toBe(Math.sqrt(2));
+    expect(snapAspect(0.7071 * 1.03)).toBe(1 / Math.sqrt(2));
+    expect(snapAspect(0.6353)).toBe(216 / 340);
+    expect(snapAspect(1.574)).toBe(340 / 216);
+    expect(snapAspect(0.7727)).toBe(8.5 / 11);
+    expect(snapAspect(1.2941)).toBe(11 / 8.5);
+  });
+
+  it("leaves non-paper ratios alone", () => {
+    expect(snapAspect(1.0)).toBe(1.0);
+    expect(snapAspect(0.5)).toBe(0.5);
+    expect(snapAspect(2.0)).toBe(2.0);
+  });
+});
+
+describe("quadTargetSize with known focal", () => {
+  const looseQuad = [
+    { x: 0.3894340030603214, y: 0.4269410881652562 },
+    { x: 0.5833676885092378, y: 0.4267122299199624 },
+    { x: 0.5912894181462264, y: 0.5608056092281803 },
+    { x: 0.4309021496034363, y: 0.5612572246566437 },
+  ];
+
+  it("falls back to a landscape side-length size without focal (the field bug)", () => {
+    const { width, height } = quadTargetSize(looseQuad, 765, 1020);
+    expect(width).toBeGreaterThan(height);
+  });
+
+  it("recovers a portrait A4-snapped size with focal", () => {
+    const { width, height } = quadTargetSize(looseQuad, 765, 1020, 680);
+    expect(height).toBeGreaterThan(width);
+    expect(width / height).toBeCloseTo(1 / Math.sqrt(2), 2);
+  });
+});
+
+describe("isNearFullFrame", () => {
+  it("detects the whole frame within the margin", () => {
+    expect(isNearFullFrame(rectToQuad({ x: 0, y: 0, width: 1, height: 1 }))).toBe(true);
+    expect(isNearFullFrame(rectToQuad({ x: 0.02, y: 0.02, width: 0.96, height: 0.96 }))).toBe(
+      true,
+    );
+    expect(isNearFullFrame(rectToQuad({ x: 0.2, y: 0.2, width: 0.6, height: 0.6 }))).toBe(false);
+  });
+
+  it("a full-frame quad maps to itself even with paper-like dims", () => {
+    // 120x90 (4:3, within 4% of the Carta reciprocal): identity wins, no snap.
+    expect(quadTargetSize(rectToQuad({ x: 0, y: 0, width: 1, height: 1 }), 120, 90)).toEqual({
+      width: 120,
+      height: 90,
+    });
   });
 });
 

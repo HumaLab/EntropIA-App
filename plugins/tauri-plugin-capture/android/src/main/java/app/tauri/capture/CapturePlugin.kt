@@ -1444,14 +1444,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=cancelled-before-decode")
           return@Runnable
         }
-        // One decode feeds every stage; the downscale bakes EXIF
-        // exactly like ImageEdit, so normalized coords transfer.
+        // Two decodes: the <= 800 px one feeds detection (R9b
+        // field-calibrated scale: scores are scale-sensitive), the ~1600
+        // px one feeds the R9c gradient refinement and the measure warp
+        // (supersampled); the warp output stays capped at
+        // MEASURE_LONG_EDGE inside warpQuad.
         val bitmap = decodeDownscaled(src, AutoCorrect.MEASURE_LONG_EDGE)
         if (bitmap == null) {
           Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=decode-failed")
           invoke.reject("No se pudo leer la foto")
           return@Runnable
         }
+        val refBitmap = decodeDownscaled(src, AutoCorrect.REFINE_LONG_EDGE)
         try {
           val w = bitmap.width
           val h = bitmap.height
@@ -1462,7 +1466,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           }
           val pixels = IntArray(w * h)
           bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-          val result = AutoCorrect.correct(pixels, w, h)
+          // The refine decode is optional: without it detection still
+          // corrects, only the gradient tightening is skipped.
+          var refPixels: IntArray? = null
+          var refW = 0
+          var refH = 0
+          if (refBitmap != null && refBitmap.width > 0 && refBitmap.height > 0) {
+            refW = refBitmap.width
+            refH = refBitmap.height
+            refPixels = IntArray(refW * refH)
+            refBitmap.getPixels(refPixels, 0, refW, 0, 0, refW, refH)
+          }
+          // R9c S9a: focal length in pixels of the refine/warp decode
+          // for the known-f aspect (null keeps the unknown-f path).
+          val focalPx = try {
+            ImageEdit.readFocalPixels(src, if (refW > 0) refW else w, if (refH > 0) refH else h)
+          } catch (_: Exception) {
+            null
+          }
+          val result = AutoCorrect.correct(pixels, w, h, focalPx, refPixels, refW, refH)
           if (Thread.currentThread().isInterrupted) {
             Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=cancelled-after-compute")
             return@Runnable
@@ -1487,6 +1509,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             "straightenDegrees",
             EditMath.clampStraighten(result.straightenDegrees, ImageEdit.MAX_STRAIGHTEN_DEGREES)
           )
+          // R9d: the quarter-turn correction travels as the existing
+          // rotationDegrees edit param (the editor shows it,
+          // Restablecer undoes it).
+          ret.put("rotationDegrees", result.rotationDegrees)
+          ret.put("orientationConfidence", result.orientationConfidence)
           if (!result.trim.isZero()) {
             val c = JSObject()
             c.put("x", result.trim.left)
@@ -1500,6 +1527,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         } finally {
           try {
             if (!bitmap.isRecycled) bitmap.recycle()
+          } catch (_: Exception) {
+          }
+          try {
+            if (refBitmap != null && !refBitmap.isRecycled) refBitmap.recycle()
           } catch (_: Exception) {
           }
         }

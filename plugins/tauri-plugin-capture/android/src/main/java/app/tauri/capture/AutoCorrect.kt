@@ -61,19 +61,30 @@ object AutoCorrect {
    * R9 field diagnosis: one-line summary of an auto-correct decision,
    * logged with tag `EntropiaAutoCorrect` (see `CapturePlugin`). Pure
    * and JVM-tested: `apply` when the result would change the output
-   * (quad, non-zero trim or |skew| >= 0.5°), else `none`, always with
-   * the confidence, the quad presence, the skew and the trim bands.
+   * (quad, non-zero trim, |skew| >= 0.5° or a quarter-turn rotation),
+   * else `none`, always with the confidence, the quad presence, the
+   * skew, the rotation + orientation confidence/reason and the trim
+   * bands (standalone `trim` plus the folded `skinTrim`/`appliedTrim`).
    */
   fun describe(result: Result): String {
     val decision = if (
       result.quad != null || isSignificantTrim(result.trim) ||
-        kotlin.math.abs(result.straightenDegrees) >= DESKEW_MIN_DEGREES
+        isSignificantTrim(result.appliedTrim) ||
+        kotlin.math.abs(result.straightenDegrees) >= DESKEW_MIN_DEGREES ||
+        result.rotationDegrees != 0
     ) "apply" else "none"
     val quad = if (result.quad != null) "4pts" else "null"
     val t = result.trim
+    val s = result.skinTrim
+    val a = result.appliedTrim
     return "decision=$decision confidence=${result.confidence} " +
       "quad=$quad skew=${result.straightenDegrees} " +
-      "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom}"
+      "rotation=${result.rotationDegrees} " +
+      "orientationConfidence=${result.orientationConfidence} " +
+      "orientationReason=${result.orientationReason} " +
+      "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
+      "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
+      "appliedTrim=left=${a.left},top=${a.top},right=${a.right},bottom=${a.bottom}"
   }
 
   /** Margin trim cap per side (fraction of the warped image). */
@@ -128,28 +139,74 @@ object AutoCorrect {
   /** Nearest-neighbor perspective warp of a quad into an upright image. */
   data class Warped(val pixels: IntArray, val width: Int, val height: Int)
 
+  /** Long edge of the working decode for the auto-correct job (px). */
+  const val REFINE_LONG_EDGE = 1600
+
   /**
    * Full auto-correct decision: the accepted high-confidence quad (or
    * null), the straightening correction in `edit_photo` degrees (0 when
    * the peak is not sharp or below half a degree), the margin trim in
    * the ORIGINAL frame (zero when a quad was accepted: the trim folds
    * into it via [EditMath.insetQuad]), and the detector confidence.
+   *
+   * R9d: [rotationDegrees] is the quarter-turn correction that makes
+   * the warped page upright (0/90/180/270, the existing
+   * `rotationDegrees` edit param, 0 when the orientation gate fails),
+   * [orientationConfidence] is |ascender score| with
+   * [orientationReason] naming the gate (`upright`, `upside-down`,
+   * `sideways-ccw`, `sideways-cw`, `low-family-ratio=…`,
+   * `low-ascender=…`, `few-lines=…`, `low-ink=…`). [skinTrim] is the
+   * warped-frame skin trim folded into the quad and [appliedTrim] is
+   * the total folded trim (dark + skin) for the decision log; both
+   * stay ZERO when no quad was accepted.
    */
   data class Result(
     val quad: List<EditMath.NPoint>?,
     val straightenDegrees: Double,
     val trim: CropFractions,
-    val confidence: Double
+    val confidence: Double,
+    val rotationDegrees: Int = 0,
+    val orientationConfidence: Double = 0.0,
+    val orientationReason: String = "none",
+    val skinTrim: CropFractions = CropFractions.ZERO,
+    val appliedTrim: CropFractions = CropFractions.ZERO
   )
 
-  fun correct(pixels: IntArray, w: Int, h: Int): Result {
+  /**
+   * Computes the correction for one capture. [pixels]/[w]/[h] is the
+   * <= 800 px detection decode (the R9b field-calibrated scale).
+   * [refPixels]/[refW]/[refH] is the optional ~1600 px decode the edge
+   * refinement and the measure warp run on (defaults to the detection
+   * image); [focalPx] is the focal length in pixels of that
+   * refine/warp image (R9c S9a, EXIF of the original; null keeps the
+   * unknown-f aspect path).
+   */
+  fun correct(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    focalPx: Double? = null,
+    refPixels: IntArray? = null,
+    refW: Int = 0,
+    refH: Int = 0
+  ): Result {
     if (w <= 0 || h <= 0 || pixels.size < w * h) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
     }
     try {
       // R9b: the paper-region detector runs first (photometry survives
       // cluttered desks where Hough lines drown); CornerDetect stays as
-      // the fallback for clean high-contrast scans.
+      // the fallback for clean high-contrast scans. R9c: detection runs
+      // on the <= 800 px decode (the R9b field-calibrated scale: scores
+      // are scale-sensitive and the 0.60 gate was set there), while the
+      // edge refinement and the warp measure on the ~1600 px decode
+      // ([refPixels]). Normalized quads transfer between the two.
+      // [focalPx] is the focal length in pixels of the refine/warp
+      // image (R9c S9a; null keeps the unknown-f aspect path).
+      val hasRef = refPixels != null && refW > 0 && refH > 0 && refPixels.size >= refW * refH
+      val rw = if (hasRef) refW else w
+      val rh = if (hasRef) refH else h
+      val rp = if (hasRef) refPixels!! else pixels
       val paper = try {
         PaperRegion.detect(pixels, w, h)
       } catch (_: Exception) {
@@ -157,8 +214,27 @@ object AutoCorrect {
       }
       val paperQuad = paper?.takeIf { acceptQuad(it) }?.quad
       val paperConfidence = paper?.confidence ?: 0.0
-      val suggest = if (paperQuad != null) {
-        paper
+      // R9c S9b: tighten the photometric quad with gradient edges
+      // before anything measures on it. A refinement that fails its own
+      // gates (support gain, 8 % shift) or the high gate leaves the
+      // coarse quad in place; a hand over a margin is extrapolated from
+      // the clean part of that side, excluding the thumb.
+      val tightQuad = if (paperQuad != null) {
+        val refined = try {
+          EdgeRefine.refine(rp, rw, rh, paperQuad)
+        } catch (_: Exception) {
+          null
+        }
+        val gated = refined?.takeIf { acceptQuad(CornerDetect.SuggestResult(it, paperConfidence)) }
+        // Paper-consistency veto (R9c): a refinement that changes the
+        // snapped paper locked onto clutter — keep the coarse quad.
+        if (gated != null && !paperConsistent(paperQuad, gated, rw, rh, focalPx)) null else gated
+      } else {
+        null
+      }
+      val useQuad = tightQuad ?: paperQuad
+      val suggest = if (useQuad != null) {
+        paper?.copy(quad = useQuad)
       } else {
         try {
           CornerDetect.suggest(pixels, w, h)
@@ -166,8 +242,8 @@ object AutoCorrect {
           null
         }
       }
-      val accepted = if (paperQuad != null) {
-        paper
+      val accepted = if (useQuad != null) {
+        suggest
       } else {
         suggest?.takeIf { acceptQuad(it) }
       }
@@ -177,7 +253,7 @@ object AutoCorrect {
       // a quad was accepted. Without a quad there is no warp to measure
       // on, so a standalone trim is never emitted (it was the bogus 8 %
       // symmetric crop of the field report).
-      val warped = if (quad != null) warpQuad(pixels, w, h, quad) else null
+      val warped = if (quad != null) warpQuad(rp, rw, rh, quad, focalPx) else null
       if (quad != null && warped == null) {
         // The quad failed to warp: report the quad alone rather than a
         // trim measured on the unwarped frame.
@@ -187,41 +263,150 @@ object AutoCorrect {
       val mh = warped?.height ?: h
       val mp = warped?.pixels ?: pixels
       if (interrupted()) return Result(null, 0.0, CropFractions.ZERO, 0.0)
+      // R9d S9a/S9e: orientation on the warped page (as the existing
+      // rotationDegrees edit param). Below the family/ascender gates
+      // the rotation stays 0 with the reason logged.
+      val orientation = if (quad != null && warped != null) {
+        try {
+          PageOrientation.estimate(mp, mw, mh)
+        } catch (_: Exception) {
+          PageOrientation.Result(0, 0.0, "failed", 1.0, 0.0)
+        }
+      } else {
+        PageOrientation.Result(0, 0.0, "no-warp", 1.0, 0.0)
+      }
+      val rotation = orientation.rotationDegrees
       // R9b S9b: with a quad accepted the skew is read on the warped
       // page; without one the straight frame has nothing to deskew
-      // beyond the sharp-peak gate inside estimateSkew.
-      val skew = estimateSkew(mp, mw, mh)
-      var trim = if (quad != null && warped != null) estimateTrim(mp, mw, mh) else CropFractions.ZERO
+      // beyond the sharp-peak gate inside estimateSkew. R9d: the skew
+      // is measured upright (post-rotation), matching the edit apply
+      // order (quad, rotation, straighten).
+      val upright = if (quad != null && warped != null && rotation != 0) {
+        try {
+          rotateWarped(mp, mw, mh, rotation)
+        } catch (_: Exception) {
+          null
+        }
+      } else if (warped != null) {
+        Warped(mp, mw, mh)
+      } else {
+        null
+      }
+      val skew = if (upright != null && quad != null) {
+        estimateSkew(upright.pixels, upright.width, upright.height)
+      } else if (quad == null) {
+        0.0
+      } else {
+        estimateSkew(mp, mw, mh)
+      }
+      var darkTrim = if (quad != null && warped != null) estimateTrim(mp, mw, mh) else CropFractions.ZERO
       // R9b: a trim pinned at the cap on 3+ sides is a measurement
       // failure (dark desk on every side), never a correction.
-      if (!trim.isZero() && sidesAtCap(trim) >= 3) trim = CropFractions.ZERO
-      // R9b: sub-percent slivers are noise, not a correction.
-      if (!trim.isZero() && !isSignificantTrim(trim)) trim = CropFractions.ZERO
-      // R9b S9c «not eat text»: a trim band carrying ink stays. The
+      if (!darkTrim.isZero() && sidesAtCap(darkTrim) >= 3) darkTrim = CropFractions.ZERO
+      // R9b S9c «not eat text»: a dark band carrying ink stays (the
       // mean gate above already spares shadowed paper; this veto keeps
-      // deep-shadowed text from being cropped away.
-      if (!trim.isZero() && quad != null && warped != null) trim = vetoTextBands(mp, mw, mh, trim)
-      if (quad != null && !trim.isZero()) {
+      // deep-shadowed text from being cropped away). Runs on the dark
+      // trim alone: the skin trim below is text-safe by construction
+      // (it stops at the first non-skin paper slice, before any ink).
+      if (!darkTrim.isZero() && quad != null && warped != null) {
+        darkTrim = vetoTextBands(mp, mw, mh, darkTrim)
+      }
+      // R9d skin trim after the warp, starting past the applied dark
+      // trim (a table band outside a thumb must not hide the thumb).
+      // Folded into the quad like the existing trim, max 6 % per side,
+      // only the sides whose edge carries skin. No text veto: paper
+      // carries no skin (central guard inside SkinTrim), so the scan
+      // stops at the paper margin before any ink.
+      val skinTrim = if (quad != null && warped != null) {
+        try {
+          SkinTrim.estimate(mp, mw, mh, darkTrim.left, darkTrim.top, darkTrim.right, darkTrim.bottom)
+        } catch (_: Exception) {
+          CropFractions.ZERO
+        }
+      } else {
+        CropFractions.ZERO
+      }
+      var totalTrim = CropFractions(
+        left = darkTrim.left + skinTrim.left,
+        top = darkTrim.top + skinTrim.top,
+        right = darkTrim.right + skinTrim.right,
+        bottom = darkTrim.bottom + skinTrim.bottom
+      )
+      // R9b: sub-percent slivers are noise, not a correction (total).
+      if (!totalTrim.isZero() && !isSignificantTrim(totalTrim)) totalTrim = CropFractions.ZERO
+      if (quad != null && !totalTrim.isZero()) {
         // ImageEdit applies quad OR crop (quad wins), so the trim folds
         // into the quad corners; the result carries a quad only.
         val folded = try {
-          EditMath.insetQuad(quad, trim.left, trim.top, trim.right, trim.bottom)
+          EditMath.insetQuad(quad, totalTrim.left, totalTrim.top, totalTrim.right, totalTrim.bottom)
         } catch (_: Exception) {
           quad
         }
         val valid = if (EditMath.isValidQuad(folded)) folded else quad
-        return Result(valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence)
+        return Result(
+          valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
+          rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim
+        )
       }
-      // R9b S9d: a result with only tiny or no corrections is none: no
-      // chip, no edited file. Zero anything below the significance gates
-      // so describe() and the TS side agree.
-      val tinySkew = if (abs(skew) < DESKEW_MIN_DEGREES) 0.0 else skew
-      if (quad == null && trim.isZero() && tinySkew == 0.0) {
-        return Result(null, 0.0, CropFractions.ZERO, confidence)
+      if (quad != null) {
+        // Quad accepted with no trims: still carries the rotation (the
+        // editor shows it, Restablecer undoes it) and the folded-trim
+        // log fields (zero).
+        return Result(
+          quad, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
+          rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO
+        )
       }
-      return Result(quad, tinySkew, trim, if (paperQuad != null) paperConfidence else confidence)
+      // R9b S9d + R9d: no quad means no warp, hence no orientation
+      // and no trims: nothing to correct, the original stays.
+      return Result(null, 0.0, CropFractions.ZERO, confidence)
     } catch (_: Exception) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
+    }
+  }
+
+  /**
+   * R9d: exact clockwise rotation of a warped image for the upright
+   * skew measure (no interpolation, pure index remap). [rotation] is
+   * the correction to apply (0/90/180/270). 90/270 swap the dimensions.
+   */
+  fun rotateWarped(pixels: IntArray, w: Int, h: Int, rotation: Int): Warped? {
+    try {
+      val rot = ((rotation % 360) + 360) % 360
+      if (rot == 0) return Warped(pixels.copyOf(w * h), w, h)
+      if (w <= 0 || h <= 0 || pixels.size < w * h) return null
+      if (rot == 180) {
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+          for (x in 0 until w) {
+            out[(h - 1 - y) * w + (w - 1 - x)] = pixels[y * w + x]
+          }
+        }
+        return Warped(out, w, h)
+      }
+      if (rot == 90) {
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+          if (y % 128 == 0 && interrupted()) return null
+          for (x in 0 until w) {
+            out[x * h + (h - 1 - y)] = pixels[y * w + x]
+          }
+        }
+        return Warped(out, h, w)
+      }
+      if (rot == 270) {
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+          if (y % 128 == 0 && interrupted()) return null
+          for (x in 0 until w) {
+            out[(w - 1 - x) * h + y] = pixels[y * w + x]
+          }
+        }
+        return Warped(out, h, w)
+      }
+      return null
+    } catch (_: Exception) {
+      return null
     }
   }
 
@@ -245,15 +430,40 @@ object AutoCorrect {
   }
 
   /** True when the quad is the whole frame within [IDENTITY_MARGIN]. */
-  fun isNearFullFrame(quad: List<EditMath.NPoint>): Boolean {
-    if (quad.size != 4) return true
-    val refX = doubleArrayOf(0.0, 1.0, 1.0, 0.0)
-    val refY = doubleArrayOf(0.0, 0.0, 1.0, 1.0)
-    for (i in 0 until 4) {
-      if (abs(quad[i].x - refX[i]) > IDENTITY_MARGIN) return false
-      if (abs(quad[i].y - refY[i]) > IDENTITY_MARGIN) return false
+  fun isNearFullFrame(quad: List<EditMath.NPoint>): Boolean =
+    EditMath.isNearFullFrame(quad, IDENTITY_MARGIN)
+
+  /**
+   * R9c S9b paper-consistency veto: a genuine tightening cannot change
+   * the sheet's paper size. When the focal length is known ([focalPx]
+   * for the [w] x [h] image) and the coarse and refined aspects snap to
+   * DIFFERENT standard papers, the refinement locked onto clutter
+   * (field o3: coarse √2, refined Carta via a keyboard row) — false
+   * means keep the coarse quad. Anything unsnapped or unknown-focal
+   * passes (true): only a paper change vetoes.
+   */
+  fun paperConsistent(
+    coarse: List<EditMath.NPoint>,
+    refined: List<EditMath.NPoint>,
+    w: Int,
+    h: Int,
+    focalPx: Double?
+  ): Boolean {
+    if (focalPx == null || !focalPx.isFinite() || focalPx <= 0.0) return true
+    if (w <= 0 || h <= 0) return true
+    return try {
+      val da = EditMath.estimateAspect(coarse, w, h, focalPx) ?: return true
+      val db = EditMath.estimateAspect(refined, w, h, focalPx) ?: return true
+      val a = EditMath.snapAspect(da)
+      val b = EditMath.snapAspect(db)
+      // Only a snapped-to-paper change vetoes: unsnapped aspects carry
+      // no paper opinion.
+      if (abs(da - a) / a > EditMath.SNAP_TOLERANCE) return true
+      if (abs(db - b) / b > EditMath.SNAP_TOLERANCE) return true
+      a == b
+    } catch (_: Exception) {
+      true
     }
-    return true
   }
 
   /**
@@ -489,17 +699,20 @@ object AutoCorrect {
    * Perspective warp of `quad` into an upright image (nearest neighbor,
    * long edge capped at [MEASURE_LONG_EDGE]). Null when the quad is
    * degenerate. Corner-exact: output corners sample the quad corners.
+   * R9c S9a: [focalPx] sizes the output through the known-f aspect
+   * (null keeps the unknown-f path).
    */
   fun warpQuad(
     pixels: IntArray,
     w: Int,
     h: Int,
-    quad: List<EditMath.NPoint>
+    quad: List<EditMath.NPoint>,
+    focalPx: Double? = null
   ): Warped? {
     try {
       if (quad.size != 4 || w <= 0 || h <= 0 || pixels.size < w * h) return null
       if (!EditMath.isValidQuad(quad)) return null
-      val (tw0, th0) = EditMath.quadTargetSize(quad, w, h)
+      val (tw0, th0) = EditMath.quadTargetSize(quad, w, h, focalPx)
       if (tw0 <= 0 || th0 <= 0) return null
       val longest = maxOf(tw0, th0)
       val scale = if (longest > MEASURE_LONG_EDGE) MEASURE_LONG_EDGE.toDouble() / longest else 1.0
