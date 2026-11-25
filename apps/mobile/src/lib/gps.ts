@@ -56,6 +56,39 @@ export function sessionCoords(
 }
 
 /**
+ * Per-shot fixes of a burst/session, parallel to `paths` (`null` where
+ * a shot has no fix). GPS off always reads nulls: with GPS off no
+ * coordinates are stored or shown.
+ */
+export function sessionCoordsList(
+  result: { latitudes?: unknown; longitudes?: unknown },
+  gpsEnabled: boolean,
+): (Coordinates | null)[] {
+  if (!gpsEnabled) {
+    const count = Array.isArray(result.latitudes)
+      ? result.latitudes.length
+      : Array.isArray(result.longitudes)
+        ? (result.longitudes as unknown[]).length
+        : 0;
+    return Array.from({ length: count }, () => null);
+  }
+  const { latitudes, longitudes } = result;
+  if (!Array.isArray(latitudes) || !Array.isArray(longitudes)) return [];
+  const count = Math.min(latitudes.length, longitudes.length);
+  const out: (Coordinates | null)[] = [];
+  for (let index = 0; index < count; index++) {
+    const latitude = latitudes[index];
+    const longitude = longitudes[index];
+    if (isCoordComponent(latitude) && isCoordComponent(longitude)) {
+      out.push({ latitude, longitude });
+    } else {
+      out.push(null);
+    }
+  }
+  return out;
+}
+
+/**
  * Fix of a single photo capture. GPS off always reads null: with GPS
  * off no coordinates are stored or shown.
  */

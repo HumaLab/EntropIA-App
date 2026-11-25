@@ -15,6 +15,7 @@ permissions = [
     "allow-resume-interrupted",
     "allow-capture-document-session",
     "allow-capture-photo",
+    "allow-capture-photos",
     "allow-current-location",
     "allow-request-location-permission",
     "allow-thumbnail-photo",

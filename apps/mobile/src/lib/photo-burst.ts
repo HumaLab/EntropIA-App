@@ -1,0 +1,145 @@
+/**
+ * R11 S11 photo burst → items (pure orchestration, unit-tested).
+ *
+ * The camera stays open (`capture_photos`) and «Listo» returns every
+ * shot; on return this module creates ONE photo item per shot in the
+ * current batch (numbered titles via the store, R6 defaults, per-shot
+ * GPS coords, auto-correct enqueue per item per settings). A shot that
+ * fails to register never blocks the others: the result counts it in
+ * `failed` so the caller shows a plain error and still opens the
+ * surviving items.
+ */
+
+import type { DocumentSession } from "./capture";
+import { parseCaptureLocation, type CaptureLocation, type Coordinates } from "./gps";
+import { sessionCoordsList } from "./gps";
+import { buildNewItemDefaults, type FichaSettings } from "./defaults";
+import type { Lang } from "./i18n";
+import type { Route } from "./router";
+
+/** One burst shot with its own location report and fix. */
+export interface BurstShot {
+  path: string;
+  location: CaptureLocation;
+  coords: Coordinates | null;
+}
+
+/**
+ * One burst shot per session path, with its own location report and
+ * fix (GPS off always yields null coords).
+ */
+export function burstShotsFromSession(
+  session: DocumentSession,
+  gpsEnabled: boolean,
+): BurstShot[] {
+  const paths = session.paths ?? [];
+  const coordsList = sessionCoordsList(session, gpsEnabled);
+  return paths.map((path, index) => ({
+    path,
+    location: parseCaptureLocation(session, index),
+    coords: coordsList[index] ?? null,
+  }));
+}
+
+/** Injectable creation pipeline (real store + plugin by default). */
+export interface BurstItemPipeline {
+  now?: () => Date;
+  appLang?: Lang;
+  loadDefaultsForm?: () => Promise<FichaSettings>;
+  createItem?: (
+    batchId: string,
+    itemType: "photo",
+    capturedAt: string,
+    metadataJson: string,
+    participantsJson: string | undefined,
+    provisional: string[] | undefined,
+  ) => Promise<{ id: string }>;
+  registerFile?: (itemId: string, role: string, path: string) => Promise<unknown>;
+  enqueueAutoCorrect?: (path: string, target: { kind: "photo"; itemId: string }) => void;
+}
+
+export interface BurstRegisterResult {
+  /** Surviving photo item ids, in shot order. */
+  itemIds: string[];
+  /** Shots that failed to register (the others still registered). */
+  failed: number;
+  /** True when GPS was on and any shot missed its fix. */
+  noFix: boolean;
+}
+
+/**
+ * Create ONE photo item per burst shot. Never throws for a single bad
+ * shot: it counts in `failed` and the rest still register. Throws only
+ * when NOTHING could be registered (the caller shows its plain error).
+ */
+export async function createPhotoBurstItems(
+  batchId: string,
+  session: DocumentSession,
+  gpsEnabled: boolean,
+  pipeline: BurstItemPipeline = {},
+): Promise<BurstRegisterResult> {
+  const {
+    createItem,
+    registerFile,
+    enqueueAutoCorrect,
+    loadDefaultsForm,
+    now: nowFn,
+    appLang,
+  } = pipeline;
+  if (!createItem || !registerFile || !enqueueAutoCorrect || !loadDefaultsForm || !nowFn || !appLang) {
+    throw new Error("Missing burst pipeline");
+  }
+  const shots = burstShotsFromSession(session, gpsEnabled);
+  const now = nowFn();
+  const capturedAt = now.toISOString();
+  const settings = await loadDefaultsForm().catch(() => ({
+    name: "",
+    coverage: "",
+    language: "",
+    source: "",
+    rights: "",
+  }));
+  const itemIds: string[] = [];
+  let failed = 0;
+  const noFix = gpsEnabled && shots.some((shot) => shot.location === "none");
+  for (const shot of shots) {
+    try {
+      const defaults = buildNewItemDefaults({
+        itemType: "photo",
+        now,
+        coords: shot.coords,
+        settings,
+        appLang,
+      });
+      const item = await createItem(
+        batchId,
+        "photo",
+        capturedAt,
+        JSON.stringify(defaults.metadata),
+        undefined,
+        defaults.provisional,
+      );
+      await registerFile(item.id, "original", shot.path);
+      // S9d: background correction per item, never blocking the flow.
+      void enqueueAutoCorrect(shot.path, { kind: "photo", itemId: item.id });
+      itemIds.push(item.id);
+    } catch {
+      failed += 1;
+    }
+  }
+  if (itemIds.length === 0 && shots.length > 0) {
+    throw new Error("No se pudo guardar la ráfaga");
+  }
+  return { itemIds, failed, noFix };
+}
+
+/**
+ * Where to open after a burst: the single photo when exactly one shot
+ * survived, otherwise the batch holding the new items.
+ */
+export function burstReturnRoute(batchId: string, itemIds: string[]): Route {
+  if (itemIds.length === 1) {
+    return { screen: "photo", itemId: itemIds[0] };
+  }
+  return { screen: "batch", batchId };
+}

@@ -127,7 +127,7 @@
     gpsNotice = null;
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const photo = await capturePhoto(gpsEnabled);
+      const photo = await capturePhoto(gpsEnabled, getLang());
       await registerFile(item.id, "original", photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "photo", itemId: item.id });

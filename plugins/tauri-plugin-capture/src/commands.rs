@@ -65,26 +65,52 @@ pub(crate) async fn resume_interrupted<R: Runtime>(
 /// ends the session and returns every captured path.
 /// T4 S2: `gps_enabled` travels from Settings; the native side reports
 /// per-page `locations` (`"written" | "none"`).
+/// R11 S11: `lang` (`"es"`/`"en"`) drives the camera button labels;
+/// missing follows the device locale.
 #[command]
 pub(crate) async fn capture_document_session<R: Runtime>(
     app: AppHandle<R>,
     gps_enabled: Option<bool>,
+    lang: Option<String>,
 ) -> Result<DocumentSession> {
     app.capture()
-        .capture_document_session(gps_enabled.unwrap_or(false))
+        .capture_document_session(gps_enabled.unwrap_or(false), lang)
         .await
 }
 
 /// One CameraX still for a Foto item (T4, S2d): JPEG, no automatic crop.
 /// T4 S2: `gps_enabled` travels from Settings; the result reports
 /// `location` (`"written" | "none"`).
+///
+/// R11 S11: «Volver a sacar» stays on this single-shot command; the
+/// batch/cover «Foto» flow uses `capture_photos` (burst) instead.
+/// `lang` (`"es"`/`"en"`) drives the camera button labels; missing
+/// follows the device locale.
 #[command]
 pub(crate) async fn capture_photo<R: Runtime>(
     app: AppHandle<R>,
     gps_enabled: Option<bool>,
+    lang: Option<String>,
 ) -> Result<StartResult> {
     app.capture()
-        .capture_photo(gps_enabled.unwrap_or(false))
+        .capture_photo(gps_enabled.unwrap_or(false), lang)
+        .await
+}
+
+/// R11 S11 photo burst: the camera stays open and every shutter press
+/// saves one photo (same post-processing as the single shot); «Listo»
+/// returns every shot with per-shot `locations`/`latitudes`/`longitudes`.
+/// Reuses the [`DocumentSession`] shape: one photo item per path.
+/// `lang` (`"es"`/`"en"`) drives the camera button labels; missing
+/// follows the device locale.
+#[command]
+pub(crate) async fn capture_photos<R: Runtime>(
+    app: AppHandle<R>,
+    gps_enabled: Option<bool>,
+    lang: Option<String>,
+) -> Result<DocumentSession> {
+    app.capture()
+        .capture_photos(gps_enabled.unwrap_or(false), lang)
         .await
 }
 

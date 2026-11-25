@@ -118,19 +118,44 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Multi-page CameraX session (T3): captures pages in a row until «Listo».
-    pub async fn capture_document_session(&self, gps_enabled: bool) -> Result<DocumentSession> {
+    /// R11 S11: `lang` drives the camera button labels (None = device locale).
+    pub async fn capture_document_session(
+        &self,
+        gps_enabled: bool,
+        lang: Option<String>,
+    ) -> Result<DocumentSession> {
         self.invoke(
             "captureDocumentSession",
-            serde_json::json!({ "gpsEnabled": gps_enabled }),
+            serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang }),
         )
         .await
     }
 
     /// One CameraX still for a Foto item (T4).
-    pub async fn capture_photo(&self, gps_enabled: bool) -> Result<StartResult> {
+    /// R11 S11: `lang` drives the camera button labels (None = device locale).
+    pub async fn capture_photo(
+        &self,
+        gps_enabled: bool,
+        lang: Option<String>,
+    ) -> Result<StartResult> {
         self.invoke(
             "capturePhoto",
-            serde_json::json!({ "gpsEnabled": gps_enabled }),
+            serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang }),
+        )
+        .await
+    }
+
+    /// R11 S11 photo burst: every shutter press saves one photo;
+    /// «Listo» returns every shot (same shape as a document session).
+    /// `lang` drives the camera button labels (None = device locale).
+    pub async fn capture_photos(
+        &self,
+        gps_enabled: bool,
+        lang: Option<String>,
+    ) -> Result<DocumentSession> {
+        self.invoke(
+            "capturePhotos",
+            serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang }),
         )
         .await
     }

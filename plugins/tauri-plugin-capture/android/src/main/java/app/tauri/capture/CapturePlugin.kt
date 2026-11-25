@@ -768,6 +768,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /**
+   * R11 S11 accessibility language for the camera controls (`es`/`en`).
+   * The TS side passes the app language; absent follows the device locale
+   * inside [BurstCapture].
+   */
+  private fun readCameraLang(invoke: Invoke): String? {
+    return try {
+      invoke.getArgs().getString("lang", null)?.takeIf { it == "es" || it == "en" }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun doCaptureDocumentSession(invoke: Invoke) {
     val dir = CameraCapture.photosDir(activity)
     val gpsEnabled = readGpsEnabled(invoke)
@@ -775,11 +788,71 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       .putExtra(CameraXCaptureActivity.EXTRA_SESSION, true)
       .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_DIR, dir.absolutePath)
       .putExtra(CameraXCaptureActivity.EXTRA_GPS_ENABLED, gpsEnabled)
+      .putExtra(CameraXCaptureActivity.EXTRA_FILE_PREFIX, BurstCapture.DOCUMENT_PREFIX)
+      .putExtra(CameraXCaptureActivity.EXTRA_LANG, readCameraLang(invoke))
     startActivityForResult(invoke, intent, "onDocumentSessionResult")
   }
 
+  // ------------------------------------------------------------------
+  // R11 S11 photo burst: the camera stays open, every shutter press
+  // saves one photo (same post-processing as the single shot: JPEG,
+  // GPS rule, EXIF orientation bake, per-shot location result), and
+  // «Listo» returns every shot. The TS side creates ONE photo item per
+  // shot. «Volver a sacar» stays single-shot (`capturePhoto`).
+  // ------------------------------------------------------------------
+
+  @Command
+  fun capturePhotos(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        requestPermissionForAliases(arrayOf("camera"), invoke, "onPhotoSessionPermissionResult")
+        return
+      }
+      doCapturePhotoSession(invoke)
+    } catch (e: Exception) {
+      Logger.error("capturePhotos failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  @PermissionCallback
+  fun onPhotoSessionPermissionResult(invoke: Invoke) {
+    try {
+      if (!cameraGranted()) {
+        invoke.reject("Permiso de cámara denegado")
+        return
+      }
+      doCapturePhotoSession(invoke)
+    } catch (e: Exception) {
+      Logger.error("onPhotoSessionPermissionResult failed: ${e.message}")
+      invoke.reject("No se pudo tomar la foto")
+    }
+  }
+
+  private fun doCapturePhotoSession(invoke: Invoke) {
+    val dir = CameraCapture.photosDir(activity)
+    val gpsEnabled = readGpsEnabled(invoke)
+    val intent = Intent(activity, CameraXCaptureActivity::class.java)
+      .putExtra(CameraXCaptureActivity.EXTRA_SESSION, true)
+      .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_DIR, dir.absolutePath)
+      .putExtra(CameraXCaptureActivity.EXTRA_GPS_ENABLED, gpsEnabled)
+      .putExtra(CameraXCaptureActivity.EXTRA_FILE_PREFIX, BurstCapture.PHOTO_PREFIX)
+      .putExtra(CameraXCaptureActivity.EXTRA_LANG, readCameraLang(invoke))
+    startActivityForResult(invoke, intent, "onPhotoSessionResult")
+  }
+
   @ActivityCallback
-  fun onDocumentSessionResult(invoke: Invoke, result: ActivityResult) {
+  fun onPhotoSessionResult(invoke: Invoke, result: ActivityResult) {
+    resolveSessionResult(invoke, result, emptyMessage = "No se capturó ninguna foto", tag = "onPhotoSessionResult")
+  }
+
+  /**
+   * Shared session-result builder (T3 documents, R11 photo burst):
+   * keeps only the files that survived, aligned with their own
+   * per-shot reports through [BurstCapture.alignResults] (JVM-tested),
+   * falling back to the EXIF when a stale activity omits the arrays.
+   */
+  private fun resolveSessionResult(invoke: Invoke, result: ActivityResult, emptyMessage: String, tag: String) {
     try {
       if (result.resultCode != Activity.RESULT_OK) {
         val err = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_ERROR)
@@ -788,7 +861,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       }
       val raw = result.data?.getStringArrayListExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATHS)
         .orEmpty()
-      val kept = raw.filter { path ->
+      val kept = raw.map { path ->
         try {
           val file = File(path)
           file.isFile && file.length() > 0L
@@ -796,68 +869,58 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           false
         }
       }
-      if (kept.isEmpty()) {
-        invoke.reject("No se capturó ninguna página")
+      if (kept.none { it }) {
+        invoke.reject(emptyMessage)
         return
       }
       val reported = result.data?.getStringArrayListExtra(CameraXCaptureActivity.EXTRA_LOCATIONS)
         .orEmpty()
-      // Align locations with the kept files: the activity records one
-      // status per captured page, in order; filtered-out files drop their
-      // entry by index.
-      val locations = JSArray()
-      if (reported.size == raw.size) {
-        for (i in raw.indices) {
-          val path = raw[i]
-          val keep = try {
-            val file = File(path)
-            file.isFile && file.length() > 0L
-          } catch (_: Exception) {
-            false
-          }
-          if (keep) locations.put(if (reported[i] == GpsLocation.LOCATION_WRITTEN) "written" else "none")
-        }
-      } else {
-        for (path in kept) {
-          locations.put(if (CameraCapture.hasLocation(File(path))) "written" else "none")
-        }
-      }
-      val array = JSArray()
-      for (path in kept) array.put(path)
-      val ret = JSObject()
-      ret.put("paths", array)
-      ret.put("locations", locations)
-      // R6 S6 fix coordinates, aligned like the locations above (NaN =
-      // no fix becomes null; stale natives omit the arrays entirely).
       val lats = result.data?.getDoubleArrayExtra(CameraXCaptureActivity.EXTRA_LATITUDES)
       val lons = result.data?.getDoubleArrayExtra(CameraXCaptureActivity.EXTRA_LONGITUDES)
+      val locations = JSArray()
+      val array = JSArray()
+      val ret = JSObject()
       if (reported.size == raw.size && lats != null && lons != null &&
         lats.size == raw.size && lons.size == raw.size
       ) {
+        val aligned = BurstCapture.alignResults(raw, reported, lats, lons, kept)
+        for (path in aligned.paths) array.put(path)
+        for (location in aligned.locations) locations.put(location)
         val latitudes = JSArray()
         val longitudes = JSArray()
-        for (i in raw.indices) {
-          val keep = try {
-            val file = File(raw[i])
-            file.isFile && file.length() > 0L
-          } catch (_: Exception) {
-            false
-          }
-          if (keep) {
-            if (GpsLocation.isFixCoord(lats[i])) latitudes.put(lats[i])
-            else latitudes.put(JSONObject.NULL)
-            if (GpsLocation.isFixCoord(lons[i])) longitudes.put(lons[i])
-            else longitudes.put(JSONObject.NULL)
-          }
+        for (i in aligned.latitudes.indices) {
+          val lat = aligned.latitudes[i]
+          val lon = aligned.longitudes[i]
+          if (lat != null) latitudes.put(lat) else latitudes.put(JSONObject.NULL)
+          if (lon != null) longitudes.put(lon) else longitudes.put(JSONObject.NULL)
         }
         ret.put("latitudes", latitudes)
         ret.put("longitudes", longitudes)
+      } else {
+        for (i in raw.indices) {
+          if (!kept[i]) continue
+          val path = raw[i]
+          array.put(path)
+          val location = try {
+            if (CameraCapture.hasLocation(File(path))) "written" else "none"
+          } catch (_: Exception) {
+            "none"
+          }
+          locations.put(location)
+        }
       }
+      ret.put("paths", array)
+      ret.put("locations", locations)
       invoke.resolve(ret)
     } catch (e: Exception) {
-      Logger.error("onDocumentSessionResult failed: ${e.message}")
+      Logger.error("$tag failed: ${e.message}")
       invoke.reject("No se pudo tomar la foto")
     }
+  }
+
+  @ActivityCallback
+  fun onDocumentSessionResult(invoke: Invoke, result: ActivityResult) {
+    resolveSessionResult(invoke, result, emptyMessage = "No se capturó ninguna página", tag = "onDocumentSessionResult")
   }
 
   private var pendingPhotoFile: String? = null
@@ -897,6 +960,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val intent = Intent(activity, CameraXCaptureActivity::class.java)
       .putExtra(CameraXCaptureActivity.EXTRA_OUTPUT_PATH, file.absolutePath)
       .putExtra(CameraXCaptureActivity.EXTRA_GPS_ENABLED, gpsEnabled)
+      .putExtra(CameraXCaptureActivity.EXTRA_LANG, readCameraLang(invoke))
     startActivityForResult(invoke, intent, "onPhotoResult")
   }
 

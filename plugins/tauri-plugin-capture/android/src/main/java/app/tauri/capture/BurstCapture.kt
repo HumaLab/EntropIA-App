@@ -1,0 +1,100 @@
+package app.tauri.capture
+
+import java.util.Locale
+
+/**
+ * R11 S11 photo burst (pure, JVM-tested): the camera stays open and
+ * each shutter press saves one photo; «Listo» returns every shot.
+ *
+ * The document session already works this way
+ * (`capture_document_session`); the photo burst reuses that mode with
+ * the `photo-` file prefix. This object holds every branch-free
+ * decision that does not need Android views so the JVM tests pin it:
+ * accessibility labels in es/en (app language when passed, else the
+ * device locale), zero-padded session file names, the «Listo» enable
+ * rule, and the alignment of per-shot reports with the files that
+ * survived (filtered-out shots drop their own entries by index).
+ */
+object BurstCapture {
+  /** Session file prefix for photo bursts (`photo-…`) vs documents (`doc-…`). */
+  const val PHOTO_PREFIX = "photo"
+
+  /** Session file prefix for document pages (`doc-…`). */
+  const val DOCUMENT_PREFIX = "doc"
+
+  /** True for Spanish labels: explicit app language wins, else the device locale. */
+  fun isSpanish(lang: String?): Boolean {
+    if (lang == "es") return true
+    if (lang == "en") return false
+    return try {
+      Locale.getDefault().language == "es"
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  /** Round-shutter accessibility label (no text-heavy rectangles). */
+  fun shutterDescription(lang: String?): String =
+    if (isSpanish(lang)) "Sacar foto" else "Take photo"
+
+  /** «Listo» check-button label, carrying the shot count. */
+  fun doneDescription(lang: String?, count: Int): String =
+    if (isSpanish(lang)) "Listo ($count)" else "Done ($count)"
+
+  /** Close (X) accessibility label. */
+  fun closeDescription(lang: String?): String =
+    if (isSpanish(lang)) "Cerrar" else "Close"
+
+  /** «Listo» is enabled only with at least one shot and no capture in flight. */
+  fun doneEnabled(count: Int, busy: Boolean): Boolean = !busy && count > 0
+
+  /** Zero-padded session file name (`photo-20240101-120000-003.jpg`). */
+  fun sessionFileName(prefix: String, stamp: String, index: Int): String {
+    val safe = if (prefix == PHOTO_PREFIX) PHOTO_PREFIX else DOCUMENT_PREFIX
+    return "$safe-$stamp-${index.toString().padStart(3, '0')}.jpg"
+  }
+
+  /** Normalizes the file prefix extra: only `photo` opts out of `doc`. */
+  fun normalizePrefix(prefix: String?): String =
+    if (prefix == PHOTO_PREFIX) PHOTO_PREFIX else DOCUMENT_PREFIX
+
+  /**
+   * Per-shot reports aligned with the files that survived.
+   *
+   * The activity records one location + fix per captured page in order;
+   * filtered-out files (zero bytes, unreadable) drop their entries by
+   * index so every returned list parallels `paths`. A `NaN` fix or a
+   * missing array becomes `null` (no fix); an unknown or missing
+   * location report becomes `"none"`.
+   */
+  data class Aligned(
+    val paths: List<String>,
+    val locations: List<String>,
+    val latitudes: List<Double?>,
+    val longitudes: List<Double?>
+  )
+
+  fun alignResults(
+    rawPaths: List<String>,
+    reportedLocations: List<String>,
+    latitudes: DoubleArray?,
+    longitudes: DoubleArray?,
+    kept: List<Boolean>
+  ): Aligned {
+    val paths = mutableListOf<String>()
+    val locations = mutableListOf<String>()
+    val lats = mutableListOf<Double?>()
+    val lons = mutableListOf<Double?>()
+    for (i in rawPaths.indices) {
+      if (i >= kept.size || !kept[i]) continue
+      paths.add(rawPaths[i])
+      val reported = reportedLocations.getOrNull(i)
+      locations.add(if (reported == GpsLocation.LOCATION_WRITTEN) "written" else "none")
+      val lat = latitudes?.getOrNull(i)
+      val lon = longitudes?.getOrNull(i)
+      lats.add(if (lat != null && GpsLocation.isFixCoord(lat)) lat else null)
+      lons.add(if (lon != null && GpsLocation.isFixCoord(lon)) lon else null)
+    }
+    return Aligned(paths, locations, lats, lons)
+  }
+}

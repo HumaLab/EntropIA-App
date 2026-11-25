@@ -138,6 +138,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             commands::capture_document_session,
             commands::capture_photo,
+            commands::capture_photos,
             commands::current_location,
             commands::request_location_permission,
             commands::thumbnail_photo,

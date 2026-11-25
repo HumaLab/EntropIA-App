@@ -814,6 +814,24 @@ mod tests {
     }
 
     #[test]
+    fn photo_burst_reuses_document_session_shape() {
+        // R11 S11: `capture_photos` returns the `DocumentSession` shape
+        // (one photo item per path); a burst of `photo-` files with
+        // per-shot reports deserializes exactly like a document session.
+        let session: DocumentSession = serde_json::from_str(
+            r#"{"paths":["/data/photo-20240101-120000-001.jpg","/data/photo-20240101-120000-002.jpg"],"locations":["written","none"],"latitudes":[-34.90569,null],"longitudes":[-56.16447,null]}"#,
+        )
+        .unwrap();
+        assert_eq!(session.paths.len(), 2);
+        assert!(session.paths[0].contains("photo-"));
+        assert_eq!(session.locations, vec!["written".to_string(), "none".to_string()]);
+        assert_eq!(session.latitudes, vec![Some(-34.90569), None]);
+        assert_eq!(session.longitudes, vec![Some(-56.16447), None]);
+        let value = serde_json::to_value(&session).unwrap();
+        assert_eq!(value["paths"][1], "/data/photo-20240101-120000-002.jpg");
+    }
+
+    #[test]
     fn auto_correct_result_carries_trim_crop_without_quad() {
         // No page found: only a margin crop and no straightening.
         // Older natives omit `crop`: None means no trim.

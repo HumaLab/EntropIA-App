@@ -31,7 +31,8 @@
     formatBulkDeletedNotice,
     parseBulkNotice,
   } from "./lib/export";
-  import { captureFirstDocument, captureFirstPhoto } from "./lib/first-capture";
+  import { captureFirstDocument, captureFirstPhotos } from "./lib/first-capture";
+  import { burstReturnRoute, createPhotoBurstItems } from "./lib/photo-burst";
   import {
     QUICK_BATCH_SETTING_KEY,
     quickBatchName,
@@ -382,7 +383,7 @@
   async function createCaptureItem(
     batchId: string,
     itemType: "document" | "photo" | "interview",
-  ): Promise<{ route: Route | null; noFix: boolean }> {
+  ): Promise<{ route: Route | null; noFix: boolean; partialError: boolean }> {
     // Capture first: a document or photo record is created only when the
     // camera returned at least one image, so a cancelled shot leaves no
     // empty item behind. The GPS setting travels on this first capture
@@ -403,7 +404,8 @@
     let noFix = false;
     if (itemType === "document") {
       const first = await captureFirstDocument();
-      if (first.paths.length === 0) return { route: null, noFix: false };
+      if (first.paths.length === 0)
+        return { route: null, noFix: false, partialError: false };
       noFix = first.noFix;
       const defaults = buildNewItemDefaults({
         itemType,
@@ -425,31 +427,36 @@
         // S9d: background correction, never blocking the camera flow.
         void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
       }
-      return { route: { screen: "document", itemId: item.id }, noFix };
+      return { route: { screen: "document", itemId: item.id }, noFix, partialError: false };
     }
     if (itemType === "photo") {
-      const first = await captureFirstPhoto();
-      if (!first.path) return { route: null, noFix: false };
-      noFix = first.noFix;
-      const defaults = buildNewItemDefaults({
-        itemType,
-        now,
-        coords: first.coords,
-        settings,
+      // R11 S11 burst: the camera stays open and «Listo» returns every
+      // shot; on return ONE photo item is created per shot (numbered
+      // titles, R6 defaults, per-shot GPS coords, auto-correct per item).
+      // «Volver a sacar» (inside the item screens) stays single-shot.
+      const first = await captureFirstPhotos();
+      if (first.paths.length === 0)
+        return { route: null, noFix: false, partialError: false };
+      const burst = await createPhotoBurstItems(batchId, first.session, first.gpsEnabled, {
+        now: () => now,
         appLang,
+        loadDefaultsForm: async () => settings,
+        createItem: (bid, type, at, meta, _parts, provisional) =>
+          createItem(bid, type, at, meta, undefined, provisional),
+        registerFile: (itemId, role, path) => registerFile(itemId, role, path),
+        enqueueAutoCorrect: (path, target) => {
+          void enqueueAutoCorrect(path, target);
+        },
       });
-      const item = await createItem(
-        batchId,
-        "photo",
-        capturedAt,
-        JSON.stringify(defaults.metadata),
-        undefined,
-        defaults.provisional,
-      );
-      await registerFile(item.id, "original", first.path);
-      // S9d: background correction, never blocking the camera flow.
-      void enqueueAutoCorrect(first.path, { kind: "photo", itemId: item.id });
-      return { route: { screen: "photo", itemId: item.id }, noFix };
+      noFix = burst.noFix;
+      if (burst.itemIds.length === 0) {
+        throw new Error("burst-empty");
+      }
+      return {
+        route: burstReturnRoute(batchId, burst.itemIds),
+        noFix,
+        partialError: burst.failed > 0,
+      };
     }
     // Interviews trust the recording time and place (S6b, unmarked):
     // the fix is read now so the pre-recording ficha already shows it.
@@ -470,7 +477,7 @@
       defaults.participants.length > 0 ? JSON.stringify(defaults.participants) : undefined,
       undefined,
     );
-    return { route: { screen: "interview", itemId: item.id }, noFix };
+    return { route: { screen: "interview", itemId: item.id }, noFix, partialError: false };
   }
 
   async function submitNewItem(
@@ -484,6 +491,7 @@
     try {
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
+      if (created.partialError) batchError = s.burstPartialError;
       if (created.route) go(created.route);
     } catch (error) {
       if (isCancelled(error)) return;
@@ -510,8 +518,9 @@
   }
 
   /**
-   * R10 S10 cover shortcuts: «Foto» captures like a photo item (GPS, R9,
-   * R6 defaults) into «Capturas rápidas» and opens that photo; «Grabar»
+   * R10 S10 cover shortcuts: «Foto» captures like a photo item (burst,
+   * GPS, R9, R6 defaults) into «Capturas rápidas» and opens the photo
+   * (one shot) or the batch (several); «Grabar»
    * creates an interview there and opens it at the pre-recording step,
    * where the consent flow still runs before any recording.
    */
@@ -524,6 +533,7 @@
       const batchId = await ensureQuickBatch();
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) quickNotice = s.gpsNoFixNotice;
+      if (created.partialError) quickError = s.burstPartialError;
       if (created.route) go(created.route);
     } catch (error) {
       if (isCancelled(error)) return;

@@ -74,11 +74,27 @@ impl<R: Runtime> Capture<R> {
         Self::unsupported().await
     }
 
-    pub async fn capture_document_session(&self, _gps_enabled: bool) -> Result<DocumentSession> {
+    pub async fn capture_document_session(
+        &self,
+        _gps_enabled: bool,
+        _lang: Option<String>,
+    ) -> Result<DocumentSession> {
         Self::unsupported().await
     }
 
-    pub async fn capture_photo(&self, _gps_enabled: bool) -> Result<StartResult> {
+    pub async fn capture_photo(
+        &self,
+        _gps_enabled: bool,
+        _lang: Option<String>,
+    ) -> Result<StartResult> {
+        Self::unsupported().await
+    }
+
+    pub async fn capture_photos(
+        &self,
+        _gps_enabled: bool,
+        _lang: Option<String>,
+    ) -> Result<DocumentSession> {
         Self::unsupported().await
     }
 

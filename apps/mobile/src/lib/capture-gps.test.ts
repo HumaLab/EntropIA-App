@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import {
   captureDocumentSession,
   capturePhoto,
+  capturePhotos,
   editPhoto,
   requestLocationPermission,
 } from "./capture";
@@ -24,13 +25,14 @@ describe("capture GPS argument building (T4 S2)", () => {
     await capturePhoto(true);
     expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photo", {
       gpsEnabled: true,
+      lang: null,
     });
 
     invokeMock.mockResolvedValueOnce({ paths: [], locations: [] });
     await captureDocumentSession(false);
     expect(invokeMock).toHaveBeenCalledWith(
       "plugin:capture|capture_document_session",
-      { gpsEnabled: false },
+      { gpsEnabled: false, lang: null },
     );
   });
 
@@ -39,6 +41,32 @@ describe("capture GPS argument building (T4 S2)", () => {
     await capturePhoto();
     expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photo", {
       gpsEnabled: false,
+      lang: null,
+    });
+
+    invokeMock.mockResolvedValueOnce({ path: "/a.jpg", location: "none" });
+    await capturePhoto(true, "en");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photo", {
+      gpsEnabled: true,
+      lang: "en",
+    });
+  });
+
+  it("bursts photos through the new command with GPS and language", async () => {
+    // R11 S11: the batch/cover «Foto» flow stays open (burst) and the
+    // app language travels for the camera button labels.
+    invokeMock.mockResolvedValueOnce({ paths: ["/a.jpg"], locations: ["none"] });
+    await capturePhotos(true, "es");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photos", {
+      gpsEnabled: true,
+      lang: "es",
+    });
+
+    invokeMock.mockResolvedValueOnce({ paths: [], locations: [] });
+    await capturePhotos();
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photos", {
+      gpsEnabled: false,
+      lang: null,
     });
   });
 

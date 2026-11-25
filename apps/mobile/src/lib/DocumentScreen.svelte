@@ -150,7 +150,7 @@
     gpsNotice = null;
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const session = await captureDocumentSession(gpsEnabled);
+      const session = await captureDocumentSession(gpsEnabled, getLang());
       for (const path of session.paths) {
         const page = await addPage(item.id, path);
         // S9d: background correction, never blocking the camera flow.
@@ -178,7 +178,7 @@
     gpsNotice = null;
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const photo = await capturePhoto(gpsEnabled);
+      const photo = await capturePhoto(gpsEnabled, getLang());
       const page = await addPage(item.id, photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "document", pageId: page.pageId });

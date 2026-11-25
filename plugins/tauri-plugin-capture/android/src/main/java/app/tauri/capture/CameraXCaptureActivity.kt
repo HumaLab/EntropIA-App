@@ -2,14 +2,20 @@ package app.tauri.capture
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -31,12 +37,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * In-app CameraX capture (T3, S2c/S2d).
+ * In-app CameraX capture (T3, S2c/S2d; R11 S11 burst).
  *
- * Single still (T4): [EXTRA_OUTPUT_PATH] receives one JPEG.
- * Document session (T3): [EXTRA_SESSION] with [EXTRA_OUTPUT_DIR] captures
- * pages in a row; «Listo» ends the session and [EXTRA_OUTPUT_PATHS] returns
- * every captured path. Cancelling a session deletes its files.
+ * Single still (T4): [EXTRA_OUTPUT_PATH] receives one JPEG and the
+ * camera closes.
+ * Session (T3 documents, R11 photo burst): [EXTRA_SESSION] with
+ * [EXTRA_OUTPUT_DIR] captures shots in a row — the camera stays open,
+ * every shutter press saves one photo (same post-processing: JPEG,
+ * GPS rule, EXIF orientation bake, per-shot location result), a
+ * non-blocking thumbnail + count confirms each shot, and «Listo»
+ * returns every path in [EXTRA_OUTPUT_PATHS]. Cancelling a session
+ * deletes its files. [EXTRA_FILE_PREFIX] selects the file prefix
+ * (`photo` for the burst, anything else means `doc`).
  *
  * Back camera, maximum sensor resolution capped at 100 MP (contract v1),
  * JPEG quality 90 (phase-0 pending item), no location metadata ever.
@@ -45,6 +57,13 @@ import java.util.Locale
  * 4:3 (`AspectRatio.RATIO_4_3`) with `PreviewView.ScaleType.FIT_CENTER`,
  * so the 20:9 screen letterboxes instead of center-cropping. The saved
  * file keeps the full-resolution 4:3 sensor frame (never cropped).
+ *
+ * Controls (R11): a classic round shutter (white ring + filled inner
+ * disc, pressed animation, 76 dp), a «Listo» check icon button, a close
+ * X, and the last-shot thumbnail with a count badge. Dark style, accent
+ * #9aa4c7 used sparingly (the enabled «Listo» disc), no text-heavy
+ * rectangular buttons. Accessibility labels follow the app language
+ * ([EXTRA_LANG] `es`/`en`) or the device locale when absent.
  *
  * The button bar floats above the system navigation bar and display
  * cutout through a window-insets listener, on gesture and 3-button
@@ -60,6 +79,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
     const val EXTRA_GPS_ENABLED = "gps_enabled"
     const val EXTRA_LOCATION = "location"
     const val EXTRA_LOCATIONS = "locations"
+    // R11 S11 burst: `photo` selects the `photo-` file prefix (document
+    // sessions keep `doc-`); anything else (or absent) means `doc`.
+    const val EXTRA_FILE_PREFIX = "file_prefix"
+    // R11 S11 accessibility: app language (`es`/`en`) for the shutter /
+    // done / close labels; absent follows the device locale.
+    const val EXTRA_LANG = "lang"
     // R6 S6 fix coordinates: single-capture `latitude`/`longitude`
     // doubles (present only when the fix was written), session
     // `latitudes`/`longitudes` double arrays parallel to `paths`
@@ -71,10 +96,21 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
     /** JPEG quality for every capture (phase-0 pending item: ~90). */
     const val JPEG_QUALITY = 90
+
+    /** Round shutter diameter (R11: classic shutter, ≥ 72 dp). */
+    const val SHUTTER_DP = 76
+
+    /** Done / thumbnail disc diameter. */
+    const val DISC_DP = 60
+
+    /** Close (X) disc diameter. */
+    const val CLOSE_DP = 48
   }
 
   private var imageCapture: ImageCapture? = null
   private var sessionDir: File? = null
+  private var filePrefix = BurstCapture.DOCUMENT_PREFIX
+  private var appLang: String? = null
   private var sessionPaths: ArrayList<String>? = null
   private var sessionLocations: ArrayList<String>? = null
   private var sessionLatitudes: ArrayList<Double>? = null
@@ -83,15 +119,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var locationManager: LocationManager? = null
   private var locationListener: LocationListener? = null
   private val latestFixes = mutableMapOf<String, GpsLocation.Fix>()
-  private var shutter: Button? = null
+  private var shutterInner: View? = null
+  private var shutterTouch: View? = null
   private var doneButton: Button? = null
-  private var counter: TextView? = null
+  private var thumbView: ImageView? = null
+  private var thumbBadge: TextView? = null
   private var bottomBar: View? = null
+  private var closeButton: Button? = null
   private var busy = false
 
   /** Base offsets (px) before the system-bar / cutout insets are added. */
   private var buttonBottomMargin = 64
-  private var counterTopMargin = 48
+  private var closeTopMargin = 48
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -101,6 +140,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     val session = intent.getBooleanExtra(EXTRA_SESSION, false)
     val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
     val outputDir = intent.getStringExtra(EXTRA_OUTPUT_DIR)
+    filePrefix = BurstCapture.normalizePrefix(intent.getStringExtra(EXTRA_FILE_PREFIX))
+    appLang = intent.getStringExtra(EXTRA_LANG)?.takeIf { it == "es" || it == "en" }
     gpsEnabled = intent.getBooleanExtra(EXTRA_GPS_ENABLED, false)
     if (gpsEnabled) startLocationUpdates()
     if (session) {
@@ -109,7 +150,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
         return
       }
       val dir = File(outputDir)
-      if (!dir.isDirectory && !dir.mkdirs()) {
+      if (!isDirectoryReady(dir)) {
         fail("No se pudo crear la carpeta de salida")
         return
       }
@@ -123,7 +164,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
       return
     }
 
-    val root = FrameLayout(this)
+    val root = FrameLayout(this).apply {
+      setBackgroundColor(Color.parseColor("#07080C"))
+    }
     val previewView = PreviewView(this).apply {
       // Letterbox the 4:3 stream on tall screens: the preview shows
       // exactly what will be saved, never a center-crop of it.
@@ -135,22 +178,15 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }
     root.addView(previewView)
 
-    if (session) {
-      counter = TextView(this).apply {
-        text = sessionLabel(0)
-        val params = FrameLayout.LayoutParams(
-          FrameLayout.LayoutParams.WRAP_CONTENT,
-          FrameLayout.LayoutParams.WRAP_CONTENT
-        )
-        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        params.topMargin = counterTopMargin
-        layoutParams = params
-      }
-      root.addView(counter)
+    closeButton = makeCloseButton().apply {
+      setOnClickListener { cancelCapture() }
+    }
+    root.addView(closeButton)
 
-      val row = LinearLayout(this).apply {
+    if (session) {
+      val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
+        gravity = Gravity.CENTER_VERTICAL
         val params = FrameLayout.LayoutParams(
           FrameLayout.LayoutParams.MATCH_PARENT,
           FrameLayout.LayoutParams.WRAP_CONTENT
@@ -159,37 +195,76 @@ class CameraXCaptureActivity : AppCompatActivity() {
         params.bottomMargin = buttonBottomMargin
         layoutParams = params
       }
-      shutter = Button(this).apply { text = "Capturar" }
-      doneButton = Button(this).apply {
-        text = sessionLabel(0)
-        isEnabled = false
+      // Left: last-shot thumbnail with count badge (invisible until
+      // the first shot confirms without blocking).
+      val thumbWrap = FrameLayout(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP) + dp(18)).apply {
+          marginEnd = dp(20)
+        }
       }
-      row.addView(shutter)
-      row.addView(doneButton)
-      root.addView(row)
-      bottomBar = row
-      shutter?.setOnClickListener { captureSessionPage() }
+      thumbView = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        visibility = View.INVISIBLE
+        clipToOutline = true
+        background = roundedDrawable(Color.parseColor("#1E2230"), 12)
+        layoutParams = FrameLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP)).apply {
+          gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        }
+      }
+      thumbWrap.addView(thumbView)
+      thumbBadge = TextView(this).apply {
+        visibility = View.GONE
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        gravity = Gravity.CENTER
+        background = circleDrawable(Color.parseColor("#9907080C"))
+        layoutParams = FrameLayout.LayoutParams(dp(26), dp(26)).apply {
+          gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        }
+      }
+      thumbWrap.addView(thumbBadge)
+      bar.addView(thumbWrap)
+
+      // Center: the classic round shutter.
+      val shutter = makeShutter { captureSessionPage() }
+      val shutterHolder = FrameLayout(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP))
+      }
+      shutterHolder.addView(shutter)
+      bar.addView(shutterHolder)
+
+      // Right: «Listo» check disc (accent when enabled, dark when idle).
+      doneButton = Button(this).apply {
+        text = "✓"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        gravity = Gravity.CENTER
+        background = doneDrawable(enabled = false)
+        setTextColor(Color.parseColor("#6B7280"))
+        contentDescription = BurstCapture.doneDescription(appLang, 0)
+        isEnabled = false
+        layoutParams = LinearLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP)).apply {
+          marginStart = dp(20)
+        }
+      }
+      bar.addView(doneButton)
+      root.addView(bar)
+      bottomBar = bar
       doneButton?.setOnClickListener { finishSession() }
     } else {
-      shutter = Button(this).apply {
-        text = "Capturar"
-        val params = FrameLayout.LayoutParams(
-          FrameLayout.LayoutParams.WRAP_CONTENT,
-          FrameLayout.LayoutParams.WRAP_CONTENT
-        )
-        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        params.bottomMargin = buttonBottomMargin
-        layoutParams = params
-      }
-      bottomBar = shutter
+      val shutter = makeShutter { captureSingle(outputPath!!) }
+      val params = FrameLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP))
+      params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+      params.bottomMargin = buttonBottomMargin
+      shutter.layoutParams = params
       root.addView(shutter)
-      shutter?.setOnClickListener { captureSingle(outputPath!!) }
+      bottomBar = shutter
     }
     setContentView(root)
 
-    // Keep CAPTURAR / LISTO above the navigation bar and display
+    // Keep the shutter / LISTO above the navigation bar and display
     // cutout (gesture and 3-button navigation). The insets are added
     // to the base margins, never consumed, so children still see them.
+    // The close X hangs below the status bar the same way.
     ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -200,9 +275,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
         params.rightMargin = bars.right
         bottomBar?.layoutParams = params
       }
-      (counter?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-        params.topMargin = counterTopMargin + bars.top
-        counter?.layoutParams = params
+      (closeButton?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+        params.topMargin = closeTopMargin + bars.top
+        params.leftMargin = dp(16) + bars.left
+        closeButton?.layoutParams = params
       }
       insets
     }
@@ -236,6 +312,152 @@ class CameraXCaptureActivity : AppCompatActivity() {
         fail("No se pudo iniciar la cámara")
       }
     }, ContextCompat.getMainExecutor(this))
+  }
+
+  // ------------------------------------------------------------------
+  // R11 S11 controls: round shutter, check «Listo», close X, thumbnail.
+  // Dark style, accent #9aa4c7 only on the enabled «Listo» disc.
+  // ------------------------------------------------------------------
+
+  private fun dp(value: Int): Int =
+    TypedValue.applyDimension(
+      TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics
+    ).toInt()
+
+  private fun circleDrawable(fill: Int): GradientDrawable =
+    GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(fill)
+    }
+
+  private fun roundedDrawable(fill: Int, radiusDp: Int): GradientDrawable =
+    GradientDrawable().apply {
+      shape = GradientDrawable.RECTANGLE
+      setColor(fill)
+      cornerRadius = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, radiusDp.toFloat(), resources.displayMetrics
+      )
+    }
+
+  private fun ringDrawable(): GradientDrawable =
+    GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(Color.TRANSPARENT)
+      setStroke(dp(4), Color.WHITE)
+    }
+
+  private fun doneDrawable(enabled: Boolean): GradientDrawable =
+    GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      if (enabled) {
+        setColor(Color.parseColor("#9AA4C7"))
+      } else {
+        setColor(Color.parseColor("#2A2E3A"))
+      }
+      setStroke(dp(2), if (enabled) Color.parseColor("#9AA4C7") else Color.parseColor("#4A5060"))
+    }
+
+  private fun makeCloseButton(): Button {
+    val size = dp(CLOSE_DP)
+    return Button(this).apply {
+      text = "✕"
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER
+      background = circleDrawable(Color.parseColor("#9907080C"))
+      contentDescription = BurstCapture.closeDescription(appLang)
+      layoutParams = FrameLayout.LayoutParams(size, size).apply {
+        gravity = Gravity.TOP or Gravity.START
+        topMargin = closeTopMargin
+        leftMargin = dp(16)
+      }
+    }
+  }
+
+  /**
+   * Classic round shutter: a 76 dp touch disc with a white ring and a
+   * filled inner disc that shrinks while pressed. No text.
+   */
+  private fun makeShutter(onTap: () -> Unit): FrameLayout {
+    val wrap = FrameLayout(this)
+    val ring = View(this).apply {
+      background = ringDrawable()
+      layoutParams = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+      )
+    }
+    wrap.addView(ring)
+    val innerSize = dp(SHUTTER_DP) - dp(16)
+    val inner = View(this).apply {
+      background = circleDrawable(Color.WHITE)
+      val params = FrameLayout.LayoutParams(innerSize, innerSize)
+      params.gravity = Gravity.CENTER
+      layoutParams = params
+    }
+    wrap.addView(inner)
+    shutterInner = inner
+    wrap.isClickable = true
+    wrap.isFocusable = true
+    wrap.contentDescription = BurstCapture.shutterDescription(appLang)
+    wrap.setOnTouchListener { view, event ->
+      when (event.action) {
+        MotionEvent.ACTION_DOWN -> {
+          view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start()
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+        }
+      }
+      false
+    }
+    wrap.setOnClickListener { onTap() }
+    shutterTouch = wrap
+    return wrap
+  }
+
+  /** Refresh «Listo» (enabled disc + count label) and the shutter state. */
+  private fun refreshSessionControls() {
+    val count = sessionPaths?.size ?: 0
+    val enabled = BurstCapture.doneEnabled(count, busy)
+    doneButton?.isEnabled = enabled
+    doneButton?.background = doneDrawable(enabled)
+    doneButton?.setTextColor(
+      if (enabled) Color.parseColor("#07080C") else Color.parseColor("#6B7280")
+    )
+    doneButton?.contentDescription = BurstCapture.doneDescription(appLang, count)
+    shutterTouch?.isEnabled = !busy
+    shutterTouch?.alpha = if (busy) 0.5f else 1f
+    shutterInner?.alpha = if (busy) 0.5f else 1f
+  }
+
+  /** Non-blocking confirmation: thumbnail of the last shot + count badge. */
+  private fun updateThumb(path: String, count: Int) {
+    try {
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(path, bounds)
+      var sample = 1
+      while ((bounds.outWidth / (sample * 2) >= 120 ||
+          bounds.outHeight / (sample * 2) >= 120) && sample < 16
+      ) sample *= 2
+      val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+      val bitmap = BitmapFactory.decodeFile(path, opts)
+      if (bitmap != null) {
+        thumbView?.setImageBitmap(bitmap)
+        thumbView?.visibility = View.VISIBLE
+      }
+      thumbBadge?.text = count.toString()
+      thumbBadge?.visibility = View.VISIBLE
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun isDirectoryReady(dir: File): Boolean {
+    return try {
+      dir.isDirectory || dir.mkdirs()
+    } catch (_: Exception) {
+      false
+    }
   }
 
   /**
@@ -349,18 +571,21 @@ class CameraXCaptureActivity : AppCompatActivity() {
     super.onStop()
   }
 
-  private fun sessionLabel(count: Int): String = "Listo ($count)"
-
   private fun nextSessionFile(): File {
     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
     val n = (sessionPaths?.size ?: 0) + 1
-    return File(sessionDir, "doc-$stamp-${n.toString().padStart(3, '0')}.jpg")
+    return File(sessionDir, BurstCapture.sessionFileName(filePrefix, stamp, n))
   }
 
   private fun setBusy(value: Boolean) {
     busy = value
-    shutter?.isEnabled = !value
-    doneButton?.isEnabled = !value && (sessionPaths?.isNotEmpty() == true)
+    if (sessionPaths != null) {
+      refreshSessionControls()
+    } else {
+      shutterTouch?.isEnabled = !value
+      shutterTouch?.alpha = if (value) 0.5f else 1f
+      shutterInner?.alpha = if (value) 0.5f else 1f
+    }
   }
 
   private fun captureSessionPage() {
@@ -392,8 +617,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
           sessionLatitudes?.add(GpsLocation.coordOrNaN(fix?.latitude))
           sessionLongitudes?.add(GpsLocation.coordOrNaN(fix?.longitude))
           val count = sessionPaths?.size ?: 0
-          counter?.text = sessionLabel(count)
-          doneButton?.text = sessionLabel(count)
+          // Non-blocking confirmation: thumbnail + count, camera stays open.
+          updateThumb(file.absolutePath, count)
           setBusy(false)
         }
 
@@ -421,6 +646,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
     intent.putExtra(EXTRA_LATITUDES, latitudes.toDoubleArray())
     intent.putExtra(EXTRA_LONGITUDES, longitudes.toDoubleArray())
     setResult(RESULT_OK, intent)
+    finish()
+  }
+
+  /** User tapped the close X: the session leaves no files behind. */
+  private fun cancelCapture() {
+    if (sessionPaths != null) {
+      fail("Captura cancelada")
+      return
+    }
+    stopLocationUpdates()
+    intent.putExtra(EXTRA_ERROR, "Captura cancelada")
+    setResult(RESULT_CANCELED, intent)
     finish()
   }
 

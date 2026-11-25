@@ -16,6 +16,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-resume-interrupted`
 - `allow-capture-document-session`
 - `allow-capture-photo`
+- `allow-capture-photos`
 - `allow-current-location`
 - `allow-request-location-permission`
 - `allow-thumbnail-photo`
@@ -135,6 +136,32 @@ Enables the capture_photo command without any pre-configured scope.
 <td>
 
 Denies the capture_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-capture-photos`
+
+</td>
+<td>
+
+Enables the capture_photos command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-capture-photos`
+
+</td>
+<td>
+
+Denies the capture_photos command without any pre-configured scope.
 
 </td>
 </tr>

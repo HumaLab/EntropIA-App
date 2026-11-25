@@ -297,8 +297,14 @@ export function requestLocationPermission(enable?: boolean): Promise<LocationPer
  * T4 S2: `gpsEnabled` travels from Settings; the native side reports
  * per-page `locations` (`"written" | "none"`) for the no-fix notice.
  */
-export function captureDocumentSession(gpsEnabled = false): Promise<DocumentSession> {
-  return invoke<DocumentSession>("plugin:capture|capture_document_session", { gpsEnabled });
+export function captureDocumentSession(
+  gpsEnabled = false,
+  lang?: string,
+): Promise<DocumentSession> {
+  return invoke<DocumentSession>("plugin:capture|capture_document_session", {
+    gpsEnabled,
+    lang: lang ?? null,
+  });
 }
 
 /**
@@ -306,8 +312,28 @@ export function captureDocumentSession(gpsEnabled = false): Promise<DocumentSess
  *
  * T4 S2: `gpsEnabled` travels from Settings; the result reports `location`.
  */
-export function capturePhoto(gpsEnabled = false): Promise<CapturePhotoResult> {
-  return invoke<CapturePhotoResult>("plugin:capture|capture_photo", { gpsEnabled });
+export function capturePhoto(
+  gpsEnabled = false,
+  lang?: string,
+): Promise<CapturePhotoResult> {
+  return invoke<CapturePhotoResult>("plugin:capture|capture_photo", {
+    gpsEnabled,
+    lang: lang ?? null,
+  });
+}
+
+/**
+ * R11 S11 photo burst: the camera stays open and every shutter press
+ * saves one photo (same post-processing as the single shot); «Listo»
+ * returns every shot. The app language travels for the camera button
+ * labels (`es`/`en`); absent follows the device locale natively.
+ * «Volver a sacar» stays on {@link capturePhoto} (single-shot).
+ */
+export function capturePhotos(gpsEnabled = false, lang?: string): Promise<DocumentSession> {
+  return invoke<DocumentSession>("plugin:capture|capture_photos", {
+    gpsEnabled,
+    lang: lang ?? null,
+  });
 }
 
 /** Small JPEG thumbnail written to the cache dir (never a full image). */
