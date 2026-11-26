@@ -16,8 +16,12 @@ import {
   type DocumentSession,
 } from "./capture";
 import {
+  approxMeters,
+  gpsNoticeForShot,
   parseCaptureLocation,
+  photoAccuracy,
   photoCoords,
+  sessionAccuraciesList,
   sessionCoords,
   sessionCoordsList,
   sessionTakenAtList,
@@ -40,6 +44,13 @@ export interface FirstDocumentResult {
   paths: string[];
   gpsEnabled: boolean;
   noFix: boolean;
+  /**
+   * S6 coarse fallback: worst (max) approximate accuracy in whole
+   * meters across shots with a known coarse fix; null when no shot is
+   * approximate. The screen shows the «sin señal» banner when `noFix`
+   * is true, else the milder approximate notice with these meters.
+   */
+  approxAccuracyM: number | null;
   session: DocumentSession;
   /** R6 S6 first usable session fix; null with GPS off or no fix. */
   coords: Coordinates | null;
@@ -51,6 +62,8 @@ export interface FirstPhotoResult {
   path: string;
   gpsEnabled: boolean;
   noFix: boolean;
+  /** S6 coarse fallback: approximate meters, or null when precise/none. */
+  approxAccuracyM: number | null;
   photo: CapturePhotoResult;
   /** R6 S6 photo fix; null with GPS off or no fix. */
   coords: Coordinates | null;
@@ -65,6 +78,12 @@ export interface FirstPhotoBurstResult {
   paths: string[];
   gpsEnabled: boolean;
   noFix: boolean;
+  /**
+   * S6 coarse fallback: worst (max) approximate accuracy in whole
+   * meters across shots with a known coarse fix; null when no shot is
+   * approximate.
+   */
+  approxAccuracyM: number | null;
   session: DocumentSession;
   /** R6 S6 per-shot fixes, parallel to `paths`; null with GPS off or no fix. */
   coordsList: (Coordinates | null)[];
@@ -80,6 +99,25 @@ export function shouldShowGpsNoFixNotice(
   location: CaptureLocation,
 ): boolean {
   return gpsEnabled && location === "none";
+}
+
+/**
+ * Worst (max) approximate meters across per-shot (location, accuracy)
+ * pairs, or null when no shot is approximate with a known accuracy.
+ * Null accuracy (older natives) keeps the previous behavior: the shot
+ * still counts as written/approximate by status, but contributes no
+ * meters — never a fabricated number.
+ */
+function worstApproxMeters(
+  locations: string[],
+  accuracies: (number | null)[],
+): number | null {
+  let worst: number | null = null;
+  for (let index = 0; index < locations.length; index++) {
+    const meters = approxMeters(locations[index], accuracies[index] ?? null);
+    if (meters !== null && (worst === null || meters > worst)) worst = meters;
+  }
+  return worst;
 }
 
 /** Document `captured_at`: the first page's own shutter time when the
@@ -102,12 +140,13 @@ export async function captureFirstDocument(
     deps.captureSession ?? ((gpsEnabled: boolean) => captureDocumentSession(gpsEnabled, getLang()));
   const gpsEnabled = await loadGps().catch(() => false);
   const session = await captureSession(gpsEnabled);
-  const noFix =
-    gpsEnabled &&
-    session.paths.some(
-      (_, index) => parseCaptureLocation(session, index) === "none",
-    );
-  return { paths: session.paths, gpsEnabled, noFix, session, coords: sessionCoords(session, gpsEnabled), takenAtList: sessionTakenAtList(session) };
+  const accuracies = sessionAccuraciesList(session, gpsEnabled);
+  const statuses = session.paths.map((_, index) => parseCaptureLocation(session, index));
+  const noFix = statuses.some((status, index) =>
+    gpsNoticeForShot(gpsEnabled, status, accuracies[index] ?? null) === "none",
+  );
+  const approxAccuracyM = worstApproxMeters(statuses, accuracies);
+  return { paths: session.paths, gpsEnabled, noFix, approxAccuracyM, session, coords: sessionCoords(session, gpsEnabled), takenAtList: sessionTakenAtList(session) };
 }
 
 /**
@@ -125,13 +164,17 @@ export async function captureFirstPhotos(
   const gpsEnabled = await loadGps().catch(() => false);
   const session = await captureBurst(gpsEnabled);
   const paths = session.paths ?? [];
-  const noFix =
-    gpsEnabled &&
-    paths.some((_, index) => parseCaptureLocation(session, index) === "none");
+  const accuracies = sessionAccuraciesList(session, gpsEnabled);
+  const statuses = paths.map((_, index) => parseCaptureLocation(session, index));
+  const noFix = statuses.some((status, index) =>
+    gpsNoticeForShot(gpsEnabled, status, accuracies[index] ?? null) === "none",
+  );
+  const approxAccuracyM = worstApproxMeters(statuses, accuracies);
   return {
     paths,
     gpsEnabled,
     noFix,
+    approxAccuracyM,
     session,
     coordsList: sessionCoordsList(session, gpsEnabled),
     coords: sessionCoords(session, gpsEnabled),
@@ -148,9 +191,9 @@ export async function captureFirstPhoto(
     deps.captureSingle ?? ((gpsEnabled: boolean) => capturePhoto(gpsEnabled, getLang()));
   const gpsEnabled = await loadGps().catch(() => false);
   const photo = await captureSingle(gpsEnabled);
-  const noFix = shouldShowGpsNoFixNotice(
-    gpsEnabled,
-    parseCaptureLocation(photo),
-  );
-  return { path: photo.path, gpsEnabled, noFix, photo, coords: photoCoords(photo, gpsEnabled) };
+  const accuracyM = photoAccuracy(photo, gpsEnabled);
+  const notice = gpsNoticeForShot(gpsEnabled, parseCaptureLocation(photo), accuracyM);
+  const noFix = notice === "none";
+  const approxAccuracyM = approxMeters(parseCaptureLocation(photo), accuracyM);
+  return { path: photo.path, gpsEnabled, noFix, approxAccuracyM, photo, coords: photoCoords(photo, gpsEnabled) };
 }

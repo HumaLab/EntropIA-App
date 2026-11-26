@@ -106,6 +106,18 @@ pub struct DocumentSession {
     pub latitudes: Vec<Option<f64>>,
     #[serde(default)]
     pub longitudes: Vec<Option<f64>>,
+    /// S6 provenance: per-shot shutter times (epoch ms) parallel to
+    /// `paths` (`None` where a shot's time is unknown). Missing on the
+    /// EXIF-fallback branch and on older natives: None, never a
+    /// fabricated time (the UI falls back to the session-return time).
+    #[serde(default)]
+    pub taken_at: Option<Vec<Option<i64>>>,
+    /// S6 coarse fallback: per-shot horizontal accuracies (m) parallel
+    /// to `paths` (`None` where a shot has no fix or the native
+    /// predates the channel). Missing on older natives: None, never a
+    /// fabricated number (the UI falls back to status-only).
+    #[serde(default)]
+    pub accuracies: Option<Vec<Option<f64>>>,
 }
 
 /// R6 S6 current GPS fix for interview defaults (`current_location`):
@@ -118,6 +130,10 @@ pub struct CurrentLocation {
     pub latitude: Option<f64>,
     #[serde(default)]
     pub longitude: Option<f64>,
+    /// S6 coarse fallback: horizontal accuracy (m) of the fix. Absent
+    /// without a fix or on older natives: None, never a fabricated number.
+    #[serde(default)]
+    pub accuracy: Option<f64>,
 }
 
 /// Precise-location permission request result (T4 S2, Settings GPS switch).
@@ -391,6 +407,11 @@ pub struct StartResult {
     pub latitude: Option<f64>,
     #[serde(default)]
     pub longitude: Option<f64>,
+    /// S6 coarse fallback: horizontal accuracy (m) behind the EXIF
+    /// write. Absent when GPS is off, without a fix, or on older
+    /// natives: None, never a fabricated number.
+    #[serde(default)]
+    pub accuracy: Option<f64>,
 }
 
 /// Result of stopping a recording. `duration_ms` counts the ADTS frames
@@ -1158,6 +1179,68 @@ mod tests {
         assert_eq!(session.longitudes, vec![Some(-56.16447), None]);
         let value = serde_json::to_value(&session).unwrap();
         assert_eq!(value["paths"][1], "/data/photo-20240101-120000-002.jpg");
+    }
+
+    #[test]
+    fn document_session_taken_at_and_accuracies_round_trip() {
+        // Per-shot capture times (epoch ms) and horizontal accuracies
+        // (m) travel parallel to `paths` (`null` where unknown); the
+        // plugin always sends both arrays on the aligned branch.
+        let session: DocumentSession = serde_json::from_str(
+            r#"{"paths":["/data/a.jpg","/data/b.jpg"],"locations":["written","approximate"],"latitudes":[-34.90569,-34.9057],"longitudes":[-56.16447,-56.16448],"takenAt":[1700000000000,null],"accuracies":[30.0,200.4]}"#,
+        )
+        .unwrap();
+        assert_eq!(session.taken_at, Some(vec![Some(1_700_000_000_000), None]));
+        assert_eq!(session.accuracies, Some(vec![Some(30.0), Some(200.4)]));
+        let value = serde_json::to_value(&session).unwrap();
+        assert_eq!(value["takenAt"], serde_json::json!([1700000000000i64, null]));
+        assert_eq!(value["accuracies"], serde_json::json!([30.0, 200.4]));
+        let back: DocumentSession = serde_json::from_value(value).unwrap();
+        assert_eq!(back.taken_at, session.taken_at);
+        assert_eq!(back.accuracies, session.accuracies);
+    }
+
+    #[test]
+    fn document_session_without_taken_at_or_accuracies_stays_legacy_compatible() {
+        // Older natives (and the EXIF-fallback branch) omit both keys:
+        // None, never a fabricated time or accuracy.
+        let session: DocumentSession =
+            serde_json::from_str(r#"{"paths":["/data/a.jpg"]}"#).unwrap();
+        assert_eq!(session.taken_at, None);
+        assert_eq!(session.accuracies, None);
+    }
+
+    #[test]
+    fn single_photo_accuracy_round_trips() {
+        // Single-shot horizontal accuracy (m); absent when GPS is off,
+        // the fix is precise-but-unrecorded, or the native predates it.
+        let photo: StartResult = serde_json::from_str(
+            r#"{"path":"/data/p.jpg","location":"approximate","latitude":-34.90569,"longitude":-56.16447,"accuracy":200.4}"#,
+        )
+        .unwrap();
+        assert_eq!(photo.accuracy, Some(200.4));
+        let value = serde_json::to_value(&photo).unwrap();
+        assert_eq!(value["accuracy"], 200.4);
+    }
+
+    #[test]
+    fn single_photo_without_accuracy_defaults_to_none() {
+        let photo: StartResult =
+            serde_json::from_str(r#"{"path":"/data/p.jpg","location":"none"}"#).unwrap();
+        assert_eq!(photo.accuracy, None);
+    }
+
+    #[test]
+    fn current_location_accuracy_round_trips() {
+        let fix: CurrentLocation = serde_json::from_str(
+            r#"{"latitude":-34.90569,"longitude":-56.16447,"accuracy":200.4}"#,
+        )
+        .unwrap();
+        assert_eq!(fix.accuracy, Some(200.4));
+        let value = serde_json::to_value(&fix).unwrap();
+        assert_eq!(value["accuracy"], 200.4);
+        let legacy: CurrentLocation = serde_json::from_str(r#"{}"#).unwrap();
+        assert_eq!(legacy.accuracy, None);
     }
 
     #[test]

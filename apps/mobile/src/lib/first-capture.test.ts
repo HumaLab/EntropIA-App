@@ -9,6 +9,17 @@ import {
   documentCapturedAt,
   shouldShowGpsNoFixNotice,
 } from "./first-capture";
+import type { CapturePhotoResult, DocumentSession } from "./capture";
+
+/** Newer natives report `approximate` + accuracies; `capture.ts` types are
+ * frozen, so tests cast the wire shape (extra keys survive at runtime). */
+function wireSession(raw: unknown): DocumentSession {
+  return raw as unknown as DocumentSession;
+}
+
+function wirePhoto(raw: unknown): CapturePhotoResult {
+  return raw as unknown as CapturePhotoResult;
+}
 
 describe("first capture GPS plumbing (App.svelte regression)", () => {
   it("forwards the GPS setting to the document session capture", async () => {
@@ -111,6 +122,84 @@ describe("first capture GPS plumbing (App.svelte regression)", () => {
       captureSingle: async (_gps: boolean) => ({ path: "/p.jpg", location: "none" as const }),
     });
     expect(noFix.coords).toBeNull();
+  });
+});
+
+describe("approximate fixes (S6 coarse fallback)", () => {
+  it("reports the worst approximate accuracy without a no-fix", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession: async (_gps: boolean) =>
+        wireSession({
+          paths: ["/a.jpg", "/b.jpg"],
+          locations: ["written", "approximate"],
+          latitudes: [-34.90569, -34.9057],
+          longitudes: [-56.16447, -56.16448],
+          accuracies: [30, 200],
+        }),
+    });
+    expect(result.noFix).toBe(false);
+    expect(result.approxAccuracyM).toBe(200);
+  });
+
+  it("keeps the no-fix banner when a shot has no fix at all", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession: async (_gps: boolean) =>
+        wireSession({
+          paths: ["/a.jpg", "/b.jpg"],
+          locations: ["approximate", "none"],
+          accuracies: [120, null],
+        }),
+    });
+    expect(result.noFix).toBe(true);
+    expect(result.approxAccuracyM).toBe(120);
+  });
+
+  it("reports no approximate accuracy for precise shots", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => true,
+      captureSession: async (_gps: boolean) =>
+        wireSession({
+          paths: ["/a.jpg"],
+          locations: ["written"],
+          accuracies: [30],
+        }),
+    });
+    expect(result.noFix).toBe(false);
+    expect(result.approxAccuracyM).toBeNull();
+  });
+
+  it("reports the single photo approximate accuracy", async () => {
+    const approx = await captureFirstPhoto({
+      loadGps: async () => true,
+      captureSingle: async (_gps: boolean) =>
+        wirePhoto({ path: "/p.jpg", location: "approximate", accuracy: 150 }),
+    });
+    expect(approx.noFix).toBe(false);
+    expect(approx.approxAccuracyM).toBe(150);
+
+    const precise = await captureFirstPhoto({
+      loadGps: async () => true,
+      captureSingle: async (_gps: boolean) =>
+        wirePhoto({ path: "/p.jpg", location: "written", accuracy: 12 }),
+    });
+    expect(precise.noFix).toBe(false);
+    expect(precise.approxAccuracyM).toBeNull();
+  });
+
+  it("burst reports per-shot approximate accuracy", async () => {
+    const result = await captureFirstPhotos({
+      loadGps: async () => true,
+      captureBurst: async (_gps: boolean) =>
+        wireSession({
+          paths: ["/a.jpg", "/b.jpg"],
+          locations: ["approximate", "written"],
+          accuracies: [250.4, 20],
+        }),
+    });
+    expect(result.noFix).toBe(false);
+    expect(result.approxAccuracyM).toBe(250);
   });
 });
 

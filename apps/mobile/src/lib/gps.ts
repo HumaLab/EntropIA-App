@@ -10,7 +10,7 @@
  * yields coordinates: every extractor returns null then.
  */
 
-export type CaptureLocation = "written" | "none";
+export type CaptureLocation = "written" | "approximate" | "none";
 
 /** A usable GPS fix: decimal degrees from the capture result. */
 export interface Coordinates {
@@ -86,6 +86,96 @@ export function sessionCoordsList(
     }
   }
   return out;
+}
+
+/**
+ * Per-shot accuracies (horizontal meters) parallel to the session
+ * `paths` (`null` where a shot has no fix or the native predates the
+ * accuracy channel). GPS off always reads nulls: with GPS off no
+ * coordinates are stored or shown.
+ */
+export function sessionAccuraciesList(
+  result: { latitudes?: unknown; longitudes?: unknown; accuracies?: unknown },
+  gpsEnabled: boolean,
+): (number | null)[] {
+  if (!gpsEnabled) {
+    const count = Array.isArray(result.accuracies) ? result.accuracies.length : 0;
+    return Array.from({ length: count }, () => null);
+  }
+  const { accuracies } = result;
+  if (!Array.isArray(accuracies)) return [];
+  return accuracies.map((entry) =>
+    typeof entry === "number" && Number.isFinite(entry) ? entry : null,
+  );
+}
+
+/**
+ * Accuracy (horizontal meters) of a single photo capture. GPS off
+ * always reads null.
+ */
+export function photoAccuracy(
+  result: { latitude?: unknown; longitude?: unknown; accuracy?: unknown },
+  gpsEnabled: boolean,
+): number | null {
+  if (!gpsEnabled) return null;
+  const { accuracy } = result;
+  return typeof accuracy === "number" && Number.isFinite(accuracy) ? accuracy : null;
+}
+
+/** Banner kind per shot: nothing, the milder approximate notice, or no-fix. */
+export type GpsNotice = "ok" | "approximate" | "none";
+
+/** A `written` fix less accurate than this still reads as approximate. */
+const PRECISE_ACCURACY_CAP_M = 50;
+
+function isCoarseAccuracy(value: number | null): value is number {
+  return (
+    typeof value === "number" && Number.isFinite(value) && value > PRECISE_ACCURACY_CAP_M
+  );
+}
+
+/**
+ * Pure banner choice per shot. GPS off never notices (`ok`). `none`
+ * keeps the current «sin señal» banner; `approximate` takes the milder
+ * «Ubicación aproximada (±N m)» notice; `ok` shows nothing. A
+ * `written` fix whose recorded accuracy is coarse still reads as
+ * approximate: forwarders that only know `written`/`none` collapse the
+ * status, the accuracy survives. Unknown statuses read as `none`
+ * (never a precise claim).
+ */
+export function gpsNoticeForShot(
+  gpsEnabled: boolean,
+  location: string,
+  accuracyM: number | null,
+): GpsNotice {
+  if (!gpsEnabled) return "ok";
+  if (location === "none") return "none";
+  if (location === "approximate") return "approximate";
+  if (location === "written") return isCoarseAccuracy(accuracyM) ? "approximate" : "ok";
+  return "none";
+}
+
+/**
+ * Whole meters for the approximate notice, or null when the shot is
+ * not approximate with a known coarse accuracy (precise, missing, or
+ * unknown). The native coarse tier always records its accuracy; a
+ * null here means the accuracy channel did not survive, never a
+ * fabricated number.
+ */
+export function approxMeters(
+  location: string,
+  accuracyM: number | null,
+): number | null {
+  if (typeof accuracyM !== "number" || !Number.isFinite(accuracyM)) return null;
+  if (!isCoarseAccuracy(accuracyM)) return null;
+  return gpsNoticeForShot(true, location, accuracyM) === "approximate"
+    ? Math.round(accuracyM)
+    : null;
+}
+
+/** Fill the `{m}` slot of the approximate notice template. */
+export function formatApproxNotice(template: string, meters: number): string {
+  return template.replace("{m}", String(meters));
 }
 
 /**
@@ -166,10 +256,11 @@ export function buildEditPhotoArgs(
 }
 
 /**
- * Parse the native `location` field (`"written" | "none"`).
- * Anything unknown (including a missing field from older natives)
- * means no location was written. For document sessions pass the
- * page `index` to read the parallel `locations[]` array.
+ * Parse the native `location` field (`"written"` precise, `"approximate"`
+ * coarse with recorded accuracy, `"none"`). Anything unknown (including
+ * a missing field from older natives) means no location was written.
+ * For document sessions pass the page `index` to read the parallel
+ * `locations[]` array.
  */
 export function parseCaptureLocation(
   result: unknown,
@@ -180,11 +271,17 @@ export function parseCaptureLocation(
   if (typeof index === "number") {
     const locations = record.locations;
     if (Array.isArray(locations)) {
-      const entry = locations[index];
-      return entry === "written" ? "written" : "none";
+      return parseLocationStatus(locations[index]);
     }
   }
-  return record.location === "written" ? "written" : "none";
+  return parseLocationStatus(record.location);
+}
+
+/** Map one native status value: unknown (older natives) reads as none. */
+function parseLocationStatus(entry: unknown): CaptureLocation {
+  if (entry === "written") return "written";
+  if (entry === "approximate") return "approximate";
+  return "none";
 }
 
 /** Parse the native location-permission result, requiring precise. */

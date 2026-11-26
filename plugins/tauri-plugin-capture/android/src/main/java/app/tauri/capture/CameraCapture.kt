@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * Photo helpers for the T3 document session and T4 photo item.
@@ -62,8 +63,11 @@ internal object CameraCapture {
   }
 
   /**
-   * Writes precise location into EXIF only (pixels untouched): lat/lon,
-   * altitude when known, and the GPS UTC timestamp/datastamp.
+   * Writes location into EXIF only (pixels untouched): lat/lon,
+   * altitude when known, the horizontal accuracy as
+   * `GPSHPositioningError` when known (whole meters, so an approximate
+   * fix is honest about its own error), and the GPS UTC
+   * timestamp/datastamp.
    */
   fun writeLocation(file: File, fix: GpsLocation.Fix): Boolean {
     return try {
@@ -76,6 +80,17 @@ internal object CameraCapture {
             val num = kotlin.math.round(kotlin.math.abs(alt) * 100.0).toLong()
             exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "$num/100")
             exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (alt >= 0) "0" else "1")
+          }
+        } catch (_: Exception) {
+        }
+      }
+      fix.accuracyM?.let { accuracy ->
+        try {
+          // Whole meters: the coarse fallback (up to 500 m) stays
+          // readable by any EXIF reader, no sub-meter pretense.
+          if (accuracy.isFinite() && accuracy >= 0f) {
+            val meters = accuracy.coerceAtLeast(1f).roundToInt().toLong()
+            exif.setAttribute(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, "$meters/1")
           }
         } catch (_: Exception) {
         }
@@ -110,6 +125,7 @@ internal object CameraCapture {
         ExifInterface.TAG_GPS_LONGITUDE_REF,
         ExifInterface.TAG_GPS_ALTITUDE,
         ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
         ExifInterface.TAG_GPS_TIMESTAMP,
         ExifInterface.TAG_GPS_DATESTAMP,
         ExifInterface.TAG_GPS_PROCESSING_METHOD,

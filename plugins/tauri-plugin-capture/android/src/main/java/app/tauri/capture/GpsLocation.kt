@@ -7,22 +7,45 @@ import java.util.TimeZone
 /**
  * T4 S2 pure GPS decision logic (JVM-testable, no Android imports).
  *
- * Precise location only, via `LocationManager` (GPS + NETWORK providers,
- * never Play services). The freshest fix not older than [MAX_FIX_AGE_MS]
- * wins; otherwise the capture goes out without location and never blocks.
+ * Precise-first with an honest coarse fallback, via `LocationManager`
+ * (GPS + NETWORK + FUSED on API 31+, never Play services). The freshest
+ * precise fix not older than [MAX_FIX_AGE_MS] wins; when none exists the
+ * freshest fix with accuracy up to [MAX_COARSE_ACCURACY_M] is recorded
+ * with its accuracy instead of dropped. Only when no fix at all
+ * qualifies does the capture go out without location, never blocking.
  * GPS off always strips location (previous behavior, pinned by test).
  */
 object GpsLocation {
   /** Freshest fix must be this recent (2 minutes, per S2). */
   const val MAX_FIX_AGE_MS = 120_000L
 
-  /** Non-GPS providers only count when this accurate (precise fix). */
+  /** Non-GPS providers only count as precise when this accurate. */
   const val MAX_NON_GPS_ACCURACY_M = 50f
+
+  /**
+   * Coarse fallback cap (S6): a non-GPS fix less accurate than the
+   * precise bound but within this cap is an honest approximate write —
+   * recorded with its accuracy, never mistaken for precise. Indoors only
+   * NETWORK/coarse fixes arrive (accuracy in the hundreds of meters)
+   * while GPS cold-start never fixes: dropping them all is what kept
+   * every shot at "none" with the switch on.
+   */
+  const val MAX_COARSE_ACCURACY_M = 500f
 
   /** `LocationManager.GPS_PROVIDER` value (no Android import in pure logic). */
   const val GPS_PROVIDER = "gps"
 
+  /**
+   * `LocationManager.FUSED_PROVIDER` value (AOSP, API 31+). Accuracy-gated
+   * like any non-GPS provider: precise at <= 50 m, approximate up to
+   * 500 m. Referenced by value (never the framework constant) so the
+   * pure logic compiles against any SDK; the activity only requests it
+   * on API 31+ when the provider exists.
+   */
+  const val FUSED_PROVIDER = "fused"
+
   const val LOCATION_WRITTEN = "written"
+  const val LOCATION_APPROXIMATE = "approximate"
   const val LOCATION_NONE = "none"
 
   /**
@@ -56,6 +79,30 @@ object GpsLocation {
   }
 
   /**
+   * Honesty tier of a fix (S6, never fabricated): PRECISE travels as
+   * `written`, COARSE as `approximate` with its recorded accuracy,
+   * UNUSABLE as `none`. GPS-provider fixes are always precise; any other
+   * provider (NETWORK, FUSED, ...) needs known accuracy: precise at
+   * <= [MAX_NON_GPS_ACCURACY_M], approximate up to
+   * [MAX_COARSE_ACCURACY_M]. Unknown, non-finite, negative, stale or
+   * future-beyond-tolerance stamps are unusable.
+   */
+  enum class FixTier { PRECISE, COARSE, UNUSABLE }
+
+  /** Tier of [fix] against the wall clock [nowMs]. */
+  fun fixTier(fix: Fix, nowMs: Long): FixTier {
+    if (!isFresh(nowMs, fix.timestampMs)) return FixTier.UNUSABLE
+    if (fix.provider == GPS_PROVIDER) return FixTier.PRECISE
+    val accuracy = fix.accuracyM ?: return FixTier.UNUSABLE
+    if (!accuracy.isFinite() || accuracy < 0f) return FixTier.UNUSABLE
+    return when {
+      accuracy <= MAX_NON_GPS_ACCURACY_M -> FixTier.PRECISE
+      accuracy <= MAX_COARSE_ACCURACY_M -> FixTier.COARSE
+      else -> FixTier.UNUSABLE
+    }
+  }
+
+  /**
    * Accept/reject for precise location: fresh AND (GPS provider, or any
    * other provider with accuracy ≤ [MAX_NON_GPS_ACCURACY_M]). Unknown
    * accuracy on a non-GPS provider is rejected.
@@ -83,6 +130,18 @@ object GpsLocation {
       .maxByOrNull { it.timestampMs }
   }
 
+  /**
+   * Precise-first best fix (S6): the freshest precise fix when one
+   * exists, else the freshest coarse fix within
+   * [MAX_COARSE_ACCURACY_M], else null. Never invents: null means the
+   * shot honestly travels without location.
+   */
+  fun chooseBestFix(nowMs: Long, fixes: List<Fix?>): Fix? {
+    val fresh = fixes.filterNotNull().filter { isFresh(nowMs, it.timestampMs) }
+    return fresh.filter { fixTier(it, nowMs) == FixTier.PRECISE }.maxByOrNull { it.timestampMs }
+      ?: fresh.filter { fixTier(it, nowMs) == FixTier.COARSE }.maxByOrNull { it.timestampMs }
+  }
+
   /** Native gate (R1-GPS-BACKEND-BYPASS): collect only when the frontend
    * asks AND the native switch (confirm dialog) is on AND FINE is granted. */
   fun effectiveGps(requested: Boolean, nativeEnabled: Boolean, fineGranted: Boolean): Boolean {
@@ -90,18 +149,31 @@ object GpsLocation {
   }
 
   /**
-   * Whether the capture should carry location: GPS on AND a fresh, precise
-   * fix. GPS off (default) never writes, and any location present is stripped.
+   * Whether the capture should carry location: GPS on AND a fresh fix
+   * that is precise or an honest coarse fallback (recorded with its
+   * accuracy). GPS off (default) never writes, and any location present
+   * is stripped.
    */
   fun shouldWriteLocation(gpsEnabled: Boolean, fix: Fix?, nowMs: Long): Boolean {
     if (!gpsEnabled) return false
     if (fix == null) return false
-    return isUsableFix(fix, nowMs)
+    return fixTier(fix, nowMs) != FixTier.UNUSABLE
   }
 
-  /** Per-capture report for the UI (`written` | `none`). */
+  /**
+   * Per-capture report for the UI (`written` precise | `approximate`
+   * coarse with recorded accuracy | `none`). Downstream forwarders that
+   * only know `written`/`none` collapse `approximate` to `none` (same
+   * banner as today) until they learn the third state: never a precise
+   * claim, never a fabricated fix.
+   */
   fun locationStatus(gpsEnabled: Boolean, fix: Fix?, nowMs: Long): String {
-    return if (shouldWriteLocation(gpsEnabled, fix, nowMs)) LOCATION_WRITTEN else LOCATION_NONE
+    if (!gpsEnabled || fix == null) return LOCATION_NONE
+    return when (fixTier(fix, nowMs)) {
+      FixTier.PRECISE -> LOCATION_WRITTEN
+      FixTier.COARSE -> LOCATION_APPROXIMATE
+      FixTier.UNUSABLE -> LOCATION_NONE
+    }
   }
 
   /**
@@ -134,6 +206,13 @@ object GpsLocation {
    * replaces an older one. GPS off is enforced by the caller (it
    * simply never offers, and `shouldWriteLocation` still gates every
    * write): the cache fabricates nothing, it only retains.
+   *
+   * S6 coarse fallback: slots keep the best tier per provider. A precise
+   * cached fix is never evicted by a coarse delivery (precise-first);
+   * a precise delivery always replaces a coarse one; within the same
+   * tier the newer stamp wins. Unusable deliveries (beyond the coarse
+   * cap, unknown accuracy, stale) are never stored and never evict.
+   * Reads return the freshest precise fix, else the freshest coarse one.
    */
   class GpsSessionCache(
     /** Session age bound: a fix delivered longer ago never travels. */
@@ -147,15 +226,19 @@ object GpsLocation {
 
     /**
      * Record a live delivery for [provider]. A delivery that is not
-     * usable right now never evicts a usable cached fix.
+     * usable right now never evicts a usable cached fix; a coarser tier
+     * never evicts a more precise one.
      */
     fun offer(provider: String, fix: Fix, elapsedMs: Long, wallMs: Long) {
-      val usable = isCacheUsable(fix, elapsedMs, wallMs, elapsedMs)
+      val tier = cacheTier(fix, elapsedMs, wallMs, elapsedMs)
+      if (tier == FixTier.UNUSABLE) return
       val prev = slots[provider]
       if (prev != null) {
-        val prevUsable = isCacheUsable(prev.fix, prev.receivedElapsedMs, wallMs, elapsedMs)
-        if (prevUsable && !usable) return
-        if (usable && prevUsable && fix.timestampMs < prev.fix.timestampMs) return
+        val prevTier = cacheTier(prev.fix, prev.receivedElapsedMs, wallMs, elapsedMs)
+        // Ordinal order is PRECISE < COARSE < UNUSABLE: a coarser tier
+        // never evicts a more precise one; within a tier newer wins.
+        if (tier > prevTier) return
+        if (tier == prevTier && fix.timestampMs < prev.fix.timestampMs) return
       }
       slots[provider] = Slot(fix, elapsedMs)
     }
@@ -164,25 +247,38 @@ object GpsLocation {
     fun seed(provider: String, fix: Fix, elapsedMs: Long, wallMs: Long) =
       offer(provider, fix, elapsedMs, wallMs)
 
-    /** Freshest usable cached fix, or null when nothing qualifies. */
+    /**
+     * Precise-first best cached fix: the freshest precise one when any
+     * qualifies, else the freshest coarse one within the cap, else null.
+     */
     fun currentFix(elapsedMs: Long, wallMs: Long): Fix? {
-      return slots.values
-        .filter { isCacheUsable(it.fix, it.receivedElapsedMs, wallMs, elapsedMs) }
-        .maxByOrNull { it.fix.timestampMs }
-        ?.fix
+      val ok = slots.values.filter { isCacheUsable(it.fix, it.receivedElapsedMs, wallMs, elapsedMs) }
+      return ok.filter { cacheTier(it.fix, it.receivedElapsedMs, wallMs, elapsedMs) == FixTier.PRECISE }
+        .maxByOrNull { it.fix.timestampMs }?.fix
+        ?: ok.filter { cacheTier(it.fix, it.receivedElapsedMs, wallMs, elapsedMs) == FixTier.COARSE }
+        .maxByOrNull { it.fix.timestampMs }?.fix
     }
 
-    private fun isCacheUsable(fix: Fix, receivedElapsedMs: Long, wallMs: Long, nowElapsedMs: Long): Boolean {
+    private fun isCacheUsable(fix: Fix, receivedElapsedMs: Long, wallMs: Long, nowElapsedMs: Long): Boolean =
+      cacheTier(fix, receivedElapsedMs, wallMs, nowElapsedMs) != FixTier.UNUSABLE
+
+    /**
+     * Tier of a cached fix: session age on the monotonic arrival clock,
+     * wall stamp only as a sanity bound, accuracy tier precise/coarse.
+     */
+    private fun cacheTier(fix: Fix, receivedElapsedMs: Long, wallMs: Long, nowElapsedMs: Long): FixTier {
       val sessionAge = nowElapsedMs - receivedElapsedMs
-      if (sessionAge < 0 || sessionAge > maxAgeMs) return false
-      if (fix.timestampMs > wallMs + futureToleranceMs) return false
-      if (wallMs - fix.timestampMs > MAX_FIX_AGE_MS) return false
-      val accuracy = fix.accuracyM
-      if (fix.provider != GPS_PROVIDER) {
-        if (accuracy == null) return false
-        if (!accuracy.isFinite() || accuracy < 0f || accuracy > MAX_NON_GPS_ACCURACY_M) return false
+      if (sessionAge < 0 || sessionAge > maxAgeMs) return FixTier.UNUSABLE
+      if (fix.timestampMs > wallMs + futureToleranceMs) return FixTier.UNUSABLE
+      if (wallMs - fix.timestampMs > MAX_FIX_AGE_MS) return FixTier.UNUSABLE
+      if (fix.provider == GPS_PROVIDER) return FixTier.PRECISE
+      val accuracy = fix.accuracyM ?: return FixTier.UNUSABLE
+      if (!accuracy.isFinite() || accuracy < 0f) return FixTier.UNUSABLE
+      return when {
+        accuracy <= MAX_NON_GPS_ACCURACY_M -> FixTier.PRECISE
+        accuracy <= MAX_COARSE_ACCURACY_M -> FixTier.COARSE
+        else -> FixTier.UNUSABLE
       }
-      return true
     }
   }
 

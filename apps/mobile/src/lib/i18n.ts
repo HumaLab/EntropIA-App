@@ -254,6 +254,7 @@ export const es = {
   gpsPermissionDenied:
     "No se pudo prender el GPS: permití la ubicación precisa para guardar la ubicación en las fotos.",
   gpsNoFixNotice: "GPS prendido pero sin señal: la foto se guardó sin ubicación.",
+  gpsApproxNotice: "Ubicación aproximada (±{m} m): sin señal de GPS precisa.",
   autoCorrectTitle: "Corrección automática al capturar",
   autoCorrectHelp:
     "Después de cada captura, la app endereza y recorta la página en segundo plano, sin demorar la cámara. El original no cambia: el editor abre con los valores aplicados y «Restablecer» los deshace. Documentos viene activada y Fotos desactivada; cada interruptor guarda su propio estado.",
@@ -269,7 +270,9 @@ export const es = {
   mlModeSmart: "Inteligente",
   mlModeSmartHelp: "Usa los modelos inteligentes instalados.",
   mlModeAdvanced: "Avanzada",
-  mlModeAdvancedHelp: "Hoy equivale a Inteligente (aún no hay modelos avanzados).",
+  mlModeAdvancedHelp:
+    "Próximamente: modelos adicionales para páginas curvas, transcripción y separación de hablantes.",
+  mlModeSoon: "Próximamente",
   mlOrientationLabel: "Orientación neuronal",
   mlOrientationHelp: "Solo vale en modo Inteligente o Avanzada: endereza la página solo de acuerdo con el método clásico.",
   mlCornersLabel: "Bordes de la página",
@@ -561,6 +564,7 @@ export const en: Strings = {
   gpsPermissionDenied:
     "Couldn't turn GPS on: allow precise location to save it in photos.",
   gpsNoFixNotice: "GPS on but no signal: the photo was saved with no location.",
+  gpsApproxNotice: "Approximate location (±{m} m): no precise GPS signal.",
   autoCorrectTitle: "Automatic correction on capture",
   autoCorrectHelp:
     "After each capture, the app straightens and trims the page in the background without delaying the camera. The original never changes: the editor opens with the applied values and Reset undoes them. Documents starts on and Photos starts off; each switch keeps its own state.",
@@ -576,7 +580,9 @@ export const en: Strings = {
   mlModeSmart: "Smart",
   mlModeSmartHelp: "Uses the installed smart models.",
   mlModeAdvanced: "Advanced",
-  mlModeAdvancedHelp: "Currently matches Smart (no advanced models yet).",
+  mlModeAdvancedHelp:
+    "Coming soon: extra models for curved pages, transcription and speaker separation.",
+  mlModeSoon: "Coming soon",
   mlOrientationLabel: "Neural orientation",
   mlOrientationHelp: "Only applies in Smart or Advanced mode: straightens the page only in agreement with the classic method.",
   mlCornersLabel: "Page borders",

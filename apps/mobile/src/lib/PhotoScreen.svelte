@@ -17,7 +17,13 @@
     needsReplaceConfirm,
     onAutoCorrectDone,
   } from "./auto-correct";
-  import { parseCaptureLocation } from "./gps";
+  import {
+    approxMeters,
+    formatApproxNotice,
+    gpsNoticeForShot,
+    parseCaptureLocation,
+    photoAccuracy,
+  } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import { hashFor, itemRoute } from "./router";
@@ -207,8 +213,16 @@
       await registerFile(item.id, "original", photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "photo", itemId: item.id });
-      if (gpsEnabled && parseCaptureLocation(photo) === "none") {
-        gpsNotice = s.gpsNoFixNotice;
+      if (gpsEnabled) {
+        const accuracyM = photoAccuracy(photo, gpsEnabled);
+        const status = parseCaptureLocation(photo);
+        const notice = gpsNoticeForShot(gpsEnabled, status, accuracyM);
+        if (notice === "none") {
+          gpsNotice = s.gpsNoFixNotice;
+        } else {
+          const meters = approxMeters(status, accuracyM);
+          if (meters !== null) gpsNotice = formatApproxNotice(s.gpsApproxNotice, meters);
+        }
       }
       await refresh();
     } catch (failure) {

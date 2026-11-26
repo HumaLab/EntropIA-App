@@ -89,6 +89,44 @@ class BurstCaptureTest {
   }
 
   @Test
+  fun alignPreservesApproximateStatus() {
+    // S6 coarse fallback: an "approximate" per-shot report survives
+    // the alignment (it used to collapse to "none", hiding the
+    // milder banner behind the «sin señal» one).
+    val aligned = BurstCapture.alignResults(
+      rawPaths = listOf("/a.jpg", "/b.jpg", "/c.jpg"),
+      reportedLocations = listOf("written", "approximate", "bogus"),
+      latitudes = doubleArrayOf(1.0, 2.0, Double.NaN),
+      longitudes = doubleArrayOf(3.0, 4.0, Double.NaN),
+      kept = listOf(true, true, true)
+    )
+    assertEquals(listOf("written", "approximate", "none"), aligned.locations)
+  }
+
+  @Test
+  fun alignAccuraciesDropsFilteredShotsAndNullsUnknown() {
+    // Per-shot horizontal accuracies (m) parallel to `paths`: NaN
+    // (no fix) reads null, like the lat/lon alignment; filtered-out
+    // shots drop their entries by index.
+    val aligned = BurstCapture.alignAccuracies(
+      rawAccuracies = doubleArrayOf(30.0, Double.NaN, 200.4),
+      kept = listOf(true, false, true)
+    )
+    assertEquals(listOf(30.0, 200.4), aligned)
+  }
+
+  @Test
+  fun alignAccuraciesWithoutArrayYieldsNulls() {
+    // Older activities omit the extra: every shot reads null (no
+    // accuracy fabricated) and the caller falls back to status-only.
+    assertEquals(listOf(null, null), BurstCapture.alignAccuracies(null, listOf(true, true)))
+    assertEquals(
+      listOf(null, null),
+      BurstCapture.alignAccuracies(doubleArrayOf(30.0), listOf(true, true))
+    )
+  }
+
+  @Test
   fun alignFallsBackToNoneWithoutReports() {
     val aligned = BurstCapture.alignResults(
       rawPaths = listOf("/a.jpg"),

@@ -629,6 +629,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       if (fix != null) {
         ret.put("latitude", fix.latitude)
         ret.put("longitude", fix.longitude)
+        // S6: horizontal accuracy (meters) when the fix records one;
+        // absent otherwise (older reads treat it as status-only).
+        val accuracy = fix.accuracyM
+        if (accuracy != null && accuracy.isFinite() && accuracy >= 0f) {
+          ret.put("accuracy", accuracy.toDouble())
+        }
       }
       invoke.resolve(ret)
     } catch (e: Exception) {
@@ -905,6 +911,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         }
         ret.put("latitudes", latitudes)
         ret.put("longitudes", longitudes)
+        // S6 coarse fallback: per-shot horizontal accuracies (meters)
+        // parallel to `paths` (NULL where a shot has no fix or the
+        // activity predates the channel). Only an `accuracies` matching
+        // the raw shots aligns; older activities omit it and every shot
+        // reads NULL (status-only, never a fabricated number).
+        val accuraciesRaw = result.data?.getDoubleArrayExtra(BurstCapture.ACCURACIES_EXTRA)
+        val accuracies = JSArray()
+        for (accuracy in BurstCapture.alignAccuracies(accuraciesRaw, kept)) {
+          if (accuracy != null) accuracies.put(accuracy) else accuracies.put(JSONObject.NULL)
+        }
+        ret.put("accuracies", accuracies)
         // S6 provenance: per-shot shutter times parallel to `paths`
         // (epoch ms, NULL where unknown); omitted on the EXIF-fallback
         // branch below. Only a `taken_at` matching the raw shots aligns;
@@ -1006,9 +1023,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         return
       }
       val reported = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_LOCATION)
-      val location = if (reported == GpsLocation.LOCATION_WRITTEN) "written" else {
-        // Fallback to EXIF when the activity predates the location extra.
-        if (CameraCapture.hasLocation(file)) "written" else "none"
+      val location = when (reported) {
+        GpsLocation.LOCATION_WRITTEN -> "written"
+        // S6 coarse fallback: an approximate single shot keeps its
+        // status (the milder banner); collapsing it to the EXIF read
+        // would claim "written" (the coarse write keeps location).
+        GpsLocation.LOCATION_APPROXIMATE -> "approximate"
+        else -> {
+          // Fallback to EXIF when the activity predates the location extra.
+          if (CameraCapture.hasLocation(file)) "written" else "none"
+        }
       }
       val ret = JSObject()
       ret.put("path", file.absolutePath)
@@ -1022,6 +1046,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       if (GpsLocation.isFixCoord(lat) && GpsLocation.isFixCoord(lon)) {
         ret.put("latitude", lat)
         ret.put("longitude", lon)
+        // S6 coarse fallback: single-shot horizontal accuracy (meters);
+        // absent without a fix, with GPS off, or when the activity
+        // predates the extra (older natives omit it: null, never zero).
+        if (result.data?.hasExtra(BurstCapture.ACCURACY_EXTRA) == true) {
+          val accuracy = result.data?.getDoubleExtra(BurstCapture.ACCURACY_EXTRA, Double.NaN)
+            ?: Double.NaN
+          if (accuracy.isFinite() && accuracy >= 0.0) {
+            ret.put("accuracy", accuracy)
+          }
+        }
       }
       invoke.resolve(ret)
     } catch (e: Exception) {

@@ -19,6 +19,16 @@ object BurstCapture {
   /** Session file prefix for photo bursts (`photo-…`) vs documents (`doc-…`). */
   const val PHOTO_PREFIX = "photo"
 
+  /** Intent extra carrying per-shot horizontal accuracies (S6, meters):
+   * a `DoubleArray` parallel to the raw paths (`NaN` = no fix). The
+   * camera activity sends it; older activities omit it and every shot
+   * reads null (status-only, never a fabricated number). */
+  const val ACCURACIES_EXTRA = "accuracies"
+
+  /** Intent extra carrying the single-shot horizontal accuracy (S6,
+   * meters, `NaN` = no fix). Older activities omit it. */
+  const val ACCURACY_EXTRA = "accuracy"
+
   /** Session file prefix for document pages (`doc-…`). */
   const val DOCUMENT_PREFIX = "doc"
 
@@ -64,8 +74,9 @@ object BurstCapture {
    * The activity records one location + fix per captured page in order;
    * filtered-out files (zero bytes, unreadable) drop their entries by
    * index so every returned list parallels `paths`. A `NaN` fix or a
-   * missing array becomes `null` (no fix); an unknown or missing
-   * location report becomes `"none"`.
+   * missing array becomes `null` (no fix). An `approximate` report
+   * survives as-is (the milder banner); any other unknown or missing
+   * report becomes `"none"` (never a precise claim).
    */
   /**
    * S6 provenance: per-shot capture times parallel to `paths`.
@@ -84,6 +95,29 @@ object BurstCapture {
     for (i in kept.indices) {
       if (!kept[i]) continue
       out.add(rawTakenAt[i])
+    }
+    return out
+  }
+
+  /**
+   * Per-shot horizontal accuracies (meters) aligned with the files
+   * that survived. A `NaN` (or any non-finite or negative) entry, or a
+   * missing/short array (older activities omit the extra), becomes
+   * `null` — no accuracy is ever fabricated. Filtered-out shots drop
+   * their entries by index, like [alignResults].
+   */
+  fun alignAccuracies(
+    rawAccuracies: DoubleArray?,
+    kept: List<Boolean>
+  ): List<Double?> {
+    if (rawAccuracies == null || rawAccuracies.size < kept.size) {
+      return kept.map { null }
+    }
+    val out = mutableListOf<Double?>()
+    for (i in kept.indices) {
+      if (!kept[i]) continue
+      val accuracy = rawAccuracies[i]
+      out.add(if (accuracy.isFinite() && accuracy >= 0.0) accuracy else null)
     }
     return out
   }
@@ -110,7 +144,11 @@ object BurstCapture {
       if (i >= kept.size || !kept[i]) continue
       paths.add(rawPaths[i])
       val reported = reportedLocations.getOrNull(i)
-      locations.add(if (reported == GpsLocation.LOCATION_WRITTEN) "written" else "none")
+      locations.add(when (reported) {
+        GpsLocation.LOCATION_WRITTEN -> GpsLocation.LOCATION_WRITTEN
+        GpsLocation.LOCATION_APPROXIMATE -> GpsLocation.LOCATION_APPROXIMATE
+        else -> GpsLocation.LOCATION_NONE
+      })
       val lat = latitudes?.getOrNull(i)
       val lon = longitudes?.getOrNull(i)
       lats.add(if (lat != null && GpsLocation.isFixCoord(lat)) lat else null)

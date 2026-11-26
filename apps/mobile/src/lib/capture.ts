@@ -12,11 +12,11 @@ import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 import type { Coordinates } from "./gps";
 import type { MlMode } from "./settings";
 
-export type CaptureLocation = "written" | "none";
+export type CaptureLocation = "written" | "approximate" | "none";
 
 export interface DocumentSession {
   paths: string[];
-  /** Per-page location report (`"written" | "none"`), parallel to `paths`. */
+  /** Per-page location report, parallel to `paths`. */
   locations?: CaptureLocation[];
   /**
    * R6 S6 per-page fix latitude, parallel to `paths` (`null` = no fix).
@@ -25,6 +25,13 @@ export interface DocumentSession {
   latitudes?: (number | null)[];
   /** R6 S6 per-page fix longitude, parallel to `paths`. */
   longitudes?: (number | null)[];
+  /**
+   * S6 coarse fallback: per-page horizontal accuracy (meters),
+   * parallel to `paths` (`null` = no fix or an older native without
+   * the channel). Missing on the EXIF-fallback branch and on older
+   * natives; GPS off always yields no accuracies.
+   */
+  accuracies?: (number | null)[];
   /**
    * Per-shot shutter times (epoch ms), parallel to `paths` (`null`
    * where a shot's time is unknown). Present on new natives; omitted
@@ -36,18 +43,25 @@ export interface DocumentSession {
 
 export interface CapturePhotoResult {
   path: string;
-  /** `"written"` when the JPEG carries precise GPS, else `"none"`. */
+  /** `"written"` precise, `"approximate"` coarse, else `"none"`. */
   location?: CaptureLocation;
   /** R6 S6 fix behind the EXIF write; absent when GPS is off or no fix. */
   latitude?: number | null;
   /** R6 S6 fix behind the EXIF write; absent when GPS is off or no fix. */
   longitude?: number | null;
+  /**
+   * S6 coarse fallback: horizontal accuracy (meters) behind the EXIF
+   * write; absent when GPS is off, without a fix, or on older natives.
+   */
+  accuracy?: number | null;
 }
 
 /** R6 S6 current-fix payload (`current_location`): nulls = no fix. */
 export interface CurrentLocation {
   latitude?: number | null;
   longitude?: number | null;
+  /** S6 coarse fallback: horizontal accuracy (meters); absent without a fix. */
+  accuracy?: number | null;
 }
 
 export interface LocationPermissionResult {

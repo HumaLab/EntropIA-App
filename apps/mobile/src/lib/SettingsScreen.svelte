@@ -515,19 +515,19 @@
         </button>
         <button
           type="button"
-          aria-pressed={mlMode === "advanced"}
-          onclick={() => void switchMlMode("advanced")}
-          disabled={mlBusy}
+          aria-pressed={false}
+          disabled
+          title={s.mlModeAdvancedHelp}
+          aria-describedby="ml-advanced-help"
         >
-          {s.mlModeAdvanced}
+          {s.mlModeAdvanced} · {s.mlModeSoon}
         </button>
       </div>
       <p class="hint">
-        {mlMode === "smart"
-          ? s.mlModeSmartHelp
-          : mlMode === "advanced"
-            ? s.mlModeAdvancedHelp
-            : s.mlModeClassicHelp}
+        {mlMode === "smart" ? s.mlModeSmartHelp : s.mlModeClassicHelp}
+      </p>
+      <p class="hint" id="ml-advanced-help">
+        {s.mlModeAdvanced}: {s.mlModeAdvancedHelp}
       </p>
       <label class="switch-row">
         <span class="switch-text">

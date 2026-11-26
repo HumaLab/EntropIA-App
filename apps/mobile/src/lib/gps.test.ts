@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  approxMeters,
   buildCapturePhotoArgs,
   buildDocumentSessionArgs,
   buildEditPhotoArgs,
+  formatApproxNotice,
   formatCoordinates,
+  gpsNoticeForShot,
   parseCaptureLocation,
   parseLocationPermission,
+  photoAccuracy,
   photoCoords,
   resolveGpsToggleAfterPermission,
+  sessionAccuraciesList,
   sessionCoords,
   sessionTakenAtList,
 } from "./gps";
@@ -85,6 +90,55 @@ describe("coordinates (R6 S6)", () => {
     });
     expect(photoCoords({ latitude: -34.90569 }, true)).toBeNull();
     expect(photoCoords({}, true)).toBeNull();
+  });
+});
+
+describe("approximate fixes (S6 coarse fallback)", () => {
+  it("parses the approximate location status per shot", () => {
+    expect(parseCaptureLocation({ location: "approximate" })).toBe("approximate");
+    expect(parseCaptureLocation({ locations: ["written", "approximate", "none"] }, 1)).toBe(
+      "approximate",
+    );
+    // GPS off still means no notice at all.
+    expect(gpsNoticeForShot(false, "approximate", 200)).toBe("ok");
+  });
+
+  it("lists per-shot accuracies parallel to paths, nulling garbage", () => {
+    expect(sessionAccuraciesList({ accuracies: [30, 200, null] }, true)).toEqual([
+      30, 200, null,
+    ]);
+    expect(sessionAccuraciesList({ accuracies: [30, "x", Number.NaN] }, true)).toEqual([
+      30, null, null,
+    ]);
+    expect(sessionAccuraciesList({}, true)).toEqual([]);
+    expect(sessionAccuraciesList({ accuracies: [200] }, false)).toEqual([null]);
+  });
+
+  it("reads the single photo accuracy, ignoring garbage", () => {
+    expect(photoAccuracy({ accuracy: 150 }, true)).toBe(150);
+    expect(photoAccuracy({ accuracy: "x" }, true)).toBeNull();
+    expect(photoAccuracy({}, true)).toBeNull();
+    expect(photoAccuracy({ accuracy: 150 }, false)).toBeNull();
+  });
+
+  it("decides the banner kind per shot: ok, approximate, or none", () => {
+    expect(gpsNoticeForShot(false, "none", null)).toBe("ok");
+    expect(gpsNoticeForShot(true, "written", null)).toBe("ok");
+    expect(gpsNoticeForShot(true, "written", 30)).toBe("ok");
+    expect(gpsNoticeForShot(true, "written", 200)).toBe("approximate");
+    expect(gpsNoticeForShot(true, "approximate", 200)).toBe("approximate");
+    expect(gpsNoticeForShot(true, "none", null)).toBe("none");
+    expect(gpsNoticeForShot(true, "none", 200)).toBe("none");
+    expect(gpsNoticeForShot(true, "bogus", null)).toBe("none");
+  });
+
+  it("rounds the approximate notice to whole meters", () => {
+    expect(approxMeters("approximate", 200.4)).toBe(200);
+    expect(approxMeters("approximate", 30)).toBeNull();
+    expect(approxMeters("written", 200)).toBe(200);
+    expect(approxMeters("written", null)).toBeNull();
+    expect(approxMeters("none", 200)).toBeNull();
+    expect(formatApproxNotice("Aproximada (±{m} m).", 200)).toBe("Aproximada (±200 m).");
   });
 });
 

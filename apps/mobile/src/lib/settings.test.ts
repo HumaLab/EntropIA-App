@@ -138,13 +138,31 @@ describe("automatic correction settings (S9e)", () => {
 });
 
 describe("neural processing settings (T6 S7 phase-1c)", () => {
+  it("normalizes a stored legacy advanced mode to smart", async () => {
+    const { parseMlMode } = await import("./settings");
+    expect(parseMlMode("advanced")).toBe("smart");
+  });
+
+  it("loads a stored legacy advanced mode as smart", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "ml.mode") return Promise.resolve("advanced");
+      return Promise.resolve(null);
+    });
+    await expect(loadMlSettings()).resolves.toEqual({
+      mode: "smart",
+      docOrientation: true,
+      pageCorners: true,
+    });
+  });
+
   it("parses the ml mode with classic as fallback", async () => {
     const { parseMlMode } = await import("./settings");
     expect(parseMlMode(null)).toBe("classic");
     expect(parseMlMode(undefined)).toBe("classic");
     expect(parseMlMode("classic")).toBe("classic");
     expect(parseMlMode("smart")).toBe("smart");
-    expect(parseMlMode("advanced")).toBe("advanced");
     expect(parseMlMode("turbo")).toBe("classic");
     expect(parseMlMode("")).toBe("classic");
   });

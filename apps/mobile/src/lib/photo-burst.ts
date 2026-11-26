@@ -11,17 +11,31 @@
  */
 
 import type { DocumentSession } from "./capture";
-import { parseCaptureLocation, type CaptureLocation, type Coordinates } from "./gps";
-import { sessionCoordsList, sessionTakenAtList } from "./gps";
+import {
+  approxMeters,
+  gpsNoticeForShot,
+  parseCaptureLocation,
+  sessionAccuraciesList,
+  sessionCoordsList,
+  sessionTakenAtList,
+  type CaptureLocation,
+  type Coordinates,
+} from "./gps";
 import { buildNewItemDefaults, type FichaSettings } from "./defaults";
 import type { Lang } from "./i18n";
 import type { Route } from "./router";
 
-/** One burst shot with its own location report, fix and shutter time. */
+/** One burst shot with its own location report, fix, accuracy and shutter time. */
 export interface BurstShot {
   path: string;
   location: CaptureLocation;
   coords: Coordinates | null;
+  /**
+   * S6 coarse fallback: horizontal accuracy (m), or null when precise,
+   * missing, or the native predates the accuracy channel. GPS off
+   * always yields null.
+   */
+  accuracyM: number | null;
   /** Shutter-press epoch ms; null on older natives (falls back to the return time). */
   takenAtMs: number | null;
 }
@@ -36,11 +50,13 @@ export function burstShotsFromSession(
 ): BurstShot[] {
   const paths = session.paths ?? [];
   const coordsList = sessionCoordsList(session, gpsEnabled);
+  const accuracies = sessionAccuraciesList(session, gpsEnabled);
   const takenAtList = sessionTakenAtList(session);
   return paths.map((path, index) => ({
     path,
     location: parseCaptureLocation(session, index),
     coords: coordsList[index] ?? null,
+    accuracyM: accuracies[index] ?? null,
     takenAtMs: takenAtList[index] ?? null,
   }));
 }
@@ -69,6 +85,12 @@ export interface BurstRegisterResult {
   failed: number;
   /** True when GPS was on and any shot missed its fix. */
   noFix: boolean;
+  /**
+   * S6 coarse fallback: worst (max) approximate accuracy in whole
+   * meters across shots with a known coarse fix; null when no shot is
+   * approximate.
+   */
+  approxAccuracyM: number | null;
 }
 
 /**
@@ -104,7 +126,16 @@ export async function createPhotoBurstItems(
   }));
   const itemIds: string[] = [];
   let failed = 0;
-  const noFix = gpsEnabled && shots.some((shot) => shot.location === "none");
+  const noFix =
+    gpsEnabled &&
+    shots.some((shot) => gpsNoticeForShot(gpsEnabled, shot.location, shot.accuracyM) === "none");
+  let approxAccuracyM: number | null = null;
+  for (const shot of shots) {
+    const meters = approxMeters(shot.location, shot.accuracyM);
+    if (meters !== null && (approxAccuracyM === null || meters > approxAccuracyM)) {
+      approxAccuracyM = meters;
+    }
+  }
   for (const shot of shots) {
     try {
       // Each item keeps its own shutter time (minute-precision ficha
@@ -136,7 +167,7 @@ export async function createPhotoBurstItems(
   if (itemIds.length === 0 && shots.length > 0) {
     throw new Error("No se pudo guardar la ráfaga");
   }
-  return { itemIds, failed, noFix };
+  return { itemIds, failed, noFix, approxAccuracyM };
 }
 
 /**

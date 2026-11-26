@@ -7,6 +7,13 @@ import { burstReturnRoute, burstShotsFromSession, createPhotoBurstItems } from "
 import { captureFirstPhotos } from "./first-capture";
 import { sessionCoordsList } from "./gps";
 import { formatLocalDateTime } from "./defaults";
+import type { DocumentSession } from "./capture";
+
+/** Newer natives report `approximate` + accuracies; `capture.ts` types are
+ * frozen, so tests cast the wire shape (extra keys survive at runtime). */
+function wireSession(raw: unknown): DocumentSession {
+  return raw as unknown as DocumentSession;
+}
 
 describe("R11 photo burst session shape", () => {
   it("builds one shot per path with per-shot location and coords", () => {
@@ -24,9 +31,10 @@ describe("R11 photo burst session shape", () => {
       path: "/a.jpg",
       location: "written",
       coords: { latitude: -34.90569, longitude: -56.16447 },
+      accuracyM: null,
       takenAtMs: null,
     });
-    expect(shots[1]).toEqual({ path: "/b.jpg", location: "none", coords: null, takenAtMs: null });
+    expect(shots[1]).toEqual({ path: "/b.jpg", location: "none", coords: null, accuracyM: null, takenAtMs: null });
   });
 
   it("never yields coordinates with GPS off", () => {
@@ -149,6 +157,72 @@ describe("R11 burst items flow (N shots -> N items)", () => {
       screen: "batch",
       batchId: "batch-1",
     });
+  });
+});
+
+/** Minimal burst pipeline: every shot registers, nothing auto-corrects. */
+function burstDeps(nextId: () => string) {
+  return {
+    now: () => new Date("2026-11-24T17:05:00"),
+    appLang: "es" as const,
+    loadDefaultsForm: async () => ({
+      name: "",
+      coverage: "",
+      language: "",
+      source: "",
+      rights: "",
+    }),
+    createItem: async () => ({ id: nextId() }),
+    registerFile: async () => undefined,
+    enqueueAutoCorrect: () => undefined,
+  };
+}
+
+describe("approximate fixes (S6 coarse fallback)", () => {
+  it("carries per-shot accuracy, nulling garbage and GPS-off values", () => {
+    const shots = burstShotsFromSession(
+      wireSession({
+        paths: ["/a.jpg", "/b.jpg", "/c.jpg"],
+        locations: ["approximate", "written", "none"],
+        accuracies: [200, 30, null],
+      }),
+      true,
+    );
+    expect(shots.map((shot) => shot.accuracyM)).toEqual([200, 30, null]);
+
+    const off = burstShotsFromSession(
+      wireSession({
+        paths: ["/a.jpg"],
+        locations: ["approximate"],
+        accuracies: [200],
+      }),
+      false,
+    );
+    expect(off[0].accuracyM).toBeNull();
+  });
+
+  it("reports the worst approximate accuracy without a no-fix", async () => {
+    let created = 0;
+    const session = wireSession({
+      paths: ["/a.jpg", "/b.jpg"],
+      locations: ["approximate", "written"],
+      accuracies: [250.4, 20],
+    });
+    const result = await createPhotoBurstItems("batch-1", session, true, burstDeps(() => `item-${created++}`));
+    expect(result.noFix).toBe(false);
+    expect(result.approxAccuracyM).toBe(250);
+  });
+
+  it("keeps the no-fix banner when a shot has no fix at all", async () => {
+    let created = 0;
+    const session = wireSession({
+      paths: ["/a.jpg", "/b.jpg"],
+      locations: ["approximate", "none"],
+      accuracies: [120, null],
+    });
+    const result = await createPhotoBurstItems("batch-1", session, true, burstDeps(() => `item-${created++}`));
+    expect(result.noFix).toBe(true);
+    expect(result.approxAccuracyM).toBe(120);
   });
 });
 

@@ -19,7 +19,14 @@
     needsReplaceConfirm,
     onAutoCorrectDone,
   } from "./auto-correct";
-  import { parseCaptureLocation } from "./gps";
+  import {
+    approxMeters,
+    formatApproxNotice,
+    gpsNoticeForShot,
+    parseCaptureLocation,
+    photoAccuracy,
+    sessionAccuraciesList,
+  } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
@@ -216,10 +223,30 @@
         void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
       }
       if (gpsEnabled) {
-        const missing = session.paths.some(
-          (_, index) => parseCaptureLocation(session, index) === "none",
+        // «sin señal» wins over the milder approximate notice: any
+        // shot with no fix shows the no-fix banner, else the worst
+        // approximate meters across the coarse shots.
+        const accuracies = sessionAccuraciesList(session, gpsEnabled);
+        const notices = session.paths.map((_, index) =>
+          gpsNoticeForShot(
+            gpsEnabled,
+            parseCaptureLocation(session, index),
+            accuracies[index] ?? null,
+          ),
         );
-        if (missing) gpsNotice = s.gpsNoFixNotice;
+        if (notices.includes("none")) {
+          gpsNotice = s.gpsNoFixNotice;
+        } else {
+          let worst: number | null = null;
+          for (let index = 0; index < session.paths.length; index++) {
+            const meters = approxMeters(
+              parseCaptureLocation(session, index),
+              accuracies[index] ?? null,
+            );
+            if (meters !== null && (worst === null || meters > worst)) worst = meters;
+          }
+          if (worst !== null) gpsNotice = formatApproxNotice(s.gpsApproxNotice, worst);
+        }
       }
       await refresh();
     } catch (failure) {
@@ -241,8 +268,16 @@
       const page = await addPage(item.id, photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "document", pageId: page.pageId });
-      if (gpsEnabled && parseCaptureLocation(photo) === "none") {
-        gpsNotice = s.gpsNoFixNotice;
+      if (gpsEnabled) {
+        const accuracyM = photoAccuracy(photo, gpsEnabled);
+        const status = parseCaptureLocation(photo);
+        const notice = gpsNoticeForShot(gpsEnabled, status, accuracyM);
+        if (notice === "none") {
+          gpsNotice = s.gpsNoFixNotice;
+        } else {
+          const meters = approxMeters(status, accuracyM);
+          if (meters !== null) gpsNotice = formatApproxNotice(s.gpsApproxNotice, meters);
+        }
       }
       await refresh();
     } catch (failure) {

@@ -746,6 +746,7 @@ object ImageEdit {
       exif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, null)
       exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, null)
       exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, null)
+      exif.setAttribute(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, null)
       exif.setAttribute(ExifInterface.TAG_GPS_TIMESTAMP, null)
       exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, null)
       exif.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, null)

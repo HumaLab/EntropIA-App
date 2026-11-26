@@ -27,6 +27,7 @@
   } from "./lib/settings";
   import { buildNewItemDefaults } from "./lib/defaults";
   import { currentLocation, thumbnailPhoto } from "./lib/capture";
+  import { formatApproxNotice } from "./lib/gps";
   import {
     bulkNoticeKey,
     formatBulkDeletedNotice,
@@ -453,7 +454,13 @@
   async function createCaptureItem(
     batchId: string,
     itemType: "document" | "photo" | "interview",
-  ): Promise<{ route: Route | null; noFix: boolean; partialError: boolean }> {
+  ): Promise<{
+    route: Route | null;
+    noFix: boolean;
+    /** S6 coarse fallback: worst approximate meters, or null when no shot is approximate. */
+    approxAccuracyM: number | null;
+    partialError: boolean;
+  }> {
     // Capture first: a document or photo record is created only when the
     // camera returned at least one image, so a cancelled shot leaves no
     // empty item behind. The GPS setting travels on this first capture
@@ -472,11 +479,13 @@
       rights: "",
     }));
     let noFix = false;
+    let approxAccuracyM: number | null = null;
     if (itemType === "document") {
       const first = await captureFirstDocument();
       if (first.paths.length === 0)
-        return { route: null, noFix: false, partialError: false };
+        return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       noFix = first.noFix;
+      approxAccuracyM = first.approxAccuracyM;
       // A document is dated by its first page's own shutter time.
       const docCapturedAt = documentCapturedAt(first.session, now);
       const defaults = buildNewItemDefaults({
@@ -499,7 +508,12 @@
         // S9d: background correction, never blocking the camera flow.
         void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
       }
-      return { route: { screen: "document", itemId: item.id }, noFix, partialError: false };
+      return {
+        route: { screen: "document", itemId: item.id },
+        noFix,
+        approxAccuracyM,
+        partialError: false,
+      };
     }
     if (itemType === "photo") {
       // R11 S11 burst: the camera stays open and «Listo» returns every
@@ -508,7 +522,7 @@
       // «Volver a sacar» (inside the item screens) stays single-shot.
       const first = await captureFirstPhotos();
       if (first.paths.length === 0)
-        return { route: null, noFix: false, partialError: false };
+        return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       const burst = await createPhotoBurstItems(batchId, first.session, first.gpsEnabled, {
         now: () => now,
         appLang,
@@ -521,12 +535,14 @@
         },
       });
       noFix = burst.noFix;
+      approxAccuracyM = burst.approxAccuracyM;
       if (burst.itemIds.length === 0) {
         throw new Error("burst-empty");
       }
       return {
         route: burstReturnRoute(batchId, burst.itemIds),
         noFix,
+        approxAccuracyM,
         partialError: burst.failed > 0,
       };
     }
@@ -549,7 +565,12 @@
       defaults.participants.length > 0 ? JSON.stringify(defaults.participants) : undefined,
       undefined,
     );
-    return { route: { screen: "interview", itemId: item.id }, noFix, partialError: false };
+    return {
+      route: { screen: "interview", itemId: item.id },
+      noFix,
+      approxAccuracyM,
+      partialError: false,
+    };
   }
 
   async function submitNewItem(
@@ -563,6 +584,8 @@
     try {
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
+      else if (created.approxAccuracyM !== null)
+        captureNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);
       if (created.partialError) batchError = s.burstPartialError;
       if (created.route) go(created.route);
     } catch (error) {
@@ -605,6 +628,8 @@
       const batchId = await ensureQuickBatch();
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) quickNotice = s.gpsNoFixNotice;
+      else if (created.approxAccuracyM !== null)
+        quickNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);
       if (created.partialError) quickError = s.burstPartialError;
       if (created.route) go(created.route);
     } catch (error) {

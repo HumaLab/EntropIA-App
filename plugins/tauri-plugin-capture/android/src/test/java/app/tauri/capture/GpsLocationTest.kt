@@ -132,6 +132,8 @@ class GpsLocationTest {
 
   @Test
   fun `usable fix prefers freshest precise fix over fresher coarse one`() {
+    // S6 coarse fallback: a 200 m fix is no longer precise, but it is an
+    // honest approximate write (recorded with its accuracy), never "none".
     val now = 6_000_000L
     val precise = fix(now - 60_000L, "gps")
     val coarseFresh = GpsLocation.Fix(
@@ -142,8 +144,10 @@ class GpsLocationTest {
       accuracyM = 200f
     )
     assertEquals(precise, GpsLocation.chooseUsableFix(now, listOf(precise, coarseFresh)))
-    assertFalse(GpsLocation.shouldWriteLocation(true, coarseFresh, now))
-    assertEquals("none", GpsLocation.locationStatus(true, coarseFresh, now))
+    assertEquals(precise, GpsLocation.chooseBestFix(now, listOf(precise, coarseFresh)))
+    assertFalse(GpsLocation.isUsableFix(coarseFresh, now))
+    assertTrue(GpsLocation.shouldWriteLocation(true, coarseFresh, now))
+    assertEquals("approximate", GpsLocation.locationStatus(true, coarseFresh, now))
   }
 
   @Test
@@ -235,5 +239,130 @@ class GpsLocationTest {
     assertFalse(GpsLocation.isFixCoord(Double.NaN))
     assertEquals(-34.90569, GpsLocation.coordOrNaN(-34.90569), 0.0)
     assertTrue(GpsLocation.coordOrNaN(null).isNaN())
+  }
+
+  // ----------------------------------------------------------------
+  // S6 coarse fallback (honest indoors fix): precise-first, else the
+  // best fix within the session age with accuracy up to 500 m, its
+  // accuracy recorded. RED: none of this exists yet.
+  // ----------------------------------------------------------------
+
+  private fun coarseFix(timeMs: Long, accuracyM: Float, provider: String = "network"): GpsLocation.Fix {
+    return GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = timeMs,
+      provider = provider,
+      accuracyM = accuracyM
+    )
+  }
+
+  @Test
+  fun `coarse fix within cap is a distinct approximate tier`() {
+    val now = 7_000_000L
+    val coarse = coarseFix(now - 1_000L, 200f)
+    assertEquals(GpsLocation.FixTier.COARSE, GpsLocation.fixTier(coarse, now))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(fix(now - 1_000L, "gps"), now))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(coarseFix(now - 1_000L, 50f), now))
+  }
+
+  @Test
+  fun `coarse tier rejects beyond cap stale or unknown accuracy`() {
+    val now = 7_000_000L
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(coarseFix(now - 1_000L, 500.1f), now))
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(coarseFix(now - 1_000L, 500f).copy(timestampMs = now - 120_001L), now))
+    assertEquals(
+      GpsLocation.FixTier.UNUSABLE,
+      GpsLocation.fixTier(GpsLocation.Fix(latitude = -34.9, longitude = -56.1, timestampMs = now - 1_000L, provider = "network", accuracyM = null), now)
+    )
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(coarseFix(now - 1_000L, -5f), now))
+    assertEquals(GpsLocation.FixTier.COARSE, GpsLocation.fixTier(coarseFix(now - 1_000L, 500f), now))
+  }
+
+  @Test
+  fun `fused provider is accuracy gated like any non-gps provider`() {
+    val now = 7_000_000L
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(coarseFix(now - 1_000L, 30f, "fused"), now))
+    assertEquals(GpsLocation.FixTier.COARSE, GpsLocation.fixTier(coarseFix(now - 1_000L, 200f, "fused"), now))
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(coarseFix(now - 1_000L, 800f, "fused"), now))
+  }
+
+  @Test
+  fun `best fix is precise first then freshest coarse`() {
+    val now = 8_000_000L
+    val precise = fix(now - 60_000L, "gps")
+    val coarseFresh = coarseFix(now - 1_000L, 200f)
+    assertEquals(precise, GpsLocation.chooseBestFix(now, listOf(precise, coarseFresh)))
+    assertEquals(coarseFresh, GpsLocation.chooseBestFix(now, listOf(coarseFresh)))
+    val coarseOlder = coarseFix(now - 50_000L, 120f)
+    assertEquals(coarseFresh, GpsLocation.chooseBestFix(now, listOf(coarseOlder, coarseFresh)))
+    assertEquals(null, GpsLocation.chooseBestFix(now, listOf(coarseFix(now - 1_000L, 800f))))
+    assertEquals(null, GpsLocation.chooseBestFix(now, listOf(null, null)))
+  }
+
+  @Test
+  fun `location status is three state precise approximate none`() {
+    val now = 8_000_000L
+    assertEquals("written", GpsLocation.locationStatus(true, fix(now - 1_000L, "gps"), now))
+    assertEquals("approximate", GpsLocation.locationStatus(true, coarseFix(now - 1_000L, 200f), now))
+    assertEquals("none", GpsLocation.locationStatus(true, coarseFix(now - 1_000L, 800f), now))
+    assertEquals("none", GpsLocation.locationStatus(true, null, now))
+    assertEquals("none", GpsLocation.locationStatus(false, coarseFix(now - 1_000L, 200f), now))
+  }
+
+  @Test
+  fun `shouldWriteLocation covers precise and coarse never stale or off`() {
+    val now = 8_000_000L
+    assertTrue(GpsLocation.shouldWriteLocation(true, fix(now - 1_000L, "gps"), now))
+    assertTrue(GpsLocation.shouldWriteLocation(true, coarseFix(now - 1_000L, 200f), now))
+    assertFalse(GpsLocation.shouldWriteLocation(true, coarseFix(now - 1_000L, 800f), now))
+    assertFalse(GpsLocation.shouldWriteLocation(true, coarseFix(now - 500_000L, 200f), now))
+    assertFalse(GpsLocation.shouldWriteLocation(false, coarseFix(now - 1_000L, 200f), now))
+  }
+
+  @Test
+  fun `session cache retains a coarse fix when nothing precise exists`() {
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 20_000_000L
+    val coarse = coarseFix(wall - 5_000L, 200f)
+    cache.offer("network", coarse, elapsedMs = 1_000L, wallMs = wall)
+    assertEquals(coarse, cache.currentFix(elapsedMs = 2_000L, wallMs = wall))
+    assertEquals("approximate", GpsLocation.locationStatus(true, cache.currentFix(elapsedMs = 2_000L, wallMs = wall), wall))
+  }
+
+  @Test
+  fun `session cache never lets a coarse delivery evict a precise fix`() {
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 20_000_000L
+    val precise = fix(wall - 30_000L, "gps")
+    cache.offer("gps", precise, elapsedMs = 1_000L, wallMs = wall)
+    cache.offer("network", coarseFix(wall - 1_000L, 200f), elapsedMs = 2_000L, wallMs = wall)
+    assertEquals(precise, cache.currentFix(elapsedMs = 3_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache precise delivery replaces a coarse fix`() {
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 20_000_000L
+    cache.offer("network", coarseFix(wall - 20_000L, 200f), elapsedMs = 1_000L, wallMs = wall)
+    val precise = fix(wall - 1_000L, "gps")
+    cache.offer("gps", precise, elapsedMs = 2_000L, wallMs = wall)
+    assertEquals(precise, cache.currentFix(elapsedMs = 3_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache rejects beyond cap unknown or session stale coarse fixes`() {
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 20_000_000L
+    cache.offer("network", coarseFix(wall - 1_000L, 800f), elapsedMs = 1_000L, wallMs = wall)
+    assertEquals(null, cache.currentFix(elapsedMs = 2_000L, wallMs = wall))
+    cache.offer(
+      "network",
+      GpsLocation.Fix(latitude = -34.9, longitude = -56.1, timestampMs = wall - 1_000L, provider = "network", accuracyM = null),
+      elapsedMs = 3_000L, wallMs = wall
+    )
+    assertEquals(null, cache.currentFix(elapsedMs = 4_000L, wallMs = wall))
+    cache.offer("network", coarseFix(wall - 61_000L, 200f), elapsedMs = 5_000L, wallMs = wall)
+    assertEquals(null, cache.currentFix(elapsedMs = 66_001L, wallMs = wall))
   }
 }

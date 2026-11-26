@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -97,6 +99,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     // parallel to `paths`; each shot's own time for per-item
     // `captured_at`. Absent on older natives (caller falls back).
     const val EXTRA_TAKEN_AT = "taken_at"
+    /** Log tag for per-shot GPS diagnostics (provider/accuracy/age/decision, never coordinates). */
+    const val GPS_LOG_TAG = "EntropiaGps"
 
     /** JPEG quality for every capture (phase-0 pending item: ~90). */
     const val JPEG_QUALITY = 90
@@ -124,13 +128,17 @@ class CameraXCaptureActivity : AppCompatActivity() {
   // captured_at. Never fabricated: older natives omit the extra and
   // the caller falls back to the session-return time.
   private var sessionTakenAt: ArrayList<Long>? = null
+  // Accuracy (m) of the fix written into each shot, NaN when unknown or
+  // no fix; forwarded so the app can say «aproximada (±N m)».
+  private var sessionAccuracies: ArrayList<Double>? = null
   private var gpsEnabled = false
   private var locationManager: LocationManager? = null
   private var locationListener: LocationListener? = null
   // P33 session cache: every delivery/seed is stamped on the
-  // monotonic arrival clock; a coarse delivery never evicts a usable
-  // fix and GPS-stack clock skew never voids one. Each shot reads the
-  // freshest fix within 60 s; older reads yield no location + banner.
+  // monotonic arrival clock; a coarse delivery never evicts a precise
+  // cached fix and GPS-stack clock skew never voids one. Each shot reads
+  // the precise-first best fix within 60 s (approximate up to 500 m with
+  // recorded accuracy); only with no fix at all it yields no location.
   private val fixCache = GpsLocation.GpsSessionCache()
   private var shutterInner: View? = null
   private var shutterTouch: View? = null
@@ -173,6 +181,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
       sessionLatitudes = arrayListOf()
       sessionLongitudes = arrayListOf()
       sessionTakenAt = arrayListOf()
+      sessionAccuracies = arrayListOf()
     } else if (outputPath.isNullOrEmpty()) {
       fail("Falta la ruta de salida")
       return
@@ -480,10 +489,14 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * LocationManager only (GPS + NETWORK); never Play services.
-   * Precise location requires FINE: without it no fix is accepted.
-   * GPS_PROVIDER fixes are always precise; any other provider only
-   * counts when its accuracy is ≤ 50 m (see [GpsLocation.isUsableFix]).
+   * LocationManager only (GPS + NETWORK + FUSED on API 31+); never Play
+   * services. Precise location requires FINE: without it no fix is
+   * collected at all. GPS_PROVIDER fixes are always precise; any other
+   * provider (NETWORK, FUSED) is accuracy-gated in [GpsLocation]:
+   * precise at <= 50 m, an honest approximate write up to 500 m.
+   * Indoors GPS never fixes while NETWORK/coarse fixes keep arriving:
+   * without the FUSED listener and the coarse tier every such shot read
+   * "none" with the switch on (the Play-build "sin señal" banner).
    */
   private fun startLocationUpdates() {
     try {
@@ -519,17 +532,24 @@ class CameraXCaptureActivity : AppCompatActivity() {
       }
       locationListener = listener
       val providers = try { lm.allProviders } catch (_: Exception) { emptyList<String>() }
-      if (providers.contains(LocationManager.GPS_PROVIDER)) {
+      val wanted = mutableListOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+      // AOSP FUSED_PROVIDER ("fused") exists from API 31: prefer the
+      // platform fusion when available instead of raw GPS-or-network.
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        providers.contains(GpsLocation.FUSED_PROVIDER)
+      ) {
+        wanted.add(GpsLocation.FUSED_PROVIDER)
+      }
+      for (provider in wanted) {
+        if (!providers.contains(provider)) continue
         try {
-          lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+          lm.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
         } catch (_: Exception) {
         }
       }
-      if (providers.contains(LocationManager.NETWORK_PROVIDER)) {
-        try {
-          lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
-        } catch (_: Exception) {
-        }
+      try {
+        Log.i(GPS_LOG_TAG, "listeners requested=" + wanted.joinToString(",") + " available=" + providers.joinToString(","))
+      } catch (_: Exception) {
       }
       seedLastKnown(lm, providers)
     } catch (_: Exception) {
@@ -542,9 +562,14 @@ class CameraXCaptureActivity : AppCompatActivity() {
    * call) the listener restarts AND the seeds refresh, so the next
    * shot reads a bounded-age fix instead of a voided cache. An
    * hours-old seed never qualifies (wall sanity in [GpsLocation]).
+   * Seeds every requested provider (GPS + NETWORK + FUSED on API 31+)
+   * under the same precise/coarse bounds as live deliveries, so the
+   * first shots already have a fix before any delivery arrives.
    */
   private fun seedLastKnown(lm: LocationManager, providers: List<String>) {
-    for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+    val wanted = mutableListOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wanted.add(GpsLocation.FUSED_PROVIDER)
+    for (provider in wanted) {
       try {
         if (!providers.contains(provider)) continue
         val last = lm.getLastKnownLocation(provider) ?: continue
@@ -590,6 +615,29 @@ class CameraXCaptureActivity : AppCompatActivity() {
       }
     } catch (_: Exception) {
       null
+    }
+  }
+
+  /**
+   * Per-shot GPS diagnostics under "EntropiaGps": provider, horizontal
+   * accuracy, wall age and the write decision. Never logs coordinates
+   * (privacy): lat/lon stay out of logcat.
+   */
+  private fun logShotDecision(fix: GpsLocation.Fix?, nowMs: Long) {
+    try {
+      val decision = GpsLocation.locationStatus(gpsEnabled, fix, nowMs)
+      if (fix == null) {
+        Log.i(GPS_LOG_TAG, "shot decision=" + decision + " provider=none")
+        return
+      }
+      val accuracy = try {
+        fix.accuracyM?.let { if (it.isFinite() && it >= 0f) kotlin.math.round(it).toString() else "unknown" } ?: "unknown"
+      } catch (_: Exception) {
+        "unknown"
+      }
+      val wallAgeMs = nowMs - fix.timestampMs
+      Log.i(GPS_LOG_TAG, "shot decision=" + decision + " provider=" + fix.provider + " accuracyM=" + accuracy + " wallAgeMs=" + wallAgeMs)
+    } catch (_: Exception) {
     }
   }
 
@@ -662,6 +710,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
           val now = System.currentTimeMillis()
           val fix = if (gpsEnabled) currentFix() else null
+          logShotDecision(fix, now)
           if (!CameraCapture.postProcessCapture(file, gpsEnabled, fix, now)) {
             try { file.delete() } catch (_: Exception) {}
             Logger.error("CameraX session page failed post-processing")
@@ -676,6 +725,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
           // S6 provenance: this shot's own capture time for
           // per-item captured_at (forwarded as EXTRA_TAKEN_AT).
           sessionTakenAt?.add(now)
+          sessionAccuracies?.add(fix?.accuracyM?.toDouble() ?: Double.NaN)
           val count = sessionPaths?.size ?: 0
           // Non-blocking confirmation: thumbnail + count, camera stays open.
           updateThumb(file.absolutePath, count)
@@ -697,17 +747,20 @@ class CameraXCaptureActivity : AppCompatActivity() {
     val latitudes = sessionLatitudes ?: arrayListOf()
     val longitudes = sessionLongitudes ?: arrayListOf()
     val takenAt = sessionTakenAt ?: arrayListOf()
+    val accuracies = sessionAccuracies ?: arrayListOf()
     sessionPaths = null
     sessionLocations = null
     sessionLatitudes = null
     sessionLongitudes = null
     sessionTakenAt = null
+    sessionAccuracies = null
     stopLocationUpdates()
     intent.putStringArrayListExtra(EXTRA_OUTPUT_PATHS, ArrayList(paths))
     intent.putStringArrayListExtra(EXTRA_LOCATIONS, ArrayList(locations))
     intent.putExtra(EXTRA_LATITUDES, latitudes.toDoubleArray())
     intent.putExtra(EXTRA_LONGITUDES, longitudes.toDoubleArray())
     intent.putExtra(EXTRA_TAKEN_AT, takenAt.toLongArray())
+    intent.putExtra(BurstCapture.ACCURACIES_EXTRA, accuracies.toDoubleArray())
     setResult(RESULT_OK, intent)
     finish()
   }
@@ -740,6 +793,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
           val now = System.currentTimeMillis()
           val fix = if (gpsEnabled) currentFix() else null
+          logShotDecision(fix, now)
           if (!CameraCapture.postProcessCapture(File(outputPath), gpsEnabled, fix, now)) {
             fail("No se pudo tomar la foto")
             return
@@ -749,6 +803,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
           if (fix != null) {
             intent.putExtra(EXTRA_LATITUDE, fix.latitude)
             intent.putExtra(EXTRA_LONGITUDE, fix.longitude)
+            fix.accuracyM?.let { intent.putExtra(BurstCapture.ACCURACY_EXTRA, it.toDouble()) }
           }
           stopLocationUpdates()
           setResult(RESULT_OK, intent)
@@ -775,6 +830,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     sessionLatitudes = null
     sessionLongitudes = null
     sessionTakenAt = null
+    sessionAccuracies = null
     stopLocationUpdates()
     intent.putExtra(EXTRA_ERROR, message)
     setResult(RESULT_CANCELED, intent)
@@ -797,6 +853,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
       sessionLatitudes = null
       sessionLongitudes = null
       sessionTakenAt = null
+      sessionAccuracies = null
     }
     super.onDestroy()
   }
