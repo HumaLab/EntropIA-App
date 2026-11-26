@@ -10,7 +10,7 @@
  * the Settings hint re-derives from the same entries on return.
  */
 
-import { isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+import { CORNER_MODEL_ID, isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
 /**
  * R2-007 single source for the Settings hint: true only when the
@@ -19,6 +19,16 @@ import { isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 export function isOrientationInstalled(entries: ModelInfo[]): boolean {
   return entries.some(
     (entry) => entry.id === ORIENTATION_MODEL_ID && isModelUsable(entry),
+  );
+}
+
+/**
+ * T5/T6 single source for the Settings hint: true only when the
+ * page-corner entry is installed (usable for inference).
+ */
+export function isCornerInstalled(entries: ModelInfo[]): boolean {
+  return entries.some(
+    (entry) => entry.id === CORNER_MODEL_ID && isModelUsable(entry),
   );
 }
 

@@ -44,6 +44,29 @@ EntropIA App is MIT-licensed. This file lists third-party source code copied or 
   bundled). None applies to the copied files, so no NOTICE text is
   reproduced beyond this record.
 
+### MakeACopy DocQuad pre/post-processing (Kotlin port)
+
+- Upstream: https://github.com/egdels/makeacopy, commit
+  `a72a7cfd9edeec888f6d02efad4f74790fc80777` (2026-11-20).
+- License: Apache-2.0 (header kept in the ported file, modification
+  noted there per Apache-2.0 §4(b)).
+- Upstream paths:
+  `app/src/main/java/de/schliweb/makeacopy/ml/corners/DocQuadDetector.java`,
+  `.../ml/docquad/DocQuadPostprocessor.java`,
+  `.../ml/docquad/DocQuadLetterbox.java`,
+  `.../ml/docquad/DocQuadScore.java`,
+  `.../ml/docquad/DocQuadOrtRunner.java`.
+- Local path:
+  `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/DocQuadDetector.kt`
+  (modified Kotlin port: pure-Kotlin ARGB preprocessing, no
+  Bitmap/Canvas, JVM-testable; inference through the shared
+  `OnnxEngine` instead of the Android-bound runner; output in
+  normalized detection-frame coordinates for the P4 hull policy).
+- Upstream `NOTICE` checked at the pinned commit: same record as
+  above (OpenCV, ONNX Runtime build-time submodule, Noto fonts —
+  none used by these files), so no NOTICE text is reproduced beyond
+  this record.
+
 ## Runtime-downloaded AI models (not bundled)
 
 These weights are never copied into this repository or the APK. The app
@@ -61,6 +84,25 @@ under `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/`
   https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE.
 - Used by: the optional INTELLIGENT-mode page-orientation classifier. The
   app keeps all its features without this model.
+
+### DocQuadNet-256 (page corners)
+
+- Upstream: https://github.com/egdels/makeacopy, commit
+  `a72a7cfd9edeec888f6d02efad4f74790fc80777` (pinned raw URL:
+  `.../raw/a72a7cfd9edeec888f6d02efad4f74790fc80777/app/src/main/assets/docquad/docquadnet256_trained_opset17.ort`).
+- File: `docquadnet256_trained_opset17.ort` (13 404 960 bytes, sha256
+  `f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a`,
+  verified by download on 2026-11-26).
+- License: Apache-2.0 for code and weights; license text at
+  https://github.com/egdels/makeacopy/blob/main/LICENSE.
+- Copyright: © 2026 Christian Kierdorf / MakeACopy.
+- Training data (per the upstream NOTICE, none of it redistributed
+  here): UVDoc (MIT), SmartDoc 2015 (CC-BY-4.0), CORD (CC-BY-4.0) and
+  DTD (no explicit license text in the original distribution); the
+  weights were trained from scratch (no pretrained backbone).
+- Used by: the optional INTELLIGENT-mode page-corner model behind the
+  `ml.pageCorners` toggle (Smart/Advanced P4 hull-agreement policy).
+  The app keeps all its features without this model.
 
 ## Dependencies
 

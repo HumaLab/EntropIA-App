@@ -157,6 +157,14 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
     expect(parseMlDocOrientation("false")).toBe(false);
   });
 
+  it("parses the page-corners toggle defaulting ON", async () => {
+    const { parseMlPageCorners } = await import("./settings");
+    expect(parseMlPageCorners(null)).toBe(true);
+    expect(parseMlPageCorners(undefined)).toBe(true);
+    expect(parseMlPageCorners("true")).toBe(true);
+    expect(parseMlPageCorners("false")).toBe(false);
+  });
+
   it("loads the stored mode and toggle with the documented defaults", async () => {
     const { loadMlSettings } = await import("./settings");
     invokeMock.mockImplementation((command: string) => {
@@ -166,6 +174,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
     await expect(loadMlSettings()).resolves.toEqual({
       mode: "classic",
       docOrientation: true,
+      pageCorners: true,
     });
   });
 
@@ -175,25 +184,32 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
       if (args.key === "ml.mode") return Promise.resolve("smart");
       if (args.key === "ml.docOrientation") return Promise.resolve("false");
+      if (args.key === "ml.pageCorners") return Promise.resolve("false");
       return Promise.resolve(null);
     });
     await expect(loadMlSettings()).resolves.toEqual({
       mode: "smart",
       docOrientation: false,
+      pageCorners: false,
     });
   });
 
   it("saves the mode and toggle under their own keys", async () => {
-    const { saveMlMode, saveMlDocOrientation } = await import("./settings");
+    const { saveMlMode, saveMlDocOrientation, saveMlPageCorners } = await import("./settings");
     invokeMock.mockResolvedValue(undefined);
     await saveMlMode("advanced");
     await saveMlDocOrientation(false);
+    await saveMlPageCorners(false);
     expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
       key: "ml.mode",
       value: "advanced",
     });
     expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
       key: "ml.docOrientation",
+      value: "false",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.pageCorners",
       value: "false",
     });
   });

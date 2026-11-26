@@ -242,6 +242,33 @@ pub struct AutoCorrectResult {
     /// Raw neural vote: max-class probability of that vote.
     #[serde(default)]
     pub orientation_neural_probability: Option<f64>,
+    /// T5/T6 S5-S6/D8 corner provenance: which engine decided the
+    /// corners (`"classic+model-hull"` when the hull of the classic
+    /// and model quads applied, else `"none"`), plus the corner
+    /// model id/version/sha256, its confidence and the quad
+    /// IoU(classic, model) the agreement gate read. The UI stores
+    /// them in the phone-local `edit_state.edit_json` under
+    /// `processing.corners`. Missing (None) on older natives and in
+    /// classic mode, where the merge keeps byte-identical output.
+    #[serde(default)]
+    pub corner_source: Option<String>,
+    #[serde(default)]
+    pub corner_model_id: Option<String>,
+    #[serde(default)]
+    pub corner_model_version: Option<String>,
+    #[serde(default)]
+    pub corner_model_sha256: Option<String>,
+    #[serde(default)]
+    pub corner_model_confidence: Option<f64>,
+    /// The `IoU` acronym keeps its capitals on the wire
+    /// (`cornerAgreementIoU`, like the Kotlin `put` and the TS key).
+    #[serde(default, rename = "cornerAgreementIoU")]
+    pub corner_agreement_iou: Option<f64>,
+    /// T5/T6 S6/D8: true when a corner model was present and ran on
+    /// the detection input, even when the vote lost (abstain, S6) or
+    /// inference failed (then the model fields stay missing).
+    #[serde(default)]
+    pub corner_consulted: Option<bool>,
 }
 
 /// T6 S7 phase-1c download tier: which capture mode may pull the model
@@ -983,8 +1010,34 @@ mod tests {
         assert_eq!(legacy.orientation_neural_consulted, None);
         assert_eq!(legacy.orientation_neural_rotation, None);
         assert_eq!(legacy.orientation_neural_probability, None);
+        assert_eq!(legacy.corner_source, None);
+        assert_eq!(legacy.corner_model_id, None);
+        assert_eq!(legacy.corner_consulted, None);
         let value = serde_json::to_value(&legacy).unwrap();
         assert!(value["orientationNeuralConsulted"].is_null());
+        assert!(value["cornerSource"].is_null());
+    }
+
+    #[test]
+    fn auto_correct_result_carries_corner_provenance() {
+        // T5/T6 S5-S6/D8: the corner provenance travels the bridge
+        // (Kotlin CapturePlugin -> Rust -> TS), applied hull or
+        // abstain alike: source + model + confidence + agreement +
+        // consulted flag.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0,"rotationDegrees":0,"orientationConfidence":0.0,"cornerSource":"classic+model-hull","cornerModelId":"docquadnet-256","cornerModelVersion":"a72a7cf","cornerModelSha256":"f0f2","cornerModelConfidence":0.9,"cornerAgreementIoU":0.92,"cornerConsulted":true}"#,
+        )
+        .unwrap();
+        assert_eq!(result.corner_source.as_deref(), Some("classic+model-hull"));
+        assert_eq!(result.corner_model_id.as_deref(), Some("docquadnet-256"));
+        assert_eq!(result.corner_model_version.as_deref(), Some("a72a7cf"));
+        assert_eq!(result.corner_model_sha256.as_deref(), Some("f0f2"));
+        assert_eq!(result.corner_model_confidence, Some(0.9));
+        assert_eq!(result.corner_agreement_iou, Some(0.92));
+        assert_eq!(result.corner_consulted, Some(true));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["cornerSource"], "classic+model-hull");
+        assert_eq!(value["cornerConsulted"], true);
     }
 
     #[test]

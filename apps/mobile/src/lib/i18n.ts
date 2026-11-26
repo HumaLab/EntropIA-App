@@ -268,11 +268,14 @@ export const es = {
   mlModeAdvancedHelp: "Suma los modelos avanzados (aún no hay ninguno).",
   mlOrientationLabel: "Orientación neuronal",
   mlOrientationHelp: "Solo vale en modo Inteligente o Avanzada: endereza la página con el modelo instalado.",
+  mlCornersLabel: "Bordes de la página",
+  mlCornersHelp:
+    "Bordes de la página: recorta solo cuando dos métodos coinciden; si dudan, conserva la foto entera.",
   modelsManage: "Gestionar modelos",
   modelsTitle: "Modelos",
   modelsBack: "Volver a Ajustes",
   modelsHintSmart:
-    "En modo Inteligente la orientación usa el modelo «Orientación de páginas». Descargalo para activar la mejora; sin él, la app corrige como siempre.",
+    "En modo Inteligente la orientación usa el modelo «Orientación de páginas» y los bordes el modelo «Bordes de la página». Descargalos para activar las mejoras; sin ellos, la app corrige como siempre.",
   modelDownload: "Descargar",
   modelCancel: "Cancelar",
   modelInstallFile: "Instalar desde archivo",
@@ -568,11 +571,14 @@ export const en: Strings = {
   mlModeAdvancedHelp: "Adds advanced models (none yet).",
   mlOrientationLabel: "Neural orientation",
   mlOrientationHelp: "Only applies in Smart or Advanced mode: straightens the page with the installed model.",
+  mlCornersLabel: "Page borders",
+  mlCornersHelp:
+    "Page borders: crops only when two methods agree; when in doubt, it keeps the whole photo.",
   modelsManage: "Manage models",
   modelsTitle: "Models",
   modelsBack: "Back to Settings",
   modelsHintSmart:
-    "In Smart mode orientation uses the “Page orientation” model. Download it to enable the improvement; without it, the app corrects as always.",
+    "In Smart mode orientation uses the “Page orientation” model and borders use the “Page borders” model. Download them to enable the improvements; without them, the app corrects as always.",
   modelDownload: "Download",
   modelCancel: "Cancel",
   modelInstallFile: "Install from file",

@@ -10,6 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 /** Catalog id of the page-orientation model (mirrors NeuralSettings). */
 export const ORIENTATION_MODEL_ID = "pp-lcnet-doc-ori";
 
+/** Catalog id of the page-corner model (mirrors NeuralSettings). */
+export const CORNER_MODEL_ID = "docquadnet-256";
+
 /** Integrity state of one catalog model on disk (mirrors ModelStatus). */
 export type ModelStatus = "installed" | "partial" | "notInstalled" | "corrupt";
 

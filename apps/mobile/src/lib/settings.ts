@@ -203,19 +203,32 @@ export function parseMlDocOrientation(raw: string | null | undefined): boolean {
   return raw !== "false";
 }
 
+/**
+ * T5/T6 S7 per-feature toggle for the neural page corners (default
+ * ON): only meaningful in Smart/Advanced mode with docquadnet-256
+ * installed (the P4 hull-agreement policy); Classic mode and a missing
+ * model behave exactly like today.
+ */
+export function parseMlPageCorners(raw: string | null | undefined): boolean {
+  return raw !== "false";
+}
+
 export interface MlSettings {
   mode: MlMode;
   docOrientation: boolean;
+  pageCorners: boolean;
 }
 
 export async function loadMlSettings(): Promise<MlSettings> {
-  const [mode, docOrientation] = await Promise.all([
+  const [mode, docOrientation, pageCorners] = await Promise.all([
     getSetting("ml.mode").catch(() => null),
     getSetting("ml.docOrientation").catch(() => null),
+    getSetting("ml.pageCorners").catch(() => null),
   ]);
   return {
     mode: parseMlMode(mode),
     docOrientation: parseMlDocOrientation(docOrientation),
+    pageCorners: parseMlPageCorners(pageCorners),
   };
 }
 
@@ -225,6 +238,10 @@ export async function saveMlMode(mode: MlMode): Promise<void> {
 
 export async function saveMlDocOrientation(on: boolean): Promise<void> {
   await setSetting("ml.docOrientation", on ? "true" : "false");
+}
+
+export async function saveMlPageCorners(on: boolean): Promise<void> {
+  await setSetting("ml.pageCorners", on ? "true" : "false");
 }
 
 /**

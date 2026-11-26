@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.capture.ml.DocOrientationClassifier
+import app.tauri.capture.ml.DocQuadDetector
 import app.tauri.capture.ml.ModelCatalog
 import app.tauri.capture.ml.ModelJobs
 import app.tauri.capture.ml.ModelStore
@@ -1558,13 +1559,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           // mode, the per-feature toggle, the ORT runtime and the
           // installed model all agree (NeuralSettings); anything else
           // passes null, i.e. the classic pipeline exactly like today.
+          // T5/T6 S5-S6: same gate for the page-corner model
+          // (`ml.pageCorners` + docquadnet-256); Classic mode and a
+          // missing model stay null, i.e. byte-identical to today.
           val orientationModel = neuralOrientationModel(invoke)
+          val cornerModel = neuralCornerModel(invoke)
           val result = AutoCorrect.correct(
             pixels, w, h, focalPx, refPixels, refW, refH,
-            orientationModel = orientationModel
+            orientationModel = orientationModel,
+            cornerModel = cornerModel
           )
           try {
-            if (orientationModel != null) scheduleNeuralRelease()
+            if (orientationModel != null || cornerModel != null) scheduleNeuralRelease()
           } catch (_: Exception) {
           }
           if (Thread.currentThread().isInterrupted) {
@@ -1627,6 +1633,22 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           if (result.orientationNeuralProbability != null) {
             ret.put("orientationNeuralProbability", result.orientationNeuralProbability)
           }
+          // T5/T6 S5-S6/D8 corner provenance for edit_state.edit_json
+          // (the TS side stores it under processing.corners). Classic
+          // mode and old TS callers just miss the keys (all optional).
+          ret.put("cornerSource", result.cornerSource)
+          if (result.cornerModelId != null) ret.put("cornerModelId", result.cornerModelId)
+          if (result.cornerModelVersion != null) {
+            ret.put("cornerModelVersion", result.cornerModelVersion)
+          }
+          if (result.cornerModelSha256 != null) {
+            ret.put("cornerModelSha256", result.cornerModelSha256)
+          }
+          ret.put("cornerModelConfidence", result.cornerModelConfidence)
+          if (result.cornerAgreementIoU != null) {
+            ret.put("cornerAgreementIoU", result.cornerAgreementIoU)
+          }
+          ret.put("cornerConsulted", result.cornerConsulted)
           invoke.resolve(ret)
         } finally {
           try {
@@ -1726,6 +1748,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             OnnxEngine.release(NeuralSettings.ORIENTATION_MODEL_ID)
           } catch (_: Exception) {
           }
+          try {
+            OnnxEngine.release(NeuralSettings.CORNER_MODEL_ID)
+          } catch (_: Exception) {
+          }
         },
         neuralIdleMs,
         java.util.concurrent.TimeUnit.MILLISECONDS
@@ -1783,6 +1809,50 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       val modelFile = file ?: return null
       val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
       DocOrientationClassifier(
+        modelFile = modelFile,
+        modelId = spec.id,
+        modelVersion = spec.version,
+        modelSha256 = sha
+      )
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * T5/T6 S5-S7: Smart/Advanced gate for the page-corner model. The
+   * effective ml settings travel from Settings like `gpsEnabled` does
+   * (`mlMode` string, `mlPageCorners` bool, both missing on old callers
+   * = classic). Returns the DocQuad-backed corner model when every gate
+   * holds, null (= classic) otherwise. Never throws: any failure means
+   * classic.
+   */
+  private fun neuralCornerModel(invoke: Invoke): AutoCorrect.CornerModel? {
+    return try {
+      val args = invoke.getArgs()
+      val mlMode = try {
+        args.getString("mlMode", null)
+      } catch (_: Exception) {
+        null
+      }
+      val featureOn = try {
+        args.optBoolean("mlPageCorners", true)
+      } catch (_: Exception) {
+        true
+      }
+      val runtimeAvailable = try {
+        OnnxEngine.isRuntimeAvailable()
+      } catch (_: Exception) {
+        false
+      }
+      val spec = ModelCatalog.byId(NeuralSettings.CORNER_MODEL_ID) ?: return null
+      val file = modelStore.installedFile(spec.id)
+      if (!NeuralSettings.shouldUseCorners(mlMode, featureOn, runtimeAvailable, file != null)) {
+        return null
+      }
+      val modelFile = file ?: return null
+      val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
+      DocQuadDetector(
         modelFile = modelFile,
         modelId = spec.id,
         modelVersion = spec.version,

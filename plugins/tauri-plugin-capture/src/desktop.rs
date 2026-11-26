@@ -144,6 +144,7 @@ impl<R: Runtime> Capture<R> {
         _job_key: Option<String>,
         _ml_mode: Option<String>,
         _ml_doc_orientation: Option<bool>,
+        _ml_page_corners: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         Self::unsupported().await
     }

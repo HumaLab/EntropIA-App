@@ -24,6 +24,9 @@ object NeuralSettings {
   /** Catalog id of the page-orientation model (INTELLIGENT tier). */
   const val ORIENTATION_MODEL_ID = "pp-lcnet-doc-ori"
 
+  /** Catalog id of the page-corner model (INTELLIGENT tier, S4/S6). */
+  const val CORNER_MODEL_ID = "docquadnet-256"
+
   /**
    * Lenient mode parse: anything but a clean "smart"/"advanced" is
    * classic (unknown values must never enable the neural path).
@@ -33,6 +36,20 @@ object NeuralSettings {
     MODE_ADVANCED -> MODE_ADVANCED
     else -> MODE_CLASSIC
   }
+
+  /**
+   * True only when every gate holds for the page-corner model: a
+   * neural mode, the `ml.pageCorners` toggle on, the ORT runtime
+   * packaged, and the docquadnet-256 file installed and verified.
+   * Same gate shape as [shouldUseNeural] (S4 tiering, S6 preservation
+   * via the P4 hull-agreement policy in `AutoCorrect`).
+   */
+  fun shouldUseCorners(
+    modeRaw: String?,
+    featureOn: Boolean,
+    runtimeAvailable: Boolean,
+    modelInstalled: Boolean
+  ): Boolean = shouldUseNeural(modeRaw, featureOn, runtimeAvailable, modelInstalled)
 
   /**
    * True only when every gate holds: a neural mode, the per-feature

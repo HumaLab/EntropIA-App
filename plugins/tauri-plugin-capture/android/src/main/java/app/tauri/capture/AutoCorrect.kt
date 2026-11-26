@@ -69,6 +69,27 @@ object AutoCorrect {
    */
   const val ORIENTATION_NEURAL_THRESHOLD = 0.90f
 
+  /**
+   * T5/T6 S5-S6 (D5 agreement precedent, D8): P4 "conservative hull"
+   * gates for the optional page-corner model
+   * (`scripts/ml-bench/corner_policy.py`, pooled over 269 images: P4
+   * cuts harmful crops with >3% content loss from 87 to 4 and edge-band
+   * loss from 16.3% to 1.1%, at coverage 0.546 -> 0.219).
+   *
+   * The model quad applies only when the classic quad cleared its
+   * production gate ([QUAD_MIN_CONFIDENCE]) AND the model confidence
+   * reaches [CORNER_MODEL_THRESHOLD] AND the quad IoU reaches
+   * [CORNER_AGREEMENT_IOU]; the applied quad is the hull of both
+   * (never smaller than either — S6 prefers excess background over
+   * content loss). Anything else, while a corner model is present,
+   * abstains: NO quad, exactly the "no correction" result as when
+   * classic finds nothing (S6: ambiguity keeps the original).
+   */
+  const val CORNER_MODEL_THRESHOLD = 0.50f
+  const val CORNER_AGREEMENT_IOU = 0.80
+  /** Provenance source recorded when the hull of both quads applies. */
+  const val CORNER_SOURCE_HULL = "classic+model-hull"
+
   /** Quarter-turn corrections the neural/classic orientation may emit. */
   private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
 
@@ -82,6 +103,36 @@ object AutoCorrect {
    */
   fun interface OrientationModel {
     fun predict(argb: IntArray, w: Int, h: Int): OrientationGuess?
+  }
+
+  /**
+   * T5/T6 S5-S6 (D8): one page-corner model guess. [quad] is the model
+   * quad in normalized 0..1 image coordinates (TL, TR, BR, BL, same
+   * convention as the classic quads); [confidence] is the model
+   * confidence the [CORNER_MODEL_THRESHOLD] gate reads
+   * (DocQuad: `minPeakProb * cornerMaskIou`).
+   */
+  data class CornerGuess(
+    val quad: List<EditMath.NPoint>,
+    val confidence: Double,
+    val modelId: String,
+    val modelVersion: String,
+    val modelSha256: String
+  )
+
+  /**
+   * T5/T6 S5-S6: optional page-corner model source, run on the same
+   * detection input as the classic pipeline. Returns the model guess,
+   * or null to abstain (model file missing, inference error,
+   * caller-side below-threshold filtering). Never throws: a throwing
+   * model (including [Error]) is treated as abstaining, exactly like a
+   * null guess — and a null guess behaves as model absent (classic as
+   * today), because a broken model must not change behavior. A
+   * low-confidence vote from a present model is ambiguity, not
+   * failure, so the caller abstains instead of falling back.
+   */
+  fun interface CornerModel {
+    fun predict(argb: IntArray, w: Int, h: Int): CornerGuess?
   }
 
   /**
@@ -131,6 +182,11 @@ object AutoCorrect {
       "orientationNeuralConsulted=${result.orientationNeuralConsulted} " +
       "orientationNeuralRotation=${result.orientationNeuralRotation} " +
       "orientationNeuralProbability=${result.orientationNeuralProbability} " +
+      "cornerSource=${result.cornerSource} " +
+      "cornerModelId=${result.cornerModelId ?: "-"} " +
+      "cornerModelConfidence=${result.cornerModelConfidence} " +
+      "cornerAgreementIoU=${result.cornerAgreementIoU} " +
+      "cornerConsulted=${result.cornerConsulted} " +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
       "appliedTrim=left=${a.left},top=${a.top},right=${a.right},bottom=${a.bottom}"
@@ -238,7 +294,33 @@ object AutoCorrect {
      */
     val orientationNeuralConsulted: Boolean = false,
     val orientationNeuralRotation: Int? = null,
-    val orientationNeuralProbability: Double? = null
+    val orientationNeuralProbability: Double? = null,
+    /**
+     * T5/T6 S5-S6 (D8) provenance: which engine decided the corners.
+     * [CORNER_SOURCE_HULL] when the hull of the classic and model
+     * quads applied, else "none" (classic-only, disagreement abstain,
+     * or no quad at all).
+     */
+    val cornerSource: String = "none",
+    val cornerModelId: String? = null,
+    val cornerModelVersion: String? = null,
+    val cornerModelSha256: String? = null,
+    /** Model confidence when a corner model returned a guess, else 0. */
+    val cornerModelConfidence: Double = 0.0,
+    /**
+     * Quad IoU(classic, model) when both quads were present and the
+     * model quad was valid, else null. The [CORNER_AGREEMENT_IOU] gate
+     * reads this value.
+     */
+    val cornerAgreementIoU: Double? = null,
+    /**
+     * T5/T6 S6 (D8): true when a corner model was present and ran on
+     * the detection input, whatever the outcome (applied hull,
+     * disagreement abstain, or a failed inference that fell back to
+     * classic). Stays false without a model, so the model-less path is
+     * unchanged.
+     */
+    val cornerConsulted: Boolean = false
   )
 
   /**
@@ -258,7 +340,8 @@ object AutoCorrect {
     refPixels: IntArray? = null,
     refW: Int = 0,
     refH: Int = 0,
-    orientationModel: OrientationModel? = null
+    orientationModel: OrientationModel? = null,
+    cornerModel: CornerModel? = null
   ): Result {
     if (w <= 0 || h <= 0 || pixels.size < w * h) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
@@ -317,8 +400,84 @@ object AutoCorrect {
       } else {
         suggest?.takeIf { acceptQuad(it) }
       }
-      val quad = accepted?.quad
+      var quad = accepted?.quad
       val confidence = accepted?.confidence ?: 0.0
+      // T5/T6 S5-S6 (D5 agreement precedent, D8): P4 conservative-hull
+      // corner policy (`scripts/ml-bench/corner_policy.py`). The model
+      // runs on the SAME detection input as the classic pipeline above,
+      // and the hull applies as-is below (no trim folding: "never
+      // smaller than either" holds end to end).
+      // A null guess, an invalid guess, or a throwing model (any
+      // Throwable, including Error) is a model FAILURE and behaves as
+      // model absent: the classic decision below runs unchanged (a
+      // broken model must not change behavior). A low-confidence vote
+      // from a present model is AMBIGUITY, not failure: like any other
+      // disagreement it abstains with NO quad — the "no correction"
+      // result exactly as when classic finds nothing, so trims and
+      // orientation are not applied either (S6: ambiguity keeps the
+      // original). Guarded by `cornerModel != null`, so the classic
+      // path stays byte-identical. Pinned in AutoCorrectCornerModelTest.
+      var cornerSource = "none"
+      var cornerModelId: String? = null
+      var cornerModelVersion: String? = null
+      var cornerModelSha256: String? = null
+      var cornerModelConfidence = 0.0
+      var cornerAgreementIoU: Double? = null
+      var cornerConsulted = false
+      if (cornerModel != null) {
+        cornerConsulted = true
+        val guess = try {
+          cornerModel.predict(pixels, w, h)
+        } catch (_: Throwable) {
+          // Optional model (missing runtime, OOM, linkage): never
+          // breaks the classic correction, falls back as if absent.
+          null
+        }
+        val validGuess = guess?.takeIf { validModelQuad(it.quad) }
+        if (validGuess != null) {
+          cornerModelId = validGuess.modelId
+          cornerModelVersion = validGuess.modelVersion
+          cornerModelSha256 = validGuess.modelSha256
+          cornerModelConfidence = validGuess.confidence
+          val iou = if (quad != null) quadIoU(quad, validGuess.quad) else null
+          cornerAgreementIoU = iou
+          val agree = quad != null &&
+            validGuess.confidence >= CORNER_MODEL_THRESHOLD &&
+            iou != null && iou >= CORNER_AGREEMENT_IOU
+          if (agree) {
+            val hull = hullQuadFor(quad!!, validGuess.quad)
+            val fits = hull != null &&
+              acceptQuad(CornerDetect.SuggestResult(hull, confidence))
+            if (fits) {
+              quad = hull
+              cornerSource = CORNER_SOURCE_HULL
+            } else {
+              // The fit failed its own gate: abstain, never force.
+              return Result(
+                null, 0.0, CropFractions.ZERO, 0.0,
+                cornerSource = "none",
+                cornerModelId = cornerModelId,
+                cornerModelVersion = cornerModelVersion,
+                cornerModelSha256 = cornerModelSha256,
+                cornerModelConfidence = cornerModelConfidence,
+                cornerAgreementIoU = cornerAgreementIoU,
+                cornerConsulted = true
+              )
+            }
+          } else {
+            return Result(
+              null, 0.0, CropFractions.ZERO, 0.0,
+              cornerSource = "none",
+              cornerModelId = cornerModelId,
+              cornerModelVersion = cornerModelVersion,
+              cornerModelSha256 = cornerModelSha256,
+              cornerModelConfidence = cornerModelConfidence,
+              cornerAgreementIoU = cornerAgreementIoU,
+              cornerConsulted = true
+            )
+          }
+        }
+      }
       // R9b S9c: the trim measures the WARPED page and only exists when
       // a quad was accepted. Without a quad there is no warp to measure
       // on, so a standalone trim is never emitted (it was the bogus 8 %
@@ -327,12 +486,30 @@ object AutoCorrect {
       if (quad != null && warped == null) {
         // The quad failed to warp: report the quad alone rather than a
         // trim measured on the unwarped frame.
-        return Result(quad, 0.0, CropFractions.ZERO, confidence)
+        return Result(
+          quad, 0.0, CropFractions.ZERO, confidence,
+          cornerSource = cornerSource,
+          cornerModelId = cornerModelId,
+          cornerModelVersion = cornerModelVersion,
+          cornerModelSha256 = cornerModelSha256,
+          cornerModelConfidence = cornerModelConfidence,
+          cornerAgreementIoU = cornerAgreementIoU,
+          cornerConsulted = cornerConsulted
+        )
       }
       val mw = warped?.width ?: w
       val mh = warped?.height ?: h
       val mp = warped?.pixels ?: pixels
-      if (interrupted()) return Result(null, 0.0, CropFractions.ZERO, 0.0)
+      if (interrupted()) return Result(
+        null, 0.0, CropFractions.ZERO, 0.0,
+        cornerSource = "none",
+        cornerModelId = cornerModelId,
+        cornerModelVersion = cornerModelVersion,
+        cornerModelSha256 = cornerModelSha256,
+        cornerModelConfidence = cornerModelConfidence,
+        cornerAgreementIoU = cornerAgreementIoU,
+        cornerConsulted = cornerConsulted
+      )
       // R9e S9a/S9e: orientation on a full-detail warp (as the
       // existing rotationDegrees edit param). The measure warp above
       // is capped at 800 px, where bleed and blur erase the ascender
@@ -465,7 +642,14 @@ object AutoCorrect {
       } else {
         estimateSkew(mp, mw, mh)
       }
-      var darkTrim = if (quad != null && warped != null) estimateTrim(mp, mw, mh) else CropFractions.ZERO
+      // T5/T6 S5-S6 P4: the hull applies as-is — no trim folding. The
+      // hull is an outer bound by construction ("never smaller than
+      // either" quad); folding a trim measured on the desk-amplified
+      // hull warp would eat back into the page and reintroduce exactly
+      // the content-cutting the policy removes. S6 prefers the excess
+      // background, so dark/skin/total trims stay ZERO here.
+      val hullApplied = cornerSource == CORNER_SOURCE_HULL
+      var darkTrim = if (quad != null && warped != null && !hullApplied) estimateTrim(mp, mw, mh) else CropFractions.ZERO
       // R9b: a trim pinned at the cap on 3+ sides is a measurement
       // failure (dark desk on every side), never a correction.
       if (!darkTrim.isZero() && sidesAtCap(darkTrim) >= 3) darkTrim = CropFractions.ZERO
@@ -483,7 +667,7 @@ object AutoCorrect {
       // only the sides whose edge carries skin. No text veto: paper
       // carries no skin (central guard inside SkinTrim), so the scan
       // stops at the paper margin before any ink.
-      val skinTrim = if (quad != null && warped != null) {
+      val skinTrim = if (quad != null && warped != null && !hullApplied) {
         try {
           SkinTrim.estimate(mp, mw, mh, darkTrim.left, darkTrim.top, darkTrim.right, darkTrim.bottom)
         } catch (_: Exception) {
@@ -513,7 +697,14 @@ object AutoCorrect {
           valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim,
           orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
-          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted
+          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted,
+          cornerSource = cornerSource,
+          cornerModelId = cornerModelId,
+          cornerModelVersion = cornerModelVersion,
+          cornerModelSha256 = cornerModelSha256,
+          cornerModelConfidence = cornerModelConfidence,
+          cornerAgreementIoU = cornerAgreementIoU,
+          cornerConsulted = cornerConsulted
         )
       }
       if (quad != null) {
@@ -524,12 +715,28 @@ object AutoCorrect {
           quad, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO,
           orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
-          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted
+          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted,
+          cornerSource = cornerSource,
+          cornerModelId = cornerModelId,
+          cornerModelVersion = cornerModelVersion,
+          cornerModelSha256 = cornerModelSha256,
+          cornerModelConfidence = cornerModelConfidence,
+          cornerAgreementIoU = cornerAgreementIoU,
+          cornerConsulted = cornerConsulted
         )
       }
       // R9b S9d + R9d: no quad means no warp, hence no orientation
       // and no trims: nothing to correct, the original stays.
-      return Result(null, 0.0, CropFractions.ZERO, confidence)
+      return Result(
+        null, 0.0, CropFractions.ZERO, confidence,
+        cornerSource = "none",
+        cornerModelId = cornerModelId,
+        cornerModelVersion = cornerModelVersion,
+        cornerModelSha256 = cornerModelSha256,
+        cornerModelConfidence = cornerModelConfidence,
+        cornerAgreementIoU = cornerAgreementIoU,
+        cornerConsulted = cornerConsulted
+      )
     } catch (_: Exception) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
     }
@@ -602,6 +809,127 @@ object AutoCorrect {
   /** True when the quad is the whole frame within [IDENTITY_MARGIN]. */
   fun isNearFullFrame(quad: List<EditMath.NPoint>): Boolean =
     EditMath.isNearFullFrame(quad, IDENTITY_MARGIN)
+
+  /**
+   * T5/T6 S5-S6 P4: plausibility gate for a corner-model quad. Four
+   * finite corners in normalized coordinates, tolerating the same
+   * slight overshoot as the reference detector (a corner may sit up to
+   * 25% outside the frame, never wildly off-image). Anything else is a
+   * model failure and the caller falls back to classic.
+   */
+  internal fun validModelQuad(quad: List<EditMath.NPoint>): Boolean {
+    if (quad.size != 4) return false
+    for (p in quad) {
+      if (!p.x.isFinite() || !p.y.isFinite()) return false
+      if (p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.25) return false
+    }
+    return true
+  }
+
+  /**
+   * T5/T6 S5-S6 P4: IoU of two normalized quads by grid rasterization
+   * (256x256 cells over the unit square, even-odd rule), the same
+   * methodology as `scripts/ml-bench/corner_policy.py` (which
+   * rasterizes at image resolution via `cv2.fillPoly`). Deterministic,
+   * pure Kotlin, robust to any simple quad shape.
+   */
+  internal fun quadIoU(a: List<EditMath.NPoint>, b: List<EditMath.NPoint>, grid: Int = 256): Double {
+    if (a.size != 4 || b.size != 4 || grid <= 0) return Double.NaN
+    var inter = 0
+    var union = 0
+    for (gy in 0 until grid) {
+      val py = (gy + 0.5) / grid
+      for (gx in 0 until grid) {
+        val px = (gx + 0.5) / grid
+        val p = EditMath.NPoint(px, py)
+        val ina = quadContains(a, p)
+        val inb = quadContains(b, p)
+        if (ina && inb) inter++
+        if (ina || inb) union++
+      }
+    }
+    if (union == 0) return Double.NaN
+    return inter.toDouble() / union.toDouble()
+  }
+
+  /**
+   * Boundary-inclusive point-in-quad test (works for any simple quad).
+   * A corner lying exactly on the hull edge counts as contained: the
+   * hull guarantee ("must contain both quads") is about touching, not
+   * strict interior.
+   */
+  internal fun quadContains(quad: List<EditMath.NPoint>, p: EditMath.NPoint): Boolean {
+    for (i in quad.indices) {
+      val a = quad[i]
+      val b = quad[(i + 1) % quad.size]
+      if (onSegment(a, b, p)) return true
+    }
+    var inside = false
+    var j = quad.size - 1
+    for (i in quad.indices) {
+      val a = quad[i]
+      val b = quad[j]
+      if ((a.y > p.y) != (b.y > p.y) &&
+        p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+      ) inside = !inside
+      j = i
+    }
+    return inside
+  }
+
+  /** True when [p] lies on the segment a-b (within 1e-9). */
+  internal fun onSegment(a: EditMath.NPoint, b: EditMath.NPoint, p: EditMath.NPoint): Boolean {
+    val cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    if (kotlin.math.abs(cross) > 1e-9) return false
+    return p.x >= minOf(a.x, b.x) - 1e-9 && p.x <= maxOf(a.x, b.x) + 1e-9 &&
+      p.y >= minOf(a.y, b.y) - 1e-9 && p.y <= maxOf(a.y, b.y) + 1e-9
+  }
+
+  /**
+   * T5/T6 S5-S6 P4: the hull of two agreeing quads reduced to a quad.
+   * First try: the per-corner outermost choice (TL takes the minima,
+   * BR the maxima, ...), which preserves the perspective shape; it
+   * must be a valid quad containing all eight corners, else it is
+   * discarded. Fallback: the axis-aligned bounding box of all eight
+   * corners as a quad, which contains both quads by construction. Both
+   * err toward excess background (never smaller than either quad),
+   * which S6 prefers over content loss. Returns null when even the
+   * bounding box is not a valid quad — the caller then abstains.
+   * The caller re-validates the fit with [acceptQuad].
+   */
+  internal fun hullQuadFor(
+    classic: List<EditMath.NPoint>,
+    model: List<EditMath.NPoint>
+  ): List<EditMath.NPoint>? {
+    if (classic.size != 4 || model.size != 4) return null
+    val perCorner = listOf(
+      EditMath.NPoint(minOf(classic[0].x, model[0].x), minOf(classic[0].y, model[0].y)),
+      EditMath.NPoint(maxOf(classic[1].x, model[1].x), minOf(classic[1].y, model[1].y)),
+      EditMath.NPoint(maxOf(classic[2].x, model[2].x), maxOf(classic[2].y, model[2].y)),
+      EditMath.NPoint(minOf(classic[3].x, model[3].x), maxOf(classic[3].y, model[3].y))
+    )
+    if (EditMath.isValidQuad(perCorner) &&
+      (classic + model).all { quadContains(perCorner, it) }
+    ) return perCorner
+    var minX = Double.POSITIVE_INFINITY
+    var minY = Double.POSITIVE_INFINITY
+    var maxX = Double.NEGATIVE_INFINITY
+    var maxY = Double.NEGATIVE_INFINITY
+    for (p in classic + model) {
+      if (p.x < minX) minX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.x > maxX) maxX = p.x
+      if (p.y > maxY) maxY = p.y
+    }
+    if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) return null
+    val box = listOf(
+      EditMath.NPoint(minX, minY),
+      EditMath.NPoint(maxX, minY),
+      EditMath.NPoint(maxX, maxY),
+      EditMath.NPoint(minX, maxY)
+    )
+    return if (EditMath.isValidQuad(box)) box else null
+  }
 
   /**
    * R9c S9b paper-consistency veto: a genuine tightening cannot change

@@ -423,6 +423,25 @@ export interface AutoCorrectResult {
   orientationNeuralRotation?: number | null;
   /** B/D8 raw neural vote: max-class probability of that vote. */
   orientationNeuralProbability?: number | null;
+  /**
+   * T5/T6 S5-S6/D8 corner provenance: `"classic+model-hull"` when
+   * the hull of the classic and model quads applied, else `"none"`.
+   */
+  cornerSource?: string | null;
+  /** T5/T6 S5-S6/D8 corner model id/version/sha256 (when consulted). */
+  cornerModelId?: string | null;
+  cornerModelVersion?: string | null;
+  cornerModelSha256?: string | null;
+  /** T5/T6 S5-S6/D8 corner model confidence of the consulted guess. */
+  cornerModelConfidence?: number | null;
+  /** T5/T6 S5-S6/D8 quad IoU(classic, model) the agreement gate read. */
+  cornerAgreementIoU?: number | null;
+  /**
+   * T5/T6 S6/D8: true when a corner model was present and ran on the
+   * detection input, even when the vote lost (abstain, S6) or
+   * inference failed. Absent on old natives and in classic mode.
+   */
+  cornerConsulted?: boolean | null;
 }
 
 /**
@@ -430,10 +449,13 @@ export interface AutoCorrectResult {
  * toggle) travelling to the native `auto_correct` job. Single
  * definition (R2-005): `auto-correct.ts` reuses this one instead of
  * declaring its own. Missing/null (old callers) means classic.
+ * T5/T6 S5-S6: `pageCorners` travels the same way for the optional
+ * corner model (Smart/Advanced P4 hull agreement).
  */
 export interface MlOrientationRequest {
   mode?: MlMode | null;
   docOrientation?: boolean | null;
+  pageCorners?: boolean | null;
 }
 
 export async function autoCorrectPhoto(
@@ -456,11 +478,19 @@ export async function autoCorrectPhoto(
     orientationNeuralConsulted?: boolean | null;
     orientationNeuralRotation?: number | null;
     orientationNeuralProbability?: number | null;
+    cornerSource?: string | null;
+    cornerModelId?: string | null;
+    cornerModelVersion?: string | null;
+    cornerModelSha256?: string | null;
+    cornerModelConfidence?: number | null;
+    cornerAgreementIoU?: number | null;
+    cornerConsulted?: boolean | null;
   }>(`plugin:capture|auto_correct`, {
     path,
     jobKey,
     mlMode: ml?.mode ?? null,
     mlDocOrientation: ml?.docOrientation ?? null,
+    mlPageCorners: ml?.pageCorners ?? null,
   });
   return {
     quad: raw?.quad ?? null,
@@ -477,6 +507,13 @@ export async function autoCorrectPhoto(
     orientationNeuralConsulted: raw?.orientationNeuralConsulted ?? null,
     orientationNeuralRotation: raw?.orientationNeuralRotation ?? null,
     orientationNeuralProbability: raw?.orientationNeuralProbability ?? null,
+    cornerSource: raw?.cornerSource ?? null,
+    cornerModelId: raw?.cornerModelId ?? null,
+    cornerModelVersion: raw?.cornerModelVersion ?? null,
+    cornerModelSha256: raw?.cornerModelSha256 ?? null,
+    cornerModelConfidence: raw?.cornerModelConfidence ?? null,
+    cornerAgreementIoU: raw?.cornerAgreementIoU ?? null,
+    cornerConsulted: raw?.cornerConsulted ?? null,
   };
 }
 

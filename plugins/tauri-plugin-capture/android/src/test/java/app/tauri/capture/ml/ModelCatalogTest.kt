@@ -16,7 +16,10 @@ class ModelCatalogTest {
 
   private val allowedLicenses = setOf("Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause")
   private val shaPattern = Regex("[0-9a-f]{64}")
-  private val pinnedRevision = Regex("/resolve/[0-9a-f]{7,40}/")
+  // Fixed-revision pins: Hugging Face `/resolve/<sha>/` or GitHub
+  // `/raw/<sha>/` (the DocQuad weights live in a git repo, whose raw
+  // route pins the blob to the commit). Both keep the no-branch rule.
+  private val pinnedRevision = Regex("/(?:resolve|raw)/[0-9a-f]{7,40}/")
 
   @Test
   fun `phase 1 ships the doc orientation model with measured values`() {
@@ -45,8 +48,39 @@ class ModelCatalogTest {
   }
 
   @Test
+  fun `phase 2 ships docquadnet-256 with measured values`() {
+    val spec = ModelCatalog.byId("docquadnet-256")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("a72a7cf", spec.version)
+    assertEquals("page-corners", spec.task)
+    assertEquals("Bordes de la página", spec.displayName)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+    assertEquals("ort", spec.format)
+    assertEquals("Apache-2.0", spec.license)
+    assertEquals("https://github.com/egdels/makeacopy/blob/main/LICENSE", spec.licenseUrl)
+    assertEquals("https://github.com/egdels/makeacopy", spec.sourceUrl)
+    assertEquals(1, spec.files.size)
+    val file = spec.files.single()
+    assertEquals("docquadnet256_trained_opset17.ort", file.name)
+    assertEquals(
+      "https://github.com/egdels/makeacopy/raw/" +
+        "a72a7cfd9edeec888f6d02efad4f74790fc80777" +
+        "/app/src/main/assets/docquad/docquadnet256_trained_opset17.ort",
+      file.url
+    )
+    assertEquals(13404960L, file.bytes)
+    assertEquals(
+      "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
+      file.sha256
+    )
+    assertEquals(13404960L, spec.totalBytes)
+  }
+
+  @Test
   fun `byId finds entries and returns null otherwise`() {
     assertNotNull(ModelCatalog.byId("pp-lcnet-doc-ori"))
+    assertNotNull(ModelCatalog.byId("docquadnet-256"))
     assertNull(ModelCatalog.byId("no-such-model"))
     assertTrue(ModelCatalog.all.isNotEmpty())
   }
@@ -66,9 +100,17 @@ class ModelCatalogTest {
           "${spec.id}/${file.name} must pin a revision, got ${file.url}",
           pinnedRevision.containsMatchIn(file.url)
         )
+        // No branch-tracking: the revision slot after /raw/ or /resolve/
+        // (or a /blob/ or /tree/ view) must never name a branch. A bare
+        // "/main/" substring check would false-positive on real path
+        // segments (docquad lives under app/src/main/assets).
+        val branchRoutes = listOf(
+          "/raw/main/", "/raw/master/", "/resolve/main/", "/resolve/master/",
+          "/blob/main/", "/blob/master/", "/tree/main/", "/tree/master/"
+        )
         assertTrue(
           "${spec.id}/${file.name} must not track a branch, got ${file.url}",
-          !file.url.contains("/main/") && !file.url.contains("/master/")
+          branchRoutes.none { file.url.contains(it) }
         )
       }
     }

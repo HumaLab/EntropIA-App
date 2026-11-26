@@ -42,6 +42,27 @@ data class ModelSpec(
 object ModelCatalog {
   val all: List<ModelSpec> = listOf(
     ModelSpec(
+      id = "docquadnet-256",
+      version = "a72a7cf",
+      task = "page-corners",
+      displayName = "Bordes de la página",
+      tier = ModelTier.INTELLIGENT,
+      format = "ort",
+      license = "Apache-2.0",
+      licenseUrl = "https://github.com/egdels/makeacopy/blob/main/LICENSE",
+      sourceUrl = "https://github.com/egdels/makeacopy",
+      files = listOf(
+        ModelFile(
+          name = "docquadnet256_trained_opset17.ort",
+          url = "https://github.com/egdels/makeacopy/raw/" +
+            "a72a7cfd9edeec888f6d02efad4f74790fc80777" +
+            "/app/src/main/assets/docquad/docquadnet256_trained_opset17.ort",
+          bytes = 13404960L,
+          sha256 = "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a"
+        )
+      )
+    ),
+    ModelSpec(
       id = "pp-lcnet-doc-ori",
       version = "7330ab7",
       task = "doc-orientation",

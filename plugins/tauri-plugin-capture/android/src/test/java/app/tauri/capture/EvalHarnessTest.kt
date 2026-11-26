@@ -1,6 +1,7 @@
 package app.tauri.capture
 
 import app.tauri.capture.ml.DocOrientationClassifier
+import app.tauri.capture.ml.DocQuadDetector
 import app.tauri.capture.ml.ModelCatalog
 import org.junit.Assert.assertTrue
 import org.junit.Assume
@@ -41,6 +42,12 @@ import java.util.zip.Inflater
  * already on the unit-test classpath) over the SAME warp input production
  * uses, and records the gated `prod_*` fields, including whether the
  * model was consulted and its vote. Unset: no extra fields, output identical.
+ *
+ * T5/T6 S5-S6: same env gate for the production corner model
+ * (`docquadnet-256/docquadnet256_trained_opset17.ort`): a third run with
+ * a `DocQuadDetector` as the `CornerModel` (P4 hull policy on the same
+ * detection input production uses), recorded as the gated
+ * `prod_corner_*` fields (`corner_policy.py --prod` scores them).
  */
 class EvalHarnessTest {
 
@@ -195,6 +202,41 @@ class EvalHarnessTest {
   private fun fmt(v: Double): String = String.format(Locale.US, "%.1f", v)
 
   /**
+   * T5/T6 S5-S6: production corner model, env-gated like the
+   * orientation one. Null unless `ENTROPIA_ML_MODELS`/`entropia.mlModels`
+   * names a dir with the catalogued DocQuadNet weights; never throws
+   * (a broken model must not break the classic harness — the error is
+   * recorded per image instead).
+   */
+  private fun prodCornerModel(): Pair<AutoCorrect.CornerModel, String>? {
+    val prop = System.getProperty("entropia.mlModels", "")
+    val dir = (if (prop.isNotBlank()) prop else (System.getenv("ENTROPIA_ML_MODELS") ?: "")).trim()
+    if (dir.isBlank()) return null
+    return try {
+      val spec = ModelCatalog.byId("docquadnet-256")
+        ?: run {
+          println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: model id docquadnet-256 missing from the catalog")
+          return null
+        }
+      val file = File(File(dir), "docquadnet-256/docquadnet256_trained_opset17.ort")
+      if (!file.isFile) {
+        println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: weights missing at ${file.absolutePath}")
+        return null
+      }
+      val sha = spec.files.firstOrNull()?.sha256
+        ?: run {
+          println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: catalog entry docquadnet-256 has no sha256")
+          return null
+        }
+      val model = DocQuadDetector(file, spec.id, spec.version, sha)
+      Pair(model, "${spec.id}@${spec.version}")
+    } catch (e: Exception) {
+      println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: ${e.javaClass.simpleName}: ${e.message}")
+      null
+    }
+  }
+
+  /**
    * T8 S5: production orientation model, env-gated (see class KDoc). Null
    * unless `ENTROPIA_ML_MODELS`/`entropia.mlModels` names a dir with the
    * catalogued PP-LCNet weights; never throws (a broken model must not
@@ -247,6 +289,12 @@ class EvalHarnessTest {
     // T8 S5: production orientation model when the env opts in (null otherwise).
     val prodModel = prodOrientationModel()
     if (prodModel != null) println("EvalHarnessTest: prod orientation model ${prodModel.second}")
+    // T5/T6 S5-S6: production corner model (P4 hull policy) when the
+    // env opts in (null otherwise). The corner run is separate from
+    // the orientation one: the quad is decided before orientation and
+    // orientation never moves it, so the corner fields isolate P4.
+    val prodCorner = prodCornerModel()
+    if (prodCorner != null) println("EvalHarnessTest: prod corner model ${prodCorner.second}")
     for (jpg in jpgs) {
       val id = jpg.nameWithoutExtension
       val gt = readGt(File(imgDir, "$id.json")) ?: continue
@@ -283,6 +331,37 @@ class EvalHarnessTest {
             "\"prod_neural_probability\": $neuralProb"
         } catch (_: Exception) {
           prodJson = ", \"prod_orientation_error\": \"inference-failed\""
+        }
+      }
+      // T5/T6 S5-S6: production P4 corner path (corner model only;
+      // orientation never moves the quad). The fitted hull quad travels
+      // in original-image px like the classic quad above.
+      var prodCornerJson = ""
+      if (prodCorner != null) {
+        try {
+          val pc = AutoCorrect.correct(
+            det.pixels, det.w, det.h, null, ref.pixels, ref.w, ref.h, null, prodCorner.first
+          )
+          val pcQuadJson = if (pc.quad != null) {
+            val pts = pc.quad.map { p ->
+              val dx = p.x * (det.w - 1) * det.stride
+              val dy = p.y * (det.h - 1) * det.stride
+              "[${fmt(dx)}, ${fmt(dy)}]"
+            }
+            "[${pts.joinToString(", ")}]"
+          } else {
+            "null"
+          }
+          val pcIou = pc.cornerAgreementIoU?.toString() ?: "null"
+          prodCornerJson = ", \"prod_corner_quad\": $pcQuadJson, " +
+            "\"prod_corner_confidence\": ${pc.confidence}, " +
+            "\"prod_corner_source\": \"${pc.cornerSource}\", " +
+            "\"prod_corner_model\": \"${prodCorner.second}\", " +
+            "\"prod_corner_consulted\": ${pc.cornerConsulted}, " +
+            "\"prod_corner_model_confidence\": ${pc.cornerModelConfidence}, " +
+            "\"prod_corner_agreement_iou\": $pcIou"
+        } catch (_: Exception) {
+          prodCornerJson = ", \"prod_corner_error\": \"inference-failed\""
         }
       }
       // Oracle orientation: warp the GT quad at full detail, then estimate.
@@ -343,6 +422,7 @@ class EvalHarnessTest {
         "\"det_w\": ${det.w}, \"det_h\": ${det.h}, " +
         "\"timings_ms\": {\"decode\": ${fmt(tDecode)}, \"correct\": ${fmt(tCorrect)}, \"oracle\": ${fmt(tOracle)}}" +
         prodJson +
+        prodCornerJson +
         "}"
       File(outDir, "$id.json").writeText(json)
       ran++

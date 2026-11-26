@@ -242,16 +242,19 @@ impl<R: Runtime> Capture<R> {
     /// T6 S7 phase-1c: `ml_mode`/`ml_doc_orientation` travel from
     /// Settings like `gps_enabled` does; the native side gates the
     /// neural orientation on them (classic default when missing).
+    /// T5/T6 S5-S6: `ml_page_corners` travels the same way for the
+    /// optional corner model (Smart/Advanced P4 hull agreement).
     pub async fn auto_correct(
         &self,
         path: &str,
         job_key: Option<String>,
         ml_mode: Option<String>,
         ml_doc_orientation: Option<bool>,
+        ml_page_corners: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         self.invoke(
             "autoCorrect",
-            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation }),
+            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation, "mlPageCorners": ml_page_corners }),
         )
         .await
     }

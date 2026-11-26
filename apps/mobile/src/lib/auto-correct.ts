@@ -96,6 +96,26 @@ export interface NativeAutoCorrect {
   orientationNeuralRotation?: number | null;
   /** Raw neural vote: max-class probability of that vote. */
   orientationNeuralProbability?: number | null;
+  /**
+   * T5/T6 S5-S6/D8 corner provenance: which engine decided the
+   * corners (`"classic+model-hull"` when the hull applied, else
+   * `"none"`), plus the corner model id/version/sha256, its
+   * confidence and the quad IoU the agreement gate read. Stored in
+   * `edit_state.edit_json` under `processing.corners` (phone-local,
+   * never exported).
+   */
+  cornerSource?: string | null;
+  cornerModelId?: string | null;
+  cornerModelVersion?: string | null;
+  cornerModelSha256?: string | null;
+  cornerModelConfidence?: number | null;
+  cornerAgreementIoU?: number | null;
+  /**
+   * T5/T6 S6/D8: true when a corner model was present and ran on the
+   * detection input, even when the vote lost (abstain, S6) or
+   * inference failed. Absent on old natives and in classic mode.
+   */
+  cornerConsulted?: boolean | null;
 }
 
 export type AutoCorrectTarget =
@@ -407,6 +427,119 @@ export function withOrientationProvenance(
   return JSON.stringify(params);
 }
 
+/**
+ * T5/T6 S5-S6/D8 phase-2 corner provenance stored in `edit_state`
+ * under `processing.corners` (phone-local, never exported).
+ */
+export type CornerSource = "classic+model-hull" | "none";
+
+export interface CornerProvenance {
+  source: CornerSource;
+  model?: string;
+  version?: string;
+  sha256?: string;
+  confidence: number;
+  agreementIoU?: number;
+  /**
+   * B/D8: true when the native side consulted a corner model for
+   * this decision — including when the vote lost (abstain, source
+   * "none", S6) or inference failed (no `model` key then).
+   * Unconsulted (classic mode, old natives) adds nothing:
+   * byte-identical to the pre-corner merge.
+   */
+  consulted?: boolean;
+  /** P4 hull-agreement policy, recorded beside a consulted vote. */
+  policy?: string;
+  /** P4 gates, recorded beside a consulted vote. */
+  thresholds?: { modelConfidence: number; agreementIoU: number };
+}
+
+/**
+ * B/D8: the hull-agreement policy the native side applies (Kotlin
+ * `AutoCorrect`): the model quad applies only with a classic accept
+ * AND model confidence >= 0.5 AND quad IoU >= 0.80, as the hull of
+ * both; any disagreement abstains with no quad (S6). Recorded next
+ * to a consulted vote so a later reader knows which rule produced
+ * the stored corners.
+ */
+export const CORNER_POLICY_HULL_AGREEMENT = "hull-agreement";
+
+/**
+ * P4 gates of the hull-agreement policy. Mirror Kotlin
+ * `AutoCorrect.CORNER_MODEL_THRESHOLD` (0.50) and
+ * `AutoCorrect.CORNER_AGREEMENT_IOU` (0.80); kept as literals beside
+ * the policy name so the stored provenance is self-describing even
+ * if the native constants ever move.
+ */
+export const CORNER_POLICY_THRESHOLDS = {
+  modelConfidence: 0.5,
+  agreementIoU: 0.8,
+};
+
+/**
+ * Merges the native corner provenance into stored edit params under
+ * `processing.corners`, e.g.
+ * `{"processing":{"corners":{"source":"classic+model-hull",
+ * "model":"docquadnet-256","version":"a72a7cf",
+ * "sha256":"…","confidence":0.9,"agreementIoU":0.92,
+ * "consulted":true,"policy":"hull-agreement",
+ * "thresholds":{"modelConfidence":0.5,"agreementIoU":0.8}}}}`.
+ * The merge keeps every existing `processing` sibling (and every edit
+ * param) untouched; the lenient `parseEditParams` keeps ignoring the
+ * extra key, and `edit_state` never travels in the export package
+ * (phone-local, like every other edit param). Unknown wire sources
+ * normalize to `"none"`.
+ */
+export function withCornerProvenance(
+  paramsJson: string,
+  native: NativeAutoCorrect,
+): string {
+  let params: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(paramsJson);
+    params =
+      typeof parsed === "object" && parsed !== null
+        ? { ...(parsed as Record<string, unknown>) }
+        : {};
+  } catch {
+    params = {};
+  }
+  const corners: CornerProvenance = {
+    source: toCornerSource(native.cornerSource),
+    confidence: normalizeProbability(native.cornerModelConfidence),
+  };
+  if (native.cornerModelId != null) corners.model = native.cornerModelId;
+  if (native.cornerModelVersion != null) corners.version = native.cornerModelVersion;
+  if (native.cornerModelSha256 != null) corners.sha256 = native.cornerModelSha256;
+  const agreementIoU = native.cornerAgreementIoU;
+  if (typeof agreementIoU === "number" && Number.isFinite(agreementIoU)) {
+    corners.agreementIoU = agreementIoU;
+  }
+  // The consulted vote is recorded whenever the native side
+  // consulted the model — including when the vote lost (abstain,
+  // source "none") or inference failed (no `model` key then).
+  // Unconsulted (classic mode, old natives) adds nothing:
+  // byte-identical to the pre-corner merge.
+  if (native.cornerConsulted === true) {
+    corners.consulted = true;
+    corners.policy = CORNER_POLICY_HULL_AGREEMENT;
+    corners.thresholds = { ...CORNER_POLICY_THRESHOLDS };
+  }
+  const existing = params.processing;
+  const processing: Record<string, unknown> =
+    typeof existing === "object" && existing !== null
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  processing.corners = corners;
+  params.processing = processing;
+  return JSON.stringify(params);
+}
+
+/** Lenient wire source: anything but the hull mark is none. */
+function toCornerSource(raw: string | null | undefined): CornerSource {
+  return raw === "classic+model-hull" ? raw : "none";
+}
+
 /** Lenient wire source: anything but neural/classic is none. */
 function toOrientationSource(raw: string | null | undefined): OrientationSource {
   return raw === "neural" || raw === "classic" ? raw : "none";
@@ -459,10 +592,13 @@ export async function enqueueAutoCorrect(
     }
     const correctFn = deps.correctFn ?? autoCorrectPhoto;
     const loadMl = deps.loadMlSettings ?? loadMlSettings;
-    const ml = await loadMl().catch(() => ({ mode: "classic", docOrientation: true }) as MlSettings);
+    const ml = await loadMl().catch(
+      () => ({ mode: "classic", docOrientation: true, pageCorners: true }) as MlSettings,
+    );
     const native = await correctFn(originalPath, targetId, {
       mode: ml.mode,
       docOrientation: ml.docOrientation,
+      pageCorners: ml.pageCorners,
     });
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
@@ -497,7 +633,10 @@ export async function enqueueAutoCorrect(
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;
     }
-    await (deps.saveParams ?? setEditState)(targetId, withOrientationProvenance(serializeEditParams(params), native));
+    await (deps.saveParams ?? setEditState)(
+      targetId,
+      withCornerProvenance(withOrientationProvenance(serializeEditParams(params), native), native),
+    );
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;

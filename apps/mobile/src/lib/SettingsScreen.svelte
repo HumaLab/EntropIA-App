@@ -23,13 +23,20 @@
     saveGpsEnabled,
     saveMlDocOrientation,
     saveMlMode,
+    saveMlPageCorners,
     type FichaDefaultsForm,
     type MlMode,
   } from "./settings";
   import { resolveGpsToggleAfterPermission } from "./gps";
   import ModelsScreen from "./ModelsScreen.svelte";
-  import { formatModelBytes, listModels, modelsUsage, ORIENTATION_MODEL_ID } from "./models";
-  import { isOrientationInstalled } from "./models-download";
+  import {
+    CORNER_MODEL_ID,
+    formatModelBytes,
+    listModels,
+    modelsUsage,
+    ORIENTATION_MODEL_ID,
+  } from "./models";
+  import { isCornerInstalled, isOrientationInstalled } from "./models-download";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
@@ -72,6 +79,7 @@
   // T6 S7 phase-1c neural processing: mode + per-feature toggle.
   let mlMode = $state<MlMode>("classic");
   let mlDocOrientation = $state(true);
+  let mlPageCorners = $state(true);
   let mlBusy = $state(false);
   let mlError = $state<string | null>(null);
   // Models sub-screen (in-settings view, like the editor sheets).
@@ -81,6 +89,7 @@
   let modelsAvailable = $state(false);
   let modelsUsageBytes = $state<number | null>(null);
   let orientationInstalled = $state(true);
+  let cornersInstalled = $state(true);
   // R2-008 the Settings hint never starts a download itself: the id
   // travels to the Models screen, which owns the job (progress +
   // Cancel + failure message), so nothing fires and forgets.
@@ -98,6 +107,7 @@
       const entries = await listModels();
       modelsAvailable = true;
       orientationInstalled = isOrientationInstalled(entries);
+      cornersInstalled = isCornerInstalled(entries);
       try {
         modelsUsageBytes = (await modelsUsage()).bytes;
       } catch {
@@ -110,6 +120,7 @@
       modelsAvailable = false;
       modelsUsageBytes = null;
       orientationInstalled = false;
+      cornersInstalled = false;
     }
   }
 
@@ -136,6 +147,7 @@
       autoPhotos = storedAuto.photos;
       mlMode = storedMl.mode;
       mlDocOrientation = storedMl.docOrientation;
+      mlPageCorners = storedMl.pageCorners;
       language = parseLanguage(storedLang);
       appVersion = version;
     } catch (failure) {
@@ -270,6 +282,21 @@
     }
   }
 
+  async function toggleMlCorners(): Promise<void> {
+    if (mlBusy) return;
+    mlBusy = true;
+    mlError = null;
+    try {
+      const next = !mlPageCorners;
+      await saveMlPageCorners(next);
+      mlPageCorners = next;
+    } catch (failure) {
+      mlError = friendlyBackendError(failure, getLang());
+    } finally {
+      mlBusy = false;
+    }
+  }
+
   /**
    * T6 S7 gentle hint action: hands the orientation download to the
    * Models screen (which owns the job: progress, Cancel, failures) and
@@ -278,6 +305,15 @@
    */
   function downloadOrientationModel(): void {
     pendingModelDownload = ORIENTATION_MODEL_ID;
+    modelsOpen = true;
+  }
+
+  /**
+   * T5/T6 gentle hint action for the corner model: hands the
+   * download to the Models screen (which owns the job) and opens it.
+   */
+  function downloadCornerModel(): void {
+    pendingModelDownload = CORNER_MODEL_ID;
     modelsOpen = true;
   }
 
@@ -507,22 +543,47 @@
           aria-label={s.mlOrientationLabel}
         />
       </label>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.mlCornersLabel}</strong>
+          <small>{s.mlCornersHelp}</small>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={mlPageCorners}
+          disabled={mlBusy}
+          onchange={() => void toggleMlCorners()}
+          aria-label={s.mlCornersLabel}
+        />
+      </label>
       {#if mlError}
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{mlError}</span>
         </div>
       {/if}
-      {#if mlMode === "smart" && !orientationInstalled && modelsAvailable}
+      {#if mlMode === "smart" && (!orientationInstalled || !cornersInstalled) && modelsAvailable}
         <div class="banner banner-warning" role="status">
           <Icon name="warning" size={18} /><span>{s.modelsHintSmart}</span>
         </div>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          onclick={() => downloadOrientationModel()}
-        >
-          {s.modelDownload}
-        </button>
+        {#if !orientationInstalled}
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => downloadOrientationModel()}
+          >
+            {s.modelDownload}
+          </button>
+        {/if}
+        {#if !cornersInstalled}
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => downloadCornerModel()}
+          >
+            {s.modelDownload}
+          </button>
+        {/if}
       {/if}
       {#if modelsAvailable}
         <button

@@ -206,6 +206,8 @@ pub(crate) async fn suggest_corners<R: Runtime>(
 /// travel from Settings like `gps_enabled` does; the native side
 /// enables the neural orientation only when the mode, the toggle, the
 /// ORT runtime and the installed model all agree.
+/// T5/T6 S5-S6: `ml_page_corners` (true when missing) travels the same
+/// way for the optional corner model (Smart/Advanced P4 hull agreement).
 #[command]
 pub(crate) async fn auto_correct<R: Runtime>(
     app: AppHandle<R>,
@@ -213,9 +215,16 @@ pub(crate) async fn auto_correct<R: Runtime>(
     job_key: Option<String>,
     ml_mode: Option<String>,
     ml_doc_orientation: Option<bool>,
+    ml_page_corners: Option<bool>,
 ) -> Result<AutoCorrectResult> {
     app.capture()
-        .auto_correct(&path, job_key, ml_mode, ml_doc_orientation)
+        .auto_correct(
+            &path,
+            job_key,
+            ml_mode,
+            ml_doc_orientation,
+            ml_page_corners,
+        )
         .await
 }
 

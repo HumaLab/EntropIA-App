@@ -10,8 +10,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { deletionSucceeded, isDownloadActive, isOrientationInstalled } from "./models-download";
-import { ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+import {
+  deletionSucceeded,
+  isCornerInstalled,
+  isDownloadActive,
+  isOrientationInstalled,
+} from "./models-download";
+import { CORNER_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
 function model(overrides: Partial<ModelInfo> = {}): ModelInfo {
   return {
@@ -49,6 +54,27 @@ describe("isOrientationInstalled (R2-007 single source)", () => {
       isOrientationInstalled([
         model({ id: "other-model", status: "installed" }),
         model({ status: "installed" }),
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("isCornerInstalled (T5/T6 single source)", () => {
+  it("is true only for a usable (installed) corner entry", () => {
+    const corner = { id: CORNER_MODEL_ID, status: "installed" } as Partial<ModelInfo>;
+    expect(isCornerInstalled([model({ ...corner })])).toBe(true);
+    expect(isCornerInstalled([model({ ...corner, status: "partial" })])).toBe(false);
+    expect(isCornerInstalled([model({ ...corner, status: "corrupt" })])).toBe(false);
+    expect(isCornerInstalled([model({ ...corner, status: "notInstalled" })])).toBe(false);
+  });
+
+  it("ignores the orientation entry and an empty catalog", () => {
+    expect(isCornerInstalled([])).toBe(false);
+    expect(isCornerInstalled([model({ status: "installed" })])).toBe(false);
+    expect(
+      isCornerInstalled([
+        model({ status: "installed" }),
+        model({ id: CORNER_MODEL_ID, status: "installed" }),
       ]),
     ).toBe(true);
   });

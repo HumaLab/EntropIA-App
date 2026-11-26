@@ -31,10 +31,14 @@ import {
   needsReplaceConfirm,
   onAutoCorrectDone,
   repairBogusAutoTrims,
+  withCornerProvenance,
   withOrientationProvenance,
+  CORNER_POLICY_HULL_AGREEMENT,
+  CORNER_POLICY_THRESHOLDS,
   type AutoCorrectDeps,
   type AutoCorrectDoneEvent,
   type AutoCorrectTarget,
+  type CornerProvenance,
   type NativeAutoCorrect,
   type OrientationProvenance,
   type RepairDeps,
@@ -108,7 +112,7 @@ function flowDeps(
   const cancelFn = vi.fn(overrides.cancelFn ?? (async () => {}));
   const log = vi.fn(overrides.log ?? ((_message: string) => {}));
   const settings = overrides.settings ?? { documents: true, photos: false };
-  const ml = overrides.ml ?? { mode: "classic", docOrientation: true };
+  const ml = overrides.ml ?? { mode: "classic", docOrientation: true, pageCorners: true };
   return {
     deps: {
       loadSettings: async () => settings,
@@ -250,6 +254,7 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
     expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
       mode: "classic",
       docOrientation: true,
+      pageCorners: true,
     });
     // The edit runs ONCE, from the ORIGINAL file (never re-edits).
     expect(spies.editFn).toHaveBeenCalledTimes(1);
@@ -471,12 +476,13 @@ describe("orientation provenance (T6 S7/D8 phase-1c)", () => {
         orientationModelSha256: "af9a0a4f",
         orientationProbability: 0.91,
       })),
-      ml: { mode: "smart", docOrientation: true },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
       mode: "smart",
       docOrientation: true,
+      pageCorners: true,
     });
     const [, json] = spies.saveParams.mock.calls[0] as [string, string];
     const stored = JSON.parse(json) as {
@@ -961,5 +967,126 @@ describe("withOrientationProvenance consulted vote (D8/B)", () => {
       source: "classic",
       probability: 0.28,
     });
+  });
+});
+
+describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
+  it("merges the hull provenance under processing.corners", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "a72a7cf",
+      cornerModelSha256: "f0f2f52d",
+      cornerModelConfidence: 0.9,
+      cornerAgreementIoU: 0.92,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners).toEqual({
+      source: "classic+model-hull",
+      model: "docquadnet-256",
+      version: "a72a7cf",
+      sha256: "f0f2f52d",
+      confidence: 0.9,
+      agreementIoU: 0.92,
+      consulted: true,
+      policy: "hull-agreement",
+      thresholds: { modelConfidence: 0.5, agreementIoU: 0.8 },
+    });
+    expect(CORNER_POLICY_HULL_AGREEMENT).toBe("hull-agreement");
+    expect(CORNER_POLICY_THRESHOLDS).toEqual({ modelConfidence: 0.5, agreementIoU: 0.8 });
+  });
+
+  it("records consulted abstain without model fields when inference failed", () => {
+    // Disagreement abstain (S6): source "none", yet consulted + policy
+    // recorded; a failed inference adds no model key.
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerModelConfidence: 0,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.source).toBe("none");
+    expect(stored.processing.corners.consulted).toBe(true);
+    expect(stored.processing.corners.policy).toBe("hull-agreement");
+    expect(stored.processing.corners).not.toHaveProperty("model");
+    expect(stored.processing.corners).not.toHaveProperty("agreementIoU");
+  });
+
+  it("normalizes an unknown source to none instead of storing it raw", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "weird-engine",
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.source).toBe("none");
+  });
+
+  it("classic mode (unconsulted) adds only the none source", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerModelConfidence: 0,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    // No consulted/policy/thresholds keys: byte-identical to the
+    // pre-corner merge (source + confidence only).
+    expect(stored.processing.corners).toEqual({
+      source: "none",
+      confidence: 0,
+    });
+  });
+
+  it("keeps the orientation provenance beside the corners", () => {
+    const base = JSON.parse(serializeEditParams(emptyEditParams())) as Record<
+      string,
+      unknown
+    >;
+    base.processing = { orientation: { source: "classic", probability: 0.28 } };
+    const merged = withCornerProvenance(JSON.stringify(base), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance; corners: CornerProvenance };
+    };
+    expect(stored.processing.orientation).toEqual({ source: "classic", probability: 0.28 });
+    expect(stored.processing.corners.source).toBe("none");
+    expect(stored.processing.corners.consulted).toBe(true);
+  });
+
+  it("stores both provenances through the enqueue flow", async () => {
+    const { deps, spies } = flowDeps({
+      correctFn: vi.fn(async () => ({
+        ...nativeQuad(),
+        cornerSource: "classic+model-hull",
+        cornerModelId: "docquadnet-256",
+        cornerModelVersion: "a72a7cf",
+        cornerModelSha256: "f0f2f52d",
+        cornerModelConfidence: 0.9,
+        cornerAgreementIoU: 0.92,
+        cornerConsulted: true,
+      })),
+      ml: { mode: "smart", docOrientation: true, pageCorners: true },
+    });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    const [, json] = spies.saveParams.mock.calls[0] as [string, string];
+    const stored = JSON.parse(json) as {
+      processing: { corners: { source: string; model: string; policy: string } };
+    };
+    expect(stored.processing.corners.source).toBe("classic+model-hull");
+    expect(stored.processing.corners.model).toBe("docquadnet-256");
+    expect(stored.processing.corners.policy).toBe("hull-agreement");
   });
 });

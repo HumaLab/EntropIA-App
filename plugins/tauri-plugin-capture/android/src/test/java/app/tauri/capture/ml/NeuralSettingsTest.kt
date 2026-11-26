@@ -2,6 +2,7 @@ package app.tauri.capture.ml
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,5 +62,27 @@ class NeuralSettingsTest {
       ModelCatalog.byId(NeuralSettings.ORIENTATION_MODEL_ID)?.id,
       NeuralSettings.ORIENTATION_MODEL_ID
     )
+  }
+
+  @Test
+  fun `corner model id matches the catalog entry`() {
+    val spec = ModelCatalog.byId(NeuralSettings.CORNER_MODEL_ID)
+    assertNotNull(spec)
+    assertEquals("page-corners", spec!!.task)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+  }
+
+  @Test
+  fun `page corners gate mirrors the orientation gate`() {
+    // Same tiering: classic never, smart/advanced when everything is
+    // ready, never with a single missing gate (feature toggle,
+    // runtime, installed file).
+    assertFalse(NeuralSettings.shouldUseCorners("classic", true, true, true))
+    assertFalse(NeuralSettings.shouldUseCorners(null, true, true, true))
+    assertTrue(NeuralSettings.shouldUseCorners("smart", true, true, true))
+    assertTrue(NeuralSettings.shouldUseCorners("advanced", true, true, true))
+    assertFalse(NeuralSettings.shouldUseCorners("smart", false, true, true))
+    assertFalse(NeuralSettings.shouldUseCorners("advanced", true, false, true))
+    assertFalse(NeuralSettings.shouldUseCorners("smart", true, true, false))
   }
 }
