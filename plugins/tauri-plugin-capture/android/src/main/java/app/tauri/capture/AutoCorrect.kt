@@ -70,6 +70,19 @@ object AutoCorrect {
   const val ORIENTATION_NEURAL_THRESHOLD = 0.90f
 
   /**
+   * T5c/T9 A S6: full-frame agreement gate. The page path applies any
+   * agreeing vote (even weak), but the unwarped frame is weaker
+   * evidence (clutter, multiple pages, no isolation), and correlated
+   * agreement failures exist (hist_ori o58: classic+neural agree
+   * wrongly at 0.51-0.83). The fallback therefore demands
+   * [ORIENTATION_NEURAL_THRESHOLD] on the abstain branch (D5) and at
+   * least this on the agreement branch. Measured: o58 max wrong
+   * agreement 0.834, p33-003 correct agreement 0.888 — 0.85 separates
+   * them; p33-002/011/012 correct at >=0.92 still apply.
+   */
+  const val ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD = 0.85f
+
+  /**
    * T5/T6 S5-S6 (D5 agreement precedent, D8): P4 "conservative hull"
    * gates for the optional page-corner model
    * (`scripts/ml-bench/corner_policy.py`, pooled over 269 images: P4
@@ -92,6 +105,14 @@ object AutoCorrect {
 
   /** Quarter-turn corrections the neural/classic orientation may emit. */
   private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
+
+  /**
+   * T5c/T9 S5-S6 (D5 agreement, S6 preservation): scope recorded in
+   * [Result.orientationScope] when the rotation was decided on the
+   * whole unwarped frame (no quad applied). Page-path results leave it
+   * null, so the model-less classic path stays byte-identical.
+   */
+  const val ORIENTATION_SCOPE_FULL_FRAME = "full-frame"
 
   /**
    * T5 S5: neural orientation source, applied on the same upright-warp
@@ -177,6 +198,7 @@ object AutoCorrect {
       "orientationConfidence=${result.orientationConfidence} " +
       "orientationReason=${result.orientationReason} " +
       "orientationSource=${result.orientationSource} " +
+      "orientationScope=${result.orientationScope ?: "-"} " +
       "orientationModelId=${result.orientationModelId ?: "-"} " +
       "orientationProbability=${result.orientationProbability} " +
       "orientationNeuralConsulted=${result.orientationNeuralConsulted} " +
@@ -320,7 +342,14 @@ object AutoCorrect {
      * classic). Stays false without a model, so the model-less path is
      * unchanged.
      */
-    val cornerConsulted: Boolean = false
+    val cornerConsulted: Boolean = false,
+    /**
+     * T5c/T9 S5-S6 (D5, D6, D8): scope of the orientation decision.
+     * [ORIENTATION_SCOPE_FULL_FRAME] when the rotation was decided on
+     * the whole unwarped frame (no quad applied); null on the page
+     * path, so the model-less classic result stays byte-identical.
+     */
+    val orientationScope: String? = null
   )
 
   /**
@@ -452,28 +481,23 @@ object AutoCorrect {
               quad = hull
               cornerSource = CORNER_SOURCE_HULL
             } else {
-              // The fit failed its own gate: abstain, never force.
-              return Result(
-                null, 0.0, CropFractions.ZERO, 0.0,
-                cornerSource = "none",
-                cornerModelId = cornerModelId,
-                cornerModelVersion = cornerModelVersion,
-                cornerModelSha256 = cornerModelSha256,
-                cornerModelConfidence = cornerModelConfidence,
-                cornerAgreementIoU = cornerAgreementIoU,
-                cornerConsulted = true
+              // The fit failed its own gate: abstain on corners, never
+              // force — but the full-frame orientation fallback below
+              // still runs (T5c/T9 A: rotation-only, same agreement).
+              return fullFrameFallback(
+                pixels, w, h, 0.0, orientationModel,
+                cornerModelId, cornerModelVersion, cornerModelSha256,
+                cornerModelConfidence, cornerAgreementIoU, true
               )
             }
           } else {
-            return Result(
-              null, 0.0, CropFractions.ZERO, 0.0,
-              cornerSource = "none",
-              cornerModelId = cornerModelId,
-              cornerModelVersion = cornerModelVersion,
-              cornerModelSha256 = cornerModelSha256,
-              cornerModelConfidence = cornerModelConfidence,
-              cornerAgreementIoU = cornerAgreementIoU,
-              cornerConsulted = true
+            // Disagreement (or no classic quad to agree with): abstain
+            // on corners (S6), but still evaluate the full-frame
+            // orientation (T5c/T9 A).
+            return fullFrameFallback(
+              pixels, w, h, 0.0, orientationModel,
+              cornerModelId, cornerModelVersion, cornerModelSha256,
+              cornerModelConfidence, cornerAgreementIoU, true
             )
           }
         }
@@ -725,20 +749,113 @@ object AutoCorrect {
           cornerConsulted = cornerConsulted
         )
       }
-      // R9b S9d + R9d: no quad means no warp, hence no orientation
-      // and no trims: nothing to correct, the original stays.
-      return Result(
+      // T5c/T9 A: no quad means no warp — but the orientation is
+      // still evaluated on the whole unwarped frame for a
+      // rotation-only correction (same agreement policy, no crop or
+      // trims). Without a neural model this is exactly the legacy
+      // "no correction" result, so classic stays byte-identical.
+      return fullFrameFallback(
+        pixels, w, h, confidence, orientationModel,
+        cornerModelId, cornerModelVersion, cornerModelSha256,
+        cornerModelConfidence, cornerAgreementIoU, cornerConsulted
+      )
+    } catch (_: Exception) {
+      return Result(null, 0.0, CropFractions.ZERO, 0.0)
+    }
+  }
+
+  /**
+   * T5c/T9 S5-S6 (D5 agreement, S6 preservation): rotation-only
+   * fallback on the whole unwarped frame when no quad applied.
+   *
+   * The classic [PageOrientation] vote runs on the detection frame
+   * ([pixels]/[w]/[h], already downscaled) and the neural model votes
+   * on that SAME input, under the same agreement policy as the page
+   * path: the neural vote applies only on agreement with the classic
+   * vote, or alone above [ORIENTATION_NEURAL_THRESHOLD] on classic
+   * abstention; any disagreement (or no neural vote at all) preserves
+   * the original with rotation 0. In particular the classic vote alone
+   * never rotates the full frame — without a page the classic signal
+   * is too weak to act on by itself, and classic mode with no model
+   * returns exactly the legacy "no correction" result (byte-identical).
+   *
+   * The result carries no quad, no trims and no skew: a pure
+   * quarter-turn the editor applies from the original (Restablecer
+   * undoes it). Provenance records scope [ORIENTATION_SCOPE_FULL_FRAME]
+   * with the consulted vote; corners stay source "none" with the
+   * caller's corner fields preserved. Never throws.
+   */
+  private fun fullFrameFallback(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    confidence: Double,
+    orientationModel: OrientationModel?,
+    cornerModelId: String?,
+    cornerModelVersion: String?,
+    cornerModelSha256: String?,
+    cornerModelConfidence: Double,
+    cornerAgreementIoU: Double?,
+    cornerConsulted: Boolean
+  ): Result {
+    val legacy = Result(
+      null, 0.0, CropFractions.ZERO, confidence,
+      cornerSource = "none",
+      cornerModelId = cornerModelId,
+      cornerModelVersion = cornerModelVersion,
+      cornerModelSha256 = cornerModelSha256,
+      cornerModelConfidence = cornerModelConfidence,
+      cornerAgreementIoU = cornerAgreementIoU,
+      cornerConsulted = cornerConsulted
+    )
+    if (orientationModel == null) return legacy
+    return try {
+      val classic = try {
+        PageOrientation.estimate(pixels, w, h)
+      } catch (_: Exception) {
+        PageOrientation.Result(0, 0.0, "failed", 1.0, 0.0)
+      }
+      val guess = try {
+        orientationModel.predict(pixels, w, h)
+      } catch (_: Throwable) {
+        null
+      }
+      val neuralRotation = guess?.rotationToApply?.takeIf { it in VALID_ROTATIONS }
+      val neuralProbability = guess?.probability ?: 0f
+      val classicPronounced = classic.rotationDegrees != 0 || classic.reason == "upright"
+      // Full-frame hardening (see gate KDoc): agreement needs 0.85,
+      // abstain-alone needs D5 0.90; any disagreement preserves the
+      // original (S6).
+      val agree = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
+        neuralRotation == classic.rotationDegrees && classicPronounced
+      val useNeural = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
+        ((agree && neuralProbability >= ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD) ||
+          !classicPronounced && neuralProbability >= ORIENTATION_NEURAL_THRESHOLD)
+      val rotation = if (useNeural) neuralRotation!! else 0
+      val source = if (useNeural) "neural" else "none"
+      Result(
         null, 0.0, CropFractions.ZERO, confidence,
+        rotation, classic.confidence, classic.reason,
+        CropFractions.ZERO, CropFractions.ZERO,
+        source,
+        if (useNeural) guess?.modelId else null,
+        if (useNeural) guess?.modelVersion else null,
+        if (useNeural) guess?.modelSha256 else null,
+        if (useNeural) neuralProbability.toDouble() else 0.0,
+        true,
+        guess?.rotationToApply,
+        guess?.probability?.toDouble(),
         cornerSource = "none",
         cornerModelId = cornerModelId,
         cornerModelVersion = cornerModelVersion,
         cornerModelSha256 = cornerModelSha256,
         cornerModelConfidence = cornerModelConfidence,
         cornerAgreementIoU = cornerAgreementIoU,
-        cornerConsulted = cornerConsulted
+        cornerConsulted = cornerConsulted,
+        orientationScope = ORIENTATION_SCOPE_FULL_FRAME
       )
     } catch (_: Exception) {
-      return Result(null, 0.0, CropFractions.ZERO, 0.0)
+      legacy
     }
   }
 

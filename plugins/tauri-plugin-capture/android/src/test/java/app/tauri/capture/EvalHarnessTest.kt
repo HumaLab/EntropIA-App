@@ -322,9 +322,11 @@ class EvalHarnessTest {
           )
           val neuralProb = prod.orientationNeuralProbability?.toString() ?: "null"
           val neuralRot = prod.orientationNeuralRotation?.toString() ?: "null"
+          val prodScope = prod.orientationScope?.let { "\"$it\"" } ?: "null"
           prodJson = ", \"prod_rotation\": ${prod.rotationDegrees}, " +
             "\"prod_orientation_probability\": ${prod.orientationProbability}, " +
             "\"prod_orientation_source\": \"${prod.orientationSource}\", " +
+            "\"prod_orientation_scope\": $prodScope, " +
             "\"prod_orientation_model\": \"${prodModel.second}\", " +
             "\"prod_neural_consulted\": ${prod.orientationNeuralConsulted}, " +
             "\"prod_neural_rotation\": $neuralRot, " +
@@ -362,6 +364,33 @@ class EvalHarnessTest {
             "\"prod_corner_agreement_iou\": $pcIou"
         } catch (_: Exception) {
           prodCornerJson = ", \"prod_corner_error\": \"inference-failed\""
+        }
+      }
+      // T5c/T9 A: production combined path (BOTH models, as in Advanced
+      // mode): the corner agreement runs first and orientation falls
+      // back to the full frame when no quad applies. This is the
+      // behavior the field test saw (and change A fixes).
+      var prodBothJson = ""
+      if (prodModel != null && prodCorner != null) {
+        try {
+          val pb = AutoCorrect.correct(
+            det.pixels, det.w, det.h, null, ref.pixels, ref.w, ref.h, prodModel.first, prodCorner.first
+          )
+          val pbNeuralProb = pb.orientationNeuralProbability?.toString() ?: "null"
+          val pbNeuralRot = pb.orientationNeuralRotation?.toString() ?: "null"
+          val pbScope = pb.orientationScope?.let { "\"$it\"" } ?: "null"
+          val pbIou = pb.cornerAgreementIoU?.toString() ?: "null"
+          prodBothJson = ", \"prod_both_rotation\": ${pb.rotationDegrees}, " +
+            "\"prod_both_orientation_source\": \"${pb.orientationSource}\", " +
+            "\"prod_both_orientation_scope\": $pbScope, " +
+            "\"prod_both_neural_consulted\": ${pb.orientationNeuralConsulted}, " +
+            "\"prod_both_neural_rotation\": $pbNeuralRot, " +
+            "\"prod_both_neural_probability\": $pbNeuralProb, " +
+            "\"prod_both_corner_source\": \"${pb.cornerSource}\", " +
+            "\"prod_both_corner_consulted\": ${pb.cornerConsulted}, " +
+            "\"prod_both_corner_agreement_iou\": $pbIou"
+        } catch (_: Exception) {
+          prodBothJson = ", \"prod_both_error\": \"inference-failed\""
         }
       }
       // Oracle orientation: warp the GT quad at full detail, then estimate.
@@ -423,6 +452,7 @@ class EvalHarnessTest {
         "\"timings_ms\": {\"decode\": ${fmt(tDecode)}, \"correct\": ${fmt(tCorrect)}, \"oracle\": ${fmt(tOracle)}}" +
         prodJson +
         prodCornerJson +
+        prodBothJson +
         "}"
       File(outDir, "$id.json").writeText(json)
       ran++

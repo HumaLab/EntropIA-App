@@ -97,6 +97,12 @@ export interface NativeAutoCorrect {
   /** Raw neural vote: max-class probability of that vote. */
   orientationNeuralProbability?: number | null;
   /**
+   * T5c/T9 A: scope of the orientation decision (`"full-frame"`
+   * when the rotation was decided on the whole unwarped frame with
+   * no quad; absent on the page path and on old natives.
+   */
+  orientationScope?: string | null;
+  /**
    * T5/T6 S5-S6/D8 corner provenance: which engine decided the
    * corners (`"classic+model-hull"` when the hull applied, else
    * `"none"`), plus the corner model id/version/sha256, its
@@ -338,6 +344,12 @@ export interface OrientationProvenance {
   policy?: string;
   /** Agreement-policy abstain-branch gate, recorded beside a vote. */
   threshold?: number;
+  /**
+   * T5c/T9 A: `"full-frame"` when the rotation was decided on the
+   * whole unwarped frame (no quad applied); absent on the page path
+   * and on old natives, where the merge stays byte-identical.
+   */
+  scope?: string;
 }
 
 /** Raw neural vote: the rotation voted and its max-class probability. */
@@ -417,6 +429,9 @@ export function withOrientationProvenance(
     orientation.policy = ORIENTATION_POLICY_AGREEMENT;
     orientation.threshold = ORIENTATION_POLICY_THRESHOLD;
   }
+  // T5c/T9 A: the full-frame scope travels beside the provenance;
+  // old natives and the page path omit it (byte-identical).
+  if (native.orientationScope === "full-frame") orientation.scope = "full-frame";
   const existing = params.processing;
   const processing: Record<string, unknown> =
     typeof existing === "object" && existing !== null

@@ -242,6 +242,13 @@ pub struct AutoCorrectResult {
     /// Raw neural vote: max-class probability of that vote.
     #[serde(default)]
     pub orientation_neural_probability: Option<f64>,
+    /// T5c/T9 A: scope of the orientation decision (`"full-frame"`
+    /// when the rotation was decided on the whole unwarped frame with
+    /// no quad; missing (None) on the page path and on older natives.
+    /// The UI stores it in the phone-local `edit_state.edit_json`
+    /// under `processing.orientation.scope`.
+    #[serde(default)]
+    pub orientation_scope: Option<String>,
     /// T5/T6 S5-S6/D8 corner provenance: which engine decided the
     /// corners (`"classic+model-hull"` when the hull of the classic
     /// and model quads applied, else `"none"`), plus the corner
@@ -1038,6 +1045,26 @@ mod tests {
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["cornerSource"], "classic+model-hull");
         assert_eq!(value["cornerConsulted"], true);
+    }
+
+    #[test]
+    fn auto_correct_result_carries_full_frame_scope() {
+        // T5c/T9 A: the rotation-only fallback reports its scope;
+        // older natives omit it (None), where the TS merge omits the key.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0,"rotationDegrees":180,"orientationSource":"neural","orientationProbability":0.93,"orientationNeuralConsulted":true,"orientationNeuralRotation":180,"orientationNeuralProbability":0.93,"orientationScope":"full-frame","cornerSource":"none","cornerConsulted":true}"#,
+        )
+        .unwrap();
+        assert_eq!(result.orientation_scope.as_deref(), Some("full-frame"));
+        assert_eq!(result.rotation_degrees, 180);
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["orientationScope"], "full-frame");
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0}"#)
+                .unwrap();
+        assert_eq!(legacy.orientation_scope, None);
+        let value = serde_json::to_value(&legacy).unwrap();
+        assert!(value["orientationScope"].is_null());
     }
 
     #[test]

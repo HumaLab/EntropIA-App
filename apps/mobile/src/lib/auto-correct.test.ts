@@ -1090,3 +1090,73 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
     expect(stored.processing.corners.policy).toBe("hull-agreement");
   });
 });
+
+describe("full-frame rotation-only fallback (T5c/T9 A)", () => {
+  it("a rotation without quad or crop is a correction that maps to quarterTurns with no crop", () => {
+    const native = {
+      quad: null,
+      straightenDegrees: 0,
+      crop: null,
+      confidence: 0,
+      rotationDegrees: 180,
+      orientationConfidence: 0.2,
+    };
+    expect(hasAutoCorrection(native)).toBe(true);
+    const params = autoCorrectResultToEditParams(native);
+    expect(params.quarterTurns).toBe(2);
+    expect(params.mode).toBe("rectangle");
+    expect(params.useCrop).toBe(false);
+    expect(params.straighten).toBe(0);
+    expect(params.auto).toBe(true);
+  });
+
+  it("records the full-frame scope beside a consulted vote", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      quad: null,
+      rotationDegrees: 180,
+      orientationSource: "neural",
+      orientationModelId: "pp-lcnet-doc-ori",
+      orientationModelVersion: "7330ab7",
+      orientationModelSha256: "af9a",
+      orientationProbability: 0.93,
+      orientationNeuralConsulted: true,
+      orientationNeuralRotation: 180,
+      orientationNeuralProbability: 0.93,
+      orientationScope: "full-frame",
+      cornerSource: "none",
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: Record<string, unknown> };
+    };
+    expect(stored.processing.orientation).toEqual({
+      source: "neural",
+      model: "pp-lcnet-doc-ori",
+      version: "7330ab7",
+      sha256: "af9a",
+      probability: 0.93,
+      consulted: true,
+      vote: { rotation: 180, probability: 0.93 },
+      policy: "agreement",
+      threshold: 0.9,
+      scope: "full-frame",
+    });
+  });
+
+  it("omits the scope on the page path and on old natives (byte-identical)", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "classic",
+      orientationProbability: 0.28,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: Record<string, unknown> };
+    };
+    expect(stored.processing.orientation).toEqual({
+      source: "classic",
+      probability: 0.28,
+    });
+    expect(stored.processing.orientation).not.toHaveProperty("scope");
+  });
+});

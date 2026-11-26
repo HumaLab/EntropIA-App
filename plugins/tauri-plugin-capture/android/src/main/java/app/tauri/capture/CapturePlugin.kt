@@ -1622,6 +1622,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("orientationModelSha256", result.orientationModelSha256)
           }
           ret.put("orientationProbability", result.orientationProbability)
+          // T5c/T9 A: full-frame scope for the rotation-only fallback
+          // (absent on the page path and on old natives: TS omits it).
+          if (result.orientationScope != null) ret.put("orientationScope", result.orientationScope)
           // B/D8 consulted vote for edit_state.edit_json: recorded even
           // when the vote lost (disagreement veto, S6) or inference
           // failed (rotation/probability then stay absent). Classic
