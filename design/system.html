@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Sistema — EntropIA móvil</title>
+<style>
+:root{
+  --bg:#07080c;--ambient:#0a0c11;--surface:#0d1017;--raised:#12151d;--elevated:#171a23;
+  --text:#e2e6ee;--secondary:#a5adbc;--muted:#7d8596;
+  --accent:#9aa4c7;--accent-hover:#b2bbd8;--accent-soft:rgba(154,164,199,.13);
+  --danger:#e26f7f;--success:#79c39f;--warning:#d8ad6a;--info:#86aef4;
+  --hair:rgba(226,230,238,.14);
+  --r6:6px;--r8:8px;--r10:10px;--r12:12px;--rfull:999px;
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
+  --fs-xs:11px;--fs-sm:12px;--fs-base:14px;--fs-md:16px;--fs-lg:18px;--fs-xl:22px;--fs-xxl:30px;
+  --lh-tight:1.22;--lh-body:1.46;--tracking-caps:.075em;
+  --serif:ui-serif,Georgia,"Times New Roman",serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:var(--fs-base);line-height:var(--lh-body);-webkit-font-smoothing:antialiased}
+.skip{position:absolute;left:-9999px;top:0;background:var(--accent);color:#07080c;padding:12px 16px;z-index:50;border-radius:0 0 8px 0;font-weight:600}
+.skip:focus{left:0}
+:focus-visible{outline:3px solid var(--accent-hover);outline-offset:2px;border-radius:var(--r6)}
+.board{width:1440px;margin:0 auto;padding:40px 48px 48px}
+.board>header{margin-bottom:28px}
+.kicker{font-size:var(--fs-xs);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+h1{font-family:var(--serif);font-size:34px;line-height:var(--lh-tight);margin:0 0 8px;font-weight:600}
+.lede{color:var(--secondary);max-width:70ch;margin:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+section.card{background:var(--surface);border:1px solid var(--hair);border-radius:var(--r12);padding:20px}
+section.card h2{font-family:var(--serif);font-size:var(--fs-xl);margin:0 0 4px;font-weight:600}
+section.card .sub{color:var(--muted);font-size:var(--fs-sm);margin:0 0 16px}
+.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;list-style:none;margin:0;padding:0}
+.swatches li{border:1px solid var(--hair);border-radius:var(--r8);overflow:hidden}
+.sw{height:52px}
+.swatches code{display:block;font-family:var(--mono);font-size:11px;padding:6px 8px;color:var(--secondary)}
+.swatches small{display:block;font-size:11px;color:var(--muted);padding:0 8px 8px}
+.type div{border-top:1px solid var(--hair);padding:10px 0}
+.type code{font-family:var(--mono);font-size:11px;color:var(--muted);display:block;margin-bottom:2px}
+.t-serif{font-family:var(--serif)}.s30{font-size:var(--fs-xxl);line-height:var(--lh-tight)}.s22{font-size:var(--fs-xl);line-height:var(--lh-tight)}.s18{font-size:var(--fs-lg)}.s16{font-size:var(--fs-md)}.s14{font-size:var(--fs-base)}.s12{font-size:var(--fs-sm);color:var(--secondary)}.s11{font-size:var(--fs-xs);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--muted)}
+.spacing{display:flex;align-items:flex-end;gap:12px}
+.bar{background:var(--accent);border-radius:2px;width:40px}
+.bar+code,.spacing figure{margin:0;text-align:center}
+.spacing figcaption{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px}
+.radii{display:flex;gap:12px}
+.radii div{width:88px;height:64px;background:var(--raised);border:1px solid var(--hair);display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px}
+.radii code{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:8px 16px;border-radius:var(--r10);font-size:var(--fs-base);font-weight:600;border:1px solid transparent;cursor:pointer;color:var(--text);text-decoration:none}
+.btn-primary{background:var(--accent);color:#07080c}
+.btn-secondary{background:var(--raised);border-color:var(--hair)}
+.btn-ghost{background:transparent;border-color:var(--hair)}
+.btn-danger{background:rgba(226,111,127,.12);border-color:rgba(226,111,127,.5);color:var(--danger)}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-xs);padding:3px 8px;border-radius:var(--rfull);border:1px solid var(--hair);color:var(--secondary)}
+.chip.ok{color:var(--success);border-color:rgba(121,195,159,.4)}
+.seg{display:flex;background:var(--ambient);border:1px solid var(--hair);border-radius:var(--rfull);padding:4px;gap:4px;max-width:420px}
+.seg span{flex:1;border-radius:var(--rfull);color:var(--muted);min-height:48px;font-size:var(--fs-base);font-weight:600;display:flex;align-items:center;justify-content:center}
+.seg span[aria-pressed="true"]{background:var(--accent-soft);color:var(--text);box-shadow:0 0 0 1px rgba(154,164,199,.35) inset}
+.field{display:flex;flex-direction:column;gap:8px;margin-top:8px;max-width:420px}
+.field-label{font-size:var(--fs-base);font-weight:600}
+input[type=text]{font:inherit;color:var(--text);background:var(--ambient);border:1px solid var(--hair);border-radius:var(--r8);min-height:48px;padding:8px 12px;width:100%}
+.banner{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:var(--r8);font-size:var(--fs-sm);border:1px solid var(--hair);background:var(--raised);margin-top:8px;max-width:520px}
+.banner-info{border-color:rgba(134,174,244,.45);background:rgba(134,174,244,.1)}
+.banner-warning{border-color:rgba(216,173,106,.45);background:rgba(216,173,106,.1)}
+.banner-danger{border-color:rgba(226,111,127,.45);background:rgba(226,111,127,.1)}
+.banner-success{border-color:rgba(121,195,159,.45);background:rgba(121,195,159,.08)}
+.caprow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:420px;margin-top:8px}
+.cap{background:var(--raised);border:1px solid var(--hair);border-radius:var(--r12);color:var(--text);min-height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:var(--fs-base);font-weight:600}
+.cap small{font-size:var(--fs-xs);color:var(--muted);font-weight:400}
+.cap svg{color:var(--accent)}
+.mono{font-family:var(--mono);font-size:var(--fs-sm)}
+footer{margin-top:24px;color:var(--muted);font-size:var(--fs-sm)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Saltar al contenido</a>
+<main class="board" id="main">
+  <header>
+    <p class="kicker">Design system · Archivo nocturno</p>
+    <h1>EntropIA móvil — tokens y componentes</h1>
+    <p class="lede">Todo oscuro (<code class="mono">color-scheme: dark</code>). Sin sombras de elevación: la profundidad se expresa con la escala de superficies y líneas hairline. Fuente: <code class="mono">apps/mobile/src/app.css</code>, <code class="mono">lib/ui/Logo.svelte</code>, <code class="mono">lib/ui/Icon.svelte</code>.</p>
+  </header>
+  <div class="grid">
+    <section class="card" aria-labelledby="c-color">
+      <h2 id="c-color">Color</h2>
+      <p class="sub">Superficies, texto, acento y estados.</p>
+      <ul class="swatches">
+        <li><div class="sw" style="background:#07080c"></div><code>--bg #07080c</code><small>fondo app</small></li>
+        <li><div class="sw" style="background:#0a0c11"></div><code>--ambient #0a0c11</code><small>inputs</small></li>
+        <li><div class="sw" style="background:#0d1017"></div><code>--surface #0d1017</code><small>cards, topbar</small></li>
+        <li><div class="sw" style="background:#12151d"></div><code>--raised #12151d</code><small>botones, thumbs</small></li>
+        <li><div class="sw" style="background:#171a23"></div><code>--elevated #171a23</code><small>hover</small></li>
+        <li><div class="sw" style="background:#e2e6ee"></div><code>--text #e2e6ee</code><small>texto</small></li>
+        <li><div class="sw" style="background:#a5adbc"></div><code>--secondary #a5adbc</code><small>secundario</small></li>
+        <li><div class="sw" style="background:#7d8596"></div><code>--muted #7d8596</code><small>terciario</small></li>
+        <li><div class="sw" style="background:#9aa4c7"></div><code>--accent #9aa4c7</code><small>acción, logo</small></li>
+        <li><div class="sw" style="background:#b2bbd8"></div><code>--accent-hover #b2bbd8</code><small>enlaces</small></li>
+        <li><div class="sw" style="background:#e26f7f"></div><code>--danger #e26f7f</code><small>error</small></li>
+        <li><div class="sw" style="background:#79c39f"></div><code>--success #79c39f</code><small>ok</small></li>
+        <li><div class="sw" style="background:#d8ad6a"></div><code>--warning #d8ad6a</code><small>avisos</small></li>
+        <li><div class="sw" style="background:#86aef4"></div><code>--info #86aef4</code><small>info</small></li>
+      </ul>
+    </section>
+    <section class="card type" aria-labelledby="c-type">
+      <h2 id="c-type">Tipografía</h2>
+      <p class="sub">Serif editorial para títulos; sans para cuerpo; mono para datos.</p>
+      <div><code>--fs-xxl 30px · serif</code><span class="t-serif s30">EntropIA</span></div>
+      <div><code>--fs-xl 22px · serif</code><span class="t-serif s22">Lotes del archivo</span></div>
+      <div><code>--fs-lg 18px</code><span class="s18">Boletín n.º 12 — Mar del Plata</span></div>
+      <div><code>--fs-md 16px</code><span class="s16">Exportar lote</span></div>
+      <div><code>--fs-base 14px · lh 1.46</code><span class="s14">Registrá fuentes históricas y entrevistas en el teléfono.</span></div>
+      <div><code>--fs-sm 12px</code><span class="s12">3 ítems · Espacio usado: 17.5 MB</span></div>
+      <div><code>--fs-xs 11px · caps · tracking .075em</code><span class="s11">Ficha · Capturar · Procesamiento</span></div>
+      <div><code>mono</code><span class="mono">a3:f1:09 · recibo-k7m2</span></div>
+    </section>
+    <section class="card" aria-labelledby="c-space">
+      <h2 id="c-space">Espaciado y radio</h2>
+      <p class="sub">Escala 4–32 · radio 6–12 + pill · objetivo táctil 48px.</p>
+      <div class="spacing" aria-hidden="true">
+        <figure><div class="bar" style="height:4px"></div><figcaption>4</figcaption></figure>
+        <figure><div class="bar" style="height:8px"></div><figcaption>8</figcaption></figure>
+        <figure><div class="bar" style="height:12px"></div><figcaption>12</figcaption></figure>
+        <figure><div class="bar" style="height:16px"></div><figcaption>16</figcaption></figure>
+        <figure><div class="bar" style="height:20px"></div><figcaption>20</figcaption></figure>
+        <figure><div class="bar" style="height:24px"></div><figcaption>24</figcaption></figure>
+        <figure><div class="bar" style="height:32px"></div><figcaption>32</figcaption></figure>
+      </div>
+      <div class="radii" style="margin-top:16px" aria-hidden="true">
+        <div style="border-radius:6px"><code>6</code></div>
+        <div style="border-radius:8px"><code>8</code></div>
+        <div style="border-radius:10px"><code>10</code></div>
+        <div style="border-radius:12px"><code>12</code></div>
+        <div style="border-radius:999px"><code>full</code></div>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="c-actions">
+      <h2 id="c-actions">Acciones y estados</h2>
+      <p class="sub">Primario acento sobre tinta; foco visible de 3px.</p>
+      <div class="btnrow">
+        <span class="btn btn-primary">Exportar</span>
+        <span class="btn btn-secondary">Renombrar</span>
+        <span class="btn btn-ghost">Cancelar</span>
+        <span class="btn btn-danger">Borrar</span>
+      </div>
+      <div class="btnrow">
+        <span class="chip">3 páginas</span>
+        <span class="chip ok">✓ Consentimiento</span>
+      </div>
+      <div class="seg" role="group" aria-label="Modo de procesamiento">
+        <span>Clásica</span><span aria-pressed="true">Inteligente</span><span>Avanzada</span>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="c-forms">
+      <h2 id="c-forms">Formularios y avisos</h2>
+      <p class="sub">Ficha Dublin Core: etiquetas directas, avisos con icono y texto.</p>
+      <div class="field"><span class="field-label">Título</span><input type="text" value="Boletín n.º 12 — Mar del Plata, 1965" readonly aria-readonly="true"></div>
+      <div class="banner banner-warning"><span>⚠</span><span>GPS prendido pero sin señal: la foto se guardó sin ubicación.</span></div>
+      <div class="banner banner-info"><span>ⓘ</span><span>El original siempre se conserva; la edición es una derivada.</span></div>
+      <div class="banner banner-success"><span>✓</span><span>Consentimiento registrado.</span></div>
+    </section>
+    <section class="card" aria-labelledby="c-capture">
+      <h2 id="c-capture">Captura y marca</h2>
+      <p class="sub">Tres vías de captura; marca geométrica «e» en acento.</p>
+      <div class="caprow">
+        <div class="cap"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Documento<small>Varias páginas</small></div>
+        <div class="cap"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 7l1.5-2.5h5L16 7"/></svg>Foto<small>Una imagen</small></div>
+        <div class="cap"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Entrevista<small>Audio y consentimiento</small></div>
+      </div>
+      <p style="display:flex;align-items:center;gap:12px;margin:16px 0 0">
+        <svg width="46" height="46" viewBox="0 0 512 512" fill="currentColor" style="color:var(--accent)" aria-hidden="true"><g transform="translate(0 6)"><path d="M256 40 A210 210 0 0 0 256 460 L256 360 A110 110 0 0 1 146 250 L373 250 A117 117 0 0 0 256 133 Z"/></g></svg>
+        <span class="mono">Logo.svelte · medio disco + cuenco · currentColor</span>
+      </p>
+    </section>
+  </div>
+  <footer>Sin sombras de elevación · foco <code class="mono">3px solid --accent-hover</code> · movimiento desactivado con <code class="mono">prefers-reduced-motion</code> · objetivo mínimo 48px.</footer>
+</main>
+</body>
+</html>
