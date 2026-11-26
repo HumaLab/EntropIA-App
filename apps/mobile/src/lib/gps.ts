@@ -89,6 +89,20 @@ export function sessionCoordsList(
 }
 
 /**
+ * Per-shot shutter times (epoch ms) parallel to the session `paths`
+ * (`null` where a shot's time is unknown). Older natives omit the
+ * extra: every shot then reads null and the caller falls back to the
+ * session-return time instead of fabricating one.
+ */
+export function sessionTakenAtList(result: { takenAt?: unknown }): (number | null)[] {
+  const { takenAt } = result;
+  if (!Array.isArray(takenAt)) return [];
+  return takenAt.map((entry) =>
+    typeof entry === "number" && Number.isFinite(entry) ? entry : null,
+  );
+}
+
+/**
  * Fix of a single photo capture. GPS off always reads null: with GPS
  * off no coordinates are stored or shown.
  */

@@ -858,6 +858,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * keeps only the files that survived, aligned with their own
    * per-shot reports through [BurstCapture.alignResults] (JVM-tested),
    * falling back to the EXIF when a stale activity omits the arrays.
+   * The per-shot shutter times (`takenAt`, epoch ms or NULL) travel
+   * only on the aligned branch, never on the EXIF fallback.
    */
   private fun resolveSessionResult(invoke: Invoke, result: ActivityResult, emptyMessage: String, tag: String) {
     try {
@@ -903,6 +905,21 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         }
         ret.put("latitudes", latitudes)
         ret.put("longitudes", longitudes)
+        // S6 provenance: per-shot shutter times parallel to `paths`
+        // (epoch ms, NULL where unknown); omitted on the EXIF-fallback
+        // branch below. Only a `taken_at` matching the raw shots aligns;
+        // older natives omit it and every shot reads NULL (the TS side
+        // falls back to the session-return time).
+        val takenAtRaw = result.data?.getLongArrayExtra(CameraXCaptureActivity.EXTRA_TAKEN_AT)
+        val takenAt = JSArray()
+        if (takenAtRaw != null && takenAtRaw.size == raw.size) {
+          for (stamp in BurstCapture.alignTakenAt(takenAtRaw, kept)) {
+            if (stamp != null) takenAt.put(stamp) else takenAt.put(JSONObject.NULL)
+          }
+        } else {
+          for (i in aligned.paths.indices) takenAt.put(JSONObject.NULL)
+        }
+        ret.put("takenAt", takenAt)
       } else {
         for (i in raw.indices) {
           if (!kept[i]) continue

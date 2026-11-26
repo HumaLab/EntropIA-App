@@ -583,6 +583,8 @@
               showFilter
               hasPrev={editingNeighbors.prevId !== null}
               hasNext={editingNeighbors.nextId !== null}
+              prevLabel={s.prevPage}
+              nextLabel={s.nextPage}
               onSwipeNavigate={(direction) => goEditingSibling(direction)}
               onClose={() => {
                 const closedId = page.pageId;
@@ -659,8 +661,8 @@
       onNext={viewerNeighbors.nextId !== null ? () => goViewerSibling(1) : null}
       hasPrev={viewerNeighbors.prevId !== null}
       hasNext={viewerNeighbors.nextId !== null}
-      prevLabel={s.moveUp}
-      nextLabel={s.moveDown}
+      prevLabel={s.prevPage}
+      nextLabel={s.nextPage}
     />
   {/if}
 </div>

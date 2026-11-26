@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   captureFirstDocument,
   captureFirstPhoto,
+  captureFirstPhotos,
+  documentCapturedAt,
   shouldShowGpsNoFixNotice,
 } from "./first-capture";
 
@@ -109,5 +111,46 @@ describe("first capture GPS plumbing (App.svelte regression)", () => {
       captureSingle: async (_gps: boolean) => ({ path: "/p.jpg", location: "none" as const }),
     });
     expect(noFix.coords).toBeNull();
+  });
+});
+
+describe("per-shot capture times (takenAt passthrough)", () => {
+  it("passes the session takenAt through for documents", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => false,
+      captureSession: async (_gps: boolean) => ({
+        paths: ["/a.jpg", "/b.jpg"],
+        takenAt: [1000, 2000],
+      }),
+    });
+    expect(result.takenAtList).toEqual([1000, 2000]);
+  });
+
+  it("passes the burst takenAt through for photos", async () => {
+    const result = await captureFirstPhotos({
+      loadGps: async () => false,
+      captureBurst: async (_gps: boolean) => ({ paths: ["/a.jpg"], takenAt: [3000] }),
+    });
+    expect(result.takenAtList).toEqual([3000]);
+  });
+
+  it("reads an empty list without the extra (older natives)", async () => {
+    const result = await captureFirstDocument({
+      loadGps: async () => false,
+      captureSession: async (_gps: boolean) => ({ paths: ["/a.jpg"] }),
+    });
+    expect(result.takenAtList).toEqual([]);
+  });
+
+  it("prefers the first page time for the document captured_at", () => {
+    expect(
+      documentCapturedAt({ paths: ["/a.jpg"], takenAt: [1000, 2000] }, new Date(9999)),
+    ).toBe(new Date(1000).toISOString());
+    expect(documentCapturedAt({ paths: ["/a.jpg"] }, new Date(9999))).toBe(
+      new Date(9999).toISOString(),
+    );
+    expect(
+      documentCapturedAt({ paths: ["/a.jpg"], takenAt: [null] }, new Date(9999)),
+    ).toBe(new Date(9999).toISOString());
   });
 });

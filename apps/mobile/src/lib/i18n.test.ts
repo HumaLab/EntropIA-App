@@ -34,4 +34,15 @@ describe("i18n key parity", () => {
       expect(es, key).toHaveProperty(key);
     }
   });
+
+  it("labels previous/next photo and page navigation", () => {
+    expect(es.prevPhoto).toBe("Foto anterior");
+    expect(es.nextPhoto).toBe("Foto siguiente");
+    expect(es.prevPage).toBe("Página anterior");
+    expect(es.nextPage).toBe("Página siguiente");
+    expect(en.prevPhoto).toBe("Previous photo");
+    expect(en.nextPhoto).toBe("Next photo");
+    expect(en.prevPage).toBe("Previous page");
+    expect(en.nextPage).toBe("Next page");
+  });
 });

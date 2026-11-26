@@ -83,11 +83,14 @@
      * Swipe navigation to the previous/next target (photo of the batch,
      * page of the document). The editor flushes the autosave before
      * leaving; the caller owns neighbor resolution. No-op at the ends.
-     * Labels reuse existing strings (new prev/next strings are pending).
+     * Labels come from the caller (photo vs page wording); they fall
+     * back to the move strings when absent.
      */
     onSwipeNavigate?: (direction: SwipeDirection) => void | Promise<void>;
     hasPrev?: boolean;
     hasNext?: boolean;
+    prevLabel?: string | null;
+    nextLabel?: string | null;
     /** Persist the native edited file (addEdited / registerFile). */
     persistEdited: (editedPath: string, filter: EditFilter) => Promise<void>;
     /** «Restablecer»: drop the edited file + stored params. */
@@ -112,6 +115,8 @@
     onSwipeNavigate,
     hasPrev = false,
     hasNext = false,
+    prevLabel = null,
+    nextLabel = null,
     persistEdited,
     removeEdited,
     editFn = editPhoto,
@@ -585,7 +590,7 @@
         class="icon-btn ed-nav"
         onclick={() => void swipeGo(-1)}
         disabled={resetting || closing}
-        aria-label={s.moveUp}
+        aria-label={prevLabel ?? s.moveUp}
       >
         <Icon name="back" />
       </button>
@@ -600,7 +605,7 @@
         class="icon-btn ed-nav flip"
         onclick={() => void swipeGo(1)}
         disabled={resetting || closing}
-        aria-label={s.moveDown}
+        aria-label={nextLabel ?? s.moveDown}
       >
         <Icon name="back" />
       </button>

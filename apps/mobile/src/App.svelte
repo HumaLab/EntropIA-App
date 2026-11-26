@@ -32,7 +32,7 @@
     formatBulkDeletedNotice,
     parseBulkNotice,
   } from "./lib/export";
-  import { captureFirstDocument, captureFirstPhotos } from "./lib/first-capture";
+  import { captureFirstDocument, captureFirstPhotos, documentCapturedAt } from "./lib/first-capture";
   import { burstReturnRoute, createPhotoBurstItems } from "./lib/photo-burst";
   import {
     QUICK_BATCH_SETTING_KEY,
@@ -468,9 +468,11 @@
       if (first.paths.length === 0)
         return { route: null, noFix: false, partialError: false };
       noFix = first.noFix;
+      // A document is dated by its first page's own shutter time.
+      const docCapturedAt = documentCapturedAt(first.session, now);
       const defaults = buildNewItemDefaults({
         itemType,
-        now,
+        now: new Date(docCapturedAt),
         coords: first.coords,
         settings,
         appLang,
@@ -478,7 +480,7 @@
       const item = await createItem(
         batchId,
         "document",
-        capturedAt,
+        docCapturedAt,
         JSON.stringify(defaults.metadata),
         undefined,
         defaults.provisional,

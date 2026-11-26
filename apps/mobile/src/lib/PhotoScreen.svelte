@@ -322,6 +322,8 @@
               hasEditedFile={edited() !== undefined}
               hasPrev={photoNeighbors.prevId !== null}
               hasNext={photoNeighbors.nextId !== null}
+              prevLabel={s.prevPhoto}
+              nextLabel={s.nextPhoto}
               onSwipeNavigate={(direction) => goSibling(direction)}
               onClose={() => {
                 editing = false;
@@ -448,8 +450,8 @@
         onNext={photoNeighbors.nextId !== null ? () => goSibling(1) : null}
         hasPrev={photoNeighbors.prevId !== null}
         hasNext={photoNeighbors.nextId !== null}
-        prevLabel={s.moveUp}
-        nextLabel={s.moveDown}
+        prevLabel={s.prevPhoto}
+        nextLabel={s.nextPhoto}
       />
     {/if}
   {/if}

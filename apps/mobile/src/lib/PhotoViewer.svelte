@@ -16,7 +16,7 @@
      * Swipe/arrow navigation to the previous/next photo of the batch
      * (or page of the document). The caller owns neighbor resolution
      * and the autosave flush; the viewer only classifies the gesture.
-     * Labels reuse existing strings (new prev/next strings are pending).
+     * Labels come from the caller (photo vs page wording).
      */
     onPrev?: (() => void) | null;
     onNext?: (() => void) | null;

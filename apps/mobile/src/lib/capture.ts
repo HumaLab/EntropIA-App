@@ -25,6 +25,13 @@ export interface DocumentSession {
   latitudes?: (number | null)[];
   /** R6 S6 per-page fix longitude, parallel to `paths`. */
   longitudes?: (number | null)[];
+  /**
+   * Per-shot shutter times (epoch ms), parallel to `paths` (`null`
+   * where a shot's time is unknown). Present on new natives; omitted
+   * on the EXIF-fallback branch and by older natives (the app falls
+   * back to the session-return time).
+   */
+  takenAt?: (number | null)[];
 }
 
 export interface CapturePhotoResult {

@@ -12,16 +12,18 @@
 
 import type { DocumentSession } from "./capture";
 import { parseCaptureLocation, type CaptureLocation, type Coordinates } from "./gps";
-import { sessionCoordsList } from "./gps";
+import { sessionCoordsList, sessionTakenAtList } from "./gps";
 import { buildNewItemDefaults, type FichaSettings } from "./defaults";
 import type { Lang } from "./i18n";
 import type { Route } from "./router";
 
-/** One burst shot with its own location report and fix. */
+/** One burst shot with its own location report, fix and shutter time. */
 export interface BurstShot {
   path: string;
   location: CaptureLocation;
   coords: Coordinates | null;
+  /** Shutter-press epoch ms; null on older natives (falls back to the return time). */
+  takenAtMs: number | null;
 }
 
 /**
@@ -34,10 +36,12 @@ export function burstShotsFromSession(
 ): BurstShot[] {
   const paths = session.paths ?? [];
   const coordsList = sessionCoordsList(session, gpsEnabled);
+  const takenAtList = sessionTakenAtList(session);
   return paths.map((path, index) => ({
     path,
     location: parseCaptureLocation(session, index),
     coords: coordsList[index] ?? null,
+    takenAtMs: takenAtList[index] ?? null,
   }));
 }
 
@@ -91,7 +95,6 @@ export async function createPhotoBurstItems(
   }
   const shots = burstShotsFromSession(session, gpsEnabled);
   const now = nowFn();
-  const capturedAt = now.toISOString();
   const settings = await loadDefaultsForm().catch(() => ({
     name: "",
     coverage: "",
@@ -104,9 +107,12 @@ export async function createPhotoBurstItems(
   const noFix = gpsEnabled && shots.some((shot) => shot.location === "none");
   for (const shot of shots) {
     try {
+      // Each item keeps its own shutter time (minute-precision ficha
+      // date included); shots without one fall back to the return time.
+      const at = new Date(shot.takenAtMs ?? now.getTime());
       const defaults = buildNewItemDefaults({
         itemType: "photo",
-        now,
+        now: at,
         coords: shot.coords,
         settings,
         appLang,
@@ -114,7 +120,7 @@ export async function createPhotoBurstItems(
       const item = await createItem(
         batchId,
         "photo",
-        capturedAt,
+        at.toISOString(),
         JSON.stringify(defaults.metadata),
         undefined,
         defaults.provisional,

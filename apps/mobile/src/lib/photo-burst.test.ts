@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { burstReturnRoute, burstShotsFromSession, createPhotoBurstItems } from "./photo-burst";
 import { captureFirstPhotos } from "./first-capture";
 import { sessionCoordsList } from "./gps";
+import { formatLocalDateTime } from "./defaults";
 
 describe("R11 photo burst session shape", () => {
   it("builds one shot per path with per-shot location and coords", () => {
@@ -23,8 +24,9 @@ describe("R11 photo burst session shape", () => {
       path: "/a.jpg",
       location: "written",
       coords: { latitude: -34.90569, longitude: -56.16447 },
+      takenAtMs: null,
     });
-    expect(shots[1]).toEqual({ path: "/b.jpg", location: "none", coords: null });
+    expect(shots[1]).toEqual({ path: "/b.jpg", location: "none", coords: null, takenAtMs: null });
   });
 
   it("never yields coordinates with GPS off", () => {
@@ -147,5 +149,64 @@ describe("R11 burst items flow (N shots -> N items)", () => {
       screen: "batch",
       batchId: "batch-1",
     });
+  });
+});
+
+describe("per-shot capture times (takenAt)", () => {
+  it("carries each shot's own time, null when the native omits it", () => {
+    const shots = burstShotsFromSession(
+      { paths: ["/a.jpg", "/b.jpg"], takenAt: [1700000000000, null] },
+      false,
+    );
+    expect(shots[0].takenAtMs).toBe(1700000000000);
+    expect(shots[1].takenAtMs).toBeNull();
+  });
+
+  it("reads null without the extra (older natives)", () => {
+    const shots = burstShotsFromSession({ paths: ["/a.jpg"] }, false);
+    expect(shots[0].takenAtMs).toBeNull();
+  });
+
+  it("stamps each item with its own shot time, falling back to the return time", async () => {
+    const seen: string[] = [];
+    const metas: Record<string, string>[] = [];
+    const deps = {
+      now: () => new Date("2026-11-24T17:05:00.000Z"),
+      appLang: "es" as const,
+      loadDefaultsForm: async () => ({
+        name: "",
+        coverage: "",
+        language: "",
+        source: "",
+        rights: "",
+      }),
+      createItem: vi.fn(
+        async (
+          _batchId: string,
+          _itemType: string,
+          capturedAt: string,
+          metadataJson: string,
+        ) => {
+          seen.push(capturedAt);
+          metas.push(JSON.parse(metadataJson));
+          return { id: `item-${seen.length}` };
+        },
+      ),
+      registerFile: vi.fn(async () => undefined),
+      enqueueAutoCorrect: vi.fn(),
+    };
+    const session = {
+      paths: ["/a.jpg", "/b.jpg", "/c.jpg"],
+      takenAt: [1700000000000, null, 1700000060000],
+    };
+    const result = await createPhotoBurstItems("batch-1", session, false, deps);
+    expect(result.itemIds).toHaveLength(3);
+    expect(seen[0]).toBe(new Date(1700000000000).toISOString());
+    expect(seen[1]).toBe(new Date("2026-11-24T17:05:00.000Z").toISOString());
+    expect(seen[2]).toBe(new Date(1700000060000).toISOString());
+    // The ficha default date (minute precision) uses each shot's own time.
+    expect(metas[0].date).toBe(formatLocalDateTime(new Date(1700000000000)));
+    expect(metas[2].date).toBe(formatLocalDateTime(new Date(1700000060000)));
+    expect(metas[0].date).not.toBe(metas[2].date);
   });
 });

@@ -9,6 +9,7 @@ import {
   photoCoords,
   resolveGpsToggleAfterPermission,
   sessionCoords,
+  sessionTakenAtList,
 } from "./gps";
 
 describe("gps capture args", () => {
@@ -61,6 +62,20 @@ describe("coordinates (R6 S6)", () => {
       sessionCoords({ latitudes: [-34.90569], longitudes: [-56.16447] }, false),
     ).toBeNull();
     expect(photoCoords({ latitude: -34.90569, longitude: -56.16447 }, false)).toBeNull();
+  });
+
+  it("lists per-shot capture times, nulling garbage", () => {
+    expect(sessionTakenAtList({ takenAt: [1000, 2000] })).toEqual([1000, 2000]);
+    expect(sessionTakenAtList({ takenAt: [1000, null, "x", Number.NaN] })).toEqual([
+      1000,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("reads an empty takenAt list without the extra (older natives)", () => {
+    expect(sessionTakenAtList({})).toEqual([]);
   });
 
   it("reads the single photo fix, ignoring garbage", () => {
