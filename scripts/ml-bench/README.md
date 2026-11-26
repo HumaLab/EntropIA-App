@@ -1,0 +1,112 @@
+# ml-bench — Phase-0 CLASSIC vs NEURAL document eval (desktop proxy)
+
+Compares EntropIA's CLASSIC capture pipeline (`AutoCorrect` + `PageOrientation`,
+Kotlin) against NEURAL candidates (DocQuadNet-256 corners+mask, PP-LCNet_x1_0_doc_ori)
+on the same synthetic images. No device is used: everything runs on a desktop
+CPU (onnxruntime / OpenJDK 17, x86-64). Numbers rank methods and bound cost;
+on-device latency/RAM/energy are T8.
+
+`fetch_models.py` and `bench_latency.py` already existed and were **not modified**.
+
+## Layout (repo vs scratch)
+
+- Repo (this dir): `make_synthetic.py`, `run_neural.py`, `score.py`, `README.md`.
+- Scratch (never in repo): `/tmp/entropia-ml/` with `venv/`, `models/`,
+  `eval/{real_src,images,neural,classic,results.md}`.
+
+## 0. One-time setup
+
+Python venv (needs `onnxruntime`, `numpy`, `pillow`, `opencv-python-headless`):
+
+    python3 -m venv /tmp/entropia-ml/venv
+    /tmp/entropia-ml/venv/bin/pip install onnxruntime numpy pillow opencv-python-headless
+
+Always run python with `-I` (isolated, reproducible imports).
+
+Weights + manifest (already prepared; see `fetch_models.py`):
+
+- `docquadnet-256/docquadnet256_trained_opset17.ort` — input `input`
+  [1,3,256,256] float32 RGB 0..1 NCHW, black letterbox; outputs
+  `corner_heatmaps` [1,4,64,64] (TL,TR,BR,BL) and `mask_logits` [1,1,64,64].
+- `pp-lcnet-doc-ori/inference.{onnx,yml}` — `x` [N,3,224,224], resize_short 256
+  + center crop 224, ImageNet mean/std, scale 1/255; labels 0/90/180/270.
+
+Reference implementation of the DocQuad pre/post-processing (ported faithfully
+to Python in `run_neural.py`): makeacopy clone at
+`/tmp/entropia-audit/repos/egdels__makeacopy` — read with
+`git -C <clone> show HEAD:<path>` (blob-filtered clone, no checkout), e.g.
+`app/src/main/java/de/schliweb/makeacopy/ml/docquad/DocQuadPostprocessor.java`,
+`DocQuadLetterbox.java`, `DocQuadScore.java` and
+`.../ml/corners/DocQuadDetector.java` (corner order, peak mode
+`REFINE_5X5_QUADRATIC`, black letterbox, confidence = minPeakProb × cornerMaskIou).
+makeacopy is Apache-2.0 (c) 2026 Christian Kierdorf; credit is kept here and
+no makeacopy code is vendored into the repo.
+
+## 1. Eval set (`make_synthetic.py`)
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/make_synthetic.py /tmp/entropia-ml/eval --count 120 --seed 7
+
+Renders flat Spanish-text pages (multicolumn newspaper, typewritten record,
+handwriting-like letter via Henny Penny) on aged paper with stains, a red
+archive stamp, marginal handwritten notes near the edges and corner page
+numbers; composites them with random perspective onto wood-like / dark-clutter /
+light-table (low contrast) backgrounds, with gradient lighting, shadows, blur,
+a skin-colored finger/thumb occluding a margin in ~30 %, and page rotations
+0/90/180/270. Saves `<eval>/images/<id>.png + <id>.json` (corners TL,TR,BR,BL
+in image px, orientation label, flags). Deterministic for a given seed.
+
+Real scans: place public-domain JPGs in `<eval>/real_src/` (Wikimedia
+`Special:FilePath` URLs, user-agent `entropia-ml-bench`); every 6th sample
+reuses one as the flat page texture (flag `historical_texture`). If the
+download fails, generation continues without that subset.
+
+Note: PNG (not JPEG) — `javax.imageio` is unavailable on the android.jar
+unit-test classpath, so the Kotlin harness ships a minimal pure-JVM PNG
+reader; there is no JPEG recompression inside the loop.
+
+## 2. Neural runner (`run_neural.py`)
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/run_neural.py /tmp/entropia-ml/models /tmp/entropia-ml/eval/images /tmp/entropia-ml/eval/neural
+
+Writes `<eval>/neural/<id>.json`: DocQuad quad + confidence + source + mask
+stats + suspicious flags, PP-LCNet label/prob on the full image and on the GT
+crop, and per-stage timings.
+
+## 3. Classic runner (JVM unit-test harness)
+
+`plugins/tauri-plugin-capture/android/src/test/java/app/tauri/capture/EvalHarnessTest.kt`
+is gated by the `entropia.evalDir` system property or `ENTROPIA_EVAL_DIR`
+(it self-skips otherwise, so normal runs are unaffected; no `build.gradle.kts`
+change was needed). It mirrors `CapturePlugin`'s two decodes (power-of-two
+subsample to <=800 px detect / ~1600 px refine, focal null), runs
+`AutoCorrect.correct`, plus an oracle `PageOrientation.estimate` on the GT
+quad warped at full detail, and writes `<eval>/classic/<id>.json`
+(quad in original image px, confidence, rotation, orientation reason, trims,
+timings).
+
+    cd apps/mobile/src-tauri/gen/android
+    ENTROPIA_EVAL_DIR=/tmp/entropia-ml/eval ANDROID_HOME=$HOME/Android/Sdk \
+      ./gradlew :tauri-plugin-capture:cleanTestDebugUnitTest :tauri-plugin-capture:testDebugUnitTest --tests '*EvalHarnessTest*'
+
+## 4. Scorer (`score.py`)
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/score.py /tmp/entropia-ml/eval  # writes results.md
+
+Detection rate, mean/max corner error (% of image diagonal), polygon IoU,
+content-loss (GT page area cut away — the S6-critical metric), excess
+background, orientation accuracy (classic abstains: coverage reported
+separately), timings; H1 (neural-first, classic fallback below the DocQuad
+threshold, abstaining when both miss) and H2 (classic-first, neural when
+classic misses or confidence < 0.60); DocQuad threshold sweep.
+
+## Key findings (desktop proxy, 120 images)
+
+- CLASSIC detects 0.667 with IoU 0.982 / content-loss 0.017, but scores 0.00
+  detection on light-table (low-contrast) backgrounds; NEURAL@0.5 detects
+  0.333 at similar precision (IoU 0.974 / loss 0.021).
+- H1/H2 both land at ~0.68 detection with ~0.98 IoU: the neural net adds a few
+  pages the classic path misses without hurting the S6 content-loss budget.
+- Orientation: PP-LCNet-always 0.908 acc vs classic-first hybrid 0.808 — the
+  classic orientation vote is precise when confident (coverage 0.592) but its
+  confident errors drag the hybrid below the neural-only score.
+- Timings are desktop-only and not phone-predictive (see `results.md`).

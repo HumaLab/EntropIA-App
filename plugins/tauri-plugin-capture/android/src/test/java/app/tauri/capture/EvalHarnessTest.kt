@@ -1,0 +1,279 @@
+package app.tauri.capture
+
+import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Test
+import java.io.File
+import java.util.Locale
+import java.util.zip.Inflater
+
+/**
+ * Minimal PNG reader (color type 2/6, bit depth 8, no interlace): the
+ * JVM unit-test compile classpath is android.jar, so `javax.imageio`
+ * is unavailable and `android.graphics` is stubbed. Pure `java.io` +
+ * `java.util.zip` (real JDK classes under local unit tests) suffice.
+ */
+
+/**
+ * Phase-0 eval harness (T3): runs the CLASSIC pipeline ([AutoCorrect.correct]
+ * + [PageOrientation]) over an eval directory of JPGs with JSON sidecars and
+ * writes per-image result JSONs. Gated by the `entropia.evalDir` system
+ * property or the `ENTROPIA_EVAL_DIR` env var; skipped in normal runs so the
+ * suite stays green and unaffected.
+ *
+ * Input layout: `<evalDir>/images/<id>.png` + `<id>.json` with
+ * `{"id","corners":[[x,y]x4 TL,TR,BR,BL in image px],"orientation":deg,...}`.
+ * Output: `<evalDir>/classic/<id>.json` with the quad in ORIGINAL image px.
+ *
+ * Decode mirrors `CapturePlugin.decodeDownscaled`: power-of-two subsample
+ * (`inSampleSize` semantics: every s-th pixel, no smoothing) targeting the
+ * 800 px detection decode and the 1600 px refine decode; focal length is
+ * unknown on desktop, so null (same as a photo without EXIF focal tags).
+ */
+class EvalHarnessTest {
+
+  private data class Decoded(val pixels: IntArray, val w: Int, val h: Int, val stride: Int)
+
+  private object Png {
+    fun readArgb(file: File): Triple<IntArray, Int, Int>? {
+      val data: ByteArray
+      try {
+        data = file.readBytes()
+      } catch (_: Exception) {
+        return null
+      }
+      if (data.size < 33) return null
+      val sig = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)
+      for (i in 0 until 8) if (data[i] != sig[i]) return null
+      var pos = 8
+      var w = 0
+      var h = 0
+      var colorType = -1
+      val idat = mutableListOf<Byte>()
+      fun u32(at: Int): Int =
+        ((data[at].toInt() and 0xFF) shl 24) or ((data[at + 1].toInt() and 0xFF) shl 16) or
+          ((data[at + 2].toInt() and 0xFF) shl 8) or (data[at + 3].toInt() and 0xFF)
+      while (pos + 8 <= data.size) {
+        val len = u32(pos)
+        val type = String(data, pos + 4, 4, Charsets.US_ASCII)
+        val start = pos + 8
+        if (start + len + 4 > data.size) return null
+        if (type == "IHDR") {
+          if (len != 13) return null
+          w = u32(start)
+          h = u32(start + 4)
+          if (data[start + 8].toInt() != 8 || data[start + 12].toInt() != 0) return null
+          colorType = data[start + 9].toInt() and 0xFF
+          if (colorType != 2 && colorType != 6) return null
+        } else if (type == "IDAT") {
+          for (i in 0 until len) idat.add(data[start + i])
+        } else if (type == "IEND") {
+          break
+        }
+        pos = start + len + 4
+      }
+      if (w <= 0 || h <= 0 || idat.isEmpty()) return null
+      val ch = if (colorType == 2) 3 else 4
+      val raw = ByteArray(idat.size) { idat[it] }
+      val inf = Inflater()
+      inf.setInput(raw)
+      val stride = w * ch
+      val out = ByteArray(h * (stride + 1))
+      try {
+        var got = 0
+        while (!inf.finished() && got < out.size) {
+          val n = inf.inflate(out, got, out.size - got)
+          if (n <= 0) break
+          got += n
+        }
+        if (got != out.size) return null
+      } catch (_: Exception) {
+        return null
+      } finally {
+        inf.end()
+      }
+      val px = IntArray(w * h)
+      val prev = ByteArray(stride)
+      var p = 0
+      for (y in 0 until h) {
+        val f = out[p++].toInt() and 0xFF
+        val cur = ByteArray(stride) { out[p++] }
+        for (i in cur.indices) {
+          val a = cur[i].toInt() and 0xFF
+          val b = prev[i].toInt() and 0xFF
+          val left = if (i >= ch) cur[i - ch].toInt() and 0xFF else 0
+          val upLeft = if (i >= ch) prev[i - ch].toInt() and 0xFF else 0
+          val recon = when (f) {
+            0 -> a
+            1 -> a + left
+            2 -> a + b
+            3 -> a + ((left + b) shr 1)
+            4 -> a + paeth(left, b, upLeft)
+            else -> return null
+          }
+          cur[i] = recon.toByte()
+        }
+        for (x in 0 until w) {
+          val r = cur[x * ch].toInt() and 0xFF
+          val g = cur[x * ch + 1].toInt() and 0xFF
+          val b = cur[x * ch + 2].toInt() and 0xFF
+          px[y * w + x] = (255 shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        for (i in cur.indices) prev[i] = cur[i]
+      }
+      return Triple(px, w, h)
+    }
+
+    private fun paeth(a: Int, b: Int, c: Int): Int {
+      val p = a + b - c
+      val pa = kotlin.math.abs(p - a)
+      val pb = kotlin.math.abs(p - b)
+      val pc = kotlin.math.abs(p - c)
+      return if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+    }
+  }
+
+  private fun decodeDownsampled(file: File, longEdge: Int): Decoded? {
+    val (argb, ow, oh) = Png.readArgb(file) ?: return null
+    var sample = 1
+    val longest = maxOf(ow, oh)
+    while (longest / (sample * 2) >= longEdge) sample *= 2
+    val w = (ow + sample - 1) / sample
+    val h = (oh + sample - 1) / sample
+    val out = IntArray(w * h)
+    for (y in 0 until h) {
+      for (x in 0 until w) {
+        out[y * w + x] = argb[(y * sample).coerceAtMost(oh - 1) * ow + (x * sample).coerceAtMost(ow - 1)]
+      }
+    }
+    return Decoded(out, w, h, sample)
+  }
+
+  /** Minimal reader for our own GT sidecars (no org.json on JVM unit tests). */
+  private fun readGt(file: File): Pair<List<Double>, Int>? {
+    val t = try {
+      file.readText()
+    } catch (_: Exception) {
+      return null
+    }
+    val ci = t.indexOf("\"corners\"")
+    if (ci < 0) return null
+    val open = t.indexOf('[', ci)
+    if (open < 0) return null
+    var depth = 0
+    var end = open
+    for (i in open until t.length) {
+      if (t[i] == '[') depth++
+      if (t[i] == ']') {
+        depth--
+        if (depth == 0) {
+          end = i
+          break
+        }
+      }
+    }
+    val nums = Regex("-?\\d+(?:\\.\\d+)?").findAll(t.substring(open, end + 1))
+      .map { it.value.toDouble() }.toList()
+    if (nums.size < 8) return null
+    val oi = t.indexOf("\"orientation\"")
+    val ori = if (oi < 0) 0 else Regex("\\d+").find(t.substring(oi, minOf(oi + 24, t.length)))?.value?.toInt() ?: 0
+    return Pair(nums.take(8), ori)
+  }
+
+  private fun fmt(v: Double): String = String.format(Locale.US, "%.1f", v)
+
+  @Test
+  fun runEvalHarness() {
+    val prop = System.getProperty("entropia.evalDir", "")
+    val dir = (if (prop.isNotBlank()) prop else (System.getenv("ENTROPIA_EVAL_DIR") ?: "")).trim()
+    Assume.assumeTrue("EvalHarnessTest needs entropia.evalDir or ENTROPIA_EVAL_DIR", dir.isNotBlank())
+    val imgDir = File(dir, "images")
+    Assume.assumeTrue("no images dir in $dir", imgDir.isDirectory)
+    val jpgs = imgDir.listFiles { f -> f.isFile && f.name.endsWith(".png") }?.sortedBy { it.name } ?: emptyList()
+    Assume.assumeTrue("no eval images in $imgDir", jpgs.isNotEmpty())
+    val outDir = File(dir, "classic")
+    outDir.mkdirs()
+    assertTrue("cannot write $outDir", outDir.isDirectory)
+
+    var ran = 0
+    for (jpg in jpgs) {
+      val id = jpg.nameWithoutExtension
+      val gt = readGt(File(imgDir, "$id.json")) ?: continue
+      val (gtCorners, gtOri) = gt
+      val t0 = System.nanoTime()
+      val det = decodeDownsampled(jpg, AutoCorrect.MEASURE_LONG_EDGE) ?: continue
+      val ref = decodeDownsampled(jpg, AutoCorrect.REFINE_LONG_EDGE) ?: continue
+      val tDecode = (System.nanoTime() - t0) / 1e6
+      // Original (full-res) pixels for the oracle warp, downsampled like the refine decode.
+      val t1 = System.nanoTime()
+      val result = try {
+        AutoCorrect.correct(det.pixels, det.w, det.h, null, ref.pixels, ref.w, ref.h)
+      } catch (_: Exception) {
+        AutoCorrect.Result(null, 0.0, AutoCorrect.CropFractions.ZERO, 0.0)
+      }
+      val tCorrect = (System.nanoTime() - t1) / 1e6
+      // Oracle orientation: warp the GT quad at full detail, then estimate.
+      val t2 = System.nanoTime()
+      var oracleRot = 0
+      var oracleConf = 0.0
+      var oracleReason = "no-warp"
+      try {
+        val ow = ref.w
+        val oh = ref.h
+        val sx = (ow - 1).toDouble()
+        val sy = (oh - 1).toDouble()
+        // GT corners are in original-image px; the ref decode subsamples by ref.stride.
+        val quad = (0 until 4).map { k ->
+          EditMath.NPoint(gtCorners[k * 2] / ref.stride / sx, gtCorners[k * 2 + 1] / ref.stride / sy)
+        }
+        val warped = AutoCorrect.warpQuad(ref.pixels, ow, oh, quad, null, PageOrientation.ORIENTATION_LONG_EDGE)
+        if (warped != null) {
+          val o = PageOrientation.estimate(warped.pixels, warped.width, warped.height)
+          oracleRot = o.rotationDegrees
+          oracleConf = o.confidence
+          oracleReason = o.reason
+        }
+      } catch (_: Exception) {
+        oracleReason = "failed"
+      }
+      val tOracle = (System.nanoTime() - t2) / 1e6
+
+      val quadJson = if (result.quad != null) {
+        // Normalized over the detection decode (denominator w-1); map back
+        // to original-image px through the subsample stride.
+        val pts = result.quad.map { p ->
+          val dx = p.x * (det.w - 1) * det.stride
+          val dy = p.y * (det.h - 1) * det.stride
+          "[${fmt(dx)}, ${fmt(dy)}]"
+        }
+        "[${pts.joinToString(", ")}]"
+      } else {
+        "null"
+      }
+      fun trimJson(t: AutoCorrect.CropFractions): String =
+        "{\"left\": ${t.left}, \"top\": ${t.top}, \"right\": ${t.right}, \"bottom\": ${t.bottom}}"
+      val json = "{" +
+        "\"id\": \"$id\", " +
+        "\"gt_orientation\": $gtOri, " +
+        "\"quad\": $quadJson, " +
+        "\"confidence\": ${result.confidence}, " +
+        "\"rotation\": ${result.rotationDegrees}, " +
+        "\"orientation_confidence\": ${result.orientationConfidence}, " +
+        "\"orientation_reason\": \"${result.orientationReason}\", " +
+        "\"oracle_rotation\": $oracleRot, " +
+        "\"oracle_confidence\": $oracleConf, " +
+        "\"oracle_reason\": \"$oracleReason\", " +
+        "\"straighten\": ${result.straightenDegrees}, " +
+        "\"trim\": ${trimJson(result.trim)}, " +
+        "\"skin_trim\": ${trimJson(result.skinTrim)}, " +
+        "\"applied_trim\": ${trimJson(result.appliedTrim)}, " +
+        "\"det_w\": ${det.w}, \"det_h\": ${det.h}, " +
+        "\"timings_ms\": {\"decode\": ${fmt(tDecode)}, \"correct\": ${fmt(tCorrect)}, \"oracle\": ${fmt(tOracle)}}" +
+        "}"
+      File(outDir, "$id.json").writeText(json)
+      ran++
+    }
+    println("EvalHarnessTest: wrote $ran results to $outDir")
+    assertTrue("no eval results written", ran > 0)
+  }
+}
