@@ -104,9 +104,11 @@ export interface NativeAutoCorrect {
   orientationScope?: string | null;
   /**
    * T5/T6 S5-S6/D8 corner provenance: which engine decided the
-   * corners (`"classic+model-hull"` when the hull applied, else
+   * corners (`"classic+model-hull"` when the hull applied,
+   * `"model-rescue"` when the outset model quad applied alone, else
    * `"none"`), plus the corner model id/version/sha256, its
-   * confidence and the quad IoU the agreement gate read. Stored in
+   * confidence, the quad IoU the agreement gate read (hull only) and
+   * the safety outset percent (rescue only). Stored in
    * `edit_state.edit_json` under `processing.corners` (phone-local,
    * never exported).
    */
@@ -116,6 +118,8 @@ export interface NativeAutoCorrect {
   cornerModelSha256?: string | null;
   cornerModelConfidence?: number | null;
   cornerAgreementIoU?: number | null;
+  /** T9 rescue safety outset in percent of the page diagonal (1 when rescued). */
+  cornerOutsetPct?: number | null;
   /**
    * T5/T6 S6/D8: true when a corner model was present and ran on the
    * detection input, even when the vote lost (abstain, S6) or
@@ -445,8 +449,9 @@ export function withOrientationProvenance(
 /**
  * T5/T6 S5-S6/D8 phase-2 corner provenance stored in `edit_state`
  * under `processing.corners` (phone-local, never exported).
+ * T9 adds the `"model-rescue"` source with its safety outset.
  */
-export type CornerSource = "classic+model-hull" | "none";
+export type CornerSource = "classic+model-hull" | "model-rescue" | "none";
 
 export interface CornerProvenance {
   source: CornerSource;
@@ -455,6 +460,8 @@ export interface CornerProvenance {
   sha256?: string;
   confidence: number;
   agreementIoU?: number;
+  /** T9 rescue safety outset in percent of the page diagonal. */
+  outset?: number;
   /**
    * B/D8: true when the native side consulted a corner model for
    * this decision — including when the vote lost (abstain, source
@@ -463,10 +470,10 @@ export interface CornerProvenance {
    * byte-identical to the pre-corner merge.
    */
   consulted?: boolean;
-  /** P4 hull-agreement policy, recorded beside a consulted vote. */
+  /** Hull- or rescue-agreement policy, recorded beside a consulted vote. */
   policy?: string;
-  /** P4 gates, recorded beside a consulted vote. */
-  thresholds?: { modelConfidence: number; agreementIoU: number };
+  /** Policy gates, recorded beside a consulted vote. */
+  thresholds?: { modelConfidence: number; agreementIoU?: number; outsetPct?: number };
 }
 
 /**
@@ -492,13 +499,36 @@ export const CORNER_POLICY_THRESHOLDS = {
 };
 
 /**
+ * T9: the DocQuad-alone rescue policy (Kotlin `AutoCorrect`): when
+ * classic finds NO quad and model confidence >= 0.80, the outset model
+ * quad (safety outset 1% of the page diagonal, clamped to the frame)
+ * applies alone iff it passes `acceptQuad`; else abstain (S6).
+ */
+export const CORNER_POLICY_RESCUE = "model-rescue";
+
+/**
+ * Rescue gates. Mirror Kotlin `AutoCorrect.CORNER_RESCUE_THRESHOLD`
+ * (0.80) and `AutoCorrect.CORNER_RESCUE_OUTSET_PCT` (1.0).
+ */
+export const CORNER_RESCUE_THRESHOLDS = {
+  modelConfidence: 0.8,
+  outsetPct: 1,
+};
+
+/**
  * Merges the native corner provenance into stored edit params under
  * `processing.corners`, e.g.
  * `{"processing":{"corners":{"source":"classic+model-hull",
  * "model":"docquadnet-256","version":"a72a7cf",
  * "sha256":"…","confidence":0.9,"agreementIoU":0.92,
  * "consulted":true,"policy":"hull-agreement",
- * "thresholds":{"modelConfidence":0.5,"agreementIoU":0.8}}}}`.
+ * "thresholds":{"modelConfidence":0.5,"agreementIoU":0.8}}}}`
+ * and for a rescue
+ * `{"processing":{"corners":{"source":"model-rescue",
+ * "model":"docquadnet-256","version":"a72a7cf",
+ * "sha256":"…","confidence":0.85,"outset":1,
+ * "consulted":true,"policy":"model-rescue",
+ * "thresholds":{"modelConfidence":0.8,"outsetPct":1}}}}`.
  * The merge keeps every existing `processing` sibling (and every edit
  * param) untouched; the lenient `parseEditParams` keeps ignoring the
  * extra key, and `edit_state` never travels in the export package
@@ -530,6 +560,14 @@ export function withCornerProvenance(
   if (typeof agreementIoU === "number" && Number.isFinite(agreementIoU)) {
     corners.agreementIoU = agreementIoU;
   }
+  const outsetPct = native.cornerOutsetPct;
+  if (
+    corners.source === "model-rescue" &&
+    typeof outsetPct === "number" &&
+    Number.isFinite(outsetPct)
+  ) {
+    corners.outset = outsetPct;
+  }
   // The consulted vote is recorded whenever the native side
   // consulted the model — including when the vote lost (abstain,
   // source "none") or inference failed (no `model` key then).
@@ -537,8 +575,13 @@ export function withCornerProvenance(
   // byte-identical to the pre-corner merge.
   if (native.cornerConsulted === true) {
     corners.consulted = true;
-    corners.policy = CORNER_POLICY_HULL_AGREEMENT;
-    corners.thresholds = { ...CORNER_POLICY_THRESHOLDS };
+    if (corners.source === "model-rescue") {
+      corners.policy = CORNER_POLICY_RESCUE;
+      corners.thresholds = { ...CORNER_RESCUE_THRESHOLDS };
+    } else {
+      corners.policy = CORNER_POLICY_HULL_AGREEMENT;
+      corners.thresholds = { ...CORNER_POLICY_THRESHOLDS };
+    }
   }
   const existing = params.processing;
   const processing: Record<string, unknown> =
@@ -550,9 +593,9 @@ export function withCornerProvenance(
   return JSON.stringify(params);
 }
 
-/** Lenient wire source: anything but the hull mark is none. */
+/** Lenient wire source: hull and rescue pass through, else none. */
 function toCornerSource(raw: string | null | undefined): CornerSource {
-  return raw === "classic+model-hull" ? raw : "none";
+  return raw === "classic+model-hull" || raw === "model-rescue" ? raw : "none";
 }
 
 /** Lenient wire source: anything but neural/classic is none. */

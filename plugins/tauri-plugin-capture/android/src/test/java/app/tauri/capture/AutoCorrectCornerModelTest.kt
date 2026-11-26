@@ -357,6 +357,9 @@ class AutoCorrectCornerModelTest {
 
   @Test
   fun `model fires but classic finds nothing abstains`() {
+    // Low-confidence rescue candidate: below CORNER_RESCUE_THRESHOLD,
+    // so P4+rescue still abstains (S6). High-confidence classic-absent
+    // frames now rescue (see rescue tests below).
     val w = 320
     val h = 240
     val blank = IntArray(w * h) { 0xFF808080.toInt() }
@@ -369,7 +372,127 @@ class AutoCorrectCornerModelTest {
     )
     val got = AutoCorrect.correct(
       blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.3) }
+    )
+    assertNull(got.quad)
+    assertEquals("none", got.cornerSource)
+    assertTrue(got.cornerConsulted)
+  }
+
+  // T9 rescue RED: P4 + DocQuad-alone rescue when classic finds no quad.
+  // Policy: classic null + DQ conf >= 0.80 + outset 1% quad passing acceptQuad
+  // -> apply rescue quad (source "model-rescue"), no trim folding.
+  // These fail before the rescue implementation (P4 abstains instead).
+
+  @Test
+  fun `rescue applies when classic finds nothing and DQ is confident`() {
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    assertNull(AutoCorrect.correct(blank, w, h).quad)
+    val modelQuad = listOf(
+      EditMath.NPoint(0.2, 0.2),
+      EditMath.NPoint(0.8, 0.2),
+      EditMath.NPoint(0.8, 0.8),
+      EditMath.NPoint(0.2, 0.8)
+    )
+    val got = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.85) }
+    )
+    assertNotNull("rescue must apply a quad when classic is absent", got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, got.cornerSource)
+    assertTrue(got.cornerConsulted)
+    assertEquals("docquadnet-256", got.cornerModelId)
+    assertEquals(0.85, got.cornerModelConfidence, 1e-9)
+    assertEquals(1.0, got.cornerOutsetPct, 1e-9)
+    assertNull("rescue has no classic quad to agree with", got.cornerAgreementIoU)
+    assertTrue("rescue trim must stay zero", got.trim.isZero())
+    assertTrue("rescue folded trim must stay zero", got.appliedTrim.isZero())
+    assertTrue(AutoCorrect.describe(got).contains("model-rescue"))
+  }
+
+  @Test
+  fun `rescue gate is 0_80`() {
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val modelQuad = listOf(
+      EditMath.NPoint(0.2, 0.2),
+      EditMath.NPoint(0.8, 0.2),
+      EditMath.NPoint(0.8, 0.8),
+      EditMath.NPoint(0.2, 0.8)
+    )
+    val below = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.79) }
+    )
+    assertNull("DQ 0.79 must abstain below the rescue gate", below.quad)
+    assertEquals("none", below.cornerSource)
+    val at = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.80) }
+    )
+    assertNotNull("DQ 0.80 must rescue", at.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, at.cornerSource)
+  }
+
+  @Test
+  fun `rescue outset expands the DQ quad`() {
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val modelQuad = listOf(
+      EditMath.NPoint(0.2, 0.2),
+      EditMath.NPoint(0.8, 0.2),
+      EditMath.NPoint(0.8, 0.8),
+      EditMath.NPoint(0.2, 0.8)
+    )
+    val got = AutoCorrect.correct(
+      blank, w, h,
       cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.9) }
+    )
+    assertNotNull(got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, got.cornerSource)
+    val dqArea = EditMath.quadArea(modelQuad)
+    val rescueArea = EditMath.quadArea(got.quad!!)
+    assertTrue("outset 1% must grow the quad: $rescueArea > $dqArea", rescueArea > dqArea)
+    for (p in modelQuad) {
+      assertTrue("rescue $got must contain DQ corner $p", pointInQuad(p, got.quad!!))
+    }
+  }
+
+  @Test
+  fun `rescue does not fire when classic is present but disagrees`() {
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull("fixture must yield a classic quad", classic.quad)
+    val inside = shrink(classic.quad!!, 0.55)
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inside, 0.95) }
+    )
+    // Disagreement with a present classic quad abstains (S6); the rescue
+    // is only for classic-absent frames, never a disagree override.
+    assertNull(got.quad)
+    assertEquals("none", got.cornerSource)
+    assertEquals(0.0, got.cornerOutsetPct, 0.0)
+  }
+
+  @Test
+  fun `rescue wild quad abstains like a model failure`() {
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val wild = listOf(
+      EditMath.NPoint(-5.0, -5.0),
+      EditMath.NPoint(5.0, -5.0),
+      EditMath.NPoint(5.0, 5.0),
+      EditMath.NPoint(-5.0, 5.0)
+    )
+    val got = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(wild, 0.99) }
     )
     assertNull(got.quad)
     assertEquals("none", got.cornerSource)

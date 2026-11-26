@@ -292,6 +292,10 @@ pub struct AutoCorrectResult {
     /// inference failed (then the model fields stay missing).
     #[serde(default)]
     pub corner_consulted: Option<bool>,
+    /// Outward safety margin (% of the page diagonal) applied to a
+    /// model-rescue quad; absent on other corner paths and old natives.
+    #[serde(default)]
+    pub corner_outset_pct: Option<f64>,
 }
 
 /// T6 S7 phase-1c download tier: which capture mode may pull the model
@@ -1044,6 +1048,18 @@ mod tests {
         let value = serde_json::to_value(&legacy).unwrap();
         assert!(value["orientationNeuralConsulted"].is_null());
         assert!(value["cornerSource"].is_null());
+    }
+
+    #[test]
+    fn auto_correct_result_carries_the_rescue_outset() {
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0,"rotationDegrees":0,"orientationConfidence":0.0,"cornerSource":"model-rescue","cornerOutsetPct":1.0}"#,
+        )
+        .unwrap();
+        assert_eq!(result.corner_source.as_deref(), Some("model-rescue"));
+        assert_eq!(result.corner_outset_pct, Some(1.0));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["cornerOutsetPct"], 1.0);
     }
 
     #[test]

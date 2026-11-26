@@ -35,6 +35,8 @@ import {
   withOrientationProvenance,
   CORNER_POLICY_HULL_AGREEMENT,
   CORNER_POLICY_THRESHOLDS,
+  CORNER_POLICY_RESCUE,
+  CORNER_RESCUE_THRESHOLDS,
   type AutoCorrectDeps,
   type AutoCorrectDoneEvent,
   type AutoCorrectTarget,
@@ -998,6 +1000,51 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
     });
     expect(CORNER_POLICY_HULL_AGREEMENT).toBe("hull-agreement");
     expect(CORNER_POLICY_THRESHOLDS).toEqual({ modelConfidence: 0.5, agreementIoU: 0.8 });
+  });
+
+  it("merges the rescue provenance with outset and rescue policy", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "model-rescue",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "a72a7cf",
+      cornerModelSha256: "f0f2f52d",
+      cornerModelConfidence: 0.85,
+      cornerOutsetPct: 1,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners).toEqual({
+      source: "model-rescue",
+      model: "docquadnet-256",
+      version: "a72a7cf",
+      sha256: "f0f2f52d",
+      confidence: 0.85,
+      outset: 1,
+      consulted: true,
+      policy: "model-rescue",
+      thresholds: { modelConfidence: 0.8, outsetPct: 1 },
+    });
+    expect(CORNER_POLICY_RESCUE).toBe("model-rescue");
+    expect(CORNER_RESCUE_THRESHOLDS).toEqual({ modelConfidence: 0.8, outsetPct: 1 });
+  });
+
+  it("rescue without outset omits the outset key but keeps the rescue policy", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "model-rescue",
+      cornerModelConfidence: 0.85,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.source).toBe("model-rescue");
+    expect(stored.processing.corners.policy).toBe("model-rescue");
+    expect(stored.processing.corners).not.toHaveProperty("outset");
+    expect(stored.processing.corners).not.toHaveProperty("agreementIoU");
   });
 
   it("records consulted abstain without model fields when inference failed", () => {

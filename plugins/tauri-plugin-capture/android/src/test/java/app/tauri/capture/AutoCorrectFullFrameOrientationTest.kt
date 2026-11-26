@@ -193,9 +193,11 @@ class AutoCorrectFullFrameOrientationTest {
 
   @Test
   fun `corner abstain still evaluates full-frame orientation`() {
-    // Classic finds no quad; the corner model votes high but without a
-    // classic quad there is no agreement -> abstain on corners, yet the
-    // full-frame orientation agreement still applies a rotation.
+    // Classic finds no quad; the corner model votes LOW (below the T9
+    // rescue gate 0.80), so corners abstain, yet the full-frame
+    // orientation agreement still applies a rotation. A confident DQ
+    // (>= 0.80) would now rescue (see AutoCorrectCornerModelTest) and
+    // take the page path instead of this fallback.
     val (px, w, h) = fullFrameSidewaysText()
     val fullClassic = PageOrientation.estimate(px, w, h)
     val neuralRot = fullClassic.rotationDegrees
@@ -206,7 +208,7 @@ class AutoCorrectFullFrameOrientationTest {
         EditMath.NPoint(0.9, 0.9),
         EditMath.NPoint(0.1, 0.9)
       ),
-      confidence = 0.95,
+      confidence = 0.30,
       modelId = "docquadnet-256",
       modelVersion = "a72a7cf",
       modelSha256 = "f0f2"

@@ -361,7 +361,8 @@ class EvalHarnessTest {
             "\"prod_corner_model\": \"${prodCorner.second}\", " +
             "\"prod_corner_consulted\": ${pc.cornerConsulted}, " +
             "\"prod_corner_model_confidence\": ${pc.cornerModelConfidence}, " +
-            "\"prod_corner_agreement_iou\": $pcIou"
+            "\"prod_corner_agreement_iou\": $pcIou, " +
+            "\"prod_corner_outset\": ${pc.cornerOutsetPct}"
         } catch (_: Exception) {
           prodCornerJson = ", \"prod_corner_error\": \"inference-failed\""
         }

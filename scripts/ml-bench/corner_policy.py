@@ -68,6 +68,16 @@ from hist_eval import (  # noqa: E402 (read-only helper imports)
 
 SETS = ("eval", "real_eval", "hist_syn", "hist_real")
 OUT = Path("/tmp/entropia-ml/corner_policy.md")
+# Rescue family (field report: classic finds nothing, confident DQ thrown away).
+# Default run (no flags) never touches these: default output stays byte-identical.
+RESCUE_SETS = ("eval", "real_eval", "hist_syn", "hist_real", "p33_eval")
+RESCUE_TS = (0.6, 0.7, 0.8, 0.9)
+RESCUE_KS = (0, 1, 2)
+RESCUE_OUT = OUT.with_name("corner_policy_rescue.md")
+# Chosen operating point (S6 lexicographic on 4-set pooled, p33 reported
+# separately with its eye-GT caveat): T=0.8, k=1%.
+RESCUE_T_CHOSEN = 0.8
+RESCUE_K_CHOSEN = 1
 CLASSIC_GATE = 0.60
 DQ_APPLY = 0.5
 DQ_WITNESS = 0.3
@@ -120,6 +130,105 @@ def inset_margins(quad, w, h):
     ys = [p[1] for p in quad]
     return (min(xs) / w, min(ys) / h,
             (w - max(xs)) / w, (h - max(ys)) / h)
+
+
+def rescue_outset_px(quad, w, h, k_pct):
+    """Safety outset for the rescue path: each corner moves outward from the
+    centroid by k% of the image diagonal, clamped to the frame. k=0 is the
+    raw DQ quad. Mirrors AutoCorrect.rescueQuadFor (pixel math, then clamp)."""
+    import math
+    if not quad:
+        return None
+    if k_pct == 0:
+        return [[float(x), float(y)] for x, y in quad]
+    cx = sum(p[0] for p in quad) / 4.0
+    cy = sum(p[1] for p in quad) / 4.0
+    diag = math.hypot(w, h)
+    d = k_pct / 100.0 * diag
+    out = []
+    for x, y in quad:
+        vx, vy = x - cx, y - cy
+        n = math.hypot(vx, vy)
+        if n < 1e-9:
+            out.append([float(x), float(y)])
+        else:
+            out.append([float(x + vx / n * d), float(y + vy / n * d)])
+    return [[min(max(px, 0.0), float(w)), min(max(py, 0.0), float(h))]
+            for px, py in out]
+
+
+def rescue_accept_quad(quad, w, h, conf):
+    """Geometric validity gate mirroring AutoCorrect.acceptQuad: confidence
+    >= 0.60, area 20-90%, convex, interior angles 30-150 deg, not a
+    near-identity full frame. Operates in image px."""
+    import math
+    if quad is None or len(quad) != 4:
+        return False
+    if not (conf >= 0.60):
+        return False
+    nq = [(x / w, y / h) for x, y in quad]
+    for x, y in nq:
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            return False
+    if len({(round(x, 6), round(y, 6)) for x, y in nq}) != 4:
+        return False
+    s = 0.0
+    for i in range(4):
+        a, b = nq[i], nq[(i + 1) % 4]
+        s += a[0] * b[1] - b[0] * a[1]
+    area = abs(s) / 2.0
+    if not (0.20 <= area <= 0.90):
+        return False
+    sign = 0
+    for i in range(4):
+        ax, ay = quad[i]
+        bx, by = quad[(i + 1) % 4]
+        cx, cy = quad[(i + 2) % 4]
+        cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+        cur = 1 if cross > 1e-9 else (-1 if cross < -1e-9 else 0)
+        if cur == 0:
+            return False
+        if sign == 0:
+            sign = cur
+        elif sign != cur:
+            return False
+    for i in range(4):
+        ax, ay = quad[i]
+        bx, by = quad[(i + 1) % 4]
+        cx, cy = quad[(i + 2) % 4]
+        v1x, v1y = ax - bx, ay - by
+        v2x, v2y = cx - bx, cy - by
+        dot = v1x * v2x + v1y * v2y
+        n1, n2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+        if n1 < 1e-9 or n2 < 1e-9:
+            return False
+        cos_a = max(-1.0, min(1.0, dot / (n1 * n2)))
+        deg = math.degrees(math.acos(cos_a))
+        if deg < 30.0 or deg > 150.0:
+            return False
+    refs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    if all(abs(nq[i][0] - refs[i][0]) <= 0.03 and
+           abs(nq[i][1] - refs[i][1]) <= 0.03 for i in range(4)):
+        return False
+    return True
+
+
+def rescue_quad_for_img(g, thresh, k_pct):
+    """P4 + DocQuad-alone rescue: hull when classic+DQ agree, else the
+    outset DQ quad when classic finds NO quad and DQ conf >= thresh and the
+    outset quad passes the geometric gate. Returns ('hull'|'rescue'|None,
+    quad-in-px-or-None)."""
+    cok = g.cq is not None and g.cc >= CLASSIC_GATE
+    agree = (cok and g.dq is not None and g.dc >= DQ_APPLY and
+             g.cd_iou is not None and g.cd_iou == g.cd_iou and
+             g.cd_iou >= 0.80)
+    if agree:
+        return ("hull", g.hq)
+    if (not cok) and g.dq is not None and g.dc >= thresh:
+        rq = rescue_outset_px(g.dq, g.w, g.h, k_pct)
+        if rq is not None and rescue_accept_quad(rq, g.w, g.h, g.dc):
+            return ("rescue", rq)
+    return (None, None)
 
 
 class Img:
@@ -256,25 +365,89 @@ def score_all(imgs, policy):
             "harm": sorted(harm, key=lambda t: -t[2])}
 
 
+def score_rescue_all(imgs, thresh, k_pct):
+    """P4 + DocQuad-alone rescue scored with the S6 lexicographic counters.
+    P4 hull when classic+DQ agree; else the outset DQ quad when classic finds
+    no quad and DQ conf >= thresh and the outset quad passes the geometric gate."""
+    n = len(imgs)
+    app, gt1, gt3, ok = [], [], [], []
+    cl, el, el_n = [], [], 0
+    harm = []
+    for g in imgs:
+        kind, q = rescue_quad_for_img(g, thresh, k_pct)
+        if kind is None or q is None:
+            cl.append(0.0)
+            if g.sides:
+                el.append(0.0)
+                el_n += 1
+            continue
+        app.append(g.id)
+        m = poly_metrics(g.gt, q, g.w, g.h)
+        e = edge_loss(g.gt, q, g.sides, g.w, g.h)
+        iou, loss = m["iou"], m["content_loss"]
+        cl.append(loss)
+        if loss > 0.01:
+            gt1.append(g.id)
+        if loss > 0.03:
+            gt3.append(g.id)
+            harm.append((g.id, iou, loss, e))
+        if iou >= 0.90:
+            ok.append(g.id)
+        if g.sides:
+            el.append(e if e == e else 1.0)
+            el_n += 1
+    mean = lambda xs: statistics.mean(xs) if xs else 0.0
+    return {"n": n, "applied": len(app), "gt1": len(gt1), "gt3": len(gt3),
+            "ok": len(ok), "cov": len(ok) / n if n else 0.0,
+            "mean_loss": mean(cl), "mean_edge": mean(el),
+            "n_marked": el_n, "gt1_ids": gt1, "gt3_ids": gt3,
+            "harm": sorted(harm, key=lambda t: -t[2])}
+
+
+def load_rescue_set(dname):
+    """Rescue-mode loader: same mirrors as load_set, plus p33_eval with only
+    the eye-annotated corner-GT images (orientation-only and non-document
+    carry placeholder full-frame corners and are excluded from corner scoring)."""
+    ev = Path(f"/tmp/entropia-ml/{dname}")
+    gts = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "images").glob("*.json"))}
+    cla = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "classic").glob("*.json"))}
+    neu = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "neural").glob("*.json"))}
+    ids = sorted(set(gts) & set(cla) & set(neu))
+    keep = []
+    for i in ids:
+        fl = gts[i].get("flags", [])
+        if "no_corner_gt" in fl:
+            continue
+        if dname == "p33_eval" and ("orientation-only" in fl or "non-document" in fl):
+            continue
+        keep.append(i)
+    return ev, gts, cla, neu, keep
+
+
 def prod_subset_scores(ev, dname, gts, cla, neu, ids):
-    """P0 / P4-analysis / PROD-Kotlin rows on the prod-field subset.
+    """P0 / P4-analysis / P4+rescue-analysis / PROD-Kotlin rows on the prod-field subset.
 
     `ids` are restricted to images whose classic JSON carries the
     env-gated `prod_corner_*` fields (EvalHarnessTest corner run).
-    P0 and P4 reuse the analysis machinery on that subset; PROD scores
-    the Kotlin fitted hull quad (applied iff prod_corner_source ==
-    "classic+model-hull"). Also returns the P4-vs-PROD decision
-    agreement (both applied or both abstained) on the subset.
+    P0, P4 and P4+rescue reuse the analysis machinery on that subset; PROD scores
+    the Kotlin quad (applied iff prod_corner_source in
+    ("classic+model-hull", "model-rescue")). Also returns the
+    P4+rescue-vs-PROD decision agreement (both applied or both abstained).
     """
     have = [i for i in ids if "prod_corner_source" in cla[i]]
     missing = len(ids) - len(have)
     imgs = [Img(ev, dname, i, gts, cla, neu) for i in have]
     p0 = score_all(imgs, ("P0", None))
     p4 = score_all(imgs, ("P4", 0.80))
-    p4_app = set()
+    p4r = score_rescue_all(imgs, RESCUE_T_CHOSEN, RESCUE_K_CHOSEN)
+    p4r_app = set()
     for g in imgs:
-        if predict(("P4", 0.80), g) is not None:
-            p4_app.add(g.id)
+        kind, _ = rescue_quad_for_img(g, RESCUE_T_CHOSEN, RESCUE_K_CHOSEN)
+        if kind is not None:
+            p4r_app.add(g.id)
     app, gt1, gt3, ok = [], [], [], []
     cl, el, el_n = [], [], 0
     harm = []
@@ -282,8 +455,9 @@ def prod_subset_scores(ev, dname, gts, cla, neu, ids):
     for g in imgs:
         c = cla[g.id]
         q = c.get("prod_corner_quad")
-        applied = c.get("prod_corner_source") == "classic+model-hull" and bool(q)
-        agree += 1 if ((g.id in p4_app) == applied) else 0
+        applied = c.get("prod_corner_source") in (
+            "classic+model-hull", "model-rescue") and bool(q)
+        agree += 1 if ((g.id in p4r_app) == applied) else 0
         if not applied:
             cl.append(0.0)
             if g.sides:
@@ -312,24 +486,24 @@ def prod_subset_scores(ev, dname, gts, cla, neu, ids):
             "mean_loss": mean(cl), "mean_edge": mean(el),
             "n_marked": el_n, "gt1_ids": gt1, "gt3_ids": gt3,
             "harm": sorted(harm, key=lambda t: -t[2])}
-    return have, missing, p0, p4, prod, (agree, n)
+    return have, missing, p0, p4, p4r, prod, (agree, n)
 
 
 def main_prod(data) -> int:
     L = []
     L.append("# Corner policy: Kotlin production path vs analysis (T5/T6/S5,S6)")
     L.append("")
-    L.append("PROD = fitted hull quad from the Kotlin production path "
-             "(`AutoCorrect` P4 inside `correct`, `prod_corner_*` fields in "
+    L.append("PROD = Kotlin production path (`AutoCorrect` P4 hull plus the "
+             "DocQuad-alone rescue, `prod_corner_*` fields in "
              "`<set>/classic/<id>.json`); applied iff "
-             "`prod_corner_source == \"classic+model-hull\"`. "
-             "P0 and P4-analysis are rescored on the SAME subset (images "
-             "carrying the prod fields), so the three rows are comparable.")
+             "`prod_corner_source in (\"classic+model-hull\", \"model-rescue\")`. "
+             "P0, P4-analysis and P4+rescue-analysis (T=0.8, k=1%) are rescored on the SAME "
+             "subset (images carrying the prod fields), so the rows are comparable.")
     L.append("")
     all_have, all_p0, all_p4, all_prod = [], None, None, None
     tot_agree = tot_n = 0
     per_set = {}
-    for d in list(SETS):
+    for d in list(RESCUE_SETS):
         ev = Path(f"/tmp/entropia-ml/{d}")
         gts = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
                for f in sorted((ev / "images").glob("*.json"))}
@@ -339,8 +513,11 @@ def main_prod(data) -> int:
                for f in sorted((ev / "neural").glob("*.json"))}
         ids = sorted(set(gts) & set(cla) & set(neu))
         ids = [i for i in ids if "no_corner_gt" not in gts[i].get("flags", [])]
-        have, missing, p0, p4, prod, (ag, n) = prod_subset_scores(ev, d, gts, cla, neu, ids)
-        per_set[d] = (have, missing, p0, p4, prod, (ag, n))
+        if d == "p33_eval":
+            ids = [i for i in ids if "orientation-only" not in gts[i].get("flags", [])
+                   and "non-document" not in gts[i].get("flags", [])]
+        have, missing, p0, p4, p4r, prod, (ag, n) = prod_subset_scores(ev, d, gts, cla, neu, ids)
+        per_set[d] = (have, missing, p0, p4, p4r, prod, (ag, n))
         tot_agree += ag
         tot_n += n
         L.append(f"## {d} (n={n} with prod fields, {missing} without)")
@@ -350,12 +527,13 @@ def main_prod(data) -> int:
         L.append("|---|---|---|---|---|---|---|")
         for label, r in (("P0 classic@0.60 (today)", p0),
                           ("P4 hull-analysis (agree@0.80)", p4),
-                          ("PROD fitted-hull (Kotlin)", prod)):
+                          (f"P4+rescue-analysis (T={RESCUE_T_CHOSEN}, k={RESCUE_K_CHOSEN}%)", p4r),
+                          ("PROD (Kotlin hull or rescue)", prod)):
             L.append(f"| {label} | {r['applied']} ({r['applied'] / r['n']:.3f}) | "
                      f"{r['gt1']} | {r['gt3']} | {r['mean_loss']:.4f} | "
                      f"{r['mean_edge']:.4f} | {r['ok']} ({r['cov']:.3f}) |")
         L.append("")
-        L.append(f"P4-vs-PROD decision agreement: {ag}/{n} = {ag / n:.3f} "
+        L.append(f"P4+rescue-vs-PROD decision agreement: {ag}/{n} = {ag / n:.3f} "
                  f"(both applied or both abstained).")
         L.append("")
         if prod["harm"]:
@@ -368,7 +546,7 @@ def main_prod(data) -> int:
                 L.append(f"| {i} | {iou:.3f} | {loss:.3f} | {es} |")
             L.append("")
         all_have.append((d, have))
-    L.append(f"## Pooled P4-vs-PROD agreement: {tot_agree}/{tot_n} = "
+    L.append(f"## Pooled P4+rescue-vs-PROD agreement: {tot_agree}/{tot_n} = "
              f"{tot_agree / tot_n:.3f}" if tot_n else "## No prod fields found")
     L.append("")
     # Pooled rows: sums for counts, means re-weighted by set sizes.
@@ -380,15 +558,16 @@ def main_prod(data) -> int:
     L.append("|---|---|---|---|---|---|---|")
     pools = {}
     for label, idx in (("P0 classic@0.60 (today)", 2), ("P4 hull-analysis (agree@0.80)", 3),
-                        ("PROD fitted-hull (Kotlin)", 4)):
-        n = sum(per_set[d][idx]["n"] for d in list(SETS))
-        app = sum(per_set[d][idx]["applied"] for d in list(SETS))
-        g1 = sum(per_set[d][idx]["gt1"] for d in list(SETS))
-        g3 = sum(per_set[d][idx]["gt3"] for d in list(SETS))
-        ml = sum(per_set[d][idx]["mean_loss"] * per_set[d][idx]["n"] for d in list(SETS)) / n if n else 0.0
-        nm = sum(per_set[d][idx]["n_marked"] for d in list(SETS))
-        me = sum(per_set[d][idx]["mean_edge"] * per_set[d][idx]["n_marked"] for d in list(SETS)) / nm if nm else 0.0
-        ok = sum(per_set[d][idx]["ok"] for d in list(SETS))
+                        (f"P4+rescue-analysis (T={RESCUE_T_CHOSEN}, k={RESCUE_K_CHOSEN}%)", 4),
+                        ("PROD (Kotlin hull or rescue)", 5)):
+        n = sum(per_set[d][idx]["n"] for d in list(RESCUE_SETS))
+        app = sum(per_set[d][idx]["applied"] for d in list(RESCUE_SETS))
+        g1 = sum(per_set[d][idx]["gt1"] for d in list(RESCUE_SETS))
+        g3 = sum(per_set[d][idx]["gt3"] for d in list(RESCUE_SETS))
+        ml = sum(per_set[d][idx]["mean_loss"] * per_set[d][idx]["n"] for d in list(RESCUE_SETS)) / n if n else 0.0
+        nm = sum(per_set[d][idx]["n_marked"] for d in list(RESCUE_SETS))
+        me = sum(per_set[d][idx]["mean_edge"] * per_set[d][idx]["n_marked"] for d in list(RESCUE_SETS)) / nm if nm else 0.0
+        ok = sum(per_set[d][idx]["ok"] for d in list(RESCUE_SETS))
         pools[label] = (n, app, g1, g3, ml, me, ok, nm)
         L.append(f"| {label} | {app} ({app / n:.3f}) | "
                  f"{g1} | {g3} | {ml:.4f} | "
@@ -397,12 +576,134 @@ def main_prod(data) -> int:
     out = OUT.with_name("corner_policy_prod.md")
     out.write_text("\n".join(L) + "\n")
     print(f"wrote {out}")
-    for d in list(SETS):
-        have, missing, p0, p4, prod, (ag, n) = per_set[d]
+    for d in list(RESCUE_SETS):
+        have, missing, p0, p4, p4r, prod, (ag, n) = per_set[d]
         print(f"{d}: n={n} missing={missing} "
               f"P0(loss3={p0['gt3']},cov={p0['cov']:.3f}) "
               f"P4(loss3={p4['gt3']},cov={p4['cov']:.3f}) "
+              f"P4R(loss3={p4r['gt3']},cov={p4r['cov']:.3f}) "
               f"PROD(loss3={prod['gt3']},cov={prod['cov']:.3f}) agree={ag}/{n}")
+    return 0
+
+
+def main_rescue() -> int:
+    L = []
+    L.append("# Corner rescue-policy comparison: P4 + DocQuad-alone rescue (S5/S6)")
+    L.append("")
+    L.append("Field report (Play 0.1.0, Galaxy S22, Smart mode): 5 photos where classic "
+             "found NO quad while DocQuad was confident (0.73, 0.82, 0.86, 0.49, 0.21) "
+             "-> P4 hull-agreement abstained (no crop). P4 is too strict when classic "
+             "finds nothing and a confident DQ quad is thrown away.")
+    L.append("")
+    L.append("Rescue rule: P4 hull when classic (gate 0.60) and DQ (>= 0.5) agree "
+             "(IoU >= 0.80); ELSE, when classic finds NO quad and DQ conf >= T, apply "
+             "the DQ quad expanded outward by k% of the image diagonal (safety outset, "
+             "clamped to the frame) iff it passes the geometric validity gate "
+             "`acceptQuad` (conf >= 0.60, area 20-90%, convex, angles 30-150 deg, not "
+             "near-full-frame); else abstain (S6: ambiguity keeps the original).")
+    L.append("")
+    L.append("Lexicographic S6 rule (D5 agreement precedent): (1) harmful crops first "
+             "(applied loss > 3% / > 1% and mean edge-band loss over ALL images, "
+             "abstention = 0), then (2) coverage (applied IoU >= 0.90). Pooled rank key: "
+             "`(n_loss>3%, n_loss>1%, mean_edge, -coverage)`.")
+    L.append("")
+    L.append("p33_eval: only the 2 eye-annotated corner-GT images score for corners "
+             "(`corner-gt-eye-25px`); the 9 `orientation-only` and 1 `non-document` rows "
+             "carry placeholder full-frame corners and are excluded (GT uncertainty "
+             "~25 px, curved spread: loss numbers are noisy, reported separately). "
+             "Cost: DocQuad 13.4 MB download, ~48 ms infer at 2 threads (S22).")
+    L.append("")
+    rdata = {}
+    for d in RESCUE_SETS:
+        ev, gts, cla, neu, keep = load_rescue_set(d)
+        rdata[d] = [Img(ev, d, i, gts, cla, neu) for i in keep]
+    pooled4 = [g for d in [s for s in RESCUE_SETS if s != "p33_eval"] for g in rdata[d]]
+    pooled5 = [g for d in RESCUE_SETS for g in rdata[d]]
+    labels = ["P4 hull (agree@0.80)"] + \
+        [f"P4+rescue T={t} k={k}%" for t in RESCUE_TS for k in RESCUE_KS]
+    res4 = {d: {"P4 hull (agree@0.80)": score_all(rdata[d], ("P4", 0.80))} for d in RESCUE_SETS}
+    for d in RESCUE_SETS:
+        for t in RESCUE_TS:
+            for k in RESCUE_KS:
+                res4[d][f"P4+rescue T={t} k={k}%"] = score_rescue_all(rdata[d], t, k)
+    pooled4r = {"P4 hull (agree@0.80)": score_all(pooled4, ("P4", 0.80))}
+    pooled5r = {"P4 hull (agree@0.80)": score_all(pooled5, ("P4", 0.80))}
+    for t in RESCUE_TS:
+        for k in RESCUE_KS:
+            pooled4r[f"P4+rescue T={t} k={k}%"] = score_rescue_all(pooled4, t, k)
+            pooled5r[f"P4+rescue T={t} k={k}%"] = score_rescue_all(pooled5, t, k)
+    for table, rmap, _plist in [("4-set pooled (n=269: eval+real_eval+hist_syn+hist_real)", pooled4r, None)] + \
+            [(d, res4[d], None) for d in RESCUE_SETS]:
+        n0 = rmap["P4 hull (agree@0.80)"]["n"]
+        mk = rmap["P4 hull (agree@0.80)"]["n_marked"]
+        L.append(f"## {table} (n={n0}, marked={mk})")
+        L.append("")
+        L.append("| policy | applied | loss>1% | loss>3% | meanLoss(all) | "
+                 "meanEdge(marked, abst=0) | cov IoU>=.90 |")
+        L.append("|---|---|---|---|---|---|---|")
+        for label in labels:
+            r = rmap[label]
+            L.append(f"| {label} | {r['applied']} ({r['applied'] / r['n']:.3f}) | "
+                     f"{r['gt1']} | {r['gt3']} | {r['mean_loss']:.4f} | "
+                     f"{r['mean_edge']:.4f} | {r['ok']} ({r['cov']:.3f}) |")
+        L.append("")
+    def rank_key(label):
+        r = pooled4r[label]
+        return (r["gt3"], r["gt1"], r["mean_edge"], -r["cov"])
+    ranked = sorted(labels, key=rank_key)
+    L.append("## 4-set pooled ranking (lexicographic S6 order)")
+    L.append("")
+    L.append("| rank | policy | loss>3% | loss>1% | meanEdge | cov |")
+    L.append("|---|---|---|---|---|---|")
+    for ki, label in enumerate(ranked, 1):
+        r = pooled4r[label]
+        L.append(f"| {ki} | {label} | {r['gt3']} | {r['gt1']} | "
+                 f"{r['mean_edge']:.4f} | {r['cov']:.3f} |")
+    L.append("")
+    L.append("## 5-set pooled (n=271, incl. p33 eye-GT x2, caveat above)")
+    L.append("")
+    L.append("| policy | applied | loss>1% | loss>3% | meanLoss(all) | "
+             "meanEdge(marked, abst=0) | cov IoU>=.90 |")
+    L.append("|---|---|---|---|---|---|---|")
+    for label in labels:
+        r = pooled5r[label]
+        L.append(f"| {label} | {r['applied']} ({r['applied'] / r['n']:.3f}) | "
+                 f"{r['gt1']} | {r['gt3']} | {r['mean_loss']:.4f} | "
+                 f"{r['mean_edge']:.4f} | {r['ok']} ({r['cov']:.3f}) |")
+    L.append("")
+    chosen = f"P4+rescue T={RESCUE_T_CHOSEN} k={RESCUE_K_CHOSEN}%"
+    w = pooled4r[chosen]
+    p0 = pooled4r["P4 hull (agree@0.80)"]
+    L.append("## Recommendation")
+    L.append("")
+    L.append(f"Recommended: **{chosen}**. 4-set pooled (n={w['n']}): {w['gt3']} applied "
+             f"crops lose > 3% ({w['gt1']} > 1%), mean edge-band loss {w['mean_edge']:.4f} "
+             f"(abstention = 0), coverage {w['cov']:.3f} ({w['ok']}/{w['n']} with IoU >= 0.90). "
+             f"P4 alone ({p0['gt3']} > 3%, {p0['gt1']} > 1%, edge {p0['mean_edge']:.4f}, "
+             f"coverage {p0['cov']:.3f}) is matched on the S6 harm criterion first, with "
+             f"+{w['applied'] - p0['applied']} applied crops and +{w['ok'] - p0['ok']} good crops "
+             "(all 3 rescues clean: loss <= 1%, IoU >= 0.90 on hist_syn). "
+             "Field case covered: classic-null + confident DQ now crops instead of abstaining.")
+    L.append("")
+    L.append("Why this point: T=0.8 excludes the one harmful 4-set rescue (hist_real h30, "
+             "DQ 0.747, loss 0.16 at k=1%) that T=0.6/0.7 would add; k=1% zeroes the "
+             "hist_syn s42_v2 loss (0.038 -> 0.007) that k=0% keeps, while k=2% drops "
+             "coverage (excess background pushes IoU below 0.90). T=0.9 keeps the same harm "
+             "but rescues fewer (+1 vs +3). p33 (eye-GT, curved spread) is reported, not "
+             "pooled for the decision: both rescues fire (DQ 0.94) with IoU 0.90/0.93 and "
+             "loss 0.066/0.050 at k=1% (GT noise ~25 px inflates the loss; visually the "
+             "crops are the wanted page crops where P4 abstains).")
+    L.append("")
+    L.append("Production note: the rescue quad is already a quad (outset DQ, clamped to "
+             "the frame, re-validated by acceptQuad), so no hull fitting is needed; it "
+             "applies as-is with no trim folding (S6 prefers the excess background), "
+             "provenance `cornerSource=\"model-rescue\"` with confidence and outset.")
+    L.append("")
+    RESCUE_OUT.write_text("\n".join(L) + "\n")
+    print(f"wrote {RESCUE_OUT} ({len(labels)} policies x {len(RESCUE_SETS) + 2} tables)")
+    print("4-set pooled top-5:", ", ".join(
+        f"{lb} (loss3={pooled4r[lb]['gt3']},cov={pooled4r[lb]['cov']:.3f})"
+        for lb in ranked[:5]))
     return 0
 
 
@@ -411,7 +712,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prod", action="store_true",
                     help="score the Kotlin production P4 path (prod_corner_* fields)")
-    prod = ap.parse_args().prod
+    ap.add_argument("--rescue", action="store_true",
+                    help="score the P4 + DocQuad-alone rescue family (T x k), "
+                    "writes corner_policy_rescue.md; default output untouched")
+    args = ap.parse_args()
+    if args.rescue:
+        return main_rescue()
+    prod = args.prod
     data = {}
     for d in SETS:
         ev, gts, cla, neu, ids = load_set(d)

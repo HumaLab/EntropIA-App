@@ -97,11 +97,35 @@ object AutoCorrect {
    * content loss). Anything else, while a corner model is present,
    * abstains: NO quad, exactly the "no correction" result as when
    * classic finds nothing (S6: ambiguity keeps the original).
+   *
+   * T9 rescue (field report: classic finds nothing, confident DQ thrown
+   * away): when classic finds NO quad and the model confidence reaches
+   * [CORNER_RESCUE_THRESHOLD], the outset model quad applies alone
+   * (source [CORNER_SOURCE_RESCUE], outset [CORNER_RESCUE_OUTSET_PCT])
+   * iff it passes [acceptQuad]. The outset errs toward excess background,
+   * which S6 prefers over content loss.
    */
   const val CORNER_MODEL_THRESHOLD = 0.50f
   const val CORNER_AGREEMENT_IOU = 0.80
   /** Provenance source recorded when the hull of both quads applies. */
   const val CORNER_SOURCE_HULL = "classic+model-hull"
+  /**
+   * T9 rescue gate: DocQuad-alone confidence. 0.80 excludes the one
+   * harmful 4-set rescue (hist_real h30, DQ 0.747) that lower gates add,
+   * while keeping every clean hist_syn rescue (min 0.819 at k=1%).
+   * Field confident DQs (0.73-0.86) mostly clear it; 0.73-0.79 still
+   * abstain (S6: ambiguity keeps the original).
+   */
+  const val CORNER_RESCUE_THRESHOLD = 0.80
+  /**
+   * T9 safety outset (percent of the page diagonal) expanded outward
+   * from the centroid and clamped to the frame. 1% zeroes the hist_syn
+   * s42_v2 loss (0.038 -> 0.007) while keeping IoU >= 0.90; 2% pushes
+   * good quads below 0.90 with excess background.
+   */
+  const val CORNER_RESCUE_OUTSET_PCT = 1.0
+  /** Provenance source recorded when the outset model quad applies alone. */
+  const val CORNER_SOURCE_RESCUE = "model-rescue"
 
   /** Quarter-turn corrections the neural/classic orientation may emit. */
   private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
@@ -208,6 +232,7 @@ object AutoCorrect {
       "cornerModelId=${result.cornerModelId ?: "-"} " +
       "cornerModelConfidence=${result.cornerModelConfidence} " +
       "cornerAgreementIoU=${result.cornerAgreementIoU} " +
+      "cornerOutsetPct=${result.cornerOutsetPct} " +
       "cornerConsulted=${result.cornerConsulted} " +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
@@ -320,7 +345,8 @@ object AutoCorrect {
     /**
      * T5/T6 S5-S6 (D8) provenance: which engine decided the corners.
      * [CORNER_SOURCE_HULL] when the hull of the classic and model
-     * quads applied, else "none" (classic-only, disagreement abstain,
+     * quads applied, [CORNER_SOURCE_RESCUE] when the outset model quad
+     * applied alone, else "none" (classic-only, disagreement abstain,
      * or no quad at all).
      */
     val cornerSource: String = "none",
@@ -332,9 +358,15 @@ object AutoCorrect {
     /**
      * Quad IoU(classic, model) when both quads were present and the
      * model quad was valid, else null. The [CORNER_AGREEMENT_IOU] gate
-     * reads this value.
+     * reads this value. Null on the rescue path (no classic quad).
      */
     val cornerAgreementIoU: Double? = null,
+    /**
+     * T9 rescue safety outset in percent of the page diagonal (0 when no
+     * rescue applied, [CORNER_RESCUE_OUTSET_PCT] when the rescue quad
+     * applied). Recorded in provenance and the decision log.
+     */
+    val cornerOutsetPct: Double = 0.0,
     /**
      * T5/T6 S6 (D8): true when a corner model was present and ran on
      * the detection input, whatever the outcome (applied hull,
@@ -436,6 +468,9 @@ object AutoCorrect {
       // runs on the SAME detection input as the classic pipeline above,
       // and the hull applies as-is below (no trim folding: "never
       // smaller than either" holds end to end).
+      // T9 rescue: when classic finds NO quad and the model is confident
+      // (>= CORNER_RESCUE_THRESHOLD), the outset model quad applies alone
+      // (source "model-rescue") iff it passes acceptQuad; else abstain.
       // A null guess, an invalid guess, or a throwing model (any
       // Throwable, including Error) is a model FAILURE and behaves as
       // model absent: the classic decision below runs unchanged (a
@@ -452,6 +487,7 @@ object AutoCorrect {
       var cornerModelSha256: String? = null
       var cornerModelConfidence = 0.0
       var cornerAgreementIoU: Double? = null
+      var cornerOutsetPct = 0.0
       var cornerConsulted = false
       if (cornerModel != null) {
         cornerConsulted = true
@@ -490,6 +526,31 @@ object AutoCorrect {
                 cornerModelConfidence, cornerAgreementIoU, true
               )
             }
+          } else if (quad == null &&
+            validGuess.confidence >= CORNER_RESCUE_THRESHOLD
+          ) {
+            // T9 rescue: classic absent, confident model. The outset quad
+            // applies as-is (no trim folding, like the hull) iff it
+            // passes the geometric gate; otherwise abstain to the
+            // full-frame fallback (S6).
+            val rescued = rescueQuadFor(
+              validGuess.quad, w, h, CORNER_RESCUE_OUTSET_PCT
+            )
+            val fits = rescued != null &&
+              acceptQuad(
+                CornerDetect.SuggestResult(rescued, validGuess.confidence)
+              )
+            if (fits) {
+              quad = rescued
+              cornerSource = CORNER_SOURCE_RESCUE
+              cornerOutsetPct = CORNER_RESCUE_OUTSET_PCT
+            } else {
+              return fullFrameFallback(
+                pixels, w, h, 0.0, orientationModel,
+                cornerModelId, cornerModelVersion, cornerModelSha256,
+                cornerModelConfidence, cornerAgreementIoU, true
+              )
+            }
           } else {
             // Disagreement (or no classic quad to agree with): abstain
             // on corners (S6), but still evaluate the full-frame
@@ -518,6 +579,7 @@ object AutoCorrect {
           cornerModelSha256 = cornerModelSha256,
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
+          cornerOutsetPct = cornerOutsetPct,
           cornerConsulted = cornerConsulted
         )
       }
@@ -671,9 +733,13 @@ object AutoCorrect {
       // either" quad); folding a trim measured on the desk-amplified
       // hull warp would eat back into the page and reintroduce exactly
       // the content-cutting the policy removes. S6 prefers the excess
-      // background, so dark/skin/total trims stay ZERO here.
+      // background, so dark/skin/total trims stay ZERO here. The T9
+      // rescue quad applies as-is for the same reason (outset DQ, never
+      // smaller than the model quad).
       val hullApplied = cornerSource == CORNER_SOURCE_HULL
-      var darkTrim = if (quad != null && warped != null && !hullApplied) estimateTrim(mp, mw, mh) else CropFractions.ZERO
+      val rescueApplied = cornerSource == CORNER_SOURCE_RESCUE
+      val modelApplied = hullApplied || rescueApplied
+      var darkTrim = if (quad != null && warped != null && !modelApplied) estimateTrim(mp, mw, mh) else CropFractions.ZERO
       // R9b: a trim pinned at the cap on 3+ sides is a measurement
       // failure (dark desk on every side), never a correction.
       if (!darkTrim.isZero() && sidesAtCap(darkTrim) >= 3) darkTrim = CropFractions.ZERO
@@ -691,7 +757,7 @@ object AutoCorrect {
       // only the sides whose edge carries skin. No text veto: paper
       // carries no skin (central guard inside SkinTrim), so the scan
       // stops at the paper margin before any ink.
-      val skinTrim = if (quad != null && warped != null && !hullApplied) {
+      val skinTrim = if (quad != null && warped != null && !modelApplied) {
         try {
           SkinTrim.estimate(mp, mw, mh, darkTrim.left, darkTrim.top, darkTrim.right, darkTrim.bottom)
         } catch (_: Exception) {
@@ -728,6 +794,7 @@ object AutoCorrect {
           cornerModelSha256 = cornerModelSha256,
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
+          cornerOutsetPct = cornerOutsetPct,
           cornerConsulted = cornerConsulted
         )
       }
@@ -746,6 +813,7 @@ object AutoCorrect {
           cornerModelSha256 = cornerModelSha256,
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
+          cornerOutsetPct = cornerOutsetPct,
           cornerConsulted = cornerConsulted
         )
       }
@@ -1046,6 +1114,50 @@ object AutoCorrect {
       EditMath.NPoint(minX, maxY)
     )
     return if (EditMath.isValidQuad(box)) box else null
+  }
+
+  /**
+   * T9 rescue safety outset: each model corner moves outward from the
+   * centroid by [outsetPct]% of the page diagonal (sqrt(w²+h²) in pixels),
+   * clamped to [0,1]. Mirrors `rescue_outset_px` in
+   * `scripts/ml-bench/corner_policy.py` (pixel math, then clamp). k=0 is
+   * the clamped DQ quad itself. Returns null when the input is not four
+   * points or the clamped quad is not valid — the caller then abstains.
+   * The caller re-validates the fit with [acceptQuad].
+   */
+  internal fun rescueQuadFor(
+    modelQuad: List<EditMath.NPoint>,
+    w: Int,
+    h: Int,
+    outsetPct: Double = CORNER_RESCUE_OUTSET_PCT
+  ): List<EditMath.NPoint>? {
+    if (modelQuad.size != 4 || w <= 0 || h <= 0) return null
+    if (!outsetPct.isFinite() || outsetPct < 0.0) return null
+    if (outsetPct == 0.0) {
+      val clamped = modelQuad.map { p ->
+        EditMath.NPoint(p.x.coerceIn(0.0, 1.0), p.y.coerceIn(0.0, 1.0))
+      }
+      return if (EditMath.isValidQuad(clamped)) clamped else null
+    }
+    val px = modelQuad.map { p -> Pair(p.x * (w - 1), p.y * (h - 1)) }
+    val cx = px.sumOf { it.first } / 4.0
+    val cy = px.sumOf { it.second } / 4.0
+    val diag = sqrt(w.toDouble() * w + h.toDouble() * h)
+    val d = outsetPct / 100.0 * diag
+    if (!d.isFinite() || d < 0.0) return null
+    val outPx = px.map { (x, y) ->
+      val vx = x - cx
+      val vy = y - cy
+      val n = sqrt(vx * vx + vy * vy)
+      if (n < 1e-9) Pair(x, y) else Pair(x + vx / n * d, y + vy / n * d)
+    }
+    val norm = outPx.map { (x, y) ->
+      EditMath.NPoint(
+        (x / (w - 1)).coerceIn(0.0, 1.0),
+        (y / (h - 1)).coerceIn(0.0, 1.0)
+      )
+    }
+    return if (EditMath.isValidQuad(norm)) norm else null
   }
 
   /**

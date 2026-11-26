@@ -1690,6 +1690,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           // T5/T6 S5-S6/D8 corner provenance for edit_state.edit_json
           // (the TS side stores it under processing.corners). Classic
           // mode and old TS callers just miss the keys (all optional).
+          // T9 rescue adds cornerOutsetPct (0 when no rescue applied).
           ret.put("cornerSource", result.cornerSource)
           if (result.cornerModelId != null) ret.put("cornerModelId", result.cornerModelId)
           if (result.cornerModelVersion != null) {
@@ -1702,6 +1703,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           if (result.cornerAgreementIoU != null) {
             ret.put("cornerAgreementIoU", result.cornerAgreementIoU)
           }
+          ret.put("cornerOutsetPct", result.cornerOutsetPct)
           ret.put("cornerConsulted", result.cornerConsulted)
           invoke.resolve(ret)
         } finally {
