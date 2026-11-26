@@ -22,26 +22,28 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 
 | ID | Qué | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Fase 0: documento técnico con auditoría, inventario verificado, motor y plan | S1-S4, S9, S10 | inline | hecha (se actualiza por fase) | ver Log L6 |
-| T2 | Fase 0: entorno aislado, descarga de pesos con sha256, benchmark de escritorio (carga, latencia, RAM) | S2, S8 | inline | hecha | ver Log L6 |
+| T1 | Fase 0: documento técnico con auditoría, inventario verificado, motor y plan | S1-S4, S9, S10 | inline | hecha (se actualiza por fase) | 962cca0 |
+| T2 | Fase 0: entorno aislado, descarga de pesos con sha256, benchmark de escritorio (carga, latencia, RAM) | S2, S8 | inline | hecha | 962cca0 |
 | T2b | Fase 0: compilación reducida de ORT y medida de tamaño | S4, S8 | inline | bloqueada: `github.com/microsoft/onnxruntime` da 404 (L5) | — |
-| T3 | Fase 0: conjunto de evaluación y comparación clásico vs neuronal (esquinas, IoU, recorte, orientación) | S5, S8 | worker | hecha | ver Log L6 |
+| T3 | Fase 0: conjunto de evaluación y comparación clásico vs neuronal (esquinas, IoU, recorte, orientación) | S5, S8 | worker | hecha | 962cca0 |
 | T4 | Fase 1: catálogo y gestor de modelos (descarga reanudable, sha256, borrado, espacio, instalación desde archivo) | S4, S6 | worker | hecha: 25 tests | 946d820 |
 | T5 | Fase 1: motor ORT, orientación PP-LCNet con respaldo clásico, procedencia (D5, D8). DocQuad no se integra (D6) | S4-S6 | worker | hecha: 19 tests, inferencia real en la JVM; umbral 0,30 sintético (L7) | ad42b20 |
-| T5b | Avisos de la revisión nativa R3-001 a R3-005 (redimensionado igual a PIL, umbral del clasificador, progreso al reanudar, conexiones en redirecciones, tamaño en la instalación sin red) | S4, S5 | worker | hecha | ver git log |
-| T6 | Fase 1: modos Clásica/Inteligente/Avanzada, pantalla de modelos, conexión con `AutoCorrect` y procedencia en `edit_state` | S4, S6, S7 | worker | hecha; la procedencia sobrevive a la edición manual (inline) | ver git log |
+| T5b | Avisos de la revisión nativa R3-001 a R3-005 (redimensionado igual a PIL, umbral del clasificador, progreso al reanudar, conexiones en redirecciones, tamaño en la instalación sin red) | S4, S5 | worker | hecha | dbcb9ff |
+| T6 | Fase 1: modos Clásica/Inteligente/Avanzada, pantalla de modelos, conexión con `AutoCorrect` y procedencia en `edit_state` | S4, S6, S7 | worker | hecha; la procedencia sobrevive a la edición manual (inline); avisos de la revisión en T6b | 5aca216, 0c892b6 |
 | T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | pendiente | — |
-| T8 | Prueba en dispositivos (gama baja/media/alta) | S8 | usuario | pendiente (sin dispositivo conectado) | — |
+| T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | usuario | pendiente (sin dispositivo conectado) | — |
 
 ## Log
 
 - L1 (pedido original, 2026-11-26): «Quiero que investigues, evalúes e implementes modelos neuronales livianos (Tiny, Nano y Small) de inferencia local en EntropIA App para Android, con el objetivo de mejorar la captura, corrección y procesamiento de fuentes históricas y entrevistas, sin comprometer la estabilidad, autonomía, privacidad ni fluidez de la aplicación.» Sigue con las secciones 1 a 10, citadas textualmente en S1-S10.
 - L2 Entorno: no hay teléfono conectado por adb (2026-11-26); no hay fotos reales en el repo. Las medidas de dispositivo quedan para T8.
+- L3 Exploración (4 exploradores de solo lectura): PP-OCRv6 existe (v3.7.0, 2026-06-11), tiny det 1.78 MB y rec 4.46 MB en ONNX oficial; FairScan es GPLv3; DocTr++ y DocGeoNet no comerciales; Whisper tiny int8 ≈ 103 MB; sherpa-onnx trae su propio `libonnxruntime.so` (choque con otro ORT en el mismo APK); Paddle Lite sin mantenimiento.
 - L4 Resultados de la fase 0 (escritorio, sintético): esquinas clásico 0,667 det / IoU 0,982 contra DocQuad 0,333 / 0,974; H2 0,683. Orientación PP-LCNet 0,908 contra clásico 0,761 con cobertura 0,592. Detalle en el documento técnico §4.
 - L5 El AAR oficial de ORT 1.32.0 pesa 36,3 MB instalado en arm64 (13,7 MB comprimido). `github.com/microsoft/onnxruntime` responde 404 el 2026-11-26: la compilación reducida queda bloqueada.
-- L6 Commit de la fase 0: ver `git log` (docs, scripts/ml-bench, EvalHarnessTest).
+- L6 Commit de la fase 0: 962cca0 (docs, scripts/ml-bench, EvalHarnessTest).
 - L7 Umbral de orientación 0,30 (`ori_threshold.py`): aciertos 0,991 con cobertura 0,883 sobre el recorte sintético. Las probabilidades del modelo son bajas (media 0,44 en aciertos): reajustar con fotos reales (T8). Suite del plugin: 243 tests, 0 fallas.
 - L8 Cortes de commit: la fase 0 (962cca0) suma 1946 líneas, casi todas herramientas de medición; T4 y T5 van en commits propios y T5 aparte por la dependencia nativa (riesgo 5).
 - L9 Revisión nativa `review-49b3259c93d6de01` sobre 962cca0..685d208 (lentes risk, resilience, reliability): aprobada y acusada. Seis avisos no bloqueantes R3-001 a R3-006; R3-001 a R3-005 se corrigen en T5b. R3-006 (la variante `entropia.neural=false` no tiene prueba automática) queda para T8.
 - L10 APK universal de debug: 683 344 097 B contra 258 031 801 B antes de T5. La diferencia es sobre todo `libonnxruntime.so` en 4 ABI (unos 151 MB sin comprimir) más símbolos de debug: no es la cifra de un release por ABI.
-- L3 Exploración (4 exploradores de solo lectura): PP-OCRv6 existe (v3.7.0, 2026-06-11), tiny det 1.78 MB y rec 4.46 MB en ONNX oficial; FairScan es GPLv3; DocTr++ y DocGeoNet no comerciales; Whisper tiny int8 ≈ 103 MB; sherpa-onnx trae su propio `libonnxruntime.so` (choque con otro ORT en el mismo APK); Paddle Lite sin mantenimiento.
+- L11 Revisión nativa `review-29060c196c55351f` sobre 685d208..5aca216 (cuatro lentes): aprobada y acusada. Catorce avisos no bloqueantes, corregidos en 0c892b6 (T6b). Suites: vitest 456, Kotlin 270, Rust 47 + 90, svelte-check sin errores.
+- L12 Estado al cierre de la sesión: fases 0 y 1 hechas en escritorio. Pendientes: T2b (fuente de ORT), T7 (fases 2 a 6), T8 (teléfono y 30 a 50 fotos reales anotadas para DocQuad y el umbral).
