@@ -1109,12 +1109,23 @@ object AutoCorrect {
   }
 
   /**
-   * S9b deskew: binarize (Otsu), then sweep -15...+15° in 0.5° steps
-   * maximizing the horizontal projection-profile variance over the dark
-   * (text) pixels. Returns the CORRECTION to apply as `straightenDegrees`
-   * (opposite sign of the detected tilt), or 0 when the peak is not
-   * sharp ([DESKEW_MIN_PEAK_RATIO] over the median), below half a degree,
-   * or the image has no usable text mass.
+   * S9b deskew: binarize (Otsu), then sweep -15...+15° maximizing the
+   * horizontal projection-profile variance over the dark (text) pixels.
+   * Returns the CORRECTION to apply as `straightenDegrees` (opposite
+   * sign of the detected tilt), or 0 when the peak is not sharp
+   * ([DESKEW_MIN_PEAK_RATIO] over the median), below half a degree, or
+   * the image has no usable text mass.
+   *
+   * Coarse-to-fine: a 2° sweep over the full range finds the peak
+   * neighbourhood (16 evaluations on the legacy 0.5° lattice), then a
+   * 0.5° refine within ±2.5° of the coarse peak locates it exactly.
+   * The refine lattice coincides with the legacy sweep lattice, so a
+   * peak inside the window resolves to the identical angle at ~40% of
+   * the projection cost. Two fallbacks run the exact legacy full sweep
+   * instead: a refine winner on the window edge (the true peak may lie
+   * outside), and a coarse gate ratio within ±0.03 of the sharpness
+   * threshold (the 16-sample median could disagree with the legacy
+   * 61-sample median right at the gate).
    */
   fun estimateSkew(pixels: IntArray, w: Int, h: Int): Double {
     if (w < 40 || h < 40 || pixels.size < w * h) return 0.0
@@ -1145,33 +1156,116 @@ object AutoCorrect {
       val hi = h + w
       val bins = hi - lo
       if (bins <= 0) return 0.0
-      val steps = (2 * DESKEW_MAX_DEGREES / DESKEW_STEP_DEGREES).toInt() + 1
-      val vars = DoubleArray(steps)
-      for (s in 0 until steps) {
-        if (interrupted()) return 0.0
-        val deg = -DESKEW_MAX_DEGREES + s * DESKEW_STEP_DEGREES
+      // One histogram buffer reused across angles (fill instead of
+      // alloc): identical counts, no per-step allocation.
+      val hist = IntArray(bins)
+      fun varAt(deg: Double): Double {
         val rad = Math.toRadians(deg)
         val c = cos(rad)
         val sn = sin(rad)
-        val hist = IntArray(bins)
+        hist.fill(0)
         for (k in xs.indices) {
           val yp = (ys[k] * c - xs[k] * sn).toInt() - lo
           if (yp in 0 until bins) hist[yp]++
         }
-        vars[s] = variance(hist)
+        return variance(hist)
       }
-      var best = 0
-      for (s in 1 until steps) if (vars[s] > vars[best]) best = s
-      val sorted = vars.sorted()
+      val coarseStep = 2.0
+      val coarseCount = (2 * DESKEW_MAX_DEGREES / coarseStep).toInt() + 1
+      val coarseVars = DoubleArray(coarseCount)
+      for (s in 0 until coarseCount) {
+        if (interrupted()) return 0.0
+        coarseVars[s] = varAt(-DESKEW_MAX_DEGREES + s * coarseStep)
+      }
+      var coarseBest = 0
+      for (s in 1 until coarseCount) if (coarseVars[s] > coarseVars[coarseBest]) coarseBest = s
+      val sorted = coarseVars.sorted()
       val median = sorted[sorted.size / 2]
-      if (!(median > 0.0) || vars[best] < DESKEW_MIN_PEAK_RATIO * median) return 0.0
-      val bestDeg = -DESKEW_MAX_DEGREES + best * DESKEW_STEP_DEGREES
+      if (!(median > 0.0)) return 0.0
+      val coarseRatio = coarseVars[coarseBest] / median
+      if (coarseRatio >= DESKEW_MIN_PEAK_RATIO - 0.03 &&
+        coarseRatio < DESKEW_MIN_PEAK_RATIO + 0.03
+      ) {
+        return estimateSkewFull(xs, ys, lo, bins, hist)
+      }
+      if (coarseRatio < DESKEW_MIN_PEAK_RATIO) return 0.0
+      val coarseBestDeg = -DESKEW_MAX_DEGREES + coarseBest * coarseStep
+      val refineRadius = 2.5
+      var r0 = coarseBestDeg - refineRadius
+      var r1 = coarseBestDeg + refineRadius
+      if (r0 < -DESKEW_MAX_DEGREES) r0 = -DESKEW_MAX_DEGREES
+      if (r1 > DESKEW_MAX_DEGREES) r1 = DESKEW_MAX_DEGREES
+      // Integer lattice walk: deg = -15 + k * 0.5, the legacy angles.
+      val kMin = kotlin.math.ceil((r0 + DESKEW_MAX_DEGREES) / DESKEW_STEP_DEGREES).toInt()
+      val kMax = kotlin.math.floor((r1 + DESKEW_MAX_DEGREES) / DESKEW_STEP_DEGREES).toInt()
+      var bestDeg = coarseBestDeg
+      var bestVar = coarseVars[coarseBest]
+      var bestK = -1
+      for (k in kMin..kMax) {
+        if (interrupted()) return 0.0
+        val deg = -DESKEW_MAX_DEGREES + k * DESKEW_STEP_DEGREES
+        if (deg == coarseBestDeg) continue
+        val v = varAt(deg)
+        if (v > bestVar) {
+          bestVar = v
+          bestDeg = deg
+          bestK = k
+        }
+      }
+      // A winner on the window edge may hide a taller peak outside:
+      // rerun the exact legacy sweep (same lattice, same gate). The
+      // same holds at the ±15° range edge, where the window was
+      // clipped and the coarse lattice cannot bracket the peak.
+      if (bestK == kMin && r0 > -DESKEW_MAX_DEGREES ||
+        bestK == kMax && r1 < DESKEW_MAX_DEGREES ||
+        bestDeg <= -DESKEW_MAX_DEGREES || bestDeg >= DESKEW_MAX_DEGREES
+      ) {
+        return estimateSkewFull(xs, ys, lo, bins, hist)
+      }
+      if (bestVar < DESKEW_MIN_PEAK_RATIO * median) return 0.0
       if (abs(bestDeg) < DESKEW_MIN_DEGREES) return 0.0
       // The sweep finds the tilt; the correction straightens it back.
       return -bestDeg
     } catch (_: Exception) {
       return 0.0
     }
+  }
+
+  /**
+   * Exact legacy deskew: the full -15...+15° sweep in 0.5° steps with
+   * its own 61-sample median gate. Runs only on the rare near-gate and
+   * window-edge fallbacks above, so its cost stays off the hot path.
+   */
+  private fun estimateSkewFull(
+    xs: List<Int>,
+    ys: List<Int>,
+    lo: Int,
+    bins: Int,
+    hist: IntArray
+  ): Double {
+    val steps = (2 * DESKEW_MAX_DEGREES / DESKEW_STEP_DEGREES).toInt() + 1
+    val vars = DoubleArray(steps)
+    for (s in 0 until steps) {
+      if (interrupted()) return 0.0
+      val deg = -DESKEW_MAX_DEGREES + s * DESKEW_STEP_DEGREES
+      val rad = Math.toRadians(deg)
+      val c = cos(rad)
+      val sn = sin(rad)
+      hist.fill(0)
+      for (k in xs.indices) {
+        val yp = (ys[k] * c - xs[k] * sn).toInt() - lo
+        if (yp in 0 until bins) hist[yp]++
+      }
+      vars[s] = variance(hist)
+    }
+    var best = 0
+    for (s in 1 until steps) if (vars[s] > vars[best]) best = s
+    val sorted = vars.sorted()
+    val median = sorted[sorted.size / 2]
+    if (!(median > 0.0) || vars[best] < DESKEW_MIN_PEAK_RATIO * median) return 0.0
+    val bestDeg = -DESKEW_MAX_DEGREES + best * DESKEW_STEP_DEGREES
+    if (abs(bestDeg) < DESKEW_MIN_DEGREES) return 0.0
+    return -bestDeg
   }
 
   /**

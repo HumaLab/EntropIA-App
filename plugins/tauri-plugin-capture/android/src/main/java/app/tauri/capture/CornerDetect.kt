@@ -61,36 +61,57 @@ object CornerDetect {
     if (w <= 0 || h <= 0 || pixels.size < w * h) return null
     if (w < 40 || h < 40) return null
     try {
-      val gray = toGrayscale(pixels, w, h)
-      val blurred = gaussianBlur5(gray, w, h)
-      val mag = sobelMagnitude(blurred, w, h)
-      var maxMag = 0.0
-      for (v in mag) if (v > maxMag) maxMag = v
-      if (!maxMag.isFinite() || maxMag < MIN_EDGE_STRENGTH) return null
-
-      val edges = otsuEdges(mag, w, h, maxMag)
-      // R9b: an optional region of interest (e.g. the paper mask
-      // boundary ring) focuses Hough on the sheet edges and hides the
-      // text interior and the far background that drown the full-frame
-      // vote. Null keeps the legacy full-frame behavior.
-      if (roi != null) {
-        if (roi.size < w * h) return null
-        for (i in edges.indices) if (!roi[i]) edges[i] = false
-      }
-      var edgeCount = 0
-      for (e in edges) if (e) edgeCount++
-      // Too few or nearly all edges: no usable lines.
-      if (edgeCount < 100 || edgeCount > w * h * 0.5) return null
-
+      // The edge pipeline runs once here (it used to run twice: once
+      // for the gate below and again inside quadCandidates on the same
+      // pixels); the combos read the same masked edge map either way.
+      val masked = maskedEdges(pixels, w, h, roi) ?: return null
       // R9b: the combo enumeration is shared with the paper-region
       // scorer, which re-scores every geometric quad instead of only
       // the max-support one (clutter lines often outvote a hand-held
       // sheet's soft edges).
-      val ranked = quadCandidates(pixels, w, h, roi, maxLines, parallelTolDeg, peakFloor)
+      val ranked = quadCandidatesFromEdges(masked, w, h, maxLines, parallelTolDeg, peakFloor)
       return ranked.maxByOrNull { it.confidence }
     } catch (_: Exception) {
       return null
     }
+  }
+
+  /**
+   * Grayscale/blur/Sobel/Otsu edge map with the ROI mask applied, or
+   * null when the strength/count gates fail. The single shared edge
+   * computation: [suggest], [quadCandidates] and the paper-region
+   * scorer all read the same arrays, so splitting the pipeline changes
+   * no output (the ops ran redundantly on the same inputs before).
+   *
+   * R9b: an optional region of interest (e.g. the paper mask boundary
+   * ring) focuses Hough on the sheet edges and hides the text interior
+   * and the far background that drown the full-frame vote. Null keeps
+   * the legacy full-frame behavior.
+   */
+  internal fun maskedEdges(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    roi: BooleanArray?
+  ): BooleanArray? {
+    if (w <= 0 || h <= 0 || pixels.size < w * h) return null
+    if (w < 40 || h < 40) return null
+    val gray = toGrayscale(pixels, w, h)
+    val blurred = gaussianBlur5(gray, w, h)
+    val mag = sobelMagnitude(blurred, w, h)
+    var maxMag = 0.0
+    for (v in mag) if (v > maxMag) maxMag = v
+    if (!maxMag.isFinite() || maxMag < MIN_EDGE_STRENGTH) return null
+    val edges = otsuEdges(mag, w, h, maxMag)
+    if (roi != null) {
+      if (roi.size < w * h) return null
+      for (i in edges.indices) if (!roi[i]) edges[i] = false
+    }
+    var edgeCount = 0
+    for (e in edges) if (e) edgeCount++
+    // Too few or nearly all edges: no usable lines.
+    if (edgeCount < 100 || edgeCount > w * h * 0.5) return null
+    return edges
   }
 
   /**
@@ -111,23 +132,47 @@ object CornerDetect {
     if (w <= 0 || h <= 0 || pixels.size < w * h) return emptyList()
     if (w < 40 || h < 40) return emptyList()
     try {
-      val gray = toGrayscale(pixels, w, h)
-      val blurred = gaussianBlur5(gray, w, h)
-      val mag = sobelMagnitude(blurred, w, h)
-      var maxMag = 0.0
-      for (v in mag) if (v > maxMag) maxMag = v
-      if (!maxMag.isFinite() || maxMag < MIN_EDGE_STRENGTH) return emptyList()
+      val edges = maskedEdges(pixels, w, h, roi) ?: return emptyList()
+      return quadCandidatesFromEdges(edges, w, h, maxLines, parallelTolDeg, peakFloor)
+    } catch (_: Exception) {
+      return emptyList()
+    }
+  }
 
-      val edges = otsuEdges(mag, w, h, maxMag)
-      if (roi != null) {
-        if (roi.size < w * h) return emptyList()
-        for (i in edges.indices) if (!roi[i]) edges[i] = false
-      }
+  /**
+   * Hough line pairs over an already-masked edge map. Pure combo
+   * enumeration: the same edge array yields the same quads as
+   * [quadCandidates], so callers holding a shared edge map (the
+   * paper-region scorer runs two line sets over one map) skip the
+   * redundant grayscale/blur/Sobel passes without changing results.
+   */
+  internal fun quadCandidatesFromEdges(
+    edges: BooleanArray,
+    w: Int,
+    h: Int,
+    maxLines: Int = 8,
+    parallelTolDeg: Double = 20.0,
+    peakFloor: Double = 0.25
+  ): List<SuggestResult> {
+    if (w <= 0 || h <= 0 || edges.size < w * h) return emptyList()
+    if (w < 40 || h < 40) return emptyList()
+    try {
+      // Same count gate quadCandidates always applied (re-checking an
+      // already-gated map is a no-op, so sharing one map is exact).
       var edgeCount = 0
       for (e in edges) if (e) edgeCount++
       if (edgeCount < 100 || edgeCount > w * h * 0.5) return emptyList()
-
+      val dbgH = PaperRegion.paperDebug()
+      var tH = 0L
+      if (dbgH) tH = System.nanoTime()
       val lines = houghLines(edges, w, h, peakFloor)
+      if (dbgH) {
+        println(
+          "HOUGH-DBG edges=$edgeCount lines=${lines.size} " +
+            "${"%.1f".format(java.util.Locale.US, (System.nanoTime() - tH) / 1e6)}"
+        )
+        tH = System.nanoTime()
+      }
       if (lines.isEmpty()) return emptyList()
       val take = maxLines.coerceIn(4, 20)
       val horizontals = lines.filter { it.thetaDeg in 60.0..120.0 }.take(take)
@@ -166,6 +211,12 @@ object CornerDetect {
           }
         }
       }
+      if (dbgH) {
+        println(
+          "HOUGH-DBG combos=${out.size} " +
+            "${"%.1f".format(java.util.Locale.US, (System.nanoTime() - tH) / 1e6)}"
+        )
+      }
       return out
     } catch (_: Exception) {
       return emptyList()
@@ -185,7 +236,15 @@ object CornerDetect {
     return out
   }
 
-  /** 5x5 Gaussian, sigma ~1.0, kernel sum 159. Borders clamp. */
+  /**
+   * 5x5 Gaussian, sigma ~1.0, kernel sum 159. Borders clamp.
+   *
+   * The clamped row bases are hoisted per output row and the interior
+   * columns (x in 2..w-3, where every tap lands in-bounds) skip the
+   * per-tap clamping branches; a 2 px border frame keeps the exact old
+   * path. Integer taps and sums are unchanged, so the output is
+   * bit-identical at ~2-3x the speed on large work images.
+   */
   internal fun gaussianBlur5(gray: IntArray, w: Int, h: Int): IntArray {
     val k = intArrayOf(
       2, 4, 5, 4, 2,
@@ -195,34 +254,71 @@ object CornerDetect {
       2, 4, 5, 4, 2
     )
     val out = IntArray(w * h)
+    // Clamped source rows for dy in -2..2, hoisted per output row.
+    val rows = IntArray(5)
     for (y in 0 until h) {
-      for (x in 0 until w) {
-        var acc = 0
-        var ki = 0
-        for (dy in -2..2) {
-          val yy = (y + dy).coerceIn(0, h - 1)
-          for (dx in -2..2) {
-            val xx = (x + dx).coerceIn(0, w - 1)
-            acc += gray[yy * w + xx] * k[ki++]
-          }
-        }
-        out[y * w + x] = acc / 159
+      for (dy in -2..2) {
+        var yy = y + dy
+        if (yy < 0) yy = 0 else if (yy >= h) yy = h - 1
+        rows[dy + 2] = yy * w
       }
+      val dst = y * w
+      // Narrow frames have no interior: the exact clamped path below.
+      val ix1 = minOf(2, w)
+      val ix2 = maxOf(ix1, w - 2)
+      for (x in 0 until ix1) out[dst + x] = blurTapClamped(gray, w, h, x, y, k)
+      for (x in ix1 until ix2) {
+        val r0 = rows[0]
+        val r1 = rows[1]
+        val r2 = rows[2]
+        val r3 = rows[3]
+        val r4 = rows[4]
+        var acc = 0
+        acc += gray[r0 + x - 2] * 2 + gray[r0 + x - 1] * 4 + gray[r0 + x] * 5 + gray[r0 + x + 1] * 4 + gray[r0 + x + 2] * 2
+        acc += gray[r1 + x - 2] * 4 + gray[r1 + x - 1] * 9 + gray[r1 + x] * 12 + gray[r1 + x + 1] * 9 + gray[r1 + x + 2] * 4
+        acc += gray[r2 + x - 2] * 5 + gray[r2 + x - 1] * 12 + gray[r2 + x] * 15 + gray[r2 + x + 1] * 12 + gray[r2 + x + 2] * 5
+        acc += gray[r3 + x - 2] * 4 + gray[r3 + x - 1] * 9 + gray[r3 + x] * 12 + gray[r3 + x + 1] * 9 + gray[r3 + x + 2] * 4
+        acc += gray[r4 + x - 2] * 2 + gray[r4 + x - 1] * 4 + gray[r4 + x] * 5 + gray[r4 + x + 1] * 4 + gray[r4 + x + 2] * 2
+        out[dst + x] = acc / 159
+      }
+      for (x in ix2 until w) out[dst + x] = blurTapClamped(gray, w, h, x, y, k)
     }
     return out
+  }
+
+  /** Single clamped 5x5 tap: the legacy path for the 2 px border frame. */
+  private fun blurTapClamped(gray: IntArray, w: Int, h: Int, x: Int, y: Int, k: IntArray): Int {
+    var acc = 0
+    var ki = 0
+    for (dy in -2..2) {
+      var yy = y + dy
+      if (yy < 0) yy = 0 else if (yy >= h) yy = h - 1
+      val base = yy * w
+      for (dx in -2..2) {
+        var xx = x + dx
+        if (xx < 0) xx = 0 else if (xx >= w) xx = w - 1
+        acc += gray[base + xx] * k[ki++]
+      }
+    }
+    return acc / 159
   }
 
   internal fun sobelMagnitude(gray: IntArray, w: Int, h: Int): DoubleArray {
     val out = DoubleArray(w * h)
     for (y in 1 until h - 1) {
+      // Hoisted row bases: the same taps without per-tap indexing.
+      val r0 = (y - 1) * w
+      val r1 = y * w
+      val r2 = (y + 1) * w
       for (x in 1 until w - 1) {
-        val i = y * w + x
-        val gx = -gray[i - w - 1] + gray[i - w + 1] +
-          -2 * gray[i - 1] + 2 * gray[i + 1] +
-          -gray[i + w - 1] + gray[i + w + 1]
-        val gy = -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1] +
-          gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1]
-        out[i] = sqrt((gx * gx + gy * gy).toDouble())
+        val gx = -gray[r0 + x - 1] + gray[r0 + x + 1] +
+          -2 * gray[r1 + x - 1] + 2 * gray[r1 + x + 1] +
+          -gray[r2 + x - 1] + gray[r2 + x + 1]
+        val gy = -gray[r0 + x - 1] - 2 * gray[r0 + x] - gray[r0 + x + 1] +
+          gray[r2 + x - 1] + 2 * gray[r2 + x] + gray[r2 + x + 1]
+        // Flat neighborhoods stay exact zeros without the sqrt: smooth
+        // paper covers most of a work image, and sqrt(0.0) == 0.0.
+        out[r1 + x] = if (gx == 0 && gy == 0) 0.0 else sqrt((gx * gx + gy * gy).toDouble())
       }
     }
     return out

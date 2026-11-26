@@ -113,30 +113,59 @@ object PageOrientation {
       val dw = max(1, (w * scale).roundToInt())
       val dh = max(1, (h * scale).roundToInt())
       if (dw < 40 || dh < 40) return Result(0, 0.0, "tiny", 1.0, 0.0)
-      val work = if (scale == 1.0) pixels.copyOf(dw * dh) else downscaleBox(pixels, w, h, dw, dh)
+      // At full scale the warp pixels are read-only below: use them in
+      // place instead of copying ~2M ints (identical values, no copy).
+      val work = if (scale == 1.0) pixels else downscaleBox(pixels, w, h, dw, dh)
       if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
       val luma = IntArray(dw * dh)
       for (i in 0 until dw * dh) {
         val c = work[i]
         luma[i] = (299 * ((c shr 16) and 0xFF) + 587 * ((c shr 8) and 0xFF) + 114 * (c and 0xFF)) / 1000
       }
-      val dark = sauvola(luma, dw, dh)
-      if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
       // Central window: borders (thumbs, desk slivers) do not vote.
       val bx = (dw * BORDER_EXCLUDE_FRACTION).roundToInt().coerceIn(0, dw / 2)
       val by = (dh * BORDER_EXCLUDE_FRACTION).roundToInt().coerceIn(0, dh / 2)
       val cw = dw - 2 * bx
       val ch = dh - 2 * by
       if (cw < 20 || ch < 20) return Result(0, 0.0, "tiny-central", 1.0, 0.0)
+      // Only the central window votes, so Sauvola binarizes the
+      // halo-extended crop when the excluded borders leave room: every
+      // central window then lies fully inside the crop, reading the
+      // same luma pixels through the same sums -- identical ink, about
+      // half the integral work on production sizes. Small warps keep
+      // the full-frame path.
+      val halo = SAUVOLA_RADIUS + 1
       val ink = BooleanArray(cw * ch)
-      var darkN = 0L
-      for (y in 0 until ch) {
-        for (x in 0 until cw) {
-          val d = dark[(y + by) * dw + (x + bx)]
-          ink[y * cw + x] = d
-          if (d) darkN++
+      if (bx > halo && by > halo) {
+        if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
+        val hx0 = bx - halo
+        val hy0 = by - halo
+        val hx1 = dw - bx + halo
+        val hy1 = dh - by + halo
+        val hcw = hx1 - hx0
+        val hch = hy1 - hy0
+        val crop = IntArray(hcw * hch)
+        for (y in hy0 until hy1) {
+          System.arraycopy(luma, y * dw + hx0, crop, (y - hy0) * hcw, hcw)
+        }
+        if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
+        val darkCrop = sauvola(crop, hcw, hch)
+        for (y in 0 until ch) {
+          val src = (y + halo) * hcw + halo
+          System.arraycopy(darkCrop, src, ink, y * cw, cw)
+        }
+      } else {
+        val dark = sauvola(luma, dw, dh)
+        if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
+        for (y in 0 until ch) {
+          for (x in 0 until cw) {
+            ink[y * cw + x] = dark[(y + by) * dw + (x + bx)]
+          }
         }
       }
+      if (interrupted()) return Result(0, 0.0, "cancelled", 1.0, 0.0)
+      var darkN = 0L
+      for (d in ink) if (d) darkN++
       val total = cw.toLong() * ch
       val darkFrac = darkN.toDouble() / total
       if (!(darkFrac.isFinite()) || darkFrac < MIN_DARK_FRACTION || darkFrac > MAX_DARK_FRACTION) {
@@ -390,49 +419,55 @@ object PageOrientation {
     }
   }
 
-  /** Sauvola binarization (dark = ink) with integral images. */
+  /**
+   * Sauvola binarization (dark = ink) with integral images.
+   *
+   * The sum integral is 32-bit: the capped work image holds at most
+   * 1600x1600 px, so the largest window sum is 255 x 2.56M = 653M <
+   * 2^31 -- exact, halving the integral memory (the squares still need
+   * 64-bit). The window reads are inlined locals; same formula.
+   */
   internal fun sauvola(luma: IntArray, w: Int, h: Int): BooleanArray {
     val out = BooleanArray(w * h)
     try {
-      val intSum = LongArray((w + 1) * (h + 1))
-      val intSq = LongArray((w + 1) * (h + 1))
+      val stride = w + 1
+      val intSum = IntArray(stride * (h + 1))
+      val intSq = LongArray(stride * (h + 1))
       for (y in 0 until h) {
-        var rowSum = 0L
+        var rowSum = 0
         var rowSq = 0L
+        val prev = y * stride
+        val cur = (y + 1) * stride
+        val lrow = y * w
         for (x in 0 until w) {
-          val v = luma[y * w + x].toLong().coerceIn(0, 255)
+          var v = luma[lrow + x]
+          if (v < 0) v = 0 else if (v > 255) v = 255
           rowSum += v
-          rowSq += v * v
-          val idx = (y + 1) * (w + 1) + (x + 1)
-          intSum[idx] = intSum[y * (w + 1) + (x + 1)] + rowSum
-          intSq[idx] = intSq[y * (w + 1) + (x + 1)] + rowSq
+          rowSq += v.toLong() * v
+          intSum[cur + x + 1] = intSum[prev + x + 1] + rowSum
+          intSq[cur + x + 1] = intSq[prev + x + 1] + rowSq
         }
-      }
-      fun rectSum(int: LongArray, x0: Int, y0: Int, x1: Int, y1: Int): Long {
-        // [x0,x1) x [y0,y1), clamped.
-        val a = int[y1 * (w + 1) + x1]
-        val b = int[y0 * (w + 1) + x1]
-        val c = int[y1 * (w + 1) + x0]
-        val d = int[y0 * (w + 1) + x0]
-        return a - b - c + d
       }
       val r = SAUVOLA_RADIUS
       for (y in 0 until h) {
         if (y % 128 == 0 && interrupted()) return out
         val y0 = max(0, y - r)
         val y1 = min(h, y + r + 1)
+        val r0 = y0 * stride
+        val r1 = y1 * stride
+        val lrow = y * w
         for (x in 0 until w) {
           val x0 = max(0, x - r)
           val x1 = min(w, x + r + 1)
           val area = (x1 - x0) * (y1 - y0)
           if (area <= 0) continue
-          val s = rectSum(intSum, x0, y0, x1, y1).toDouble()
-          val sq = rectSum(intSq, x0, y0, x1, y1).toDouble()
+          val s = (intSum[r1 + x1] - intSum[r0 + x1] - intSum[r1 + x0] + intSum[r0 + x0]).toDouble()
+          val sq = (intSq[r1 + x1] - intSq[r0 + x1] - intSq[r1 + x0] + intSq[r0 + x0]).toDouble()
           val mean = s / area
           val variance = max(0.0, sq / area - mean * mean)
           val std = sqrt(variance)
           val thresh = mean * (1.0 + SAUVOLA_K * (std / SAUVOLA_R - 1.0))
-          out[y * w + x] = luma[y * w + x] < thresh
+          out[lrow + x] = luma[lrow + x] < thresh
         }
       }
     } catch (_: Exception) {

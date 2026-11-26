@@ -99,27 +99,56 @@ object EdgeRefine {
     if (w <= 0 || h <= 0 || pixels.size < w * h) return null
     if (!EditMath.isValidQuad(quad)) return null
     try {
+      val dbg = PaperRegion.paperDebug()
+      var tDbg = System.nanoTime()
+      fun mark(stage: String) {
+        if (!dbg) return
+        val now = System.nanoTime()
+        println("REFINE-DBG $stage ${"%.1f".format(java.util.Locale.US, (now - tDbg) / 1e6)}")
+        tDbg = now
+      }
       val longEdge = max(w, h)
       val scale = if (longEdge > TARGET_LONG_EDGE) TARGET_LONG_EDGE.toDouble() / longEdge else 1.0
       val dw = max(1, (w * scale).roundToInt())
       val dh = max(1, (h * scale).roundToInt())
       if (dw < 40 || dh < 40) return null
-      val work = if (scale == 1.0) pixels.copyOf(dw * dh) else downscaleBox(pixels, w, h, dw, dh)
+      // At full scale the source pixels are read-only below: use them
+      // in place instead of copying ~2M ints.
+      val work = if (scale == 1.0) pixels else downscaleBox(pixels, w, h, dw, dh)
       val n = dw * dh
       val luma = IntArray(n)
-      val sat = IntArray(n)
-      val skin = BooleanArray(n)
       for (i in 0 until n) {
         val c = work[i]
         val r = (c shr 16) and 0xFF
         val g = (c shr 8) and 0xFF
         val b = c and 0xFF
         luma[i] = (299 * r + 587 * g + 114 * b) / 1000
-        sat[i] = max(r, max(g, b)) - min(r, min(g, b))
-        skin[i] = isSkinPixel(r, g, b)
+      }
+      // Skin/saturation are probed at a few ten thousand taps near the
+      // quad sides: computing them lazily from `work` (same formulas,
+      // memoized per pixel) skips the float chroma math and the extra
+      // full-frame arrays for the ~2M untouched pixels. Identical
+      // values wherever probed.
+      val skinCache = ByteArray(n)
+      fun isSkinAt(i: Int): Boolean {
+        val c = skinCache[i]
+        if (c != 0.toByte()) return c == 2.toByte()
+        val p = work[i]
+        val yes = isSkinPixel((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
+        skinCache[i] = if (yes) 2 else 1
+        return yes
+      }
+      fun satAt(i: Int): Int {
+        val p = work[i]
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        return max(r, max(g, b)) - min(r, min(g, b))
       }
       val paperThresh = PaperRegion.otsu(luma)
+      mark("precompute")
       val edges = PaperRegion.sobelEdges(luma, dw, dh)
+      mark("edges")
       val baseSupport = CornerDetect.edgeSupport(quad, edges, dw, dh)
       if (!baseSupport.isFinite()) return null
 
@@ -219,7 +248,7 @@ object EdgeRefine {
             }
             val i = y * dw + x
             val v = luma[i].toDouble()
-            if (luma[i] > paperThresh && sat[i] <= PAPER_SAT_MAX) inPaper++
+            if (luma[i] > paperThresh && satAt(i) <= PAPER_SAT_MAX) inPaper++
             inSum += v
             inSq += v * v
             id += 1.0
@@ -243,7 +272,7 @@ object EdgeRefine {
               break
             }
             val oi = y * dw + x
-            if (skin[oi]) {
+            if (isSkinAt(oi)) {
               outSkin = true
               break
             }
@@ -262,7 +291,9 @@ object EdgeRefine {
         if (kept.size >= MIN_CLEAN_STATIONS) {
           ransacLine(kept, max(dw, dh))?.let { refined[s] = it }
         }
+        mark("side$s kept=${kept.size}")
       }
+      mark("stations")
       // Coarse lines through the quad corners (point + unit direction).
       val coarseLines = (0 until 4).map { s ->
         val a = quad[s]

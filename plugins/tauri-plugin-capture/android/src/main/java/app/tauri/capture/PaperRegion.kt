@@ -58,10 +58,31 @@ object PaperRegion {
   /** Half-width of the boundary ring (px on the working downscale). */
   const val RING_RADIUS = 10
 
+  /**
+   * Debug flag (tests only): when the `entropia.paperDebug` system
+   * property is "1", [detect] prints per-sub-stage milliseconds to
+   * stdout. Off by default; production never sets the property.
+   */
+  internal fun paperDebug(): Boolean =
+    try {
+      System.getProperty("entropia.paperDebug") == "1" ||
+        System.getenv("ENTROPIA_PAPER_DEBUG") == "1"
+    } catch (_: Exception) {
+      false
+    }
+
   fun detect(pixels: IntArray, w: Int, h: Int): CornerDetect.SuggestResult? {
     if (w <= 0 || h <= 0 || pixels.size < w * h) return null
     if (w < 40 || h < 40) return null
     try {
+      val dbg = paperDebug()
+      var tDbg = System.nanoTime()
+      fun mark(stage: String) {
+        if (!dbg) return
+        val now = System.nanoTime()
+        println("PAPER-DBG $stage ${"%.1f".format(java.util.Locale.US, (now - tDbg) / 1e6)}")
+        tDbg = now
+      }
       val (dw, dh, work) = downscale(pixels, w, h)
       if (dw < 40 || dh < 40 || work.size < dw * dh) return null
       val n = dw * dh
@@ -90,13 +111,18 @@ object PaperRegion {
       var count = 0
       for (m in mask) if (m) count++
       if (count == 0 || count.toDouble() / n > MAX_COMPONENT_FRACTION) return null
+      mark("luma-otsu-mask")
       mask = close(mask, dw, dh, CLOSE_RADIUS)
+      mark("close")
       mask = open(mask, dw, dh, OPEN_RADIUS)
+      mark("open")
       val comp = largestComponent(mask, dw, dh) ?: return null
+      mark("largest-component")
       val frac = comp.area.toDouble() / n
       if (frac < MIN_COMPONENT_FRACTION || frac > MAX_COMPONENT_FRACTION) return null
       if (comp.touchesTop && comp.touchesBottom && comp.touchesLeft && comp.touchesRight) return null
       val hull = convexHull(comp.points, dw, dh) ?: return null
+      mark("hull")
       if (hull.size < 4) return null
       // Edge map for support scoring (same blur/Sobel/Otsu chain as
       // CornerDetect so the numbers are comparable), restricted to a
@@ -105,14 +131,33 @@ object PaperRegion {
       // a quad following them (a shrunk Hough quad) finds no edges in
       // the ring and dies at the support floor, while the sheet sides
       // on the boundary score high.
-      val edgesFull = sobelEdges(luma, dw, dh)
+      //
+      // The blur/Sobel/Otsu prefix runs ONCE here and feeds the ring
+      // scorer plus both Hough candidate sets below (they used to
+      // recompute it from the same `work` pixels, twice more): same
+      // inputs through the same functions, so every array below is
+      // identical to before, only computed once.
+      val blurredShared = CornerDetect.gaussianBlur5(luma, dw, dh)
+      val magShared = CornerDetect.sobelMagnitude(blurredShared, dw, dh)
+      var maxMagShared = 0.0
+      for (v in magShared) if (v > maxMagShared) maxMagShared = v
+      val edgesFull = if (!maxMagShared.isFinite() || maxMagShared < CornerDetect.MIN_EDGE_STRENGTH) {
+        BooleanArray(dw * dh)
+      } else {
+        CornerDetect.otsuEdges(magShared, dw, dh, maxMagShared)
+      }
+      mark("edges-shared")
       val ringAll = boundaryRing(mask, dw, dh, RING_RADIUS)
+      mark("ring")
       val ringEdges = BooleanArray(n) { i -> edgesFull[i] && ringAll[i] }
       val darkThresh = max(thresh - TEXT_DARK_MARGIN, 50.0)
       // Candidate A: hull diagonal extremes (robust to a hand notch on
       // an edge, fragile to bright tendrils outside the sheet).
       var best: CornerDetect.SuggestResult? = null
       var bestScore = 0.0
+      var dbgConsiders = 0
+      var dbgAsymNs = 0L
+      var dbgMeansNs = 0L
       fun textAsymmetry(quad: List<EditMath.NPoint>): Double {
         // Each sheet side has text on the inside band only: a text-column
         // edge has text on both bands, a desk/clutter edge on neither.
@@ -161,22 +206,37 @@ object PaperRegion {
             var outSum = 0L
             var outSq = 0L
             val samples = 40
+            // Per-sample band centers hoisted out of the 5x5 taps (same
+            // left-associative order, so identical doubles); each row
+            // clamps once instead of per tap.
+            val stepX = vx * depth
+            val stepY = vy * depth
             for (k in 0 until samples) {
               val t = k.toDouble() / (samples - 1)
               val px = ax + (bx - ax) * t
               val py = ay + (by - ay) * t
+              val inCx = px + stepX
+              val inCy = py + stepY
+              val outCx = px - stepX
+              val outCy = py - stepY
               for (dy in -2..2) {
+                var iy = (inCy + dy).roundToInt()
+                if (iy < 0) iy = 0 else if (iy >= dh) iy = dh - 1
+                val inRow = iy * dw
+                var oy = (outCy + dy).roundToInt()
+                if (oy < 0) oy = 0 else if (oy >= dh) oy = dh - 1
+                val outRow = oy * dw
                 for (dx in -2..2) {
-                  var ix = (px + vx * depth + dx).roundToInt().coerceIn(0, dw - 1)
-                  var iy = (py + vy * depth + dy).roundToInt().coerceIn(0, dh - 1)
-                  var v = luma[iy * dw + ix]
+                  var ix = (inCx + dx).roundToInt()
+                  if (ix < 0) ix = 0 else if (ix >= dw) ix = dw - 1
+                  var v = luma[inRow + ix]
                   if (v < darkThresh) inDark++
                   inN++
                   inSum += v
                   inSq += v.toLong() * v
-                  ix = (px - vx * depth + dx).roundToInt().coerceIn(0, dw - 1)
-                  iy = (py - vy * depth + dy).roundToInt().coerceIn(0, dh - 1)
-                  v = luma[iy * dw + ix]
+                  ix = (outCx + dx).roundToInt()
+                  if (ix < 0) ix = 0 else if (ix >= dw) ix = dw - 1
+                  v = luma[outRow + ix]
                   if (v < darkThresh) outDark++
                   outN++
                   outSum += v
@@ -236,16 +296,36 @@ object PaperRegion {
         // luminance edge cannot be sheet sides.
         val support = CornerDetect.edgeSupport(quad, ringEdges, dw, dh)
         if (!support.isFinite() || support < 0.25) return false
+        // Branch-and-bound: the final score can only shrink from here
+        // (contrast <= 1, asymmetry multiplier <= 1), so a candidate
+        // whose ceiling cannot beat the winner skips the full-frame
+        // means and the text asymmetry with no output change: it could
+        // never replace `best` (`score > bestScore` would be false).
+        // The return value is unread (callers ignore it); only
+        // `best`/`bestScore` are observable.
+        if (best != null && (0.5 * support + 0.3 * fill + 0.2) * cornerTerm <= bestScore) return false
+        if (dbg) dbgConsiders++
+        var tMeans = 0L
+        if (dbg) tMeans = System.nanoTime()
         val (meanIn, meanOut) = insideOutsideMeans(luma, dw, dh, quad)
+        if (dbg) dbgMeansNs += System.nanoTime() - tMeans
         val gap = meanIn - meanOut
         if (!gap.isFinite() || gap < MIN_CONTRAST_GAP) return false
         val contrastNorm = ((gap - MIN_CONTRAST_GAP) / 100.0).coerceIn(0.0, 1.0)
+        // Same ceiling with the contrast known: the asymmetry
+        // multiplier peaks at 1.0, so no text scan can save this quad.
+        if (best != null &&
+          (0.5 * support + 0.3 * fill + 0.2 * (0.5 + 0.5 * contrastNorm)) * cornerTerm <= bestScore
+        ) return false
         // Edge support leads: the sheet sides lie on long luminance
         // steps, while clutter quads cross texture without coherent
         // edges. Fill and contrast keep tiny/sloppy quads out; the text
         // asymmetry prefers sheet sides (text inside only) over
         // text-column sides (text both sides) and desk sides (no text).
+        var tAsym = 0L
+        if (dbg) tAsym = System.nanoTime()
         val asym = textAsymmetry(quad)
+        if (dbg) dbgAsymNs += System.nanoTime() - tAsym
         val score = (0.5 * support + 0.3 * fill + 0.2 * (0.5 + 0.5 * contrastNorm)) *
           (0.65 + 0.35 * asym) * cornerTerm
         if (!score.isFinite()) return false
@@ -256,6 +336,7 @@ object PaperRegion {
         return true
       }
       val cornersPx = quadFromHull(hull)
+      mark("candA-prep")
       if (cornersPx != null) {
         val norm = cornersPx.map {
           EditMath.NPoint(
@@ -272,28 +353,34 @@ object PaperRegion {
       // boundary. The ring hides the text interior and the far
       // background that drown the full-frame Hough vote; all geometric
       // quads compete below instead of only the max-support one, since
-      // clutter lines often outvote the sheet's soft edges.
+      // clutter lines often outvote the sheet's soft edges. Reads the
+      // shared edge map (masked here) instead of recomputing the chain.
+      mark("candA")
       try {
-        val cands = CornerDetect.quadCandidates(work, dw, dh, ringAll, 14, 30.0, 0.2)
+        val ringMasked = edgesFull.copyOf()
+        for (i in ringMasked.indices) if (!ringAll[i]) ringMasked[i] = false
+        val cands = CornerDetect.quadCandidatesFromEdges(ringMasked, dw, dh, 14, 30.0, 0.2)
         for (cand in cands) {
           if (cand.confidence < 0.45) continue
           consider(cand.quad)
         }
       } catch (_: Exception) {
       }
+      mark("candB")
       // Candidate C: EVERY full-frame Hough quad with deeper line
       // lists. The legacy top-8 cut plus the max-support argmax drop
       // true sheet sides (field calibration p1: the right edge ranks
       // ~10th behind text and desk lines); here every geometric quad
-      // competes on photometric terms.
+      // competes on photometric terms. Same shared map, unmasked.
       try {
-        val cands = CornerDetect.quadCandidates(work, dw, dh, null, 16, 30.0, 0.15)
+        val cands = CornerDetect.quadCandidatesFromEdges(edgesFull, dw, dh, 16, 30.0, 0.15)
         for (cand in cands) {
           if (cand.confidence < 0.45) continue
           consider(cand.quad)
         }
       } catch (_: Exception) {
       }
+      mark("candC")
       // Candidate D: refit the current winner's sides through nearby
       // mask-boundary points. Hough lines crossing an occluded side
       // follow text or the hand; the boundary in the visible fragments
@@ -305,6 +392,14 @@ object PaperRegion {
           if (refit != null) consider(refit)
         }
       } catch (_: Exception) {
+      }
+      mark("candD")
+      if (dbg) {
+        println(
+          "PAPER-DBG considers=$dbgConsiders " +
+            "meansMs=${"%.1f".format(java.util.Locale.US, dbgMeansNs / 1e6)} " +
+            "asymMs=${"%.1f".format(java.util.Locale.US, dbgAsymNs / 1e6)}"
+        )
       }
       return best
     } catch (_: Exception) {
@@ -359,55 +454,65 @@ object PaperRegion {
     return thresh.toDouble()
   }
 
+  /**
+   * Box morphology via two 1D running-sum passes (horizontal then
+   * vertical) with zero padding. A box window is exactly separable,
+   * so this yields bit-identical results to the naive 2D window at
+   * O(r) instead of O(r^2) per pixel -- the r=10 boundary ring drops
+   * from 441 to 42 taps per pixel with no output change.
+   */
   private fun dilate(mask: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
     if (r <= 0) return mask.copyOf()
+    return boxPassV(boxPassH(mask, w, h, r, true), w, h, r, true)
+  }
+
+  private fun erode(mask: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
+    if (r <= 0) return mask.copyOf()
+    return boxPassV(boxPassH(mask, w, h, r, false), w, h, r, false)
+  }
+
+  /**
+   * One separable 1D pass ([boxPassH] rows, [boxPassV] columns).
+   * [dilateMode] ORs the zero-padded window (any set wins) while
+   * erosion ANDs it (the full window must be set, out-of-bounds counts
+   * as clear -- the same border rule the 2D loops enforced).
+   */
+  private fun boxPassH(mask: BooleanArray, w: Int, h: Int, r: Int, dilateMode: Boolean): BooleanArray {
     val out = BooleanArray(w * h)
+    val need = 2 * r + 1
     for (y in 0 until h) {
+      val base = y * w
+      var sum = 0
+      for (dx in -r..r) {
+        val xx = dx
+        if (xx in 0 until w && mask[base + xx]) sum++
+      }
       for (x in 0 until w) {
-        var hit = false
-        var dy = -r
-        while (dy <= r && !hit) {
-          val yy = y + dy
-          if (yy < 0 || yy >= h) {
-            dy++
-            continue
-          }
-          var dx = -r
-          while (dx <= r && !hit) {
-            val xx = x + dx
-            if (xx >= 0 && xx < w && mask[yy * w + xx]) hit = true
-            dx++
-          }
-          dy++
-        }
-        out[y * w + x] = hit
+        out[base + x] = if (dilateMode) sum > 0 else sum == need
+        val add = x + r + 1
+        if (add in 0 until w && mask[base + add]) sum++
+        val drop = x - r
+        if (drop in 0 until w && mask[base + drop]) sum--
       }
     }
     return out
   }
 
-  private fun erode(mask: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
-    if (r <= 0) return mask.copyOf()
+  private fun boxPassV(mask: BooleanArray, w: Int, h: Int, r: Int, dilateMode: Boolean): BooleanArray {
     val out = BooleanArray(w * h)
-    for (y in 0 until h) {
-      for (x in 0 until w) {
-        var all = true
-        var dy = -r
-        while (dy <= r && all) {
-          val yy = y + dy
-          if (yy < 0 || yy >= h) {
-            all = false
-            break
-          }
-          var dx = -r
-          while (dx <= r && all) {
-            val xx = x + dx
-            if (xx < 0 || xx >= w || !mask[yy * w + xx]) all = false
-            dx++
-          }
-          dy++
-        }
-        out[y * w + x] = all
+    val need = 2 * r + 1
+    for (x in 0 until w) {
+      var sum = 0
+      for (dy in -r..r) {
+        val yy = dy
+        if (yy in 0 until h && mask[yy * w + x]) sum++
+      }
+      for (y in 0 until h) {
+        out[y * w + x] = if (dilateMode) sum > 0 else sum == need
+        val add = y + r + 1
+        if (add in 0 until h && mask[add * w + x]) sum++
+        val drop = y - r
+        if (drop in 0 until h && mask[drop * w + x]) sum--
       }
     }
     return out
@@ -825,19 +930,71 @@ object PaperRegion {
     var nIn = 0L
     var sumOut = 0L
     var nOut = 0L
+    // Hoisted side coefficients: the same subtractions and products
+    // `pointInQuad` evaluates per pixel, computed once (identical
+    // doubles, identical order per side). The bounding box (with the
+    // same 1e-9 slack) rejects background pixels with four compares:
+    // a pixel strictly outside the box is strictly outside the quad.
+    val dx = DoubleArray(4)
+    val dy = DoubleArray(4)
+    val ox = DoubleArray(4)
+    val oy = DoubleArray(4)
+    var minX = Double.POSITIVE_INFINITY
+    var maxX = Double.NEGATIVE_INFINITY
+    var minY = Double.POSITIVE_INFINITY
+    var maxY = Double.NEGATIVE_INFINITY
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      dx[i] = b.x - a.x
+      dy[i] = b.y - a.y
+      ox[i] = a.x
+      oy[i] = a.y
+      if (a.x < minX) minX = a.x
+      if (a.x > maxX) maxX = a.x
+      if (a.y < minY) minY = a.y
+      if (a.y > maxY) maxY = a.y
+    }
+    val eps = 1e-9
     // Stride keeps the scan cheap on the downscale; the gap is large.
     val stride = 2
+    val wDen = (w - 1).toDouble()
+    val hDen = (h - 1).toDouble()
     var y = 0
     while (y < h) {
+      val ny = y.toDouble() / hDen
+      val rowOut = ny < minY - eps || ny > maxY + eps
+      val base = y * w
       var x = 0
       while (x < w) {
-        val nx = x.toDouble() / (w - 1)
-        val ny = y.toDouble() / (h - 1)
-        if (pointInQuad(nx, ny, quad)) {
-          sumIn += luma[y * w + x]
+        val nx = x.toDouble() / wDen
+        var inside: Boolean
+        if (rowOut || nx < minX - eps || nx > maxX + eps) {
+          inside = false
+        } else {
+          var sign = 0
+          var i = 0
+          while (true) {
+            val cross = dx[i] * (ny - oy[i]) - dy[i] * (nx - ox[i])
+            val s = when {
+              cross > 1e-9 -> 1
+              cross < -1e-9 -> -1
+              else -> 0
+            }
+            if (s != 0) {
+              if (sign == 0) sign = s
+              else if (sign != s) break
+            }
+            i++
+            if (i == 4) break
+          }
+          inside = i == 4
+        }
+        if (inside) {
+          sumIn += luma[base + x]
           nIn++
         } else {
-          sumOut += luma[y * w + x]
+          sumOut += luma[base + x]
           nOut++
         }
         x += stride
