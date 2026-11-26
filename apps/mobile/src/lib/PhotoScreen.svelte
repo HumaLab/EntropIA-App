@@ -20,10 +20,13 @@
   import { parseCaptureLocation } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
+  import { hashFor, itemRoute } from "./router";
+  import { neighborId, neighbors } from "./swipe-nav";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
     getEditState,
+    listItems,
     registerFile,
     removePhotoEdited,
     type FileRow,
@@ -55,6 +58,15 @@
   /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
   let photoMenuOpen = $state(false);
   let armedRecorrect = $state(false);
+  /** Batch-order photo ids for viewer/editor swipe (self fallback). */
+  let siblingPhotoIds = $state<string[]>([]);
+
+  const photoNeighbors = $derived(neighbors(siblingPhotoIds, item.id));
+
+  function goSibling(direction: -1 | 1): void {
+    const target = neighborId(siblingPhotoIds, item.id, direction);
+    if (target) window.location.hash = hashFor(itemRoute("photo", target));
+  }
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -92,6 +104,26 @@
   $effect(() => {
     void item.revision;
     void loadThumbs();
+  });
+
+  // Sibling photo ids (batch order) for swipe navigation: reloaded
+  // whenever the open photo changes; stale responses are dropped.
+  $effect(() => {
+    const batchId = item.batchId;
+    const selfId = item.id;
+    void (async () => {
+      try {
+        const rows = await listItems(batchId);
+        if (item.batchId !== batchId || item.id !== selfId) return;
+        const ids = rows
+          .filter((row) => row.itemType === "photo")
+          .map((row) => row.id);
+        siblingPhotoIds = ids.includes(selfId) ? ids : [...ids, selfId];
+      } catch {
+        if (item.batchId !== batchId || item.id !== selfId) return;
+        siblingPhotoIds = [selfId];
+      }
+    })();
   });
 
   // S9d live refresh: a background job for this photo reached «done».
@@ -247,12 +279,12 @@
       <li>
         <button
           type="button"
-          class="row photo-main"
+          class="row photo-main photo-hero"
           onclick={() => (viewerOpen = true)}
           disabled={busy || !(shown && thumbs[shown.relPath])}
           aria-label={`${title} · ${s.viewPhoto}`}
         >
-          <span class="photo-thumb" aria-hidden="true">
+          <span class="photo-hero-frame" aria-hidden="true">
             {#if shown && thumbs[shown.relPath]}
               <img
                 src={thumbs[shown.relPath]}
@@ -262,20 +294,22 @@
               <Icon name="photo" size={28} />
             {/if}
           </span>
-          <span class="row-text">
-            <strong>{title}</strong>
-            <span class="chip">
-              {#if edited()}<Icon name="check" size={12} />{/if}{badge}
-            </span>
-            {#if autoCorrectStatuses.get(item.id) === "working"}
-              <span class="chip" role="status">{s.autoCorrecting}</span>
-            {:else if autoCorrectStatuses.get(item.id) === "done"}
-              <span class="chip ok" role="status">
-                <Icon name="check" size={12} />{s.autoCorrected}
+          <span class="photo-hero-meta">
+            <span class="row-text">
+              <strong>{title}</strong>
+              <span class="chip">
+                {#if edited()}<Icon name="check" size={12} />{/if}{badge}
               </span>
-            {/if}
+              {#if autoCorrectStatuses.get(item.id) === "working"}
+                <span class="chip" role="status">{s.autoCorrecting}</span>
+              {:else if autoCorrectStatuses.get(item.id) === "done"}
+                <span class="chip ok" role="status">
+                  <Icon name="check" size={12} />{s.autoCorrected}
+                </span>
+              {/if}
+            </span>
+            <span class="chev" aria-hidden="true"><Icon name="back" /></span>
           </span>
-          <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
         {#if editing}
           {@const originalFile = original()}
@@ -286,6 +320,9 @@
               originalPreviewSrc={thumbs[originalFile.relPath] ?? null}
               initialParamsJson={storedParams}
               hasEditedFile={edited() !== undefined}
+              hasPrev={photoNeighbors.prevId !== null}
+              hasNext={photoNeighbors.nextId !== null}
+              onSwipeNavigate={(direction) => goSibling(direction)}
               onClose={() => {
                 editing = false;
                 // Drop the cached params so reopening refetches the
@@ -407,6 +444,12 @@
           viewerOpen = false;
           void openEditor();
         }}
+        onPrev={photoNeighbors.prevId !== null ? () => goSibling(-1) : null}
+        onNext={photoNeighbors.nextId !== null ? () => goSibling(1) : null}
+        hasPrev={photoNeighbors.prevId !== null}
+        hasNext={photoNeighbors.nextId !== null}
+        prevLabel={s.moveUp}
+        nextLabel={s.moveDown}
       />
     {/if}
   {/if}
@@ -423,29 +466,53 @@
     width: 100%;
   }
 
-  .row.photo-main {
-    min-height: 88px;
+  /* Hero preview: the thumbnail grows to ~80% of the screen width,
+     centered, aspect preserved and capped so the ficha and the actions
+     stay usable; landscape narrows the frame instead. */
+  .row.photo-main.photo-hero {
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
   }
 
-  .photo-thumb {
-    width: 64px;
-    height: 64px;
+  .photo-hero-frame {
+    width: 80%;
+    max-width: 26rem;
+    margin-inline: auto;
     border-radius: var(--r8);
-    flex: none;
     overflow: hidden;
     background: var(--elevated);
     border: 1px solid var(--hair);
-    display: inline-flex;
+    display: flex;
     align-items: center;
     justify-content: center;
     color: var(--accent);
+    min-height: 96px;
   }
 
-  .photo-thumb img {
+  .photo-hero-frame img {
     width: 100%;
-    height: 100%;
-    object-fit: cover;
+    height: auto;
+    max-height: 40dvh;
+    object-fit: contain;
     display: block;
+  }
+
+  .photo-hero-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: 100%;
+  }
+
+  @media (orientation: landscape) {
+    .photo-hero-frame {
+      width: 46%;
+    }
+
+    .photo-hero-frame img {
+      max-height: 56dvh;
+    }
   }
 
   /* R9e per-photo «Más opciones» menu (mirrors the document page menu). */

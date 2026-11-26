@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hashFor, parseHash } from "./router";
+import { hashFor, itemRoute, parseHash, selectBatchSummary } from "./router";
 
 describe("parseHash", () => {
   it("defaults to the cover on empty or unknown hashes", () => {
@@ -30,6 +30,37 @@ describe("parseHash", () => {
   it("falls back to the cover when an id segment is missing", () => {
     expect(parseHash("#/lote/")).toEqual({ screen: "cover" });
     expect(parseHash("#/documento/")).toEqual({ screen: "cover" });
+  });
+});
+
+describe("itemRoute", () => {
+  it("maps each item type to its screen", () => {
+    expect(itemRoute("document", "it-1")).toEqual({ screen: "document", itemId: "it-1" });
+    expect(itemRoute("photo", "it-2")).toEqual({ screen: "photo", itemId: "it-2" });
+    expect(itemRoute("interview", "it-3")).toEqual({
+      screen: "interview",
+      itemId: "it-3",
+    });
+  });
+
+  it("falls back to the cover for unknown item types", () => {
+    expect(itemRoute("audio", "it-9")).toEqual({ screen: "cover" });
+  });
+});
+
+describe("selectBatchSummary", () => {
+  const summaries = [
+    { id: "b-1", name: "Uno" },
+    { id: "b-2", name: "Dos" },
+  ];
+
+  it("returns the summary matching the batch id", () => {
+    expect(selectBatchSummary(summaries, "b-2")).toEqual({ id: "b-2", name: "Dos" });
+  });
+
+  it("returns null when the batch is gone", () => {
+    expect(selectBatchSummary(summaries, "b-9")).toBeNull();
+    expect(selectBatchSummary([], "b-1")).toBeNull();
   });
 });
 

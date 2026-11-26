@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { hashFor, parseHash, type Route } from "./lib/router";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { hashFor, itemRoute, parseHash, selectBatchSummary, type Route } from "./lib/router";
   import { formatSpace, validateBatchName } from "./lib/batches";
   import {
     formatItemDate,
@@ -25,7 +26,7 @@
     loadLanguage,
   } from "./lib/settings";
   import { buildNewItemDefaults } from "./lib/defaults";
-  import { currentLocation } from "./lib/capture";
+  import { currentLocation, thumbnailPhoto } from "./lib/capture";
   import {
     bulkNoticeKey,
     formatBulkDeletedNotice,
@@ -44,6 +45,12 @@
     repairBogusAutoTrims,
   } from "./lib/auto-correct";
   import { isCancelled } from "./lib/items";
+  import { LIST_THUMB_MAX_DIMENSION } from "./lib/photo-viewer-math";
+  import {
+    documentCoverRelPath,
+    isPreviewableType,
+    photoThumbRelPath,
+  } from "./lib/item-thumbs";
   import {
     addPage,
     registerFile,
@@ -106,6 +113,13 @@
   let itemBusy = $state(false);
   let captureNotice = $state<string | null>(null);
   let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
+  // Batch rows show the cached 512 px thumbnail (edited when present)
+  // inside the same fixed box as the type icon: rows never jump while
+  // an image loads, and keep the icon on error/missing. Filled lazily
+  // after the list loads; `thumbsToken` drops stale batches.
+  let batchThumbs = $state<Record<string, string>>({});
+  let batchThumbFailed = $state<Record<string, boolean>>({});
+  let thumbsToken = 0;
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -155,6 +169,9 @@
     items = [];
     pageCounts = {};
     bulkNotice = null;
+    batchThumbs = {};
+    batchThumbFailed = {};
+    thumbsToken += 1;
     try {
       const [summaries, rows, noticeRaw] = await Promise.all([
         listBatches(),
@@ -162,8 +179,9 @@
         getSetting(bulkNoticeKey(batchId)).catch(() => null),
       ]);
       if (token !== loadToken) return;
-      batchDetail = summaries.find((b) => b.id === batchId) ?? null;
+      batchDetail = selectBatchSummary(summaries, batchId);
       items = rows;
+      void loadBatchThumbs(rows);
       bulkNotice = parseBulkNotice(noticeRaw);
       const documents = rows.filter((item) => item.itemType === "document");
       const counts = await Promise.all(
@@ -182,6 +200,43 @@
     }
   }
 
+  /**
+   * Batch-row thumbnails: for every photo/document row, resolve which
+   * stored file feeds the cached 512 px thumbnail (edited when present,
+   * else the original; documents use the first page with files) and
+   * convert it to an object URL. Lazy and best-effort per row: rows keep
+   * the type icon until their image arrives, and keep it on any error
+   * (no bridge in `vite dev`, missing file). Interviews keep the icon.
+   */
+  async function loadBatchThumbs(rows: ItemSummary[]): Promise<void> {
+    const token = ++thumbsToken;
+    await Promise.all(
+      rows.map(async (row) => {
+        if (token !== thumbsToken) return;
+        if (!isPreviewableType(row.itemType)) return;
+        if (batchThumbs[row.id] || batchThumbFailed[row.id]) return;
+        try {
+          const detail = await getItem(row.id);
+          if (token !== thumbsToken) return;
+          const relPath =
+            row.itemType === "photo"
+              ? photoThumbRelPath(detail.files)
+              : documentCoverRelPath(detail.pages);
+          if (!relPath) {
+            batchThumbFailed = { ...batchThumbFailed, [row.id]: true };
+            return;
+          }
+          const info = await thumbnailPhoto(relPath, LIST_THUMB_MAX_DIMENSION);
+          if (token !== thumbsToken) return;
+          batchThumbs = { ...batchThumbs, [row.id]: convertFileSrc(info.path) };
+        } catch {
+          if (token !== thumbsToken) return;
+          batchThumbFailed = { ...batchThumbFailed, [row.id]: true };
+        }
+      }),
+    );
+  }
+
   async function dismissBulkNotice(batchId: string): Promise<void> {
     bulkNotice = null;
     try {
@@ -194,8 +249,10 @@
 
   async function loadItem(itemId: string): Promise<void> {
     const token = ++loadToken;
+    // Sibling navigation (photo swipe) keeps the current item mounted
+    // so an open viewer/editor survives; the fresh detail swaps in on
+    // arrival. Initial opens still show the loading state below.
     openItemLoading = true;
-    openItem = null;
     try {
       const detail = await getItem(itemId);
       if (token !== loadToken) return;
@@ -236,17 +293,21 @@
 
   /**
    * S9d live refresh for the batch detail list: re-list items and page
-   * counts in place (no loading state, no scroll loss). Thumbnails shown
-   * there are icon rows today; the fresh counts keep the list correct
-   * when a background job lands while the batch is open.
+   * counts in place (no loading state, no scroll loss). Row thumbnails
+   * refill for new items, and the header summary follows live so a
+   * burst return (unchanged hash, no loader) still shows fresh counts.
    */
   async function refreshBatchSilent(batchId: string): Promise<void> {
     const token = ++loadToken;
     try {
-      const rows = await listItems(batchId);
+      // The burst flow returns to an unchanged hash, so no loader runs:
+      // refresh the header summary live too (Rust computes COUNT/SUM).
+      const [summaries, rows] = await Promise.all([listBatches(), listItems(batchId)]);
       if (token !== loadToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
+      batchDetail = selectBatchSummary(summaries, batchId);
       items = rows;
+      void loadBatchThumbs(rows);
       const documents = rows.filter((item) => item.itemType === "document");
       const counts = await Promise.all(
         documents.map(async (item) => {
@@ -906,18 +967,16 @@
               {#each items as item (item.id)}
                 {@const state = itemState(item)}
                 <li>
-                  <a
-                    class="row"
-                    href={hashFor(
-                      item.itemType === "document"
-                        ? { screen: "document", itemId: item.id }
-                        : item.itemType === "photo"
-                          ? { screen: "photo", itemId: item.id }
-                          : { screen: "interview", itemId: item.id },
-                    )}
-                  >
+                  <a class="row" href={hashFor(itemRoute(item.itemType, item.id))}>
                     <span class="thumb" aria-hidden="true">
-                      <Icon name={iconFor(item.itemType)} size={24} />
+                      {#if batchThumbs[item.id]}
+                        <img src={batchThumbs[item.id]} alt="" loading="lazy" />
+                      {:else}
+                        <Icon name={iconFor(item.itemType)} size={24} />
+                      {/if}
+                      {#if item.itemType === "document" && (pageCounts[item.id] ?? 0) > 1}
+                        <span class="thumb-badge">{pageCounts[item.id]}</span>
+                      {/if}
                     </span>
                     <span class="row-text">
                       <strong>
@@ -962,9 +1021,7 @@
           ? s.newPhoto
           : s.newInterview}
     >
-      {#if openItemLoading}
-        <p class="loading" role="status">{s.loading}</p>
-      {:else if openItem}
+      {#if openItem}
         <TopBar
           backHref={hashFor({ screen: "batch", batchId: openItem.batchId })}
           backLabel={s.backToBatches}
@@ -998,6 +1055,8 @@
             goBatch={() => go({ screen: "batch", batchId: openItem?.batchId ?? "" })}
           />
         {/if}
+      {:else if openItemLoading}
+        <p class="loading" role="status">{s.loading}</p>
       {:else}
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{s.loadError}</span>

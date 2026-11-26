@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { classifySwipe, type SwipeDirection } from "./swipe-nav";
   import { currentStrings } from "./i18n";
   import Icon from "./ui/Icon.svelte";
   import {
@@ -78,6 +79,15 @@
      * is open, so autosaves never unmount the overlay mid-gesture.
      */
     onClose: () => void;
+    /**
+     * Swipe navigation to the previous/next target (photo of the batch,
+     * page of the document). The editor flushes the autosave before
+     * leaving; the caller owns neighbor resolution. No-op at the ends.
+     * Labels reuse existing strings (new prev/next strings are pending).
+     */
+    onSwipeNavigate?: (direction: SwipeDirection) => void | Promise<void>;
+    hasPrev?: boolean;
+    hasNext?: boolean;
     /** Persist the native edited file (addEdited / registerFile). */
     persistEdited: (editedPath: string, filter: EditFilter) => Promise<void>;
     /** «Restablecer»: drop the edited file + stored params. */
@@ -99,6 +109,9 @@
     storedFilter,
     showFilter = false,
     onClose,
+    onSwipeNavigate,
+    hasPrev = false,
+    hasNext = false,
     persistEdited,
     removeEdited,
     editFn = editPhoto,
@@ -219,6 +232,55 @@
     } finally {
       closing = false;
     }
+  }
+
+  // ---- swipe navigation (photos: batch neighbor, documents: page) ---
+  let swipeStart = $state<{ x: number; y: number; id: number } | null>(null);
+
+  /** Flush the pending autosave, then leave for the neighbor target. */
+  async function swipeGo(direction: SwipeDirection): Promise<void> {
+    if (resetting || closing) return;
+    if (!(await saver.drain())) return;
+    await onSwipeNavigate?.(direction);
+  }
+
+  function onNavTouchStart(event: TouchEvent): void {
+    if (resetting || closing || event.touches.length !== 1) {
+      swipeStart = null;
+      return;
+    }
+    // Editing gestures own their targets: buttons (crop/quad handles,
+    // mode switch, filters, rotate, ruler via its slider), the crop body
+    // and text inputs never start a navigation swipe.
+    const target = event.target as Element | null;
+    if (
+      target instanceof Element &&
+      target.closest("button,a,.ruler,.seg,.chips,.crop-body,input,select,textarea") !== null
+    ) {
+      swipeStart = null;
+      return;
+    }
+    const touch = event.touches[0];
+    swipeStart = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
+  }
+
+  async function onNavTouchEnd(event: TouchEvent): Promise<void> {
+    const end = event.changedTouches[0];
+    const start = swipeStart;
+    swipeStart = null;
+    if (!start || !end || end.identifier !== start.id) return;
+    // A crop/quad/dial gesture that activated mid-touch owns it.
+    if (cropDrag !== null || dragged !== null || rulerDrag !== null) return;
+    if (resetting || closing) return;
+    const direction = classifySwipe({
+      dx: end.clientX - start.x,
+      dy: end.clientY - start.y,
+      width: stageEl?.clientWidth ?? 0,
+    });
+    if (direction === null) return;
+    if (direction === -1 && !hasPrev) return;
+    if (direction === 1 && !hasNext) return;
+    await swipeGo(direction);
   }
 
   // ---- rotation-fit stage -------------------------------------------
@@ -506,12 +568,43 @@
   const CROP_HANDLES: CropHandle[] = ["nw", "ne", "sw", "se", "n", "s", "e", "w"];
 </script>
 
-<div class="editor-overlay" role="dialog" aria-modal="true" aria-label={s.editPage}>
+<div
+  class="editor-overlay"
+  role="dialog"
+  aria-modal="true"
+  aria-label={s.editPage}
+  tabindex={-1}
+  ontouchstart={onNavTouchStart}
+  ontouchend={(event) => void onNavTouchEnd(event)}
+  ontouchcancel={() => (swipeStart = null)}
+>
   <header class="editor-bar">
+    {#if hasPrev}
+      <button
+        type="button"
+        class="icon-btn ed-nav"
+        onclick={() => void swipeGo(-1)}
+        disabled={resetting || closing}
+        aria-label={s.moveUp}
+      >
+        <Icon name="back" />
+      </button>
+    {/if}
     <div class="editor-title">
       <strong>{s.editPage}</strong>
       <small>{s.originalKept}</small>
     </div>
+    {#if hasNext}
+      <button
+        type="button"
+        class="icon-btn ed-nav flip"
+        onclick={() => void swipeGo(1)}
+        disabled={resetting || closing}
+        aria-label={s.moveDown}
+      >
+        <Icon name="back" />
+      </button>
+    {/if}
     <button
       type="button"
       class="btn btn-primary done-btn"
@@ -816,6 +909,13 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    flex: 1;
+  }
+
+  /* Swipe navigation between photos/pages: the next chevron reuses
+     the row pattern (back icon rotated 180°). */
+  .ed-nav.flip > :global(svg) {
+    transform: rotate(180deg);
   }
 
   .editor-title strong {

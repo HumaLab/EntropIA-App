@@ -43,6 +43,27 @@ export function parseHash(hash: string): Route {
   }
 }
 
+/** Build the item route for an item type (inverse of the item branches). */
+export function itemRoute(itemType: string, itemId: string): Route {
+  if (itemType === "document") return { screen: "document", itemId };
+  if (itemType === "photo") return { screen: "photo", itemId };
+  if (itemType === "interview") return { screen: "interview", itemId };
+  return COVER;
+}
+
+/**
+ * Pick the live summary for one batch out of `listBatches()`.
+ * `refreshBatchSilent` reuses the same lookup as the batch loader so
+ * the header (count/space) follows silent refreshes; `null` when the
+ * batch is gone (the loader then shows its error state).
+ */
+export function selectBatchSummary<T extends { id: string }>(
+  summaries: readonly T[],
+  batchId: string,
+): T | null {
+  return summaries.find((summary) => summary.id === batchId) ?? null;
+}
+
 /** Build the hash for a route (inverse of `parseHash`). */
 export function hashFor(route: Route): string {
   switch (route.screen) {

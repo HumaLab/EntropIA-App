@@ -3,6 +3,7 @@
   import { captureDocumentSession, capturePhoto, previewPhoto } from "./capture";
   import type { EditFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
+  import { neighborId, neighbors } from "./swipe-nav";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
@@ -67,6 +68,64 @@
 
   function pageIds(): string[] {
     return item.pages.map((page) => page.pageId);
+  }
+
+  /** Viewer/editor neighbor pages in page order (viewer may be null). */
+  const viewerNeighbors = $derived(neighbors(pageIds(), viewer?.pageId ?? ""));
+  const editingNeighbors = $derived(neighbors(pageIds(), editingPageId ?? ""));
+
+  /** Fresh viewer target for a page (edited preview when present). */
+  function viewerTarget(
+    pageId: string,
+  ): { src: string; alt: string; pageId: string } | null {
+    const index = item.pages.findIndex((page) => page.pageId === pageId);
+    if (index < 0) return null;
+    const page = item.pages[index];
+    const shown =
+      page.files.find((file) => file.role === "edited") ??
+      page.files.find((file) => file.role === "original");
+    const url = shown ? thumbs[shown.relPath] : undefined;
+    if (!shown || !url) return null;
+    return {
+      src: url,
+      alt: `${pageLabel(index, item.pages.length, lang)} (${shown.role === "edited" ? s.editedBadge : s.originalBadge})`,
+      pageId,
+    };
+  }
+
+  /** Viewer swipe: hop to the previous/next page, staying open. */
+  function goViewerSibling(direction: -1 | 1): void {
+    if (!viewer) return;
+    const target = neighborId(pageIds(), viewer.pageId, direction);
+    if (!target) return;
+    const next = viewerTarget(target);
+    if (next) viewer = next;
+  }
+
+  /**
+   * Editor swipe: retarget to the previous/next page. The editor
+   * flushed its autosave before calling; refresh picks up the saved
+   * state for the new page like the close path does.
+   */
+  function goEditingSibling(direction: -1 | 1): void {
+    if (!editingPageId) return;
+    const target = neighborId(pageIds(), editingPageId, direction);
+    if (!target) return;
+    clearAutoCorrectFor(target);
+    editingPageId = target;
+    if (pageParams[target] === undefined) {
+      void (async () => {
+        try {
+          pageParams[target] = await getEditState(target);
+        } catch {
+          pageParams[target] = null;
+        }
+      })();
+    }
+    void (async () => {
+      await refresh();
+      await loadThumbs();
+    })();
   }
 
   /** The ORIGINAL file: every editor save runs from this file, never
@@ -367,7 +426,7 @@
       <li>
         <button
           type="button"
-          class="row page-main"
+          class="row page-main page-hero"
           onclick={() =>
             shown && thumbs[shown.relPath]
               ? (viewer = {
@@ -379,7 +438,7 @@
           disabled={busy || !(shown && thumbs[shown.relPath])}
           aria-label={`${label} · ${s.viewPhoto}`}
         >
-          <span class="page-thumb" aria-hidden="true">
+          <span class="page-hero-frame" aria-hidden="true">
             {#if shown && thumbs[shown.relPath]}
               <img
                 src={thumbs[shown.relPath]}
@@ -389,20 +448,22 @@
               <Icon name="document" size={28} />
             {/if}
           </span>
-          <span class="row-text">
-            <strong>{label}</strong>
-            <span class="chip">
-              {#if edited}<Icon name="check" size={12} />{/if}{badge}
-            </span>
-            {#if autoCorrectStatuses.get(page.pageId) === "working"}
-              <span class="chip" role="status">{s.autoCorrecting}</span>
-            {:else if autoCorrectStatuses.get(page.pageId) === "done"}
-              <span class="chip ok" role="status">
-                <Icon name="check" size={12} />{s.autoCorrected}
+          <span class="page-hero-meta">
+            <span class="row-text">
+              <strong>{label}</strong>
+              <span class="chip">
+                {#if edited}<Icon name="check" size={12} />{/if}{badge}
               </span>
-            {/if}
+              {#if autoCorrectStatuses.get(page.pageId) === "working"}
+                <span class="chip" role="status">{s.autoCorrecting}</span>
+              {:else if autoCorrectStatuses.get(page.pageId) === "done"}
+                <span class="chip ok" role="status">
+                  <Icon name="check" size={12} />{s.autoCorrected}
+                </span>
+              {/if}
+            </span>
+            <span class="chev" aria-hidden="true"><Icon name="back" /></span>
           </span>
-          <span class="chev" aria-hidden="true"><Icon name="back" /></span>
         </button>
         <div class="row-actions">
           <button
@@ -520,6 +581,9 @@
               hasEditedFile={edited !== undefined}
               storedFilter={edited?.filter ?? "original"}
               showFilter
+              hasPrev={editingNeighbors.prevId !== null}
+              hasNext={editingNeighbors.nextId !== null}
+              onSwipeNavigate={(direction) => goEditingSibling(direction)}
               onClose={() => {
                 const closedId = page.pageId;
                 editingPageId = null;
@@ -591,6 +655,12 @@
         viewer = null;
         if (id) void openEditor(id);
       }}
+      onPrev={viewerNeighbors.prevId !== null ? () => goViewerSibling(-1) : null}
+      onNext={viewerNeighbors.nextId !== null ? () => goViewerSibling(1) : null}
+      hasPrev={viewerNeighbors.prevId !== null}
+      hasNext={viewerNeighbors.nextId !== null}
+      prevLabel={s.moveUp}
+      nextLabel={s.moveDown}
     />
   {/if}
 </div>
@@ -606,29 +676,53 @@
     width: 100%;
   }
 
-  .row.page-main {
-    min-height: 88px;
+  /* Hero preview: each page grows to ~80% of the screen width,
+     centered, aspect preserved and capped so the ficha and the actions
+     stay usable; landscape narrows the frame instead. */
+  .row.page-main.page-hero {
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
   }
 
-  .page-thumb {
-    width: 64px;
-    height: 64px;
+  .page-hero-frame {
+    width: 80%;
+    max-width: 26rem;
+    margin-inline: auto;
     border-radius: var(--r8);
-    flex: none;
     overflow: hidden;
     background: var(--elevated);
     border: 1px solid var(--hair);
-    display: inline-flex;
+    display: flex;
     align-items: center;
     justify-content: center;
     color: var(--accent);
+    min-height: 96px;
   }
 
-  .page-thumb img {
+  .page-hero-frame img {
     width: 100%;
-    height: 100%;
-    object-fit: cover;
+    height: auto;
+    max-height: 40dvh;
+    object-fit: contain;
     display: block;
+  }
+
+  .page-hero-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: 100%;
+  }
+
+  @media (orientation: landscape) {
+    .page-hero-frame {
+      width: 46%;
+    }
+
+    .page-hero-frame img {
+      max-height: 56dvh;
+    }
   }
 
   /* R9b: per-page «Más» menu (mirrors the batch-row overflow): the row

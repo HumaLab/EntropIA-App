@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { classifySwipe } from "./swipe-nav";
   import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
   import Icon from "./ui/Icon.svelte";
 
@@ -11,9 +12,21 @@
         editor (the thumbnail rows carry no edit icon of their own). */
     editLabel?: string | null;
     onEdit?: (() => void) | null;
+    /**
+     * Swipe/arrow navigation to the previous/next photo of the batch
+     * (or page of the document). The caller owns neighbor resolution
+     * and the autosave flush; the viewer only classifies the gesture.
+     * Labels reuse existing strings (new prev/next strings are pending).
+     */
+    onPrev?: (() => void) | null;
+    onNext?: (() => void) | null;
+    hasPrev?: boolean;
+    hasNext?: boolean;
+    prevLabel?: string | null;
+    nextLabel?: string | null;
   }
 
-  let { src, alt, closeLabel, onClose, editLabel = null, onEdit = null }: Props = $props();
+  let { src, alt, closeLabel, onClose, editLabel = null, onEdit = null, onPrev = null, onNext = null, hasPrev = false, hasNext = false, prevLabel = null, nextLabel = null }: Props = $props();
 
   // CSS zoom/pan state; the image file is the ~2048 px native preview.
   let scale = $state(1);
@@ -26,6 +39,8 @@
   let lastMid: { x: number; y: number } | null = null;
   let pushed = false;
   let dismissed = false;
+  /** Swipe start of the current single-finger gesture (null for pinches). */
+  let swipeStart: { x: number; y: number } | null = null;
 
   function baseSize(): { width: number; height: number } {
     return {
@@ -55,9 +70,11 @@
     const touches = event.touches;
     if (touches.length === 1) {
       lastSingle = { x: touches[0].clientX, y: touches[0].clientY };
+      swipeStart = { x: touches[0].clientX, y: touches[0].clientY };
       pinchStart = null;
       lastMid = null;
     } else if (touches.length === 2) {
+      swipeStart = null;
       pinchStart = { dist: Math.max(1, pinchDist(touches[0], touches[1])), scale };
       lastMid = {
         x: (touches[0].clientX + touches[1].clientX) / 2,
@@ -90,6 +107,19 @@
   }
 
   function ontouchend(event: TouchEvent): void {
+    // Swipe navigation only at rest zoom: a zoomed/panning finger owns
+    // the gesture, and pinches never navigate (swipeStart cleared above).
+    const end = event.changedTouches[0];
+    if (swipeStart && end && event.touches.length === 0 && scale === 1) {
+      const direction = classifySwipe({
+        dx: end.clientX - swipeStart.x,
+        dy: end.clientY - swipeStart.y,
+        width: stage?.clientWidth ?? 0,
+      });
+      if (direction === -1 && hasPrev) onPrev?.();
+      else if (direction === 1 && hasNext) onNext?.();
+    }
+    swipeStart = null;
     if (event.touches.length === 0) {
       tracking = false;
       lastSingle = null;
@@ -127,8 +157,18 @@
   }
 
   $effect(() => {
+    // Sibling navigation swaps the source: reset zoom/pan instead of
+    // keeping a stale transform over the new photo/page.
+    void src;
+    scale = 1;
+    pan = { x: 0, y: 0 };
+  });
+
+  $effect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") requestClose();
+      else if (event.key === "ArrowLeft" && hasPrev) onPrev?.();
+      else if (event.key === "ArrowRight" && hasNext) onNext?.();
     };
     const onPop = (): void => {
       dismissed = true;
@@ -170,6 +210,26 @@
   <button type="button" class="icon-btn viewer-close" onclick={requestClose} aria-label={closeLabel}>
     <Icon name="close" />
   </button>
+  {#if hasPrev}
+    <button
+      type="button"
+      class="icon-btn viewer-prev"
+      onclick={() => onPrev?.()}
+      aria-label={prevLabel}
+    >
+      <Icon name="back" />
+    </button>
+  {/if}
+  {#if hasNext}
+    <button
+      type="button"
+      class="icon-btn viewer-next"
+      onclick={() => onNext?.()}
+      aria-label={nextLabel}
+    >
+      <Icon name="back" />
+    </button>
+  {/if}
   {#if editLabel && onEdit}
     {@const edit = onEdit}
     <div class="viewer-bar">
@@ -213,6 +273,37 @@
   .viewer-close:hover:not(:disabled) {
     background: var(--elevated);
     color: var(--text);
+  }
+
+  /* Swipe affordances: edge-centered prev/next over the image, same
+     translucent treatment as the close button. The next chevron reuses
+     the row pattern (back icon rotated 180°). */
+  .viewer-prev,
+  .viewer-next {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(13, 16, 23, 0.8);
+    border: 1px solid var(--hair);
+    color: var(--text);
+  }
+
+  .viewer-prev:hover:not(:disabled),
+  .viewer-next:hover:not(:disabled) {
+    background: var(--elevated);
+    color: var(--text);
+  }
+
+  .viewer-prev {
+    left: max(var(--sp-2), env(safe-area-inset-left, 0px));
+  }
+
+  .viewer-next {
+    right: max(var(--sp-2), env(safe-area-inset-right, 0px));
+  }
+
+  .viewer-next > :global(svg) {
+    transform: rotate(180deg);
   }
 
   /* Bottom action bar: thumb-reach «Editar», clear of the nav bar. */
