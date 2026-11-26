@@ -147,7 +147,7 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 | D3 | La dependencia de ORT se puede apagar con una propiedad de Gradle; sin ORT, la app es la de hoy | El pedido exige funcionar sin modelos | Dos apps separadas |
 | D4 | Modelos descargables, nunca dentro del APK; revisión fijada, sha256, reanudación y borrado | S4 | Incluirlos en los assets (+30 MB) |
 | D5 | Orientación por acuerdo: el modelo se aplica si coincide con el clásico, o si el clásico se abstiene y el modelo tiene ≥ 0,90; ante un desacuerdo, no se rota (revisada el 2026-11-26 con fotos reales; la versión anterior era «neuronal primero, ≥ 0,30» y tenía el softmax doble) | 0 rotaciones erróneas en 137 imágenes | Neuronal primero; clásico primero (17 errores en el sintético) |
-| D6 | Esquinas: el clásico sigue siendo el principal; DocQuad no se integra en la fase 1 | 0,667 contra 0,333; H2 suma 1,6 puntos | H1 (neuronal primero) |
+| D6 | Esquinas en modo Inteligente: recortar solo cuando el clásico (≥ 0,60) y DocQuad (≥ 0,5) coinciden (IoU ≥ 0,80), con un cuadrilátero que contiene a los dos; si no coinciden, no se recorta. El modo Clásica no cambia (revisada el 2026-11-26 con el archivo histórico; antes, «DocQuad no se integra») | 269 imágenes: recortes que pierden más del 3 % bajan de 87 a 1; pérdida en los bordes de 16,3 % a 0,6 % | Clásico solo; DocQuad solo; neuronal primero |
 | D7 | Estrategia: activación selectiva por paso, según los datos. Neuronal primero donde gana (orientación); clásico primero donde gana (esquinas) | §4 | Una sola estrategia para todo |
 | D8 | Procedencia: cada paso automático registra el motor (clásico u ONNX), el id del modelo, la versión, el sha256, los parámetros y la confianza, en `edit_state.edit_json` | S6 | Cambiar `package-v1` ahora (exige el proceso de contrato) |
 | D9 | Sin restauración generativa; las ediciones neuronales siempre son derivadas y reversibles | S6 | DocRes |
@@ -217,6 +217,23 @@ D6 se mantiene: DocQuad solo rescata 1 foto de 17 y empeora el IoU.
 
 Una rotación errónea es peor que no rotar (S6). Por eso **D5 cambia**: la rotación del modelo se aplica solo cuando coincide con la clásica, o cuando el clásico se abstiene y el modelo tiene al menos 0,90. Ante un desacuerdo se conserva la orientación original.
 
+### Archivo histórico (colecciones reales de EntropIA Lite/Pro)
+
+Muestra de 63 imágenes de 17 colecciones: boletines de huelga, volantes, recortes de diario, resoluciones con sellos y firmas, y libros encuadernados. A partir de ella se armaron tres conjuntos: 315 versiones rotadas y degradadas, 108 fotos sintéticas con geometría exacta (fondos CC0, sombras, ruido y dedos) y 24 fotos reales con las esquinas marcadas a mano. Las imágenes quedan fuera del repositorio; se reconstruyen con `scripts/ml-bench/hist_synth.py`.
+
+- **Orientación (política de acuerdo, ≥ 0,90):** 78 rotaciones aplicadas con una precisión de 0,940. Los 5 errores salen de una sola imagen de 480 px. Cuando no encuentra la página, no rota.
+- **Esquinas:** en fotos reales de archivo, el clásico se mete dentro del bloque de texto con confianza alta: IoU 0,665, pérdida de contenido 31,5 % y pérdida en la banda del borde 52 %. DocQuad, cuando se anima, pierde 5,5 %.
+
+| Política de esquinas (4 conjuntos, 269 imágenes) | Recortes con pérdida > 3 % | Pérdida en los bordes | Recortes buenos |
+|---|---:|---:|---:|
+| Clásico como hoy | 87 | 16,3 % | 54,6 % |
+| Acuerdo con contorno exterior (análisis) | 4 | 1,1 % | 21,9 % |
+| Acuerdo, ruta de producción en Kotlin | **1** | **0,6 %** | 7,8 % |
+
+El recorte del modo Inteligente usa ahora la política de acuerdo (D6). Cuando el sistema duda, deja la foto entera para que el usuario recorte a mano.
+
+**Recomendación pendiente de decisión:** el modo Clásica, que es el predeterminado, sigue recortando con el clásico solo. En material de archivo, eso recorta contenido en una de cada tres fotos. Habría que considerar subir su umbral o dejar de recortar automáticamente sin el modelo.
+
 ### Fase 1 implementada
 
 - **Ajustes** (`ml.mode`, `ml.docOrientation`):
@@ -238,4 +255,5 @@ Una rotación errónea es peor que no rotar (S6). Por eso **D5 cambia**: la rota
 
 - 2026-11-26: versión inicial (fase 0).
 - 2026-11-26: fase 1 (1a, 1b y 1c) implementada y probada en escritorio; revisión nativa aprobada.
+- 2026-11-26: evaluación con el archivo histórico y D6 revisada (recorte por acuerdo con DocQuad en el modo Inteligente).
 - 2026-11-26: medidas en el S22, evaluación con fotos reales, corrección del softmax doble y D5 revisada (política de acuerdo, ≥ 0,90).
