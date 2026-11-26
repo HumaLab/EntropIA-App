@@ -370,6 +370,9 @@ def build_real() -> None:
 
 def main() -> int:
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if which not in ("ori", "syn", "real", "all"):
+        print(f"Usage: {sys.argv[0]} ori|syn|real|all", file=sys.stderr)
+        return 2
     if which in ("ori", "all"):
         build_ori()
     if which in ("syn", "all"):

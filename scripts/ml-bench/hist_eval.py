@@ -104,9 +104,31 @@ def edge_loss(gt_quad, pred_quad, sides, w, h):
     return statistics.mean(losses) if losses else float("nan")
 
 
+# Upright page side -> composite GT-quad side for the clockwise rotation
+# recorded in metadata (hist_synth transposes the upright page with
+# ROTATE_270/180/90 for rot 90/180/270, i.e. a clockwise turn by rot).
+_SIDE_REMAP = {
+    0: {"top": "top", "right": "right", "bottom": "bottom", "left": "left"},
+    90: {"top": "right", "right": "bottom", "bottom": "left", "left": "top"},
+    180: {"top": "bottom", "right": "left", "bottom": "top", "left": "right"},
+    270: {"top": "left", "right": "top", "bottom": "right", "left": "bottom"},
+}
+
+
+def img_dims(meta, fb_w, fb_h):
+    """Per-image raster canvas from the sidecar, falling back to the set canvas."""
+    w, h = meta.get("page_w"), meta.get("page_h")
+    if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+        return w, h
+    return fb_w, fb_h
+
+
 def marked_sides_syn(meta) -> list:
     ink = meta.get("edge_ink", {})
-    return sorted(s for s, v in ink.items() if v)
+    upright = sorted(s for s, v in ink.items() if v)
+    rot = meta.get("orientation", 0) % 360
+    remap = _SIDE_REMAP.get(rot, _SIDE_REMAP[0])
+    return sorted(remap[s] for s in upright if s in remap)
 
 
 def marked_sides_real(ev, meta, w, h) -> list:
@@ -143,11 +165,12 @@ def corner_row(gts, cla, neu, ids, w, h, quad_fn, sides_fn):
         if q is None:
             continue
         dets.append(i)
-        m = poly_metrics(gts[i]["corners"], q, w, h)
+        wi, hi = img_dims(gts[i], w, h)
+        m = poly_metrics(gts[i]["corners"], q, wi, hi)
         ious.append(m["iou"])
         losses.append(m["content_loss"])
         excess.append(m["excess_bg"])
-        el = edge_loss(gts[i]["corners"], q, sides_fn(i), w, h)
+        el = edge_loss(gts[i]["corners"], q, sides_fn(i), wi, hi)
         if el == el:
             elosses.append(el)
     n = len(ids)
@@ -300,12 +323,13 @@ def main() -> int:
         L.append("|---|---|---|---|---|---|---|---|---|")
         fails = []
         for i in corner_ids:
+            wi, hi = img_dims(gts[i], W, H)
             cq = cla[i]["quad"]
-            ciou = poly_metrics(gts[i]["corners"], cq, W, H)["iou"] if cq else float("nan")
-            closs = poly_metrics(gts[i]["corners"], cq, W, H)["content_loss"] if cq else float("nan")
+            ciou = poly_metrics(gts[i]["corners"], cq, wi, hi)["iou"] if cq else float("nan")
+            closs = poly_metrics(gts[i]["corners"], cq, wi, hi)["content_loss"] if cq else float("nan")
             cok = cq is not None and ciou >= 0.90
             nq, nc = neu[i]["quad"], neu[i]["confidence"]
-            niou = poly_metrics(gts[i]["corners"], nq, W, H)["iou"]
+            niou = poly_metrics(gts[i]["corners"], nq, wi, hi)["iou"]
             nok = nc >= 0.5 and niou >= 0.90
             if not cok or not nok:
                 fails.append(i)
