@@ -146,7 +146,7 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 | D2 | AAR oficial 1.32.0 ahora; compilación reducida cuando vuelva la fuente | §2; repo con 404 | Bajar `.so` en tiempo de ejecución (las políticas de Play y F-Droid lo prohíben; W^X) |
 | D3 | La dependencia de ORT se puede apagar con una propiedad de Gradle; sin ORT, la app es la de hoy | El pedido exige funcionar sin modelos | Dos apps separadas |
 | D4 | Modelos descargables, nunca dentro del APK; revisión fijada, sha256, reanudación y borrado | S4 | Incluirlos en los assets (+30 MB) |
-| D5 | Orientación: PP-LCNet primero cuando está instalado, con abstención si la probabilidad es baja; el clásico, si no hay modelo | 0,908 contra 0,761/0,592 | Clásico primero (0,808) |
+| D5 | Orientación por acuerdo: el modelo se aplica si coincide con el clásico, o si el clásico se abstiene y el modelo tiene ≥ 0,90; ante un desacuerdo, no se rota (revisada el 2026-11-26 con fotos reales; la versión anterior era «neuronal primero, ≥ 0,30» y tenía el softmax doble) | 0 rotaciones erróneas en 137 imágenes | Neuronal primero; clásico primero (17 errores en el sintético) |
 | D6 | Esquinas: el clásico sigue siendo el principal; DocQuad no se integra en la fase 1 | 0,667 contra 0,333; H2 suma 1,6 puntos | H1 (neuronal primero) |
 | D7 | Estrategia: activación selectiva por paso, según los datos. Neuronal primero donde gana (orientación); clásico primero donde gana (esquinas) | §4 | Una sola estrategia para todo |
 | D8 | Procedencia: cada paso automático registra el motor (clásico u ONNX), el id del modelo, la versión, el sha256, los parámetros y la confianza, en `edit_state.edit_json` | S6 | Cambiar `package-v1` ahora (exige el proceso de contrato) |
@@ -174,6 +174,49 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 | 5 | Silero VAD: marcadores sugeridos; RNNoise solo para una copia de escucha | Falsos marcadores por hora | Pendiente |
 | 6 | Whisper y diarización como descargas del modo Avanzado | WER y DER en entrevistas en español; RAM y temperatura en 2 h | Pendiente |
 
+### Medidas en el teléfono (Galaxy S22, Snapdragon 8 Gen 1, Android 16, 7,4 GB)
+
+Medido con `scripts/ml-bench/device/run_manual_bench.sh` y el test instrumentado `MlDeviceBenchTest`. Se instala solo el paquete de prueba y nunca se toca la app.
+
+| Modelo | Carga | p50, 1 hilo | p50, 2 hilos | p50, 4 hilos |
+|---|---:|---:|---:|---:|
+| PP-LCNet doc_ori | 20 ms | 14,2 ms | 10,0 ms | 7,0 ms |
+| PP-LCNet, ruta completa de la app (preproceso incluido) | — | — | 31,9 ms | — |
+| DocQuadNet-256 | 21 ms | 66,1 ms | 47,8 ms | 28,3 ms |
+| PP-OCRv6 tiny det (960×736) | 21 ms | 242 ms | 154 ms | 103 ms |
+| PP-OCRv6 tiny rec (8×48×320) | 21 ms | 92 ms | 63 ms | 41 ms |
+| UVDoc (712×488) | 60 ms | 804 ms | 565 ms | 333 ms |
+| Silero VAD v5 (32 ms de audio) | 53 ms | 0,3 ms | 0,3 ms | 0,2 ms |
+
+- **Pipeline clásico:** tarda entre 0,5 y 11,5 s por foto real de 12,5 MP; casi todo el tiempo se va en la búsqueda del enderezado. El modelo de orientación suma entre 50 y 500 ms.
+- **50 correcciones seguidas:** 0 fallas. La memoria (PSS) llegó como máximo a 191 MB. La batería pasó de 29,9 °C a 30,1 °C, con estado térmico `NONE` de principio a fin.
+- **NNAPI y XNNPACK:** funcionan en el S22. Con NNAPI, PP-LCNet tarda 15,7 ms y DocQuad 114 ms, así que no mejoran a la CPU. Siguen fuera de producción.
+- **APK:** `libonnxruntime.so` en arm64 pesa 36 307 784 B.
+- **Pendiente:** no hay equipos de gama baja ni media para medir.
+
+### Fotos reales (17 capturas de campo con el S22)
+
+La verdad de referencia sale de las ediciones aceptadas en la app, revisadas a ojo y corregidas a mano donde hacía falta. Se excluyeron 6 fotos, con su motivo. Las imágenes no están en el repositorio.
+
+| Esquinas | Detección | IoU | Pérdida de contenido |
+|---|---:|---:|---:|
+| Clásico | 0,941 | 0,920 | 0,064 |
+| DocQuad (confianza ≥ 0,5) | 0,706 | 0,874 | 0,032 |
+| H2 (DocQuad solo si el clásico falla, confianza ≥ 0,3) | 1,000 | 0,910 | 0,060 |
+
+D6 se mantiene: DocQuad solo rescata 1 foto de 17 y empeora el IoU.
+
+**Error encontrado y corregido.** La salida `fetch_name_0` de PP-LCNet ya es una probabilidad: suma 1 y su máximo típico es 0,9. El código le aplicaba otro softmax, que comprimía el máximo a alrededor de 0,45. Por eso el umbral de 0,30 no filtraba nada. Con probabilidades verdaderas:
+
+| Política de orientación | Sintético (120): aplicadas / erróneas | Real (17): aplicadas / erróneas |
+|---|---:|---:|
+| Solo clásico | 71 / **17** | 15 / 0 |
+| Neuronal primero, ≥ 0,90 | 64 / 0 | 15 / 0 |
+| Clásico primero, neuronal si se abstiene | 76 a 78 / **17** | 16 / 0 |
+| **Acuerdo, ≥ 0,90 (elegida)** | **57 / 0** | **16 / 0** |
+
+Una rotación errónea es peor que no rotar (S6). Por eso **D5 cambia**: la rotación del modelo se aplica solo cuando coincide con la clásica, o cuando el clásico se abstiene y el modelo tiene al menos 0,90. Ante un desacuerdo se conserva la orientación original.
+
 ### Fase 1 implementada
 
 - **Ajustes** (`ml.mode`, `ml.docOrientation`):
@@ -195,3 +238,4 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 
 - 2026-11-26: versión inicial (fase 0).
 - 2026-11-26: fase 1 (1a, 1b y 1c) implementada y probada en escritorio; revisión nativa aprobada.
+- 2026-11-26: medidas en el S22, evaluación con fotos reales, corrección del softmax doble y D5 revisada (política de acuerdo, ≥ 0,90).
