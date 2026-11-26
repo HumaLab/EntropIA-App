@@ -46,13 +46,20 @@ class HttpBody(
  *
  * Redirects are followed manually (up to [maxRedirects]) and only to
  * `https` targets: a redirect to any other scheme throws [IOException],
- * and so does a non-https initial URL. The connection is released when
- * the returned [HttpBody] is closed.
+ * and so does a non-https initial URL. Every redirect hop is disconnected
+ * before continuing (R3-004); the final connection is released when the
+ * returned [HttpBody] is closed.
+ *
+ * @param connectionFactory opens each hop; the default opens a real URL
+ * connection. Tests inject fakes to pin the disconnect behavior.
  */
 class UrlConnectionFetcher(
   private val connectTimeoutMs: Int = 30_000,
   private val readTimeoutMs: Int = 30_000,
-  private val maxRedirects: Int = 5
+  private val maxRedirects: Int = 5,
+  private val connectionFactory: (URL) -> HttpURLConnection = { url ->
+    url.openConnection() as HttpURLConnection
+  }
 ) : HttpFetcher {
 
   @Throws(IOException::class)
@@ -61,7 +68,7 @@ class UrlConnectionFetcher(
     if (current.protocol != "https") throw IOException("refusing non-https url: $url")
     var redirects = 0
     while (true) {
-      val connection = current.openConnection() as HttpURLConnection
+      val connection = connectionFactory(current)
       try {
         connection.instanceFollowRedirects = false
         connection.connectTimeout = connectTimeoutMs
@@ -70,6 +77,8 @@ class UrlConnectionFetcher(
         if (fromByte > 0) connection.setRequestProperty("Range", "bytes=$fromByte-")
         val status = connection.responseCode
         if (status in 300..399) {
+          // R3-004: release the hop before following the redirect.
+          connection.disconnect()
           if (redirects >= maxRedirects) throw IOException("too many redirects for $url")
           val location = connection.getHeaderField("Location")
             ?: throw IOException("redirect without Location for $url")

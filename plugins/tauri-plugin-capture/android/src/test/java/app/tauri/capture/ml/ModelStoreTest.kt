@@ -346,11 +346,110 @@ class ModelStoreTest {
   }
 
   @Test
+  fun `cancelled bytes and progress count the resumed prefix`() {
+    // R3-003: a resumed download must report the already-resident `.part`
+    // prefix in every (done, total) report and in Cancelled.bytesDone, so
+    // progress is monotonic across cancel+resume and reaches the total.
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    val (store, spec) = storeFor(bytes, fetcher)
+    val total = spec.totalBytes
+    val cancel1 = AtomicBoolean(false)
+    val prog1 = mutableListOf<Pair<Long, Long>>()
+    val r1 = store.download(
+      "test-doc-ori",
+      { done, tot -> prog1.add(done to tot); if (done >= 64 * 1024) cancel1.set(true) },
+      cancel1
+    )
+    assertTrue(r1 is DownloadResult.Cancelled)
+    val prefix = partFile(spec).length()
+    assertTrue("cancel must leave a part file", prefix > 0)
+    assertEquals(prefix, (r1 as DownloadResult.Cancelled).bytesDone)
+    // Resume and cancel at the first progress report: the prefix is kept.
+    val cancel2 = AtomicBoolean(false)
+    val prog2 = mutableListOf<Pair<Long, Long>>()
+    var first2 = true
+    val r2 = store.download(
+      "test-doc-ori",
+      { done, tot -> prog2.add(done to tot); if (first2) { first2 = false; cancel2.set(true) } },
+      cancel2
+    )
+    assertTrue(r2 is DownloadResult.Cancelled)
+    assertEquals(partFile(spec).length(), (r2 as DownloadResult.Cancelled).bytesDone)
+    // Finish: the last report reaches the catalog total.
+    val prog3 = mutableListOf<Pair<Long, Long>>()
+    assertEquals(
+      DownloadResult.Installed,
+      store.download("test-doc-ori", { done, tot -> prog3.add(done to tot) }, AtomicBoolean(false))
+    )
+    val all = prog1 + prog2 + prog3
+    assertTrue("expected progress reports", all.isNotEmpty())
+    assertTrue(all.all { it.second == total })
+    for (i in 1 until all.size) {
+      assertTrue(
+        "progress went backwards at report $i: ${all[i - 1]} -> ${all[i]}",
+        all[i].first >= all[i - 1].first
+      )
+    }
+    assertEquals(total, all.last().first)
+  }
+
+  @Test
   fun `installFromStream rejects unknown names`() {
     val bytes = payload()
     val (store, _) = storeFor(bytes, FakeFetcher(emptyMap()))
     val result = ByteArrayInputStream(bytes).use { store.installFromStream("test-doc-ori", "other.bin", it) }
     assertTrue(result is DownloadResult.Failed)
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `installFromStream rejects a stream past twice the catalog size`() {
+    // R3-005: an over-long stream must fail with a size reason (like the
+    // network path), not ChecksumMismatch. This branch trips mid-stream.
+    val bytes = payload()
+    val (store, spec) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val big = bytes + ByteArray(bytes.size + 1)
+    assertTrue(big.size > 2 * spec.files.single().bytes)
+    val result = ByteArrayInputStream(big).use { store.installFromStream("test-doc-ori", "weights.bin", it) }
+    assertTrue("expected Failed, got $result", result is DownloadResult.Failed)
+    assertTrue(
+      "expected a size reason, got $result",
+      (result as DownloadResult.Failed).reason.contains("size")
+    )
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `installFromStream rejects an over-length stream below twice the size`() {
+    // R3-005: over-length but under the 2x cap trips the final size check.
+    val bytes = payload()
+    val (store, spec) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val long = bytes + ByteArray(1024)
+    assertTrue(long.size > spec.files.single().bytes)
+    assertTrue(long.size <= 2 * spec.files.single().bytes)
+    val result = ByteArrayInputStream(long).use { store.installFromStream("test-doc-ori", "weights.bin", it) }
+    assertTrue("expected Failed, got $result", result is DownloadResult.Failed)
+    assertTrue(
+      "expected a size reason, got $result",
+      (result as DownloadResult.Failed).reason.contains("size")
+    )
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `installFromStream rejects a short stream with a size reason`() {
+    // R3-005: ChecksumMismatch is only for same-size wrong bytes; a
+    // truncated stream is a size failure.
+    val bytes = payload()
+    val (store, _) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val short = bytes.copyOf(bytes.size / 2)
+    val result = ByteArrayInputStream(short).use { store.installFromStream("test-doc-ori", "weights.bin", it) }
+    assertTrue("expected Failed, got $result", result is DownloadResult.Failed)
+    assertTrue(
+      "expected a size reason, got $result",
+      (result as DownloadResult.Failed).reason.contains("size")
+    )
     assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
   }
 

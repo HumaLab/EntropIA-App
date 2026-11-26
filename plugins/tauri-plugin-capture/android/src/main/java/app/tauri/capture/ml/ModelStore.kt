@@ -193,8 +193,9 @@ class ModelStore(
 
   /**
    * T4 S4 resumable download of every missing file of [id]. Honors [cancel]
-   * between chunks, reports `(done, total)` against the catalog total, and
-   * returns [DownloadResult.Installed] only after size AND sha256 verify.
+   * between chunks, reports `(done, total)` against the catalog total
+   * counting already-resident `.part` prefix bytes (R3-003), and returns
+   * [DownloadResult.Installed] only after size AND sha256 verify.
    */
   fun download(
     id: String,
@@ -213,7 +214,12 @@ class ModelStore(
           continue
         }
         if (target.isFile) target.delete()
-        if (cancel.get()) return DownloadResult.Cancelled(done)
+        if (cancel.get()) {
+          // R3-003: count the already-resident prefix of this file so a
+          // cancelled-then-resumed download reports monotonic progress.
+          val prefix = partFor(dir, file).let { if (it.isFile) it.length().coerceAtMost(file.bytes) else 0L }
+          return DownloadResult.Cancelled(done + prefix)
+        }
         val outcome = downloadFile(spec, file, dir, cancel, onProgress, done)
         when (outcome) {
           is DownloadResult.Installed -> done += file.bytes
@@ -312,7 +318,9 @@ class ModelStore(
         FileOutputStream(part, fromByte > 0).use { out ->
           val buffer = ByteArray(8192)
           while (true) {
-            if (cancel.get()) return DownloadResult.Cancelled(doneBefore + (written - fromByte))
+            // R3-003: `written` starts at the resumed prefix, so reports
+            // and Cancelled bytes include it.
+            if (cancel.get()) return DownloadResult.Cancelled(doneBefore + written)
             val read = it.stream.read(buffer)
             if (read < 0) break
             if (written + read > 2 * file.bytes) {
@@ -324,13 +332,13 @@ class ModelStore(
             out.write(buffer, 0, read)
             digest.update(buffer, 0, read)
             written += read
-            onProgress(doneBefore + (written - fromByte), spec.totalBytes)
+            onProgress(doneBefore + written, spec.totalBytes)
           }
         }
       } catch (e: IOException) {
         return DownloadResult.Failed("download failed for ${spec.id}/${file.name}: ${e.message}")
       }
-      if (cancel.get()) return DownloadResult.Cancelled(doneBefore + (written - fromByte))
+      if (cancel.get()) return DownloadResult.Cancelled(doneBefore + written)
       if (written != file.bytes) {
         part.delete()
         return DownloadResult.ChecksumMismatch
@@ -363,8 +371,11 @@ class ModelStore(
   /**
    * T4 S4/D11 offline install from a user-picked file (no network): the
    * stream is hashed while copying and must match the catalog entry for
-   * [name] exactly, otherwise [DownloadResult.ChecksumMismatch]. Unknown
-   * names are rejected with [DownloadResult.Failed].
+   * [name] exactly. R3-005: a size mismatch (over-long OR truncated, at
+   * any point) is [DownloadResult.Failed] with a size reason, like the
+   * network download path; [DownloadResult.ChecksumMismatch] is only for
+   * same-size wrong bytes. Unknown names are rejected with
+   * [DownloadResult.Failed].
    */
   fun installFromStream(id: String, name: String, input: InputStream): DownloadResult {
     val spec = specOf(id)
@@ -385,7 +396,9 @@ class ModelStore(
             if (read < 0) break
             if (written + read > 2 * file.bytes) {
               tmp.delete()
-              return DownloadResult.ChecksumMismatch
+              return DownloadResult.Failed(
+                "size exceeds twice the catalog size for ${spec.id}/${file.name}"
+              )
             }
             out.write(buffer, 0, read)
             digest.update(buffer, 0, read)
@@ -396,8 +409,13 @@ class ModelStore(
         tmp.delete()
         return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
       }
-      if (written != file.bytes ||
-        digest.digest().joinToString("") { byte -> "%02x".format(byte) } != file.sha256
+      if (written != file.bytes) {
+        tmp.delete()
+        return DownloadResult.Failed(
+          "size mismatch: got $written bytes, expected ${file.bytes} for ${spec.id}/${file.name}"
+        )
+      }
+      if (digest.digest().joinToString("") { byte -> "%02x".format(byte) } != file.sha256
       ) {
         tmp.delete()
         return DownloadResult.ChecksumMismatch

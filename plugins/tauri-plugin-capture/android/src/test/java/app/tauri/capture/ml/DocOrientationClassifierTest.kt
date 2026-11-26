@@ -93,6 +93,67 @@ class DocOrientationClassifierTest {
   }
 
   @Test
+  fun `pillow bilinear parity at 3x downscale`() {
+    // R3-001: resizePillowBilinear must match PIL BILINEAR (support scaled
+    // by the downscale factor, separable triangle filter, round-half-up
+    // uint8 horizontal intermediate, as in Pillow's ImagingResample).
+    // 9x9 deterministic pattern downscaled 3x; expected array generated
+    // with Pillow 13.0.0 (/tmp/entropia-ml/venv/bin/python -I). The old
+    // 2x2 point-sampled kernel deviates by up to 109 LSB here.
+    val w = 9
+    val h = 9
+    val argb = IntArray(w * h) { i ->
+      val x = i % w
+      val y = i / w
+      var px = 0xFF000000.toInt()
+      for (c in 0..2) px = px or (((x * 37 + y * 53 + c * 91 + 17) % 256) shl (16 - 8 * c))
+      px
+    }
+    val got = DocOrientationClassifier.resizePillowBilinear(argb, w, h, 3, 3)
+    // Channel-major planes (R, G, B), row-major 3x3 each.
+    val want = intArrayOf(
+      125, 150, 113, 119, 127, 138, 141, 117, 125,
+      152, 98, 148, 124, 139, 118, 112, 119, 140,
+      119, 140, 147, 141, 120, 135, 111, 140, 107
+    )
+    assertEquals(want.size, got.size)
+    var maxDev = 0.0
+    for (i in want.indices) {
+      val dev = kotlin.math.abs(got[i] * 255.0 - want[i])
+      if (dev > maxDev) maxDev = dev
+      assertTrue("pixel $i: got ${got[i] * 255} want ${want[i]}", dev < 1.0)
+    }
+    assertTrue("expected a near-exact match, maxDev=$maxDev", maxDev < 1.0)
+  }
+
+  @Test
+  fun `preprocess downscale matches PIL reference samples`() {
+    // R3-001: production preprocessing must resample like PIL BILINEAR
+    // (filter support widened by the downscale factor). The old 2x2
+    // point-sampled kernel fails these samples by >= 0.96 in normalized
+    // units. 300x300 deterministic texture (short side 300 -> 256, then
+    // centered 224 crop); reference normalized values from Pillow 13.0.0.
+    val w = 300
+    val h = 300
+    val argb = IntArray(w * h) { i ->
+      val x = i % w
+      val y = i / w
+      var px = 0xFF000000.toInt()
+      for (c in 0..2) px = px or (((x * 37 + y * 53 + c * 91 + 17) % 256) shl (16 - 8 * c))
+      px
+    }
+    val out = DocOrientationClassifier.preprocess(argb, w, h)
+    val plane = 224 * 224
+    fun at(y: Int, x: Int, c: Int) = out[c * plane + y * 224 + x]
+    assertEquals(-0.514684f, at(222, 159, 2), 0.05f)
+    assertEquals(-0.722689f, at(0, 106, 1), 0.05f)
+    assertEquals(-0.004902f, at(74, 106, 1), 0.05f)
+    assertEquals(0.782913f, at(37, 106, 1), 0.05f)
+    assertEquals(-0.671547f, at(222, 212, 2), 0.05f)
+    assertEquals(0.712885f, at(148, 106, 1), 0.05f)
+  }
+
+  @Test
   fun `label to rotationToApply mapping undoes the in-image rotation`() {
     // (GT + rotationToApply) % 360 == 0, the classic correction invariant.
     assertEquals(0, DocOrientationClassifier.labelToRotation(0))
@@ -130,6 +191,56 @@ class DocOrientationClassifierTest {
     val guess = clf.predict(IntArray(64 * 64) { 0xFFFFFFFF.toInt() }, 64, 64)
     assertNull(guess)
     assertNull(clf.predict(IntArray(0), 0, 0))
+  }
+
+  @Test
+  fun `default threshold equals the neural gate`() {
+    // R3-002: the constructor threshold defaults to the gate AutoCorrect
+    // applies, so predict and the caller abstain on the same boundary.
+    val missing = File.createTempFile("missing-thr", ".onnx").also { it.delete() }
+    val clf = DocOrientationClassifier(
+      modelFile = missing,
+      modelId = "pp-lcnet-doc-ori",
+      modelVersion = "7330ab7",
+      modelSha256 = "00".repeat(32)
+    )
+    assertEquals(AutoCorrect.ORIENTATION_NEURAL_THRESHOLD, clf.threshold)
+  }
+
+  @Test
+  fun `predict applies its threshold`() {
+    // R3-002: predict returns null below its threshold. Gated: with a
+    // fully open threshold the eval pages classify, with threshold 1.0
+    // (above every max-class probability ~0.45) they abstain.
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val model = File(modelsDir, "pp-lcnet-doc-ori/inference.onnx")
+    Assume.assumeTrue("missing $model", model.isFile)
+    val ids = listOf("s055", "s073", "s040", "s114")
+    val strict = DocOrientationClassifier(
+      modelFile = model,
+      modelId = "pp-lcnet-doc-ori",
+      modelVersion = "7330ab7",
+      modelSha256 = sha256Hex(model),
+      threshold = 1.0f
+    )
+    for (id in ids) {
+      val img = File(modelsDir, "../eval/images/$id.png")
+      Assume.assumeTrue("missing $img", img.isFile)
+      val (argb, w, h) = readPng(img) ?: throw AssertionError("cannot decode $img")
+      assertNull("threshold 1.0 must abstain on $id", strict.predict(argb, w, h))
+    }
+    val open = DocOrientationClassifier(
+      modelFile = model,
+      modelId = "pp-lcnet-doc-ori",
+      modelVersion = "7330ab7",
+      modelSha256 = sha256Hex(model),
+      threshold = 0.0f
+    )
+    val first = File(modelsDir, "../eval/images/s055.png")
+    val (argb, w, h) = readPng(first) ?: throw AssertionError("cannot decode $first")
+    assertNotNull("threshold 0.0 must classify s055", open.predict(argb, w, h))
+    OnnxEngine.releaseAll()
   }
 
   // ---- real inference (gated by ENTROPIA_ML_MODELS) ----
@@ -171,7 +282,7 @@ class DocOrientationClassifierTest {
       )
       assertTrue(
         "prob drift on $id: ${guess.probability} vs python $refProb",
-        abs(guess.probability - refProb) < 0.05f
+        abs(guess.probability - refProb) < 0.01f
       )
       assertEquals("pp-lcnet-doc-ori", guess.modelId)
       assertEquals(clf.modelSha256, guess.modelSha256)
