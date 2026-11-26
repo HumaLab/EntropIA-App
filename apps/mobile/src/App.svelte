@@ -616,14 +616,18 @@
       <div class="cover-logo" aria-hidden="true">
         <Logo size={180} />
       </div>
-      {#if quickError}
-        <div class="banner banner-danger" role="alert">
-          <Icon name="warning" size={18} /><span>{quickError}</span>
-        </div>
-      {/if}
-      {#if quickNotice}
-        <div class="banner banner-warning" role="status">
-          <Icon name="warning" size={18} /><span>{quickNotice}</span>
+      {#if quickError || quickNotice}
+        <div class="cover-banners">
+          {#if quickError}
+            <div class="banner banner-danger" role="alert">
+              <Icon name="warning" size={18} /><span>{quickError}</span>
+            </div>
+          {/if}
+          {#if quickNotice}
+            <div class="banner banner-warning" role="status">
+              <Icon name="warning" size={18} /><span>{quickNotice}</span>
+            </div>
+          {/if}
         </div>
       {/if}
       <nav class="cover-row" aria-label={s.coverShortcuts}>

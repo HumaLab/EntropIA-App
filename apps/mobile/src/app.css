@@ -1038,6 +1038,63 @@ button.cover-shortcut:hover:not(:disabled) {
   transform: scale(0.97);
 }
 
+/* Cover in landscape: name and logo fill the left three quarters, the
+   three shortcuts stack in the right quarter, settings above them.
+   Portrait keeps the column layout above. */
+@media (orientation: landscape) {
+  .page.cover {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 3fr 1fr;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      "title top"
+      "logo  nav"
+      "banners nav";
+    column-gap: var(--sp-4);
+    padding-left: max(var(--sp-3), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--sp-3), env(safe-area-inset-right, 0px));
+    padding-bottom: max(var(--sp-2), env(safe-area-inset-bottom, 0px));
+  }
+
+  .cover .cover-top {
+    grid-area: top;
+    padding: 0;
+  }
+
+  .cover .cover-title {
+    grid-area: title;
+    margin: 0;
+  }
+
+  .cover .cover-logo {
+    grid-area: logo;
+    padding: var(--sp-2) 0;
+  }
+
+  /* The logo scales with the short side instead of its fixed size. */
+  .cover .cover-logo svg {
+    width: auto;
+    height: min(55dvh, 100%);
+  }
+
+  .cover .cover-banners {
+    grid-area: banners;
+  }
+
+  .cover .cover-row {
+    grid-area: nav;
+    grid-template-columns: 1fr;
+    grid-auto-rows: 1fr;
+    align-content: center;
+    padding-bottom: 0;
+  }
+
+  .cover .cover-shortcut {
+    min-height: 0;
+  }
+}
+
 /* ---- motion ---- */
 @media (prefers-reduced-motion: reduce) {
   *,
