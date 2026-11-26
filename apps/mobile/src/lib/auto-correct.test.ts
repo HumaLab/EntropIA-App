@@ -875,3 +875,91 @@ describe("withOrientationProvenance merge (R2-001/R2-005)", () => {
     expect(stored.processing.orientation.source).toBe("none");
   });
 });
+
+describe("withOrientationProvenance consulted vote (D8/B)", () => {
+  it("records consulted vote + policy when the model lost (disagreement veto)", () => {
+    // S6: the losing vote applies nothing (rotation stays 0, source
+    // "none"), yet the consultation is still recorded with its vote.
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "none",
+      orientationProbability: 0,
+      orientationNeuralConsulted: true,
+      orientationNeuralRotation: 90,
+      orientationNeuralProbability: 0.42,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance };
+    };
+    expect(stored.processing.orientation).toEqual({
+      source: "none",
+      probability: 0,
+      consulted: true,
+      vote: { rotation: 90, probability: 0.42 },
+      policy: "agreement",
+      threshold: 0.9,
+    });
+  });
+
+  it("records consulted vote when the neural model won", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "neural",
+      orientationModelId: "pp-lcnet-doc-ori",
+      orientationModelVersion: "7330ab7",
+      orientationModelSha256: "af9a0a4f",
+      orientationProbability: 0.91,
+      orientationNeuralConsulted: true,
+      orientationNeuralRotation: 90,
+      orientationNeuralProbability: 0.91,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance };
+    };
+    expect(stored.processing.orientation).toEqual({
+      source: "neural",
+      model: "pp-lcnet-doc-ori",
+      version: "7330ab7",
+      sha256: "af9a0a4f",
+      probability: 0.91,
+      consulted: true,
+      vote: { rotation: 90, probability: 0.91 },
+      policy: "agreement",
+      threshold: 0.9,
+    });
+  });
+
+  it("records consulted without a vote when inference failed", () => {
+    // Model present but no warp/vote: consulted with no vote key.
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "classic",
+      orientationProbability: 0.28,
+      orientationNeuralConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance };
+    };
+    expect(stored.processing.orientation.consulted).toBe(true);
+    expect(stored.processing.orientation).not.toHaveProperty("vote");
+    expect(stored.processing.orientation.policy).toBe("agreement");
+    expect(stored.processing.orientation.threshold).toBe(0.9);
+  });
+
+  it("classic mode (unconsulted) keeps exactly the orientation shape of today", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "classic",
+      orientationProbability: 0.28,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance };
+    };
+    // No consulted/vote/policy/threshold keys: byte-identical to the
+    // pre-D8/B merge (source + probability only, model fields absent).
+    expect(stored.processing.orientation).toEqual({
+      source: "classic",
+      probability: 0.28,
+    });
+  });
+});

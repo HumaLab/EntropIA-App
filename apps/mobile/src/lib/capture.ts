@@ -413,6 +413,16 @@ export interface AutoCorrectResult {
   orientationModelSha256?: string | null;
   /** T6 S7/D8 provenance: max-class probability (neural) or classic score. */
   orientationProbability?: number | null;
+  /**
+   * B/D8 consulted vote: true when the native side consulted the
+   * neural model, even when the vote lost or inference failed.
+   * Absent on old natives and in classic mode.
+   */
+  orientationNeuralConsulted?: boolean | null;
+  /** B/D8 raw neural vote: rotation the model voted for. */
+  orientationNeuralRotation?: number | null;
+  /** B/D8 raw neural vote: max-class probability of that vote. */
+  orientationNeuralProbability?: number | null;
 }
 
 /**
@@ -443,6 +453,9 @@ export async function autoCorrectPhoto(
     orientationModelVersion?: string | null;
     orientationModelSha256?: string | null;
     orientationProbability?: number | null;
+    orientationNeuralConsulted?: boolean | null;
+    orientationNeuralRotation?: number | null;
+    orientationNeuralProbability?: number | null;
   }>(`plugin:capture|auto_correct`, {
     path,
     jobKey,
@@ -461,6 +474,9 @@ export async function autoCorrectPhoto(
     orientationModelVersion: raw?.orientationModelVersion ?? null,
     orientationModelSha256: raw?.orientationModelSha256 ?? null,
     orientationProbability: raw?.orientationProbability ?? null,
+    orientationNeuralConsulted: raw?.orientationNeuralConsulted ?? null,
+    orientationNeuralRotation: raw?.orientationNeuralRotation ?? null,
+    orientationNeuralProbability: raw?.orientationNeuralProbability ?? null,
   };
 }
 

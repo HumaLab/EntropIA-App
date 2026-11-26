@@ -199,19 +199,33 @@ class EvalHarnessTest {
    * unless `ENTROPIA_ML_MODELS`/`entropia.mlModels` names a dir with the
    * catalogued PP-LCNet weights; never throws (a broken model must not
    * break the classic harness — the error is recorded per image instead).
+   * R3-004: when the env IS set but unusable, one clear line names the
+   * reason (a silent null used to look exactly like "env unset").
    */
   private fun prodOrientationModel(): Pair<AutoCorrect.OrientationModel, String>? {
     val prop = System.getProperty("entropia.mlModels", "")
     val dir = (if (prop.isNotBlank()) prop else (System.getenv("ENTROPIA_ML_MODELS") ?: "")).trim()
     if (dir.isBlank()) return null
     return try {
-      val spec = ModelCatalog.byId("pp-lcnet-doc-ori") ?: return null
+      val spec = ModelCatalog.byId("pp-lcnet-doc-ori")
+        ?: run {
+          println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: model id pp-lcnet-doc-ori missing from the catalog")
+          return null
+        }
       val file = File(File(dir), "pp-lcnet-doc-ori/inference.onnx")
-      if (!file.isFile) return null
-      val sha = spec.files.firstOrNull()?.sha256 ?: return null
+      if (!file.isFile) {
+        println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: weights missing at ${file.absolutePath}")
+        return null
+      }
+      val sha = spec.files.firstOrNull()?.sha256
+        ?: run {
+          println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: catalog entry pp-lcnet-doc-ori has no sha256")
+          return null
+        }
       val model = DocOrientationClassifier(file, spec.id, spec.version, sha)
       Pair(model, "${spec.id}@${spec.version}")
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: ${e.javaClass.simpleName}: ${e.message}")
       null
     }
   }

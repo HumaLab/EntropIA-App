@@ -213,8 +213,7 @@ pub struct AutoCorrectResult {
     /// R9e |ascender score| for the decision log (0 when gated).
     #[serde(default)]
     pub orientation_confidence: f64,
-    /// T6 S7/D8 phase-1c orientation provenance (mirrors
-    /// `AutoCorrect.Result`): which engine decided (`"neural" |
+    /// T6 S7/D8 provenance: which engine decided (`"neural" |
     /// "classic" | "none"`, missing on older natives), plus the
     /// model id/version/sha256 and the max-class probability when the
     /// neural model decided. The UI stores them in the phone-local
@@ -229,6 +228,20 @@ pub struct AutoCorrectResult {
     pub orientation_model_sha256: Option<String>,
     #[serde(default)]
     pub orientation_probability: Option<f64>,
+    /// B/D8 consulted vote: true when the neural model was consulted
+    /// for this decision (model present and a warp to vote on), even
+    /// when the vote lost (disagreement veto, S6) or inference failed
+    /// (then the rotation/probability stay missing). Missing (None)
+    /// on older natives and in classic mode, where the merge keeps
+    /// byte-identical output.
+    #[serde(default)]
+    pub orientation_neural_consulted: Option<bool>,
+    /// Raw neural vote: rotation the model voted for (0/90/180/270).
+    #[serde(default)]
+    pub orientation_neural_rotation: Option<i32>,
+    /// Raw neural vote: max-class probability of that vote.
+    #[serde(default)]
+    pub orientation_neural_probability: Option<f64>,
 }
 
 /// T6 S7 phase-1c download tier: which capture mode may pull the model
@@ -939,6 +952,39 @@ mod tests {
         assert_eq!(legacy.orientation_source, None);
         assert_eq!(legacy.orientation_model_id, None);
         assert_eq!(legacy.orientation_probability, None);
+    }
+
+    #[test]
+    fn auto_correct_result_carries_consulted_vote() {
+        // B/D8: the consulted vote travels the bridge (Kotlin
+        // CapturePlugin -> Rust -> TS), including when the vote lost
+        // (source "none"): consulted + raw vote + nothing else new.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.85,"rotationDegrees":0,"orientationConfidence":0.0,"orientationSource":"none","orientationProbability":0.0,"orientationNeuralConsulted":true,"orientationNeuralRotation":90,"orientationNeuralProbability":0.42}"#,
+        )
+        .unwrap();
+        assert_eq!(result.orientation_source.as_deref(), Some("none"));
+        assert_eq!(result.orientation_neural_consulted, Some(true));
+        assert_eq!(result.orientation_neural_rotation, Some(90));
+        assert_eq!(result.orientation_neural_probability, Some(0.42));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["orientationNeuralConsulted"], true);
+        assert_eq!(value["orientationNeuralRotation"], 90);
+        assert_eq!(value["orientationNeuralProbability"], 0.42);
+    }
+
+    #[test]
+    fn auto_correct_result_without_consulted_vote_stays_legacy_compatible() {
+        // Legacy natives (and classic mode) omit every new key: None,
+        // and the old keys keep their shape.
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0}"#)
+                .unwrap();
+        assert_eq!(legacy.orientation_neural_consulted, None);
+        assert_eq!(legacy.orientation_neural_rotation, None);
+        assert_eq!(legacy.orientation_neural_probability, None);
+        let value = serde_json::to_value(&legacy).unwrap();
+        assert!(value["orientationNeuralConsulted"].is_null());
     }
 
     #[test]

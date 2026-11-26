@@ -200,6 +200,9 @@ def main() -> int:
                 return cla[i]["quad"]
             r = method_rows(h2t, lambda i: 1.0, lambda i: h2t(i) is not None,
                             lambda i: (False, False), ids)
+            if r is None:  # empty eval set: method_rows abstains, keep the row readable
+                E.append(f"| {thr:.1f} | n/a | n/a | n/a | n/a | n/a |")
+                continue
             E.append(f"| {thr:.1f} | {r['det']:.3f} | {f2(r['mean_err'])} | "
                      f"{f3(r['iou'])} | {f3(r['loss'])} | {f3(r['excess'])} |")
         # Production orientation path (AutoCorrect agreement policy + PP-LCNet@0.90) vs classic-only.
@@ -212,11 +215,12 @@ def main() -> int:
             ok_c = sum(1 for i in prod_ids if not cla_abstains(i) and
                        ori_correct_classic(gts[i]["orientation"], cla[i]["rotation"]))
             voted_c = sum(1 for i in prod_ids if not cla_abstains(i))
+            acc_c = ok_c / voted_c if voted_c else float("nan")  # all-abstain classic: no rate to report
             E.append(f"n with prod fields: {len(prod_ids)} / {len(ids)}. "
                      f"PROD (agreement policy inside AutoCorrect): acc {ok_p / len(prod_ids):.3f} "
                      f"({ok_p}/{len(prod_ids)}), neural-coverage {cov_p / len(prod_ids):.3f} "
                      f"({cov_p}/{len(prod_ids)} voted neural). "
-                     f"CLASSIC-only on the same images: acc {ok_c / voted_c:.3f} "
+                     f"CLASSIC-only on the same images: acc {f3(acc_c)} "
                      f"({ok_c}/{voted_c}) at coverage {voted_c / len(prod_ids):.3f}.\n")
             E.append("| id | oriGT | classicRot | prodRot/prob/src | prodOk |")
             E.append("|---|---|---|---|---|")

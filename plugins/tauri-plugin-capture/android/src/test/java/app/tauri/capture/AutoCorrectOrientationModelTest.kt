@@ -241,6 +241,54 @@ class AutoCorrectOrientationModelTest {
   }
 
   @Test
+  fun `disagreeing weak neural preserves the original`() {
+    // R3-001 (S6): the disagreement veto is probability-independent —
+    // a weak 0.05 vote still discards the pronounced classic rotation.
+    // The baseline (no model) would have applied the classic rotation.
+    val (px, w, h) = sidewaysTextPage()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertTrue(
+      "sideways fixture must make classic pronounce, got ${classic.rotationDegrees}/${classic.orientationReason}",
+      classic.rotationDegrees != 0
+    )
+    val disagree = (classic.rotationDegrees + 180) % 360
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(disagree, 0.05f) }
+    )
+    assertEquals(0, got.rotationDegrees)
+    assertEquals("none", got.orientationSource)
+    assertNull(got.orientationModelId)
+    // The consulted vote is recorded (D8).
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(disagree, got.orientationNeuralRotation)
+    assertEquals(0.05, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
+  fun `disagreeing mid neural preserves the original`() {
+    // R3-001 (S6): same veto at a mid 0.50 vote — below the abstain
+    // threshold, yet still blocking the classic rotation on conflict.
+    val (px, w, h) = sidewaysTextPage()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertTrue(
+      "sideways fixture must make classic pronounce, got ${classic.rotationDegrees}/${classic.orientationReason}",
+      classic.rotationDegrees != 0
+    )
+    val disagree = (classic.rotationDegrees + 180) % 360
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(disagree, 0.50f) }
+    )
+    assertEquals(0, got.rotationDegrees)
+    assertEquals("none", got.orientationSource)
+    assertNull(got.orientationModelId)
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(disagree, got.orientationNeuralRotation)
+    assertEquals(0.50, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
   fun `agreeing neural applies the common rotation with neural provenance`() {
     val (px, w, h) = sidewaysTextPage()
     val classic = AutoCorrect.correct(px, w, h)

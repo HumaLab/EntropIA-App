@@ -85,6 +85,17 @@ export interface NativeAutoCorrect {
   orientationModelVersion?: string | null;
   orientationModelSha256?: string | null;
   orientationProbability?: number | null;
+  /**
+   * B/D8 consulted vote: true when the native side consulted the
+   * neural model (model present and a warp to vote on), even when
+   * the vote lost or inference failed (vote fields then missing).
+   * Absent on old natives and in classic mode.
+   */
+  orientationNeuralConsulted?: boolean | null;
+  /** Raw neural vote: rotation the model voted for (0/90/180/270). */
+  orientationNeuralRotation?: number | null;
+  /** Raw neural vote: max-class probability of that vote. */
+  orientationNeuralProbability?: number | null;
 }
 
 export type AutoCorrectTarget =
@@ -294,7 +305,44 @@ export interface OrientationProvenance {
   version?: string;
   sha256?: string;
   probability: number;
+  /**
+   * B/D8: true when the native side consulted the neural model for
+   * this decision, even when the vote lost (source "none") or
+   * inference failed (then without `vote`). Absent in classic mode,
+   * where the merge stays byte-identical to the pre-B shape.
+   */
+  consulted?: boolean;
+  /** Raw neural vote, present when the consultation produced one. */
+  vote?: OrientationVote;
+  /** Agreement-policy name, recorded beside a consulted vote. */
+  policy?: string;
+  /** Agreement-policy abstain-branch gate, recorded beside a vote. */
+  threshold?: number;
 }
+
+/** Raw neural vote: the rotation voted and its max-class probability. */
+export interface OrientationVote {
+  rotation: number;
+  probability: number;
+}
+
+/**
+ * B/D8: the agreement policy the native side applies (Kotlin
+ * `AutoCorrect`): the neural vote only wins on agreement with the
+ * classic pipeline, or alone above the threshold on classic
+ * abstention; disagreement preserves the source (S6). Recorded next
+ * to a consulted vote so a later reader knows which rule produced
+ * the stored rotation.
+ */
+export const ORIENTATION_POLICY_AGREEMENT = "agreement";
+
+/**
+ * B/D8: neural-abstain gate of the agreement policy. Mirrors Kotlin
+ * `AutoCorrect.ORIENTATION_NEURAL_THRESHOLD` (0.90); kept as a
+ * literal beside the policy name so the stored provenance is
+ * self-describing even if the native constant ever moves.
+ */
+export const ORIENTATION_POLICY_THRESHOLD = 0.9;
 
 /**
  * Merges the native orientation provenance into stored edit params
@@ -329,6 +377,26 @@ export function withOrientationProvenance(
   if (native.orientationModelId != null) orientation.model = native.orientationModelId;
   if (native.orientationModelVersion != null) orientation.version = native.orientationModelVersion;
   if (native.orientationModelSha256 != null) orientation.sha256 = native.orientationModelSha256;
+  // B/D8: the consulted vote is recorded whenever the native side
+  // consulted the model — including when the vote lost (source
+  // "none") or inference failed (no `vote` key then). Unconsulted
+  // (classic mode, old natives) adds nothing: byte-identical to the
+  // pre-B merge.
+  if (native.orientationNeuralConsulted === true) {
+    orientation.consulted = true;
+    const rotation = native.orientationNeuralRotation;
+    const probability = native.orientationNeuralProbability;
+    if (
+      typeof rotation === "number" &&
+      Number.isFinite(rotation) &&
+      typeof probability === "number" &&
+      Number.isFinite(probability)
+    ) {
+      orientation.vote = { rotation, probability };
+    }
+    orientation.policy = ORIENTATION_POLICY_AGREEMENT;
+    orientation.threshold = ORIENTATION_POLICY_THRESHOLD;
+  }
   const existing = params.processing;
   const processing: Record<string, unknown> =
     typeof existing === "object" && existing !== null

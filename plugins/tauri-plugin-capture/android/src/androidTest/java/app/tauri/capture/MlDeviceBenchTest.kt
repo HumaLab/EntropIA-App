@@ -541,8 +541,11 @@ class MlDeviceBenchTest {
       benchRaw(latency, "silero-vad-v5", vadFile, THREADS, 100, "input [1,512] + state [2,1,128] + sr int64",
         listOf("output", "stateN")) { e, rng ->
         val feed = LinkedHashMap<String, OnnxTensor>()
-        feed[floatTensor(e, rng, "input", 1, 512).first] =
-          floatTensor(e, rng, "input", 1, 512).second
+        // R3-003: build the input tensor ONCE — the old code called
+        // floatTensor twice (key from one tensor, value from another)
+        // and leaked the first tensor (benchRaw only closes values).
+        val (inputName, inputTensor) = floatTensor(e, rng, "input", 1, 512)
+        feed[inputName] = inputTensor
         val (sn, st) = floatTensor(e, rng, "state", 2, 1, 128)
         feed[sn] = st
         feed["sr"] = OnnxTensor.createTensor(e, LongBuffer.wrap(longArrayOf(16000L)), longArrayOf())

@@ -1616,6 +1616,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("orientationModelSha256", result.orientationModelSha256)
           }
           ret.put("orientationProbability", result.orientationProbability)
+          // B/D8 consulted vote for edit_state.edit_json: recorded even
+          // when the vote lost (disagreement veto, S6) or inference
+          // failed (rotation/probability then stay absent). Classic
+          // mode and old TS callers just miss the keys (all optional).
+          ret.put("orientationNeuralConsulted", result.orientationNeuralConsulted)
+          if (result.orientationNeuralRotation != null) {
+            ret.put("orientationNeuralRotation", result.orientationNeuralRotation)
+          }
+          if (result.orientationNeuralProbability != null) {
+            ret.put("orientationNeuralProbability", result.orientationNeuralProbability)
+          }
           invoke.resolve(ret)
         } finally {
           try {

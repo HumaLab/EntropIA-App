@@ -373,6 +373,15 @@ object AutoCorrect {
       // ORIENTATION_NEURAL_THRESHOLD. A confident disagreement means the
       // input is ambiguous, so the original is preserved (S6) instead of
       // either rotation. Corners/quad logic is untouched (D6).
+      // INTENDED (R3-001, S6): the disagreement veto is
+      // probability-independent — ANY disagreeing neural vote, even a
+      // weak 0.05, against a pronounced classic rotation yields
+      // rotation 0 (source "none"). A pronounced classic correction
+      // contradicted by any second opinion marks the input as
+      // ambiguous, and on ambiguity the source is preserved rather
+      // than either rotation applied. Only the neural-ALONE abstain
+      // branch reads the threshold. Pinned by the weak/mid disagreeing
+      // tests in AutoCorrectOrientationModelTest.
       val neuralGuess: OrientationGuess? = if (orientationModel != null && quad != null) {
         val modelInput: Warped? = if (orientWarped != null) orientWarped
         else if (warped != null) Warped(mp, mw, mh)
