@@ -58,6 +58,48 @@ object AutoCorrect {
   const val MEASURE_LONG_EDGE = 800
 
   /**
+   * T5 S5 (D5, D7): neural orientation gate. A neural guess wins only
+   * when its max-probability reaches this threshold (phase-0 eval on the
+   * warped crop: threshold 0.30 keeps accuracy 0.991 at 0.883 coverage;
+   * below it the model is guessing on synthetic pages). Under the
+   * threshold the classic pipeline decides exactly as today (D7:
+   * selective activation — neural first where it wins, classic first
+   * where it wins).
+   */
+  const val ORIENTATION_NEURAL_THRESHOLD = 0.30f
+
+  /** Quarter-turn corrections the neural/classic orientation may emit. */
+  private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
+
+  /**
+   * T5 S5: neural orientation source, applied on the same upright-warp
+   * input `PageOrientation` uses. Returns the correction guess, or null
+   * to abstain (model unavailable, file missing, inference error,
+   * caller-side below-threshold filtering). Never throws: a throwing
+   * model is treated as abstaining, exactly like `orientationModel ==
+   * null`.
+   */
+  fun interface OrientationModel {
+    fun predict(argb: IntArray, w: Int, h: Int): OrientationGuess?
+  }
+
+  /**
+   * T5 S5/S6 (D8): one neural orientation vote. [rotationToApply] uses
+   * the same convention as [Result.rotationDegrees] (clockwise
+   * correction that makes the page upright); [probability] is the
+   * max-class probability the [ORIENTATION_NEURAL_THRESHOLD] gate reads;
+   * [probs] are the class probabilities in model label order.
+   */
+  data class OrientationGuess(
+    val rotationToApply: Int,
+    val probability: Float,
+    val probs: FloatArray,
+    val modelId: String,
+    val modelVersion: String,
+    val modelSha256: String
+  )
+
+  /**
    * R9 field diagnosis: one-line summary of an auto-correct decision,
    * logged with tag `EntropiaAutoCorrect` (see `CapturePlugin`). Pure
    * and JVM-tested: `apply` when the result would change the output
@@ -82,6 +124,9 @@ object AutoCorrect {
       "rotation=${result.rotationDegrees} " +
       "orientationConfidence=${result.orientationConfidence} " +
       "orientationReason=${result.orientationReason} " +
+      "orientationSource=${result.orientationSource} " +
+      "orientationModelId=${result.orientationModelId ?: "-"} " +
+      "orientationProbability=${result.orientationProbability} " +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
       "appliedTrim=left=${a.left},top=${a.top},right=${a.right},bottom=${a.bottom}"
@@ -169,7 +214,14 @@ object AutoCorrect {
     val orientationConfidence: Double = 0.0,
     val orientationReason: String = "none",
     val skinTrim: CropFractions = CropFractions.ZERO,
-    val appliedTrim: CropFractions = CropFractions.ZERO
+    val appliedTrim: CropFractions = CropFractions.ZERO,
+    /** T5 S6 (D8) provenance: which engine decided the orientation. */
+    val orientationSource: String = "none",
+    val orientationModelId: String? = null,
+    val orientationModelVersion: String? = null,
+    val orientationModelSha256: String? = null,
+    /** Max-class probability when neural, classic |ascender score| when classic, 0 when none. */
+    val orientationProbability: Double = 0.0
   )
 
   /**
@@ -188,7 +240,8 @@ object AutoCorrect {
     focalPx: Double? = null,
     refPixels: IntArray? = null,
     refW: Int = 0,
-    refH: Int = 0
+    refH: Int = 0,
+    orientationModel: OrientationModel? = null
   ): Result {
     if (w <= 0 || h <= 0 || pixels.size < w * h) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
@@ -296,7 +349,47 @@ object AutoCorrect {
       } else {
         PageOrientation.Result(0, 0.0, "no-warp", 1.0, 0.0)
       }
-      val rotation = orientation.rotationDegrees
+      // T5 S5 (D5, D7): hybrid neural/classic orientation. The model
+      // predicts on the SAME warp input PageOrientation used above; a
+      // guess at or above ORIENTATION_NEURAL_THRESHOLD wins (source
+      // neural), anything weaker abstains and the classic pipeline
+      // decides exactly as today. Corners/quad logic is untouched (D6).
+      val neuralGuess: OrientationGuess? = if (orientationModel != null && quad != null) {
+        val modelInput: Warped? = if (orientWarped != null) orientWarped
+        else if (warped != null) Warped(mp, mw, mh)
+        else null
+        if (modelInput != null) {
+          try {
+            orientationModel.predict(modelInput.pixels, modelInput.width, modelInput.height)
+          } catch (_: Exception) {
+            null
+          }
+        } else {
+          null
+        }
+      } else {
+        null
+      }
+      val neuralRotation = neuralGuess?.rotationToApply?.takeIf { it in VALID_ROTATIONS }
+      val neuralProbability = neuralGuess?.probability ?: 0f
+      // An invalid rotation never fires, even at high probability.
+      val useNeural = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
+        neuralProbability >= ORIENTATION_NEURAL_THRESHOLD
+      val rotation = if (useNeural) neuralRotation!! else orientation.rotationDegrees
+      // T5 S6 (D8) provenance for edit_state.edit_json.
+      val orientationSource = when {
+        useNeural -> "neural"
+        rotation != 0 || orientation.reason == "upright" -> "classic"
+        else -> "none"
+      }
+      val orientationModelId = if (useNeural) neuralGuess?.modelId else null
+      val orientationModelVersion = if (useNeural) neuralGuess?.modelVersion else null
+      val orientationModelSha256 = if (useNeural) neuralGuess?.modelSha256 else null
+      val orientationProbability = when {
+        useNeural -> neuralProbability.toDouble()
+        orientationSource == "classic" -> orientation.confidence
+        else -> 0.0
+      }
       // R9b S9b: with a quad accepted the skew is read on the warped
       // page; without one the straight frame has nothing to deskew
       // beyond the sharp-peak gate inside estimateSkew. R9d: the skew
@@ -366,7 +459,9 @@ object AutoCorrect {
         val valid = if (EditMath.isValidQuad(folded)) folded else quad
         return Result(
           valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
-          rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim
+          rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim,
+          orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
+          orientationProbability
         )
       }
       if (quad != null) {
@@ -375,7 +470,9 @@ object AutoCorrect {
         // log fields (zero).
         return Result(
           quad, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
-          rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO
+          rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO,
+          orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
+          orientationProbability
         )
       }
       // R9b S9d + R9d: no quad means no warp, hence no orientation

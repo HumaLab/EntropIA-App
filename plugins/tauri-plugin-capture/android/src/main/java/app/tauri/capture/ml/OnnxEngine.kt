@@ -1,0 +1,330 @@
+package app.tauri.capture.ml
+
+import java.io.File
+import java.nio.FloatBuffer
+import java.security.MessageDigest
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * T5 S4: the single on-device neural engine (D1): ONNX Runtime Android,
+ * CPU only (no NNAPI), intra-op threads = 2, inter-op = 1.
+ *
+ * - Sessions load lazily from model files ([infer] validates the sha256
+ *   before the first load) and are cached by (model id, file path,
+ *   sha256); [release]/[releaseAll] close them to free memory (called on
+ *   trimMemory/idle by the plugin later).
+ * - All access is serialized through one lock, so two inferences never
+ *   run concurrently and a release cannot race a run.
+ * - ORT is an optional dependency (`entropia.neural=false` builds it as
+ *   compileOnly): [isRuntimeAvailable] guards every entry with
+ *   `Class.forName` and every failure surfaces as a typed [Failure] —
+ *   nothing ORT-related is ever thrown into callers like AutoCorrect.
+ * - The public signatures never mention `ai.onnxruntime` types, so
+ *   merely loading this object cannot trigger `NoClassDefFoundError`
+ *   when ORT is absent; the ORT classes resolve only inside the guarded
+ *   method bodies.
+ */
+object OnnxEngine {
+
+  /** Typed engine failure: callers branch, never catch. */
+  sealed class Failure(val reason: String) {
+    /** ORT classes are not on the classpath (`entropia.neural=false`). */
+    class Unavailable(reason: String) : Failure(reason)
+
+    /** The model file is missing, unreadable, or the request malformed. */
+    class InvalidInput(reason: String) : Failure(reason)
+
+    /** The file's sha256 does not match the catalogued weights. */
+    class Integrity(reason: String) : Failure(reason)
+
+    /** Session creation / model load failed. */
+    class Load(reason: String, val cause: String? = null) : Failure(reason)
+
+    /** Inference failed (bad tensor, runtime error, ...). */
+    class Inference(reason: String, val cause: String? = null) : Failure(reason)
+  }
+
+  /** Outcome of an engine call: [Ok] with the value or [Err] with why. */
+  sealed interface Outcome<out T> {
+    data class Ok<T>(val value: T) : Outcome<T>
+    data class Err(val failure: Failure) : Outcome<Nothing>
+  }
+
+  /** One float32 input tensor (row-major, e.g. NCHW). */
+  data class TensorInput(val name: String, val data: FloatArray, val shape: LongArray)
+
+  /** One float32 output tensor (flattened row-major + shape). */
+  data class TensorOutput(val data: FloatArray, val shape: LongArray)
+
+  private data class CacheKey(val modelId: String, val path: String, val sha256: String)
+
+  private val lock = ReentrantLock()
+  private val sessions = mutableMapOf<CacheKey, ai.onnxruntime.OrtSession>()
+  private var env: ai.onnxruntime.OrtEnvironment? = null
+
+  /**
+   * True when the ORT classes load. Never throws, even when ORT was
+   * compiled out (`entropia.neural=false`).
+   */
+  fun isRuntimeAvailable(): Boolean {
+    return try {
+      Class.forName("ai.onnxruntime.OrtEnvironment")
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  /**
+   * Runs one inference, loading and caching the session on first use.
+   * The file's sha256 is verified (streaming) before any load; a cached
+   * session is reused only when id, canonical path and sha256 all match.
+   * Fully serialized: concurrent callers queue on the engine lock.
+   */
+  fun infer(
+    modelId: String,
+    modelFile: File,
+    expectedSha256: String,
+    inputs: List<TensorInput>,
+    outputNames: List<String>
+  ): Outcome<List<TensorOutput>> {
+    if (!isRuntimeAvailable()) {
+      return Outcome.Err(Failure.Unavailable("onnxruntime is not packaged (entropia.neural=false?)"))
+    }
+    if (inputs.isEmpty() || outputNames.isEmpty()) {
+      return Outcome.Err(Failure.InvalidInput("inputs/outputNames must not be empty"))
+    }
+    if (modelId.isBlank()) {
+      return Outcome.Err(Failure.InvalidInput("modelId must not be blank"))
+    }
+    val canonical: String
+    try {
+      if (!modelFile.isFile || !modelFile.canRead()) {
+        return Outcome.Err(Failure.InvalidInput("model file is not readable: $modelFile"))
+      }
+      canonical = modelFile.canonicalPath
+    } catch (t: Throwable) {
+      return Outcome.Err(Failure.InvalidInput("cannot access model file: ${t.message}"))
+    }
+    lock.withLock {
+      try {
+        val actualSha = sha256Hex(modelFile)
+          ?: return Outcome.Err(Failure.InvalidInput("cannot hash model file: $canonical"))
+        if (!actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+          return Outcome.Err(
+            Failure.Integrity(
+              "sha256 mismatch for $modelId: expected ${expectedSha256.trim()}, got $actualSha"
+            )
+          )
+        }
+        val key = CacheKey(modelId, canonical, actualSha.lowercase())
+        var session = sessions[key]
+        if (session == null) {
+          // Same id, different file/sha: the weights changed, drop it.
+          sessions.entries.filter { it.key.modelId == modelId }.forEach { (k, s) ->
+            closeQuietly(s)
+            sessions.remove(k)
+          }
+          session = openSession(canonical)
+            ?: return Outcome.Err(Failure.Load("could not create session for $modelId"))
+          sessions[key] = session
+        }
+        return runSession(session, key, inputs, outputNames)
+      } catch (t: Throwable) {
+        return Outcome.Err(Failure.Inference("inference failed for $modelId: ${t.message}", t.javaClass.name))
+      }
+    }
+  }
+
+  /**
+   * Closes and drops every cached session registered under [modelId].
+   * Never throws.
+   */
+  fun release(modelId: String) {
+    lock.withLock {
+      try {
+        sessions.entries.filter { it.key.modelId == modelId }.forEach { (k, s) ->
+          closeQuietly(s)
+          sessions.remove(k)
+        }
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  /**
+   * Closes and drops every cached session (memory pressure / idle).
+   * The shared environment is kept (process-lifetime singleton).
+   * Never throws.
+   */
+  fun releaseAll() {
+    lock.withLock {
+      try {
+        sessions.values.forEach { closeQuietly(it) }
+        sessions.clear()
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  /** Cached session count (memory accounting / tests). Never throws. */
+  internal fun cachedCount(): Int {
+    return try {
+      lock.withLock { sessions.size }
+    } catch (_: Throwable) {
+      0
+    }
+  }
+
+  // ---- internals (only reached when ORT is present) ----
+
+  private fun environment(): ai.onnxruntime.OrtEnvironment {
+    var e = env
+    if (e == null) {
+      e = ai.onnxruntime.OrtEnvironment.getEnvironment()
+      env = e
+    }
+    return e
+  }
+
+  private fun openSession(canonical: String): ai.onnxruntime.OrtSession? {
+    return try {
+      val opts = ai.onnxruntime.OrtSession.SessionOptions()
+      try {
+        // D1: CPU only (NNAPI is deprecated and ~12x slower on Pixel 7a).
+        opts.setIntraOpNumThreads(2)
+        opts.setInterOpNumThreads(1)
+        opts.setExecutionMode(ai.onnxruntime.OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+        opts.setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        opts.addCPU(true)
+      } catch (t: Throwable) {
+        try {
+          opts.close()
+        } catch (_: Throwable) {
+        }
+        throw t
+      }
+      try {
+        environment().createSession(canonical, opts)
+      } finally {
+        try {
+          opts.close()
+        } catch (_: Throwable) {
+        }
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun runSession(
+    session: ai.onnxruntime.OrtSession,
+    key: CacheKey,
+    inputs: List<TensorInput>,
+    outputNames: List<String>
+  ): Outcome<List<TensorOutput>> {
+    val tensors = mutableListOf<ai.onnxruntime.OnnxTensor>()
+    try {
+      val env = environment()
+      val feed = LinkedHashMap<String, ai.onnxruntime.OnnxTensor>()
+      for (input in inputs) {
+        val expected = input.shape.fold(1L) { acc, d -> acc * d }
+        if (expected != input.data.size.toLong()) {
+          return Outcome.Err(
+            Failure.InvalidInput(
+              "tensor ${input.name}: shape ${input.shape.toList()} needs $expected floats, got ${input.data.size}"
+            )
+          )
+        }
+        val tensor = ai.onnxruntime.OnnxTensor.createTensor(
+          env, FloatBuffer.wrap(input.data), input.shape
+        )
+        tensors.add(tensor)
+        feed[input.name] = tensor
+      }
+      session.run(feed).use { result ->
+        val out = outputNames.map { name ->
+          val node = try {
+            result.get(name).orElse(null)
+          } catch (t: Throwable) {
+            return Outcome.Err(Failure.Inference("missing output $name for ${key.modelId}: ${t.message}"))
+          }
+          val tensor = node as? ai.onnxruntime.OnnxTensor
+            ?: return Outcome.Err(Failure.Inference("output $name for ${key.modelId} is not a tensor"))
+          val value = try {
+            tensor.value
+          } catch (t: Throwable) {
+            return Outcome.Err(Failure.Inference("cannot read output $name for ${key.modelId}: ${t.message}"))
+          }
+          val flat = mutableListOf<Float>()
+          if (!flattenFloats(value, flat)) {
+            return Outcome.Err(Failure.Inference("output $name for ${key.modelId} is not float32"))
+          }
+          TensorOutput(FloatArray(flat.size) { flat[it] }, shapeOf(value))
+        }
+        return Outcome.Ok(out)
+      }
+    } catch (t: Throwable) {
+      // A failed session may be poisoned: drop it so the next call reloads.
+      try {
+        closeQuietly(session)
+        sessions.remove(key)
+      } catch (_: Throwable) {
+      }
+      if (t is ai.onnxruntime.OrtException) {
+        return Outcome.Err(Failure.Inference("inference failed for ${key.modelId}: ${t.message}", "OrtException"))
+      }
+      return Outcome.Err(Failure.Inference("inference failed for ${key.modelId}: ${t.message}", t.javaClass.name))
+    } finally {
+      tensors.forEach { closeQuietly(it) }
+    }
+  }
+
+  private fun flattenFloats(value: Any?, acc: MutableList<Float>): Boolean {
+    when (value) {
+      null -> return false
+      is FloatArray -> value.forEach { acc.add(it) }
+      is Array<*> -> {
+        for (e in value) if (!flattenFloats(e, acc)) return false
+      }
+      else -> return false
+    }
+    return true
+  }
+
+  private fun shapeOf(value: Any?): LongArray {
+    val dims = mutableListOf<Long>()
+    var cur = value
+    while (cur is Array<*> && cur.isNotEmpty()) {
+      dims.add(cur.size.toLong())
+      cur = cur[0]
+    }
+    if (cur is FloatArray) dims.add(cur.size.toLong())
+    return dims.toLongArray()
+  }
+
+  private fun sha256Hex(file: File): String? {
+    return try {
+      val digest = MessageDigest.getInstance("SHA-256")
+      file.inputStream().use { stream ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+          val n = stream.read(buf)
+          if (n <= 0) break
+          digest.update(buf, 0, n)
+        }
+      }
+      digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun closeQuietly(c: AutoCloseable) {
+    try {
+      c.close()
+    } catch (_: Throwable) {
+    }
+  }
+}
