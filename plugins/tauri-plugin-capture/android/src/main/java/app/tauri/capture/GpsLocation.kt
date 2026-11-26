@@ -110,6 +110,88 @@ object GpsLocation {
    */
   fun shouldKeepLocationForEdit(gpsEnabled: Boolean): Boolean = gpsEnabled
 
+  /**
+   * Session-scoped warm fix cache (photo burst / document session).
+   *
+   * P33 field evidence (12 shots, ~50 % without location seconds
+   * apart): the per-shot read must survive sporadic deliveries. Two
+   * defects made it flap:
+   *
+   * 1. An unconditional per-provider overwrite let one coarse NETWORK
+   *    delivery evict the last usable fix, so the very next shot read
+   *    "none" while a good fix seconds old existed.
+   * 2. Freshness was judged on `Location.getTime()` alone. That stamp
+   *    comes from the GPS/network stack, not the system clock: skew
+   *    between the two bases silently shrinks the freshness window
+   *    (a fix seconds "in the future" was rejected outright).
+   *
+   * The cache stamps every delivery/seed on the caller's monotonic
+   * arrival clock (elapsed-realtime ms) and judges session age on that
+   * stamp. The wall stamp is only a sanity bound: an hours-old
+   * last-known seed is never written, and moderate future skew is
+   * tolerated instead of voiding the fix. A delivery that is not
+   * usable never evicts a usable cached fix; a usable newer delivery
+   * replaces an older one. GPS off is enforced by the caller (it
+   * simply never offers, and `shouldWriteLocation` still gates every
+   * write): the cache fabricates nothing, it only retains.
+   */
+  class GpsSessionCache(
+    /** Session age bound: a fix delivered longer ago never travels. */
+    val maxAgeMs: Long = SESSION_CACHE_MAX_AGE_MS,
+    /** Future wall skew tolerated as clock skew instead of stale data. */
+    val futureToleranceMs: Long = FUTURE_TOLERANCE_MS
+  ) {
+    private data class Slot(val fix: Fix, val receivedElapsedMs: Long)
+
+    private val slots = mutableMapOf<String, Slot>()
+
+    /**
+     * Record a live delivery for [provider]. A delivery that is not
+     * usable right now never evicts a usable cached fix.
+     */
+    fun offer(provider: String, fix: Fix, elapsedMs: Long, wallMs: Long) {
+      val usable = isCacheUsable(fix, elapsedMs, wallMs, elapsedMs)
+      val prev = slots[provider]
+      if (prev != null) {
+        val prevUsable = isCacheUsable(prev.fix, prev.receivedElapsedMs, wallMs, elapsedMs)
+        if (prevUsable && !usable) return
+        if (usable && prevUsable && fix.timestampMs < prev.fix.timestampMs) return
+      }
+      slots[provider] = Slot(fix, elapsedMs)
+    }
+
+    /** Record a `getLastKnownLocation` seed (same retention rules). */
+    fun seed(provider: String, fix: Fix, elapsedMs: Long, wallMs: Long) =
+      offer(provider, fix, elapsedMs, wallMs)
+
+    /** Freshest usable cached fix, or null when nothing qualifies. */
+    fun currentFix(elapsedMs: Long, wallMs: Long): Fix? {
+      return slots.values
+        .filter { isCacheUsable(it.fix, it.receivedElapsedMs, wallMs, elapsedMs) }
+        .maxByOrNull { it.fix.timestampMs }
+        ?.fix
+    }
+
+    private fun isCacheUsable(fix: Fix, receivedElapsedMs: Long, wallMs: Long, nowElapsedMs: Long): Boolean {
+      val sessionAge = nowElapsedMs - receivedElapsedMs
+      if (sessionAge < 0 || sessionAge > maxAgeMs) return false
+      if (fix.timestampMs > wallMs + futureToleranceMs) return false
+      if (wallMs - fix.timestampMs > MAX_FIX_AGE_MS) return false
+      val accuracy = fix.accuracyM
+      if (fix.provider != GPS_PROVIDER) {
+        if (accuracy == null) return false
+        if (!accuracy.isFinite() || accuracy < 0f || accuracy > MAX_NON_GPS_ACCURACY_M) return false
+      }
+      return true
+    }
+  }
+
+  /** Session age bound for [GpsSessionCache] (60 s of camera session). */
+  const val SESSION_CACHE_MAX_AGE_MS = 60_000L
+
+  /** Wall skew tolerated as clock skew (GPS time runs ahead of UTC). */
+  const val FUTURE_TOLERANCE_MS = 60_000L
+
   /** `YYYY:MM:DD` in UTC for `TAG_GPS_DATESTAMP`. */
   fun formatGpsDateStamp(timeMs: Long): String {
     val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US)

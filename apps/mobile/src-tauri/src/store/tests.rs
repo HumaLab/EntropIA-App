@@ -1752,3 +1752,43 @@ fn move_item_failures_leave_everything_untouched() {
     assert_eq!(tombstone.batch_id, source);
     assert_eq!(tombstone.revision, rev + 1);
 }
+
+#[test]
+fn burst_items_keep_their_own_captured_at() {
+    // S6 provenance (P33): a photo burst creates one item per shot and
+    // each item keeps ITS shot's capture time. The store preserves
+    // distinct captured_at values verbatim (RFC 3339 with offset, per
+    // spec/package-v1.md); no backfill touches pre-existing rows.
+    let f = Fixture::new();
+    let batch = f.batch("Prueba33");
+    let shots = [
+        "2026-11-26T14:28:18-03:00",
+        "2026-11-26T14:28:41-03:00",
+        "2026-11-26T14:30:29-03:00",
+    ];
+    let mut ids = Vec::new();
+    for (i, shot) in shots.iter().enumerate() {
+        let id = f
+            .store
+            .create_item(
+                &batch,
+                "photo",
+                shot,
+                &format!(r#"{{"title":"Foto {i:05}"}}"#),
+                None,
+                None,
+            )
+            .unwrap()
+            .id;
+        ids.push(id);
+    }
+    for (id, shot) in ids.iter().zip(shots.iter()) {
+        let detail = f.store.get_item(id).unwrap();
+        assert_eq!(&detail.captured_at, shot);
+    }
+    let rows = f.store.list_items(&batch).unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, shot) in rows.iter().zip(shots.iter()) {
+        assert_eq!(&row.captured_at, shot);
+    }
+}

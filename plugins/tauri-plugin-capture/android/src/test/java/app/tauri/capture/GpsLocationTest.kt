@@ -155,6 +155,79 @@ class GpsLocationTest {
   }
 
   @Test
+  fun `session cache keeps a usable fix when a coarse delivery follows`() {
+    // P33 field evidence: shot N written, shot N+1 without location,
+    // seconds apart. A coarse NETWORK delivery must never evict the
+    // usable cached fix: the next shot still reads it.
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 10_000_000L
+    val good = fix(wall - 5_000L, "network").copy(accuracyM = 30f)
+    cache.offer("network", good, elapsedMs = 1_000L, wallMs = wall)
+    val coarse = fix(wall - 1_000L, "network").copy(accuracyM = 200f)
+    cache.offer("network", coarse, elapsedMs = 2_000L, wallMs = wall)
+    assertEquals(good, cache.currentFix(elapsedMs = 3_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache accepts a newer usable fix over an older one`() {
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 10_000_000L
+    val old = fix(wall - 50_000L, "gps")
+    cache.offer("gps", old, elapsedMs = 1_000L, wallMs = wall)
+    val fresh = fix(wall - 1_000L, "gps")
+    cache.offer("gps", fresh, elapsedMs = 2_000L, wallMs = wall)
+    assertEquals(fresh, cache.currentFix(elapsedMs = 3_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache drops a fix older than sixty seconds of session age`() {
+    // Bounded age (60 s): a fix delivered over a minute ago never
+    // travels to the next shot, even when its wall clock looks fresh.
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 10_000_000L
+    val delivered = fix(wall - 61_000L, "gps")
+    cache.offer("gps", delivered, elapsedMs = 1_000L, wallMs = wall)
+    assertEquals(null, cache.currentFix(elapsedMs = 62_001L, wallMs = wall))
+    val recent = fix(wall - 1_000L, "gps")
+    cache.offer("gps", recent, elapsedMs = 62_000L, wallMs = wall)
+    assertEquals(recent, cache.currentFix(elapsedMs = 62_500L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache tolerates gps time ahead of the system clock`() {
+    // Location.getTime() comes from the GPS stack, not the system
+    // clock: a fix seconds "in the future" is skew, not stale. The
+    // monotonic arrival clock governs freshness.
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 10_000_000L
+    val skewed = fix(wall + 18_000L, "gps")
+    cache.offer("gps", skewed, elapsedMs = 1_000L, wallMs = wall)
+    assertEquals(skewed, cache.currentFix(elapsedMs = 2_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache rejects an hours-old last-known seed`() {
+    // A seed read at session start counts from its own fix time: an
+    // hours-old last-known location is never written, even though it
+    // was "just received". Nothing fabricated, ever.
+    val cache = GpsLocation.GpsSessionCache()
+    val wall = 10_000_000L
+    val ancient = fix(wall - 3_600_000L, "gps")
+    cache.seed("gps", ancient, elapsedMs = 1_000L, wallMs = wall)
+    assertEquals(null, cache.currentFix(elapsedMs = 2_000L, wallMs = wall))
+  }
+
+  @Test
+  fun `session cache keeps gps off free of fixes`() {
+    // The cache itself is provider data; the activity only offers when
+    // GPS is on, and shouldWriteLocation still gates every write.
+    // A null cache read never writes with GPS off.
+    val cache = GpsLocation.GpsSessionCache()
+    assertEquals(null, cache.currentFix(elapsedMs = 1_000L, wallMs = 10_000_000L))
+    assertFalse(GpsLocation.shouldWriteLocation(false, null, 10_000_000L))
+  }
+
+  @Test
   fun `coordinate transport uses NaN for a missing fix`() {
     // R6 S6: the double-array extras carry NaN where a page has no fix;
     // the plugin maps NaN to null and the UI treats it as no fix.

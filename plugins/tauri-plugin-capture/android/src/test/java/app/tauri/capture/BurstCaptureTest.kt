@@ -67,6 +67,28 @@ class BurstCaptureTest {
   }
 
   @Test
+  fun alignTakenAtDropsFilteredShots() {
+    // S6 provenance: every surviving shot carries its own capture
+    // time; filtered-out files drop their own entries by index.
+    val aligned = BurstCapture.alignTakenAt(
+      rawTakenAt = longArrayOf(1000L, 2000L, 3000L),
+      kept = listOf(true, false, true)
+    )
+    assertEquals(listOf(1000L, 3000L), aligned)
+  }
+
+  @Test
+  fun alignTakenAtWithoutArrayYieldsNulls() {
+    // Older natives omit the extra: every shot reads null (no fix
+    // time fabricated) and the caller falls back to the return time.
+    val aligned = BurstCapture.alignTakenAt(
+      rawTakenAt = null,
+      kept = listOf(true, true)
+    )
+    assertEquals(listOf(null, null), aligned)
+  }
+
+  @Test
   fun alignFallsBackToNoneWithoutReports() {
     val aligned = BurstCapture.alignResults(
       rawPaths = listOf("/a.jpg"),

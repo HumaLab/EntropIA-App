@@ -67,6 +67,27 @@ object BurstCapture {
    * missing array becomes `null` (no fix); an unknown or missing
    * location report becomes `"none"`.
    */
+  /**
+   * S6 provenance: per-shot capture times parallel to `paths`.
+   * Entries of filtered-out shots drop by index, like [alignResults];
+   * a missing array (older natives) yields nulls — the caller falls
+   * back to the session-return time instead of fabricating one.
+   */
+  fun alignTakenAt(
+    rawTakenAt: LongArray?,
+    kept: List<Boolean>
+  ): List<Long?> {
+    if (rawTakenAt == null || rawTakenAt.size < kept.size) {
+      return kept.map { null }
+    }
+    val out = mutableListOf<Long?>()
+    for (i in kept.indices) {
+      if (!kept[i]) continue
+      out.add(rawTakenAt[i])
+    }
+    return out
+  }
+
   data class Aligned(
     val paths: List<String>,
     val locations: List<String>,
