@@ -44,6 +44,24 @@ EntropIA App is MIT-licensed. This file lists third-party source code copied or 
   bundled). None applies to the copied files, so no NOTICE text is
   reproduced beyond this record.
 
+## Runtime-downloaded AI models (not bundled)
+
+These weights are never copied into this repository or the APK. The app
+downloads them only when the user asks, pins the revision below and
+verifies the sha256 before use (see `ModelCatalog.kt` / `ModelStore.kt`
+under `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/`).
+
+### PP-LCNet_x1_0_doc_ori (page orientation)
+
+- Upstream: https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx,
+  revision `7330ab7039123e46af2dc03154b9969aa412c61d`.
+- File: `inference.onnx` (6 788 069 bytes, sha256
+  `af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92`).
+- License: Apache-2.0 for code and weights; license text at
+  https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE.
+- Used by: the optional INTELLIGENT-mode page-orientation classifier. The
+  app keeps all its features without this model.
+
 ## Dependencies
 
 Gradle, Cargo and npm dependencies are listed in their own manifests and lock files. None of them may be proprietary or copyleft; see `docs/research/2026-11-auditoria-reutilizacion.md` («Licencias») for the review.

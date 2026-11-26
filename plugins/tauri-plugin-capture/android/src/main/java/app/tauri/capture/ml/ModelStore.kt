@@ -1,0 +1,432 @@
+package app.tauri.capture.ml
+
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * T4 S4 integrity state of one catalog model on disk.
+ */
+sealed interface ModelStatus {
+  /** Nothing usable on disk (a `.part` may exist; see [Partial]). */
+  object NotInstalled : ModelStatus
+
+  /** Bytes are present but the model is not fully installed and verified. */
+  data class Partial(val bytesDone: Long, val total: Long) : ModelStatus
+
+  /** Every file is installed and its sha256 was verified at install time. */
+  object Installed : ModelStatus
+
+  /** A final file exists but fails the cheap checks (size or marker). */
+  data class Corrupt(val reason: String) : ModelStatus
+}
+
+/**
+ * T4 S4 outcome of [ModelStore.download] and [ModelStore.installFromStream].
+ */
+sealed interface DownloadResult {
+  /** The model is fully installed and verified. */
+  object Installed : DownloadResult
+
+  /** Stopped via the cancel flag; the `.part` is kept for later resume. */
+  data class Cancelled(val bytesDone: Long) : DownloadResult
+
+  /** Not installed: network error, busy lock, bad server reply, and so on. */
+  data class Failed(val reason: String) : DownloadResult
+
+  /** Bytes downloaded but size or sha256 mismatched; the `.part` is deleted. */
+  object ChecksumMismatch : DownloadResult
+}
+
+/**
+ * T4 S4/S6 central model manager (pure JVM, no Android imports).
+ *
+ * Layout under [root] is `<id>/<version>/<name>`, with downloads staged
+ * as `<name>.part` and integrity tracked by a small `<name>.verified`
+ * marker holding the catalog sha256 plus the file size and mtime. The
+ * marker makes [installedFile] cheap (size + mtime); [verify] re-hashes
+ * on demand and deletes the marker when the content no longer matches.
+ *
+ * Rules: downloads resume with `Range` from the `.part` length and fall
+ * back to a full restart when the server answers `200`; size AND sha256
+ * are verified before an atomic rename; a mismatch deletes the `.part`
+ * and reports [DownloadResult.ChecksumMismatch]; cancellation keeps the
+ * `.part`; a per-id lock rejects a second concurrent download with
+ * `Failed("busy")`; a claimed total above twice the catalog size is
+ * rejected; redirects and URLs outside `https` are never followed.
+ * [usageBytes] counts everything under [root], including `.part` files
+ * and old versions; [delete] removes the whole `<id>/` directory.
+ *
+ * @param catalog model list, defaulting to [ModelCatalog.all]; exposed so
+ * tests can inject small fixtures without network access.
+ */
+class ModelStore(
+  private val root: File,
+  private val fetcher: HttpFetcher = UrlConnectionFetcher(),
+  private val catalog: List<ModelSpec> = ModelCatalog.all
+) {
+
+  private val inFlight = mutableSetOf<String>()
+
+  private fun specOf(id: String): ModelSpec =
+    catalog.find { it.id == id } ?: throw IllegalArgumentException("unknown model: $id")
+
+  private fun tryBegin(id: String): Boolean = synchronized(inFlight) {
+    if (!inFlight.add(id)) false else true
+  }
+
+  private fun end(id: String) = synchronized(inFlight) {
+    inFlight.remove(id)
+  }
+
+  private fun versionDir(spec: ModelSpec): File = File(File(root, spec.id), spec.version)
+
+  private fun partFor(dir: File, file: ModelFile): File = File(dir, file.name + ".part")
+
+  private fun markerFor(dir: File, file: ModelFile): File = File(dir, file.name + ".verified")
+
+  private fun markerMatches(dir: File, entry: ModelFile, target: File): Boolean {
+    val marker = markerFor(dir, entry)
+    if (!marker.isFile) return false
+    return try {
+      val fields = marker.readLines().associate { line ->
+        val cut = line.indexOf('=')
+        if (cut < 0) return@associate "" to ""
+        line.substring(0, cut) to line.substring(cut + 1)
+      }
+      fields["sha256"] == entry.sha256 &&
+        fields["size"] == target.length().toString() &&
+        fields["mtime"] == target.lastModified().toString()
+    } catch (e: IOException) {
+      false
+    }
+  }
+
+  private fun writeMarker(dir: File, file: ModelFile, target: File) {
+    markerFor(dir, file).writeText(
+      "sha256=${file.sha256}\nsize=${target.length()}\nmtime=${target.lastModified()}\n"
+    )
+  }
+
+  private fun sha256HexOf(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    FileInputStream(file).use { input ->
+      val buffer = ByteArray(8192)
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+  }
+
+  /** T4 S4/S6 cheap integrity state; full re-hash lives in [verify]. */
+  fun status(id: String): ModelStatus {
+    val spec = specOf(id)
+    val dir = versionDir(spec)
+    var done = 0L
+    var complete = true
+    for (file in spec.files) {
+      val target = File(dir, file.name)
+      if (target.isFile) {
+        if (target.length() != file.bytes || !markerMatches(dir, file, target)) {
+          return ModelStatus.Corrupt("integrity check failed for ${spec.id}/${file.name}")
+        }
+        done += target.length()
+      } else {
+        complete = false
+        val part = partFor(dir, file)
+        if (part.isFile) done += part.length()
+      }
+    }
+    if (complete) return ModelStatus.Installed
+    if (done > 0) return ModelStatus.Partial(done, spec.totalBytes)
+    return ModelStatus.NotInstalled
+  }
+
+  /**
+   * T4 S6 installed file, or null unless the file is fully installed and
+   * its marker (sha + size + mtime recorded at install) still matches.
+   * With [name] null the single-file model's file is returned.
+   */
+  fun installedFile(id: String, name: String? = null): File? {
+    val spec = catalog.find { it.id == id } ?: return null
+    val wanted = name ?: spec.files.singleOrNull()?.name ?: return null
+    val file = spec.files.find { it.name == wanted } ?: return null
+    val target = File(versionDir(spec), file.name)
+    if (!target.isFile) return null
+    if (target.length() != file.bytes || !markerMatches(versionDir(spec), file, target)) return null
+    return target
+  }
+
+  /**
+   * T4 S6 full sha256 recheck of every installed file. A mismatch deletes
+   * the marker so the file stays unusable until re-downloaded.
+   */
+  fun verify(id: String): ModelStatus {
+    val spec = specOf(id)
+    val dir = versionDir(spec)
+    for (file in spec.files) {
+      val target = File(dir, file.name)
+      if (!target.isFile) return status(id)
+      if (target.length() != file.bytes || sha256HexOf(target) != file.sha256) {
+        try {
+          markerFor(dir, file).delete()
+        } catch (e: SecurityException) {
+          // Report the corruption even if the marker cannot be removed.
+        }
+        return ModelStatus.Corrupt("sha256 mismatch for ${spec.id}/${file.name}")
+      }
+    }
+    // Refresh markers (mtime may have been preserved by copies).
+    for (file in spec.files) writeMarker(dir, file, File(dir, file.name))
+    return ModelStatus.Installed
+  }
+
+  /**
+   * T4 S4 resumable download of every missing file of [id]. Honors [cancel]
+   * between chunks, reports `(done, total)` against the catalog total, and
+   * returns [DownloadResult.Installed] only after size AND sha256 verify.
+   */
+  fun download(
+    id: String,
+    onProgress: (done: Long, total: Long) -> Unit,
+    cancel: AtomicBoolean
+  ): DownloadResult {
+    val spec = specOf(id)
+    if (!tryBegin(id)) return DownloadResult.Failed("busy")
+    try {
+      val dir = versionDir(spec)
+      dir.mkdirs()
+      var done = finishedBytes(spec, dir)
+      for (file in spec.files) {
+        val target = File(dir, file.name)
+        if (target.isFile && target.length() == file.bytes && markerMatches(dir, file, target)) {
+          continue
+        }
+        if (target.isFile) target.delete()
+        if (cancel.get()) return DownloadResult.Cancelled(done)
+        val outcome = downloadFile(spec, file, dir, cancel, onProgress, done)
+        when (outcome) {
+          is DownloadResult.Installed -> done += file.bytes
+          is DownloadResult.Cancelled -> return DownloadResult.Cancelled(outcome.bytesDone)
+          else -> return outcome
+        }
+      }
+      return DownloadResult.Installed
+    } finally {
+      end(id)
+    }
+  }
+
+  private fun finishedBytes(spec: ModelSpec, dir: File): Long {
+    var done = 0L
+    for (file in spec.files) {
+      val target = File(dir, file.name)
+      if (target.isFile && target.length() == file.bytes && markerMatches(dir, file, target)) {
+        done += target.length()
+      }
+    }
+    return done
+  }
+
+  private fun downloadFile(
+    spec: ModelSpec,
+    file: ModelFile,
+    dir: File,
+    cancel: AtomicBoolean,
+    onProgress: (Long, Long) -> Unit,
+    doneBefore: Long
+  ): DownloadResult {
+    if (!file.url.startsWith("https://")) {
+      return DownloadResult.Failed("refusing non-https url for ${spec.id}/${file.name}")
+    }
+    val part = partFor(dir, file)
+    var fromByte = if (part.isFile) part.length() else 0L
+    // A stale over-long part can never verify; restart instead of resuming.
+    if (fromByte > 2 * file.bytes) {
+      part.delete()
+      fromByte = 0L
+    }
+    val body: HttpBody
+    try {
+      body = fetcher.open(file.url, fromByte)
+    } catch (e: IOException) {
+      return DownloadResult.Failed("download failed for ${spec.id}/${file.name}: ${e.message}")
+    } catch (e: RuntimeException) {
+      return DownloadResult.Failed("download failed for ${spec.id}/${file.name}: ${e.message}")
+    }
+    body.use {
+      val restart = it.statusCode != HttpURLConnection.HTTP_PARTIAL
+      if (it.statusCode != HttpURLConnection.HTTP_OK && it.statusCode != HttpURLConnection.HTTP_PARTIAL) {
+        return DownloadResult.Failed("http ${it.statusCode} for ${spec.id}/${file.name}")
+      }
+      val total = when {
+        it.totalLength >= 0 -> it.totalLength
+        restart -> it.contentLength
+        else -> if (it.contentLength >= 0) fromByte + it.contentLength else -1L
+      }
+      if (total > 2 * file.bytes) {
+        part.delete()
+        return DownloadResult.Failed(
+          "claimed size $total exceeds twice the catalog size for ${spec.id}/${file.name}"
+        )
+      }
+      if (restart) {
+        part.delete()
+        fromByte = 0L
+      }
+      val digest = MessageDigest.getInstance("SHA-256")
+      if (fromByte > 0) {
+        // Seed the running hash with the resumed prefix so the final
+        // digest covers the whole file in a single streaming pass.
+        FileInputStream(part).use { prefix ->
+          val buffer = ByteArray(8192)
+          while (true) {
+            val read = prefix.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+          }
+        }
+      }
+      var written = fromByte
+      try {
+        FileOutputStream(part, fromByte > 0).use { out ->
+          val buffer = ByteArray(8192)
+          while (true) {
+            if (cancel.get()) return DownloadResult.Cancelled(doneBefore + (written - fromByte))
+            val read = it.stream.read(buffer)
+            if (read < 0) break
+            if (written + read > 2 * file.bytes) {
+              part.delete()
+              return DownloadResult.Failed(
+                "size exceeds twice the catalog size for ${spec.id}/${file.name}"
+              )
+            }
+            out.write(buffer, 0, read)
+            digest.update(buffer, 0, read)
+            written += read
+            onProgress(doneBefore + (written - fromByte), spec.totalBytes)
+          }
+        }
+      } catch (e: IOException) {
+        return DownloadResult.Failed("download failed for ${spec.id}/${file.name}: ${e.message}")
+      }
+      if (cancel.get()) return DownloadResult.Cancelled(doneBefore + (written - fromByte))
+      if (written != file.bytes) {
+        part.delete()
+        return DownloadResult.ChecksumMismatch
+      }
+      if (digest.digest().joinToString("") { byte -> "%02x".format(byte) } != file.sha256) {
+        part.delete()
+        return DownloadResult.ChecksumMismatch
+      }
+      val target = File(dir, file.name)
+      if (target.isFile) target.delete()
+      try {
+        try {
+          Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+          if (!part.renameTo(target)) throw IOException("rename ${part.name} failed")
+        }
+      } catch (e: IOException) {
+        return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
+      }
+      writeMarker(dir, file, target)
+      return DownloadResult.Installed
+    }
+  }
+
+  /**
+   * T4 S4/D11 offline install from a user-picked file (no network): the
+   * stream is hashed while copying and must match the catalog entry for
+   * [name] exactly, otherwise [DownloadResult.ChecksumMismatch]. Unknown
+   * names are rejected with [DownloadResult.Failed].
+   */
+  fun installFromStream(id: String, name: String, input: InputStream): DownloadResult {
+    val spec = specOf(id)
+    val file = spec.files.find { it.name == name }
+      ?: return DownloadResult.Failed("unknown file $name for model $id")
+    if (!tryBegin(id)) return DownloadResult.Failed("busy")
+    try {
+      val dir = versionDir(spec)
+      dir.mkdirs()
+      val tmp = File(dir, "$name.install.tmp")
+      val digest = MessageDigest.getInstance("SHA-256")
+      var written = 0L
+      try {
+        FileOutputStream(tmp).use { out ->
+          val buffer = ByteArray(8192)
+          while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (written + read > 2 * file.bytes) {
+              tmp.delete()
+              return DownloadResult.ChecksumMismatch
+            }
+            out.write(buffer, 0, read)
+            digest.update(buffer, 0, read)
+            written += read
+          }
+        }
+      } catch (e: IOException) {
+        tmp.delete()
+        return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
+      }
+      if (written != file.bytes ||
+        digest.digest().joinToString("") { byte -> "%02x".format(byte) } != file.sha256
+      ) {
+        tmp.delete()
+        return DownloadResult.ChecksumMismatch
+      }
+      val target = File(dir, file.name)
+      if (target.isFile) target.delete()
+      try {
+        try {
+          Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+          if (!tmp.renameTo(target)) throw IOException("rename ${tmp.name} failed")
+        }
+      } catch (e: IOException) {
+        tmp.delete()
+        return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
+      }
+      writeMarker(dir, file, target)
+      return DownloadResult.Installed
+    } finally {
+      end(id)
+    }
+  }
+
+  /**
+   * T4 S4 removes every version under `<root>/<id>/`, including old
+   * versions; true when anything was removed.
+   */
+  fun delete(id: String): Boolean {
+    val dir = File(root, id)
+    if (!dir.exists()) return false
+    return dir.deleteRecursively()
+  }
+
+  /** T4 S4 disk use under [root], including `.part` files and old versions. */
+  fun usageBytes(): Long {
+    if (!root.isDirectory) return 0L
+    var total = 0L
+    root.walkTopDown().forEach { file ->
+      if (file.isFile) total += file.length()
+    }
+    return total
+  }
+
+  /** T4 S4 catalog entries whose files are all installed and verified. */
+  fun installed(): List<ModelSpec> =
+    catalog.filter { status(it.id) is ModelStatus.Installed }
+}

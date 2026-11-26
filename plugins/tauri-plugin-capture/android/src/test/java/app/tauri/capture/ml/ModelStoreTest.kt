@@ -1,0 +1,366 @@
+package app.tauri.capture.ml
+
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * T4 S4/S6 model store behavior (JVM, no Android imports, no network):
+ * resumable downloads with sha256 verification, cancel keeping the
+ * `.part` for resume, restart when the server ignores Range, offline
+ * install from a user-picked file, integrity status plus a full recheck,
+ * space accounting and deletion. A fake [HttpFetcher] stands in for HTTP.
+ */
+class ModelStoreTest {
+
+  private lateinit var root: File
+
+  @Before
+  fun setUp() {
+    root = Files.createTempDirectory("model-store-test").toFile()
+  }
+
+  @After
+  fun tearDown() {
+    root.deleteRecursively()
+  }
+
+  // ---- fixtures ----
+
+  private fun sha256Hex(data: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+
+  private fun payload(size: Int = 256 * 1024): ByteArray {
+    val rnd = Random(0x5EEDL)
+    return ByteArray(size).also { rnd.nextBytes(it) }
+  }
+
+  private fun specFor(bytes: ByteArray, id: String = "test-doc-ori"): ModelSpec = ModelSpec(
+    id = id,
+    version = "abc1234",
+    task = "doc-orientation",
+    displayName = "Test orientation",
+    tier = ModelTier.INTELLIGENT,
+    format = "onnx",
+    license = "Apache-2.0",
+    licenseUrl = "https://example.com/LICENSE",
+    sourceUrl = "https://example.com/model",
+    files = listOf(
+      ModelFile(
+        name = "weights.bin",
+        url = "https://example.com/weights.bin",
+        bytes = bytes.size.toLong(),
+        sha256 = sha256Hex(bytes)
+      )
+    )
+  )
+
+  private fun storeFor(
+    bytes: ByteArray,
+    fetcher: HttpFetcher,
+    id: String = "test-doc-ori"
+  ): Pair<ModelStore, ModelSpec> {
+    val spec = specFor(bytes, id)
+    return ModelStore(root, fetcher, listOf(spec)) to spec
+  }
+
+  private fun partFile(spec: ModelSpec): File =
+    File(File(File(root, spec.id), spec.version), spec.files.single().name + ".part")
+
+  private fun finalFile(spec: ModelSpec): File =
+    File(File(File(root, spec.id), spec.version), spec.files.single().name)
+
+  /** Fake HTTP transport: serves fixed bytes, optionally ignoring Range. */
+  private class FakeFetcher(val content: Map<String, ByteArray>) : HttpFetcher {
+    var honorRange: Boolean = true
+    var failure: IOException? = null
+    var totalOverride: Long? = null
+    var enteredLatch: CountDownLatch? = null
+    var gateLatch: CountDownLatch? = null
+    val requestedFrom = mutableListOf<Long>()
+
+    override fun open(url: String, fromByte: Long): HttpBody {
+      enteredLatch?.countDown()
+      gateLatch?.let { check(it.await(30, TimeUnit.SECONDS)) { "gate not released" } }
+      failure?.let { throw it }
+      val full = content[url] ?: throw IOException("unexpected url $url")
+      synchronized(requestedFrom) { requestedFrom.add(fromByte) }
+      if (fromByte > 0 && honorRange) {
+        val rest = full.copyOfRange(fromByte.toInt(), full.size)
+        return HttpBody(206, rest.size.toLong(), totalOverride ?: full.size.toLong(), ByteArrayInputStream(rest))
+      }
+      return HttpBody(200, full.size.toLong(), totalOverride ?: full.size.toLong(), ByteArrayInputStream(full))
+    }
+  }
+
+  private fun noProgress(): (Long, Long) -> Unit = { _, _ -> }
+
+  // ---- status ----
+
+  @Test
+  fun `fresh model reports NotInstalled`() {
+    val (store, _) = storeFor(payload(), FakeFetcher(emptyMap()))
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+    assertTrue(store.installed().isEmpty())
+  }
+
+  @Test
+  fun `fresh download installs and verifies`() {
+    val bytes = payload()
+    val (store, spec) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to bytes)))
+    var calls = 0
+    val result = store.download("test-doc-ori", { _, _ -> calls++ }, AtomicBoolean(false))
+    assertEquals(DownloadResult.Installed, result)
+    assertTrue("expected progress callbacks", calls > 0)
+    assertEquals(ModelStatus.Installed, store.status("test-doc-ori"))
+    val file = store.installedFile("test-doc-ori")
+    assertNotNull(file)
+    assertArrayEquals(bytes, file!!.readBytes())
+    assertEquals(listOf(spec), store.installed())
+    assertTrue(store.usageBytes() >= spec.totalBytes)
+  }
+
+  @Test
+  fun `cancel keeps the part and resume finishes`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    val (store, spec) = storeFor(bytes, fetcher)
+    val cancel = AtomicBoolean(false)
+    val result = store.download(
+      "test-doc-ori",
+      { done, _ -> if (done >= 64 * 1024) cancel.set(true) },
+      cancel
+    )
+    assertTrue(result is DownloadResult.Cancelled)
+    val part = partFile(spec)
+    assertTrue(part.isFile)
+    assertTrue(part.length() > 0)
+    val partial = store.status("test-doc-ori")
+    assertTrue(partial is ModelStatus.Partial)
+    partial as ModelStatus.Partial
+    assertEquals(part.length(), partial.bytesDone)
+    assertEquals(spec.totalBytes, partial.total)
+
+    val resumed = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertEquals(DownloadResult.Installed, resumed)
+    assertTrue(fetcher.requestedFrom.any { it > 0 })
+    assertArrayEquals(bytes, finalFile(spec).readBytes())
+    assertEquals(ModelStatus.Installed, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `server ignoring Range restarts from scratch`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    fetcher.honorRange = false
+    val (store, spec) = storeFor(bytes, fetcher)
+    // Stale prefix that must be discarded when the server answers 200.
+    partFile(spec).parentFile?.mkdirs()
+    partFile(spec).writeBytes(ByteArray(1024) { 0x41 })
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertEquals(DownloadResult.Installed, result)
+    assertTrue(fetcher.requestedFrom.first() > 0)
+    assertArrayEquals(bytes, finalFile(spec).readBytes())
+  }
+
+  @Test
+  fun `checksum mismatch deletes the part`() {
+    val bytes = payload()
+    val tampered = bytes.copyOf().also { it[0] = (it[0] + 1).toByte() }
+    val (store, spec) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to tampered)))
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertEquals(DownloadResult.ChecksumMismatch, result)
+    assertFalse(partFile(spec).exists())
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `size mismatch deletes the part`() {
+    val bytes = payload()
+    val short = bytes.copyOf(bytes.size / 2)
+    val (store, spec) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to short)))
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertEquals(DownloadResult.ChecksumMismatch, result)
+    assertFalse(partFile(spec).exists())
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `oversize total is rejected`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    fetcher.totalOverride = bytes.size.toLong() * 3
+    val (store, spec) = storeFor(bytes, fetcher)
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertTrue(result is DownloadResult.Failed)
+    assertFalse(partFile(spec).exists())
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `network error returns Failed`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    fetcher.failure = IOException("connection reset")
+    val (store, _) = storeFor(bytes, fetcher)
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertTrue(result is DownloadResult.Failed)
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `pre-cancelled download reports Cancelled without installing`() {
+    val bytes = payload()
+    val (store, _) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to bytes)))
+    val result = store.download("test-doc-ori", noProgress(), AtomicBoolean(true))
+    assertTrue(result is DownloadResult.Cancelled)
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+    // A later attempt still works.
+    val retry = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertEquals(DownloadResult.Installed, retry)
+  }
+
+  @Test
+  fun `busy lock rejects a second download`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    fetcher.enteredLatch = CountDownLatch(1)
+    fetcher.gateLatch = CountDownLatch(1)
+    val (store, _) = storeFor(bytes, fetcher)
+    val first = AtomicReference<DownloadResult>()
+    val thread = Thread { first.set(store.download("test-doc-ori", noProgress(), AtomicBoolean(false))) }
+    thread.start()
+    assertTrue(fetcher.enteredLatch!!.await(30, TimeUnit.SECONDS))
+    val second = store.download("test-doc-ori", noProgress(), AtomicBoolean(false))
+    assertTrue(second is DownloadResult.Failed)
+    assertTrue((second as DownloadResult.Failed).reason.contains("busy"))
+    fetcher.gateLatch!!.countDown()
+    thread.join(30_000)
+    assertEquals(DownloadResult.Installed, first.get())
+  }
+
+  @Test
+  fun `delete removes versions and usage drops to zero`() {
+    val bytes = payload()
+    val (store, spec) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to bytes)))
+    assertEquals(DownloadResult.Installed, store.download("test-doc-ori", noProgress(), AtomicBoolean(false)))
+    // An old version counts toward usage until deleted.
+    val old = File(File(root, spec.id), "old-version")
+    old.mkdirs()
+    File(old, "weights.bin").writeBytes(ByteArray(512))
+    assertTrue(store.usageBytes() >= spec.totalBytes + 512)
+    assertTrue(store.delete("test-doc-ori"))
+    assertFalse(File(root, spec.id).exists())
+    assertEquals(0L, store.usageBytes())
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+    assertFalse(store.delete("test-doc-ori"))
+  }
+
+  // ---- offline install ----
+
+  @Test
+  fun `installFromStream accepts the exact catalog bytes`() {
+    val bytes = payload()
+    val (store, _) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val result = ByteArrayInputStream(bytes).use { store.installFromStream("test-doc-ori", "weights.bin", it) }
+    assertEquals(DownloadResult.Installed, result)
+    assertEquals(ModelStatus.Installed, store.status("test-doc-ori"))
+    assertNotNull(store.installedFile("test-doc-ori"))
+  }
+
+  @Test
+  fun `installFromStream rejects tampered bytes`() {
+    val bytes = payload()
+    val tampered = bytes.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+    val (store, _) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val result = ByteArrayInputStream(tampered).use { store.installFromStream("test-doc-ori", "weights.bin", it) }
+    assertEquals(DownloadResult.ChecksumMismatch, result)
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  @Test
+  fun `installFromStream rejects unknown names`() {
+    val bytes = payload()
+    val (store, _) = storeFor(bytes, FakeFetcher(emptyMap()))
+    val result = ByteArrayInputStream(bytes).use { store.installFromStream("test-doc-ori", "other.bin", it) }
+    assertTrue(result is DownloadResult.Failed)
+    assertEquals(ModelStatus.NotInstalled, store.status("test-doc-ori"))
+  }
+
+  // ---- tampering and recheck ----
+
+  @Test
+  fun `tampering is Corrupt and verify confirms it`() {
+    val bytes = payload()
+    val (store, spec) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to bytes)))
+    assertEquals(DownloadResult.Installed, store.download("test-doc-ori", noProgress(), AtomicBoolean(false)))
+    finalFile(spec).appendBytes(byteArrayOf(0x55))
+    val status = store.status("test-doc-ori")
+    assertTrue(status is ModelStatus.Corrupt)
+    assertNull(store.installedFile("test-doc-ori"))
+    val checked = store.verify("test-doc-ori")
+    assertTrue(checked is ModelStatus.Corrupt)
+    // The marker is gone, so the file stays unusable until re-downloaded.
+    assertNull(store.installedFile("test-doc-ori"))
+  }
+
+  @Test
+  fun `verify passes on an intact install`() {
+    val bytes = payload()
+    val (store, _) = storeFor(bytes, FakeFetcher(mapOf("https://example.com/weights.bin" to bytes)))
+    assertEquals(DownloadResult.Installed, store.download("test-doc-ori", noProgress(), AtomicBoolean(false)))
+    assertEquals(ModelStatus.Installed, store.verify("test-doc-ori"))
+  }
+
+  @Test
+  fun `unknown id fails fast`() {
+    val (store, _) = storeFor(payload(), FakeFetcher(emptyMap()))
+    try {
+      store.status("no-such-model")
+      fail("expected IllegalArgumentException")
+    } catch (e: IllegalArgumentException) {
+      // Expected.
+    }
+  }
+
+  @Test
+  fun `plain http urls are refused without network`() {
+    try {
+      UrlConnectionFetcher().open("http://example.com/weights.bin", 0).close()
+      fail("expected IOException")
+    } catch (e: IOException) {
+      // Expected: refused before connecting.
+    }
+  }
+
+  @Test
+  fun `offline install from real weights when ENTROPIA_ML_MODELS is set`() {
+    val base = System.getenv("ENTROPIA_ML_MODELS")
+    assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
+    val src = File(File(base!!, "pp-lcnet-doc-ori"), "inference.onnx")
+    assumeTrue("real weights missing at $src", src.isFile)
+    val store = ModelStore(root, FakeFetcher(emptyMap()))
+    val result = src.inputStream().use { store.installFromStream("pp-lcnet-doc-ori", "inference.onnx", it) }
+    assertEquals(DownloadResult.Installed, result)
+    assertEquals(ModelStatus.Installed, store.status("pp-lcnet-doc-ori"))
+    assertNotNull(store.installedFile("pp-lcnet-doc-ori", "inference.onnx"))
+  }
+}
