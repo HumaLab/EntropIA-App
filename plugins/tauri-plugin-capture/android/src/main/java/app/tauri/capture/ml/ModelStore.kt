@@ -256,6 +256,16 @@ class ModelStore(
       part.delete()
       fromByte = 0L
     }
+    // A part that already holds every byte (cancelled after the last chunk,
+    // or killed before the rename) needs no request: a Range starting at its
+    // length would be refused. Promote it if it verifies, else start over.
+    if (fromByte >= file.bytes) {
+      if (fromByte == file.bytes && sha256HexOf(part) == file.sha256) {
+        return promote(spec, file, dir, part)
+      }
+      part.delete()
+      fromByte = 0L
+    }
     val body: HttpBody
     try {
       body = fetcher.open(file.url, fromByte)
@@ -329,20 +339,25 @@ class ModelStore(
         part.delete()
         return DownloadResult.ChecksumMismatch
       }
-      val target = File(dir, file.name)
-      if (target.isFile) target.delete()
-      try {
-        try {
-          Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (e: IOException) {
-          if (!part.renameTo(target)) throw IOException("rename ${part.name} failed")
-        }
-      } catch (e: IOException) {
-        return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
-      }
-      writeMarker(dir, file, target)
-      return DownloadResult.Installed
+      return promote(spec, file, dir, part)
     }
+  }
+
+  /** Moves a verified part into place and records its marker. */
+  private fun promote(spec: ModelSpec, file: ModelFile, dir: File, part: File): DownloadResult {
+    val target = File(dir, file.name)
+    if (target.isFile) target.delete()
+    try {
+      try {
+        Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+      } catch (e: IOException) {
+        if (!part.renameTo(target)) throw IOException("rename ${part.name} failed")
+      }
+    } catch (e: IOException) {
+      return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
+    }
+    writeMarker(dir, file, target)
+    return DownloadResult.Installed
   }
 
   /**
@@ -411,6 +426,9 @@ class ModelStore(
    * versions; true when anything was removed.
    */
   fun delete(id: String): Boolean {
+    // Only catalog ids: an id from the UI must never reach outside the root.
+    if (catalog.none { it.id == id }) return false
+    if (synchronized(inFlight) { id in inFlight }) return false
     val dir = File(root, id)
     if (!dir.exists()) return false
     return dir.deleteRecursively()

@@ -361,7 +361,9 @@ object AutoCorrect {
         if (modelInput != null) {
           try {
             orientationModel.predict(modelInput.pixels, modelInput.width, modelInput.height)
-          } catch (_: Exception) {
+          } catch (_: Throwable) {
+            // An optional model (missing runtime, OOM, linkage) must never
+            // break the classic correction: fall back as if it were absent.
             null
           }
         } else {

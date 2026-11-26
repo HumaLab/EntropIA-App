@@ -85,6 +85,14 @@ class AutoCorrectOrientationModelTest {
   }
 
   @Test
+  fun `model failing with an Error never escapes and behaves like no model`() {
+    val (px, w, h) = pageWithQuad()
+    val expected = AutoCorrect.correct(px, w, h)
+    val missing = AutoCorrect.OrientationModel { _, _, _ -> throw NoClassDefFoundError("ai/onnxruntime/OrtEnvironment") }
+    assertEquals(expected, AutoCorrect.correct(px, w, h, orientationModel = missing))
+  }
+
+  @Test
   fun `confident neural guess overrides the rotation with provenance`() {
     val (px, w, h) = pageWithQuad()
     val classic = AutoCorrect.correct(px, w, h)

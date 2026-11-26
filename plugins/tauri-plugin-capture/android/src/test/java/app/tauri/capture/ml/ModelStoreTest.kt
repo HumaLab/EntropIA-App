@@ -113,6 +113,55 @@ class ModelStoreTest {
 
   private fun noProgress(): (Long, Long) -> Unit = { _, _ -> }
 
+  // ---- verifier findings (T4 S4) ----
+
+  @Test
+  fun `delete rejects ids outside the catalog and never leaves the root`() {
+    val (store, _) = storeFor(payload(), FakeFetcher(emptyMap()))
+    val victim = File(root.parentFile, "victim-${root.name}").apply { mkdirs() }
+    val keep = File(victim, "keep.txt").apply { writeText("keep") }
+    File(root, "stray").apply { mkdirs() }
+    try {
+      assertFalse(store.delete("../${victim.name}"))
+      assertFalse(store.delete(""))
+      assertFalse(store.delete("."))
+      assertFalse(store.delete("stray"))
+      assertTrue(keep.isFile)
+      assertTrue(File(root, "stray").isDirectory)
+    } finally {
+      victim.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `a complete part file is promoted without another request`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(emptyMap()).apply { failure = IOException("http 416") }
+    val (store, spec) = storeFor(bytes, fetcher)
+    partFile(spec).apply { parentFile.mkdirs(); writeBytes(bytes) }
+    assertEquals(
+      DownloadResult.Installed,
+      store.download(spec.id, noProgress(), AtomicBoolean(false))
+    )
+    assertEquals(ModelStatus.Installed, store.status(spec.id))
+    assertArrayEquals(bytes, finalFile(spec).readBytes())
+    assertFalse(partFile(spec).exists())
+  }
+
+  @Test
+  fun `a complete but corrupt part file restarts from zero`() {
+    val bytes = payload()
+    val fetcher = FakeFetcher(mapOf("https://example.com/weights.bin" to bytes))
+    val (store, spec) = storeFor(bytes, fetcher)
+    partFile(spec).apply { parentFile.mkdirs(); writeBytes(ByteArray(bytes.size)) }
+    assertEquals(
+      DownloadResult.Installed,
+      store.download(spec.id, noProgress(), AtomicBoolean(false))
+    )
+    assertEquals(listOf(0L), fetcher.requestedFrom)
+    assertArrayEquals(bytes, finalFile(spec).readBytes())
+  }
+
   // ---- status ----
 
   @Test

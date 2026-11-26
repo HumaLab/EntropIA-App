@@ -57,7 +57,14 @@ object OnnxEngine {
   /** One float32 output tensor (flattened row-major + shape). */
   data class TensorOutput(val data: FloatArray, val shape: LongArray)
 
-  private data class CacheKey(val modelId: String, val path: String, val sha256: String)
+  /** Size and mtime make a replaced file miss the cache and be re-hashed. */
+  private data class CacheKey(
+    val modelId: String,
+    val path: String,
+    val sha256: String,
+    val length: Long,
+    val lastModified: Long
+  )
 
   private val lock = ReentrantLock()
   private val sessions = mutableMapOf<CacheKey, ai.onnxruntime.OrtSession>()
@@ -109,18 +116,21 @@ object OnnxEngine {
     }
     lock.withLock {
       try {
-        val actualSha = sha256Hex(modelFile)
-          ?: return Outcome.Err(Failure.InvalidInput("cannot hash model file: $canonical"))
-        if (!actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
-          return Outcome.Err(
-            Failure.Integrity(
-              "sha256 mismatch for $modelId: expected ${expectedSha256.trim()}, got $actualSha"
-            )
-          )
-        }
-        val key = CacheKey(modelId, canonical, actualSha.lowercase())
+        val key = CacheKey(
+          modelId, canonical, expectedSha256.trim().lowercase(),
+          modelFile.length(), modelFile.lastModified()
+        )
         var session = sessions[key]
         if (session == null) {
+          // Hash once per load, not per inference: a cached session was
+          // verified when it was opened and the file has not changed since.
+          val actualSha = sha256Hex(modelFile)
+            ?: return Outcome.Err(Failure.InvalidInput("cannot hash model file: $canonical"))
+          if (!actualSha.equals(key.sha256, ignoreCase = true)) {
+            return Outcome.Err(
+              Failure.Integrity("sha256 mismatch for $modelId: expected ${key.sha256}, got $actualSha")
+            )
+          }
           // Same id, different file/sha: the weights changed, drop it.
           sessions.entries.filter { it.key.modelId == modelId }.forEach { (k, s) ->
             closeQuietly(s)
