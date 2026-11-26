@@ -1,5 +1,7 @@
 package app.tauri.capture
 
+import app.tauri.capture.ml.DocOrientationClassifier
+import app.tauri.capture.ml.ModelCatalog
 import org.junit.Assert.assertTrue
 import org.junit.Assume
 import org.junit.Test
@@ -29,6 +31,16 @@ import java.util.zip.Inflater
  * (`inSampleSize` semantics: every s-th pixel, no smoothing) targeting the
  * 800 px detection decode and the 1600 px refine decode; focal length is
  * unknown on desktop, so null (same as a photo without EXIF focal tags).
+ *
+ * T8 S5: optional production-orientation check, env-gated so normal runs are
+ * byte-identical. When `ENTROPIA_ML_MODELS` (or the `entropia.mlModels`
+ * system property) points at a models dir containing
+ * `pp-lcnet-doc-ori/inference.onnx`, the harness runs `AutoCorrect.correct`
+ * a second time with a `DocOrientationClassifier` (agreement policy at
+ * `ORIENTATION_NEURAL_THRESHOLD`, via `OnnxEngine` on the desktop ORT
+ * already on the unit-test classpath) over the SAME warp input production
+ * uses, and records the gated `prod_*` fields, including whether the
+ * model was consulted and its vote. Unset: no extra fields, output identical.
  */
 class EvalHarnessTest {
 
@@ -182,6 +194,28 @@ class EvalHarnessTest {
 
   private fun fmt(v: Double): String = String.format(Locale.US, "%.1f", v)
 
+  /**
+   * T8 S5: production orientation model, env-gated (see class KDoc). Null
+   * unless `ENTROPIA_ML_MODELS`/`entropia.mlModels` names a dir with the
+   * catalogued PP-LCNet weights; never throws (a broken model must not
+   * break the classic harness — the error is recorded per image instead).
+   */
+  private fun prodOrientationModel(): Pair<AutoCorrect.OrientationModel, String>? {
+    val prop = System.getProperty("entropia.mlModels", "")
+    val dir = (if (prop.isNotBlank()) prop else (System.getenv("ENTROPIA_ML_MODELS") ?: "")).trim()
+    if (dir.isBlank()) return null
+    return try {
+      val spec = ModelCatalog.byId("pp-lcnet-doc-ori") ?: return null
+      val file = File(File(dir), "pp-lcnet-doc-ori/inference.onnx")
+      if (!file.isFile) return null
+      val sha = spec.files.firstOrNull()?.sha256 ?: return null
+      val model = DocOrientationClassifier(file, spec.id, spec.version, sha)
+      Pair(model, "${spec.id}@${spec.version}")
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   @Test
   fun runEvalHarness() {
     val prop = System.getProperty("entropia.evalDir", "")
@@ -196,6 +230,9 @@ class EvalHarnessTest {
     assertTrue("cannot write $outDir", outDir.isDirectory)
 
     var ran = 0
+    // T8 S5: production orientation model when the env opts in (null otherwise).
+    val prodModel = prodOrientationModel()
+    if (prodModel != null) println("EvalHarnessTest: prod orientation model ${prodModel.second}")
     for (jpg in jpgs) {
       val id = jpg.nameWithoutExtension
       val gt = readGt(File(imgDir, "$id.json")) ?: continue
@@ -212,6 +249,28 @@ class EvalHarnessTest {
         AutoCorrect.Result(null, 0.0, AutoCorrect.CropFractions.ZERO, 0.0)
       }
       val tCorrect = (System.nanoTime() - t1) / 1e6
+      // T8 S5: production path — same inputs through the agreement policy
+      // (inside AutoCorrect); classic fields above are untouched so
+      // classic-only scoring is unaffected.
+      var prodJson = ""
+      if (prodModel != null) {
+        try {
+          val prod = AutoCorrect.correct(
+            det.pixels, det.w, det.h, null, ref.pixels, ref.w, ref.h, prodModel.first
+          )
+          val neuralProb = prod.orientationNeuralProbability?.toString() ?: "null"
+          val neuralRot = prod.orientationNeuralRotation?.toString() ?: "null"
+          prodJson = ", \"prod_rotation\": ${prod.rotationDegrees}, " +
+            "\"prod_orientation_probability\": ${prod.orientationProbability}, " +
+            "\"prod_orientation_source\": \"${prod.orientationSource}\", " +
+            "\"prod_orientation_model\": \"${prodModel.second}\", " +
+            "\"prod_neural_consulted\": ${prod.orientationNeuralConsulted}, " +
+            "\"prod_neural_rotation\": $neuralRot, " +
+            "\"prod_neural_probability\": $neuralProb"
+        } catch (_: Exception) {
+          prodJson = ", \"prod_orientation_error\": \"inference-failed\""
+        }
+      }
       // Oracle orientation: warp the GT quad at full detail, then estimate.
       val t2 = System.nanoTime()
       var oracleRot = 0
@@ -269,6 +328,7 @@ class EvalHarnessTest {
         "\"applied_trim\": ${trimJson(result.appliedTrim)}, " +
         "\"det_w\": ${det.w}, \"det_h\": ${det.h}, " +
         "\"timings_ms\": {\"decode\": ${fmt(tDecode)}, \"correct\": ${fmt(tCorrect)}, \"oracle\": ${fmt(tOracle)}}" +
+        prodJson +
         "}"
       File(outDir, "$id.json").writeText(json)
       ran++

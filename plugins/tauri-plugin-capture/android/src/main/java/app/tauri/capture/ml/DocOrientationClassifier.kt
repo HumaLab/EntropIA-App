@@ -30,16 +30,20 @@ import kotlin.math.roundToInt
  * see `AutoCorrect.rotateWarped`).
  *
  * Abstention: [predict] returns null when ORT is absent, the file is
- * missing/corrupt, inference fails, or the top probability is below
- * [threshold] — never throws. The caller ([AutoCorrect]) applies the
- * same gate again on [AutoCorrect.OrientationGuess.probability].
+ * missing/corrupt or inference fails — never throws. The probability
+ * gate lives in the caller ([AutoCorrect] agreement policy): [predict]
+ * runs fully open by default so a low vote still counts as
+ * disagreement (a classifier-level gate would blind the agreement
+ * check — e.g. correct 0.88 votes that contradict a wrong classic
+ * vote). Pass an explicit [threshold] only for standalone uses that
+ * need a pre-gate; production (via [AutoCorrect]) uses the default.
  */
 class DocOrientationClassifier(
   val modelFile: File,
   val modelId: String,
   val modelVersion: String,
   val modelSha256: String,
-  val threshold: Float = AutoCorrect.ORIENTATION_NEURAL_THRESHOLD
+  val threshold: Float = 0.0f
 ) : AutoCorrect.OrientationModel {
 
   override fun predict(argb: IntArray, w: Int, h: Int): AutoCorrect.OrientationGuess? {
@@ -57,11 +61,11 @@ class DocOrientationClassifier(
         is OnnxEngine.Outcome.Ok -> {
           val tensor = out.value.firstOrNull() ?: return null
           if (tensor.data.size != LABELS.size) return null
-          val probs = softmax(tensor.data)
+          val probs = probabilitiesFromOutput(tensor.data)
           val guess = guessFromProbs(probs, modelId, modelVersion, modelSha256)
-          // R3-002: the constructor threshold gates here, so a low-
-          // confidence vote abstains even before the caller re-checks it
-          // against ORIENTATION_NEURAL_THRESHOLD.
+          // Explicit pre-gate for standalone uses only (production
+          // runs fully open at the 0.0 default; AutoCorrect owns the
+          // agreement threshold). A gated-out vote abstains here.
           if (guess.probability < threshold) null else guess
         }
       }
@@ -247,6 +251,25 @@ class DocOrientationClassifier(
         denom[o] = den
       }
       return AxisTaps(start, count, index.toIntArray(), weight.toDoubleArray(), denom)
+    }
+
+    /**
+     * Probability handling for `fetch_name_0`: the published model
+     * output is ALREADY a softmax probability vector (rows sum to 1.0,
+     * clear pages peak above 0.8), so it passes through unchanged.
+     * Anything else (non-negative but off-sum, or with negative
+     * entries, e.g. bare logits from a re-export) falls back to a
+     * softmax. Never throws; the size contract is the caller's.
+     */
+    fun probabilitiesFromOutput(output: FloatArray): FloatArray {
+      var sum = 0.0
+      var nonNegative = true
+      for (v in output) {
+        if (v < 0f) nonNegative = false
+        sum += v
+      }
+      if (nonNegative && kotlin.math.abs(sum - 1.0) <= 1e-3) return output.copyOf()
+      return softmax(output)
     }
 
     private fun softmax(logits: FloatArray): FloatArray {

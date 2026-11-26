@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""Phase-1 abstention threshold for PP-LCNet_x1_0_doc_ori (T5 item 4).
+"""Abstention threshold for PP-LCNet_x1_0_doc_ori (T5 item 4, re-tuned T8).
 
-Reads phase-0 per-image neural JSONs (`run_neural.py`: ori_full + ori_crop
-label/prob) and GT sidecars (`make_synthetic.py`: `orientation` =
-page rotation-in-image, clockwise) from an eval dir, then prints
-accuracy-vs-coverage for max-prob thresholds and picks the lowest
-threshold that keeps accuracy >= --min-acc on accepted predictions.
+Reads per-image neural JSONs (`run_neural.py`: ori_full + ori_crop
+label/prob) and GT sidecars (`orientation` = page rotation-in-image,
+clockwise) from an eval dir, then prints accuracy-vs-coverage for
+max-prob thresholds and picks the lowest threshold that keeps accuracy
+>= --min-acc on accepted predictions.
+
+True-probability regime: the model output is already a probability
+vector (rows sum to 1.0), so the sweep covers 0.5-0.95 (the old
+0.25-0.44 range belonged to the double-softmax bug).
 
 The production input is the warped page crop (`PageOrientation` input),
 so `ori_crop` is the reference distribution; `ori_full` is reported for
-context. Caveat: synthetic pages only — re-tune on real photos (T8).
+context. The chosen production gate (0.90) applies ONLY to the
+neural-alone branch of the agreement policy (classic abstains); when
+both engines pronounce they must agree regardless of probability.
+Tuned on real photos (`/tmp/entropia-ml/real_eval`, T8); the synthetic
+set (`/tmp/entropia-ml/eval`) is reported for context.
 
-Usage: python3 -I scripts/ml-bench/ori_threshold.py /tmp/entropia-ml/eval [--min-acc 0.97]
+Usage: python3 -I scripts/ml-bench/ori_threshold.py /tmp/entropia-ml/real_eval [--min-acc 0.97]
 """
 from __future__ import annotations
 
@@ -20,7 +28,7 @@ import statistics
 import sys
 from pathlib import Path
 
-THRESHOLDS = [0.0, 0.25, 0.28, 0.30, 0.32, 0.34, 0.36, 0.38, 0.40, 0.42, 0.44]
+THRESHOLDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.92, 0.95]
 
 
 def load(eval_dir: Path):
@@ -67,9 +75,10 @@ def main() -> int:
     if "--min-acc" in sys.argv:
         min_acc = float(sys.argv[sys.argv.index("--min-acc") + 1])
     ids, gt, neu = load(eval_dir)
-    print(f"images: {len(ids)} (synthetic; GT = rotation-in-image, correction satisfies (GT+rot)%360==0)")
-    ok_mean = {w: statistics.mean([neu[i][w]["prob"] for i in ids if neu[i][w]["label"] == gt[i]]) for w in ("ori_full", "ori_crop")}
-    bad_mean = {w: statistics.mean([neu[i][w]["prob"] for i in ids if neu[i][w]["label"] != gt[i]]) for w in ("ori_full", "ori_crop")}
+    print(f"images: {len(ids)} (GT = rotation-in-image, correction satisfies (GT+rot)%360==0)")
+    avg = lambda xs: statistics.mean(xs) if xs else float("nan")
+    ok_mean = {w: avg([neu[i][w]["prob"] for i in ids if neu[i][w]["label"] == gt[i]]) for w in ("ori_full", "ori_crop")}
+    bad_mean = {w: avg([neu[i][w]["prob"] for i in ids if neu[i][w]["label"] != gt[i]]) for w in ("ori_full", "ori_crop")}
     for which in ("ori_full", "ori_crop"):
         print(f"\n== {which} (mean prob correct={ok_mean[which]:.3f} wrong={bad_mean[which]:.3f})")
         print("thr | accepted cov acc")

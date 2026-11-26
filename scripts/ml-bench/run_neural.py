@@ -361,6 +361,21 @@ def softmax(x: np.ndarray) -> np.ndarray:
     return e / e.sum(-1, keepdims=True)
 
 
+def to_probs(raw: np.ndarray) -> np.ndarray:
+    """Probability handling for PP-LCNet_x1_0_doc_ori `fetch_name_0`.
+
+    The published model output is ALREADY a softmax probability vector
+    (rows sum to 1.0, clear pages peak above 0.8), so it passes through
+    unchanged. Anything else (non-negative but off-sum, or with negative
+    entries, e.g. bare logits from a re-export) falls back to a softmax.
+    Mirrors DocOrientationClassifier.probabilitiesFromOutput (Kotlin).
+    """
+    v = np.asarray(raw, dtype=np.float64).reshape(-1)
+    if v.size and bool((v >= 0).all()) and abs(float(v.sum()) - 1.0) <= 1e-3:
+        return v.astype(np.float32)
+    return softmax(v).astype(np.float32)
+
+
 def gt_crop(pil_rgb: Image.Image, corners) -> Image.Image:
     q = np.array(corners, np.float32)
     e01 = np.linalg.norm(q[1] - q[0])
@@ -401,11 +416,11 @@ def main() -> int:
         t_post = (time.perf_counter() - t0) * 1000
         t0 = time.perf_counter()
         oi = ori_input(pil)
-        pf = softmax(po.run(None, {"x": oi})[0][0])
+        pf = to_probs(po.run(None, {"x": oi})[0][0])
         li_f = int(pf.argmax())
         crop = gt_crop(pil, meta["corners"])
         oc = ori_input(crop)
-        pc = softmax(po.run(None, {"x": oc})[0][0])
+        pc = to_probs(po.run(None, {"x": oc})[0][0])
         li_c = int(pc.argmax())
         t_ori = (time.perf_counter() - t0) * 1000
         out = {

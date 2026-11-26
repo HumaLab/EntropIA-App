@@ -110,3 +110,43 @@ classic misses or confidence < 0.60); DocQuad threshold sweep.
   classic orientation vote is precise when confident (coverage 0.592) but its
   confident errors drag the hybrid below the neural-only score.
 - Timings are desktop-only and not phone-predictive (see `results.md`).
+
+## 5. Real-photo eval (T8; no images in repo)
+
+Field photos stay outside the repo under `/tmp/entropia-ml/real/`
+(original 3060x4080 JPEGs in `files/photos/`, hand-verified GT in
+`gt/<id>.json` with `corners`, `orientation` = clockwise rotation
+present in the image, and `gt_provenance`). Only this script and
+aggregate numbers enter the repo — never the photos.
+
+Build the eval dir (EXIF-applied, 0.5 BICUBIC downscale to 1530x2040
+PNG so the harness subsample math matches a full-res input; GT
+corners scaled to PNG px):
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/real_eval.py  # writes /tmp/entropia-ml/real_eval/{images,scale.json}
+
+Then the same three stages, pointed at the real set (the harness
+additionally runs the production orientation path when
+`ENTROPIA_ML_MODELS` names a models dir, recording `prod_*` fields
+— raw neural vote included — over the SAME warp input production
+uses):
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/run_neural.py /tmp/entropia-ml/models /tmp/entropia-ml/real_eval/images /tmp/entropia-ml/real_eval/neural
+    cd apps/mobile/src-tauri/gen/android
+    ENTROPIA_EVAL_DIR=/tmp/entropia-ml/real_eval ENTROPIA_ML_MODELS=/tmp/entropia-ml/models ANDROID_HOME=$HOME/Android/Sdk \
+      ./gradlew :tauri-plugin-capture:cleanTestDebugUnitTest :tauri-plugin-capture:testDebugUnitTest --tests '*EvalHarnessTest*'
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/score.py /tmp/entropia-ml/real_eval --extra  # appends real-photo sections to results.md
+
+`score.py --extra` never runs without the flag, so the default
+synthetic output is byte-identical. It adds: an H2 DocQuad-threshold
+sweep, the production-path table, a PP-LCNet threshold sweep
+(thresholds 0.5-0.95, true-probability regime) with correct-vs-wrong
+probability detail at the production gate 0.90, and a per-image table.
+
+GT fixes are curated in the open: two photos whose pages are visibly
+sideways (90 deg CW rotation confirmed by rotating the image back to
+readable text, and by both engines agreeing on correction 270) were
+labelled `orientation: 0`; they now read `90` with a `rotated` flag
+(`real_eval/images/doc-20261124-224316-002.json`,
+`doc-20261124-224331-003.json`; source GT under
+`/tmp/entropia-ml/real/gt/` fixed identically so rebuilds keep it).

@@ -1,5 +1,6 @@
 package app.tauri.capture
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -30,6 +31,49 @@ class AutoCorrectOrientationModelTest {
     val y0 = (h * 0.10).toInt()
     val y1 = (h * 0.90).toInt()
     for (y in y0 until y1) for (x in x0 until x1) px[y * w + x] = 0xFFFFFFFF.toInt()
+    return Triple(px, w, h)
+  }
+
+  /** White page bearing horizontal text-like bars with ascender ticks:
+   * the classic pipeline pronounces "upright" (rotation 0) on it. */
+  private fun uprightTextPage(w: Int = 480, h: Int = 360): Triple<IntArray, Int, Int> {
+    val px = IntArray(w * h) { 0xFF202020.toInt() }
+    val x0 = (w * 0.10).toInt()
+    val x1 = (w * 0.90).toInt()
+    val y0 = (h * 0.10).toInt()
+    val y1 = (h * 0.90).toInt()
+    for (y in y0 until y1) for (x in x0 until x1) px[y * w + x] = 0xFFFFFFFF.toInt()
+    // Twelve text rows: a solid bar plus ascender ticks protruding up.
+    for (r in 0 until 12) {
+      val by = y0 + 12 + r * ((y1 - y0 - 24) / 12)
+      for (x in x0 + 10 until x1 - 10) {
+        for (dy in 0 until 5) px[(by + dy) * w + x] = 0xFF000000.toInt()
+        if ((x - x0) % 17 < 3) {
+          for (dy in 6 until 15) px[(by - dy) * w + x] = 0xFF000000.toInt()
+        }
+      }
+    }
+    return Triple(px, w, h)
+  }
+
+  /** Same page rotated: vertical bars with ticks protruding left, so the
+   * classic pipeline pronounces a sideways (non-zero) rotation. */
+  private fun sidewaysTextPage(w: Int = 480, h: Int = 360): Triple<IntArray, Int, Int> {
+    val px = IntArray(w * h) { 0xFF202020.toInt() }
+    val x0 = (w * 0.10).toInt()
+    val x1 = (w * 0.90).toInt()
+    val y0 = (h * 0.10).toInt()
+    val y1 = (h * 0.90).toInt()
+    for (y in y0 until y1) for (x in x0 until x1) px[y * w + x] = 0xFFFFFFFF.toInt()
+    for (c in 0 until 12) {
+      val bx = x0 + 12 + c * ((x1 - x0 - 24) / 12)
+      for (y in y0 + 10 until y1 - 10) {
+        for (dx in 0 until 5) px[y * w + bx + dx] = 0xFF000000.toInt()
+        if ((y - y0) % 17 < 3) {
+          for (dx in 6 until 15) px[y * w + bx - dx] = 0xFF000000.toInt()
+        }
+      }
+    }
     return Triple(px, w, h)
   }
 
@@ -72,8 +116,11 @@ class AutoCorrectOrientationModelTest {
     val (px, w, h) = pageWithQuad()
     val expected = AutoCorrect.correct(px, w, h)
     val got = AutoCorrect.correct(px, w, h, orientationModel = AutoCorrect.OrientationModel { _, _, _ -> null })
-    assertEquals(expected, got)
+    // Same decision as the model-less call, but the consultation happened.
+    assertEquals(expected.copy(orientationNeuralConsulted = true), got)
     assertTrue(got.orientationSource == "classic" || got.orientationSource == "none")
+    assertTrue(got.orientationNeuralConsulted)
+    assertNull(got.orientationNeuralProbability)
   }
 
   @Test
@@ -81,7 +128,10 @@ class AutoCorrectOrientationModelTest {
     val (px, w, h) = pageWithQuad()
     val expected = AutoCorrect.correct(px, w, h)
     val bomb = AutoCorrect.OrientationModel { _, _, _ -> throw RuntimeException("ort missing") }
-    assertEquals(expected, AutoCorrect.correct(px, w, h, orientationModel = bomb))
+    assertEquals(
+      expected.copy(orientationNeuralConsulted = true),
+      AutoCorrect.correct(px, w, h, orientationModel = bomb)
+    )
   }
 
   @Test
@@ -89,7 +139,10 @@ class AutoCorrectOrientationModelTest {
     val (px, w, h) = pageWithQuad()
     val expected = AutoCorrect.correct(px, w, h)
     val missing = AutoCorrect.OrientationModel { _, _, _ -> throw NoClassDefFoundError("ai/onnxruntime/OrtEnvironment") }
-    assertEquals(expected, AutoCorrect.correct(px, w, h, orientationModel = missing))
+    assertEquals(
+      expected.copy(orientationNeuralConsulted = true),
+      AutoCorrect.correct(px, w, h, orientationModel = missing)
+    )
   }
 
   @Test
@@ -125,7 +178,15 @@ class AutoCorrectOrientationModelTest {
       px, w, h,
       orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(180, 0.05f) }
     )
-    assertEquals(expected, got)
+    // Same decision; the losing vote is still recorded (D8).
+    assertEquals(
+      expected.copy(
+        orientationNeuralConsulted = true,
+        orientationNeuralRotation = 180,
+        orientationNeuralProbability = 0.05f.toDouble()
+      ),
+      got
+    )
     assertTrue(got.orientationSource == "classic" || got.orientationSource == "none")
     assertNull(got.orientationModelId)
   }
@@ -138,8 +199,114 @@ class AutoCorrectOrientationModelTest {
       px, w, h,
       orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(45, 0.99f) }
     )
-    assertEquals(expected, got)
+    assertEquals(
+      expected.copy(
+        orientationNeuralConsulted = true,
+        orientationNeuralRotation = 45,
+        orientationNeuralProbability = 0.99f.toDouble()
+      ),
+      got
+    )
     assertTrue(got.orientationSource == "classic" || got.orientationSource == "none")
+  }
+
+  @Test
+  fun `agreement threshold is 0_90`() {
+    // T8 S5: the abstain-branch gate of the agreement policy.
+    assertEquals(0.90f, AutoCorrect.ORIENTATION_NEURAL_THRESHOLD)
+  }
+
+  @Test
+  fun `disagreeing confident neural preserves the original`() {
+    // S6: classic pronounces a sideways correction, the confident
+    // neural model says the opposite — ambiguity, so neither rotation
+    // applies. Neural-first would apply the neural rotation here.
+    val (px, w, h) = sidewaysTextPage()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertTrue(
+      "sideways fixture must make classic pronounce, got ${classic.rotationDegrees}/${classic.orientationReason}",
+      classic.rotationDegrees != 0
+    )
+    val disagree = (classic.rotationDegrees + 180) % 360
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(disagree, 0.95f) }
+    )
+    assertEquals(0, got.rotationDegrees)
+    assertEquals("none", got.orientationSource)
+    assertNull(got.orientationModelId)
+    // The consultation is still recorded (D8).
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(0.95, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
+  fun `agreeing neural applies the common rotation with neural provenance`() {
+    val (px, w, h) = sidewaysTextPage()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertTrue(
+      "sideways fixture must make classic pronounce, got ${classic.rotationDegrees}/${classic.orientationReason}",
+      classic.rotationDegrees != 0
+    )
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ ->
+        guess(classic.rotationDegrees, 0.95f)
+      }
+    )
+    assertEquals(classic.rotationDegrees, got.rotationDegrees)
+    assertEquals("neural", got.orientationSource)
+    assertEquals("pp-lcnet-doc-ori", got.orientationModelId)
+    assertEquals(0.95, got.orientationProbability, 1e-6)
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(0.95, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
+  fun `classic abstention plus confident neural applies the neural vote`() {
+    // Blank page: no text, the classic pipeline abstains.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertEquals(0, classic.rotationDegrees)
+    assertTrue(classic.orientationReason != "upright")
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(90, 0.95f) }
+    )
+    assertEquals(90, got.rotationDegrees)
+    assertEquals("neural", got.orientationSource)
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(0.95, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
+  fun `classic abstention plus weak neural preserves the original`() {
+    // Below ORIENTATION_NEURAL_THRESHOLD the lone neural vote is not
+    // evidence: neural-first at 0.30 would apply it.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertEquals(0, classic.rotationDegrees)
+    assertTrue(classic.orientationReason != "upright")
+    val got = AutoCorrect.correct(
+      px, w, h,
+      orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(90, 0.50f) }
+    )
+    assertEquals(0, got.rotationDegrees)
+    assertEquals("none", got.orientationSource)
+    assertNull(got.orientationModelId)
+    // Consulted but outvoted by the threshold: probability recorded.
+    assertTrue(got.orientationNeuralConsulted)
+    assertEquals(0.50, got.orientationNeuralProbability!!, 1e-6)
+  }
+
+  @Test
+  fun `unconsulted result records no neural provenance`() {
+    val (px, w, h) = pageWithQuad()
+    val got = AutoCorrect.correct(px, w, h)
+    assertFalse(got.orientationNeuralConsulted)
+    assertNull(got.orientationNeuralProbability)
+    val summary = AutoCorrect.describe(got)
+    assertTrue(summary, summary.contains("orientationNeuralConsulted=false"))
   }
 
   @Test

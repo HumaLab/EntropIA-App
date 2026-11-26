@@ -58,15 +58,16 @@ object AutoCorrect {
   const val MEASURE_LONG_EDGE = 800
 
   /**
-   * T5 S5 (D5, D7): neural orientation gate. A neural guess wins only
-   * when its max-probability reaches this threshold (phase-0 eval on the
-   * warped crop: threshold 0.30 keeps accuracy 0.991 at 0.883 coverage;
-   * below it the model is guessing on synthetic pages). Under the
-   * threshold the classic pipeline decides exactly as today (D7:
-   * selective activation — neural first where it wins, classic first
-   * where it wins).
+   * T5 S5 (D5, D7): neural orientation gate for the agreement policy.
+   * The neural vote applies on its own only when the classic pipeline
+   * abstains AND the max-probability reaches this threshold; when both
+   * engines pronounce, they must agree (disagreement preserves the
+   * original, S6). True-probability regime (raw `fetch_name_0` output
+   * already sums to 1.0): 0.90 keeps every correct real-photo vote
+   * (min 0.921 on the abstain case) while every wrong synthetic vote on
+   * a production-like input stays far below (max 0.462 on GT crops).
    */
-  const val ORIENTATION_NEURAL_THRESHOLD = 0.30f
+  const val ORIENTATION_NEURAL_THRESHOLD = 0.90f
 
   /** Quarter-turn corrections the neural/classic orientation may emit. */
   private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
@@ -127,6 +128,9 @@ object AutoCorrect {
       "orientationSource=${result.orientationSource} " +
       "orientationModelId=${result.orientationModelId ?: "-"} " +
       "orientationProbability=${result.orientationProbability} " +
+      "orientationNeuralConsulted=${result.orientationNeuralConsulted} " +
+      "orientationNeuralRotation=${result.orientationNeuralRotation} " +
+      "orientationNeuralProbability=${result.orientationNeuralProbability} " +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
       "appliedTrim=left=${a.left},top=${a.top},right=${a.right},bottom=${a.bottom}"
@@ -221,7 +225,20 @@ object AutoCorrect {
     val orientationModelVersion: String? = null,
     val orientationModelSha256: String? = null,
     /** Max-class probability when neural, classic |ascender score| when classic, 0 when none. */
-    val orientationProbability: Double = 0.0
+    val orientationProbability: Double = 0.0,
+    /**
+     * T8 S6 (D8): true when the neural model was consulted for this
+     * decision (model present and a warp to vote on), whatever the
+     * outcome; [orientationNeuralRotation]/[orientationNeuralProbability]
+     * are its raw vote (null when inference failed — the classifier
+     * itself never gates: it runs fully open and the agreement policy
+     * below owns the single threshold, so a low vote still counts as
+     * disagreement). Stay false/null without a model, so the model-less
+     * path is unchanged.
+     */
+    val orientationNeuralConsulted: Boolean = false,
+    val orientationNeuralRotation: Int? = null,
+    val orientationNeuralProbability: Double? = null
   )
 
   /**
@@ -349,11 +366,13 @@ object AutoCorrect {
       } else {
         PageOrientation.Result(0, 0.0, "no-warp", 1.0, 0.0)
       }
-      // T5 S5 (D5, D7): hybrid neural/classic orientation. The model
-      // predicts on the SAME warp input PageOrientation used above; a
-      // guess at or above ORIENTATION_NEURAL_THRESHOLD wins (source
-      // neural), anything weaker abstains and the classic pipeline
-      // decides exactly as today. Corners/quad logic is untouched (D6).
+      // T8 S5 (D5, D7): agreement policy. The model predicts on the SAME
+      // warp input PageOrientation used above. The neural vote applies
+      // only when the classic pipeline agrees with it, or when the
+      // classic pipeline abstains and the neural max-probability reaches
+      // ORIENTATION_NEURAL_THRESHOLD. A confident disagreement means the
+      // input is ambiguous, so the original is preserved (S6) instead of
+      // either rotation. Corners/quad logic is untouched (D6).
       val neuralGuess: OrientationGuess? = if (orientationModel != null && quad != null) {
         val modelInput: Warped? = if (orientWarped != null) orientWarped
         else if (warped != null) Warped(mp, mw, mh)
@@ -374,10 +393,32 @@ object AutoCorrect {
       }
       val neuralRotation = neuralGuess?.rotationToApply?.takeIf { it in VALID_ROTATIONS }
       val neuralProbability = neuralGuess?.probability ?: 0f
+      // The classic pipeline pronounces unless its rotation stays 0 for
+      // a non-upright reason (abstention); "upright" with rotation 0 is
+      // a confident vote the neural model can agree with.
+      val classicPronounced = orientation.rotationDegrees != 0 || orientation.reason == "upright"
       // An invalid rotation never fires, even at high probability.
+      // Agreement first (either engine alone may err confidently); the
+      // threshold gates only the neural-alone abstain branch.
       val useNeural = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
-        neuralProbability >= ORIENTATION_NEURAL_THRESHOLD
-      val rotation = if (useNeural) neuralRotation!! else orientation.rotationDegrees
+        (neuralRotation == orientation.rotationDegrees && classicPronounced ||
+          !classicPronounced && neuralProbability >= ORIENTATION_NEURAL_THRESHOLD)
+      val rotation = when {
+        useNeural -> neuralRotation!!
+        // A neural vote that loses (disagreement with a pronounced
+        // classic vote, or below threshold on a classic abstention)
+        // preserves the original (S6): an abstention already carries
+        // rotation 0, a disagreement must not apply either rotation.
+        neuralRotation != null -> 0
+        // No neural vote at all: the classic pipeline decides exactly
+        // as today (no model == byte-identical classic).
+        else -> orientation.rotationDegrees
+      }
+      // Provenance (D8): consulted whenever a model and a warp input
+      // were present, whatever the vote; the raw vote otherwise.
+      val neuralConsulted = orientationModel != null && quad != null
+      val neuralRotationVoted = neuralGuess?.rotationToApply
+      val neuralProbabilityVoted = neuralGuess?.probability?.toDouble()
       // T5 S6 (D8) provenance for edit_state.edit_json.
       val orientationSource = when {
         useNeural -> "neural"
@@ -463,7 +504,7 @@ object AutoCorrect {
           valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim,
           orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
-          orientationProbability
+          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted
         )
       }
       if (quad != null) {
@@ -474,7 +515,7 @@ object AutoCorrect {
           quad, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO,
           orientationSource, orientationModelId, orientationModelVersion, orientationModelSha256,
-          orientationProbability
+          orientationProbability, neuralConsulted, neuralRotationVoted, neuralProbabilityVoted
         )
       }
       // R9b S9d + R9d: no quad means no warp, hence no orientation

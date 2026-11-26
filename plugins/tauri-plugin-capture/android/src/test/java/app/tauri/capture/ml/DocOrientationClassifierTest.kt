@@ -180,6 +180,32 @@ class DocOrientationClassifierTest {
   }
 
   @Test
+  fun `probabilities pass through when they already sum to one`() {
+    // The published fetch_name_0 output: non-negative, sums to 1.
+    val raw = floatArrayOf(0.036f, 0.904f, 0.034f, 0.026f)
+    assertArrayEquals(raw, DocOrientationClassifier.probabilitiesFromOutput(raw), 0.0f)
+  }
+
+  @Test
+  fun `logits fall back to softmax`() {
+    // Bare logits (negative entries): softmax([2, 1, 0, -1]).
+    val got = DocOrientationClassifier.probabilitiesFromOutput(floatArrayOf(2f, 1f, 0f, -1f))
+    assertEquals(1.0f, got.sum(), 1e-6f)
+    assertEquals(0.6439f, got[0], 1e-4f)
+    assertEquals(0.2369f, got[1], 1e-4f)
+    assertEquals(0.0871f, got[2], 1e-4f)
+    assertEquals(0.0321f, got[3], 1e-4f)
+  }
+
+  @Test
+  fun `off-sum non-negative output falls back to softmax`() {
+    // Non-negative but not a distribution (e.g. scaled scores).
+    val got = DocOrientationClassifier.probabilitiesFromOutput(floatArrayOf(2f, 1f, 1f, 0f))
+    assertEquals(1.0f, got.sum(), 1e-6f)
+    assertTrue(got[0] > got[1])
+  }
+
+  @Test
   fun `predict without a model file abstains with null, never throws`() {
     val missing = File.createTempFile("missing-ori", ".onnx").also { it.delete() }
     val clf = DocOrientationClassifier(
@@ -194,9 +220,13 @@ class DocOrientationClassifierTest {
   }
 
   @Test
-  fun `default threshold equals the neural gate`() {
-    // R3-002: the constructor threshold defaults to the gate AutoCorrect
-    // applies, so predict and the caller abstain on the same boundary.
+  fun `default threshold is fully open, AutoCorrect owns the gate`() {
+    // T8 S5: predict runs fully open by default so a low vote still
+    // reaches AutoCorrect and counts as disagreement; the single
+    // operative gate (ORIENTATION_NEURAL_THRESHOLD) lives in the
+    // agreement policy. A classifier-level default gate would blind the
+    // disagreement check (e.g. correct 0.88 votes contradicting a wrong
+    // classic vote would vanish and the classic error would apply).
     val missing = File.createTempFile("missing-thr", ".onnx").also { it.delete() }
     val clf = DocOrientationClassifier(
       modelFile = missing,
@@ -204,14 +234,14 @@ class DocOrientationClassifierTest {
       modelVersion = "7330ab7",
       modelSha256 = "00".repeat(32)
     )
-    assertEquals(AutoCorrect.ORIENTATION_NEURAL_THRESHOLD, clf.threshold)
+    assertEquals(0.0f, clf.threshold)
   }
 
   @Test
   fun `predict applies its threshold`() {
     // R3-002: predict returns null below its threshold. Gated: with a
     // fully open threshold the eval pages classify, with threshold 1.0
-    // (above every max-class probability ~0.45) they abstain.
+    // (above every max-class probability ~0.93) they abstain.
     val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
     Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
     val model = File(modelsDir, "pp-lcnet-doc-ori/inference.onnx")
@@ -243,6 +273,44 @@ class DocOrientationClassifierTest {
     OnnxEngine.releaseAll()
   }
 
+  @Test
+  fun `probs equal the raw model output, not a double softmax`() {
+    // The PP-LCNet_x1_0_doc_ori ONNX output `fetch_name_0` is ALREADY a
+    // softmax probability vector (rows sum to 1.0, clear pages peak
+    // above 0.8). The classifier must pass it through unchanged: a
+    // second softmax compresses the peak to ~0.45 and makes the
+    // production threshold meaningless. Gated: needs ENTROPIA_ML_MODELS.
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val model = File(modelsDir, "pp-lcnet-doc-ori/inference.onnx")
+    Assume.assumeTrue("missing $model", model.isFile)
+    val img = File(modelsDir, "../eval/images/s055.png")
+    Assume.assumeTrue("missing $img", img.isFile)
+    val (argb, w, h) = readPng(img) ?: throw AssertionError("cannot decode $img")
+    val clf = DocOrientationClassifier(
+      modelFile = model,
+      modelId = "pp-lcnet-doc-ori",
+      modelVersion = "7330ab7",
+      modelSha256 = sha256Hex(model),
+      threshold = 0.0f
+    )
+    val guess = clf.predict(argb, w, h)
+      ?: throw AssertionError("classifier abstained on s055")
+    val sum = guess.probs.sum()
+    assertEquals("probs must sum to 1.0, got ${guess.probs.toList()}", 1.0f, sum, 1e-3f)
+    val max = guess.probs.maxOrNull() ?: 0f
+    assertTrue("clear page must peak above 0.8, got ${guess.probs.toList()}", max > 0.8f)
+    // Raw-output parity: the classifier output must match the model
+    // output read straight from the session (no second softmax).
+    val raw = rawModelOutput(model, argb, w, h)
+      ?: throw AssertionError("raw inference failed on s055")
+    assertEquals(4, raw.size)
+    for (i in raw.indices) {
+      assertEquals("prob[$i]", raw[i], guess.probs[i], 1e-5f)
+    }
+    OnnxEngine.releaseAll()
+  }
+
   // ---- real inference (gated by ENTROPIA_ML_MODELS) ----
 
   @Test
@@ -258,13 +326,15 @@ class DocOrientationClassifierTest {
       modelSha256 = sha256Hex(model)
     )
     // (image, GT rotation-in-image, correction, python reference prob).
-    // Reference probs from the phase-0 desktop run (same weights).
+    // Reference probs from the desktop run (same weights): the model
+    // output is already a probability vector, so these are the raw
+    // max-class values, not a second softmax (~0.45 before the fix).
     data class OriCase(val id: String, val gt: Int, val wantRot: Int, val refProb: Float)
     val cases = listOf(
-      OriCase("s055", 90, 270, 0.4518f),
-      OriCase("s073", 180, 180, 0.4510f),
-      OriCase("s040", 270, 90, 0.4529f),
-      OriCase("s114", 0, 0, 0.4512f)
+      OriCase("s055", 90, 270, 0.9289f),
+      OriCase("s073", 180, 180, 0.9264f),
+      OriCase("s040", 270, 90, 0.9323f),
+      OriCase("s114", 0, 0, 0.9272f)
     )
     for ((id, gt, wantRot, refProb) in cases) {
       val img = File(modelsDir, "../eval/images/$id.png")
@@ -291,6 +361,28 @@ class DocOrientationClassifierTest {
   }
 
   // ---- helpers ----
+
+  /** Reads `fetch_name_0` straight from the ORT session (no softmax). */
+  private fun rawModelOutput(model: File, argb: IntArray, w: Int, h: Int): FloatArray? {
+    val input = DocOrientationClassifier.preprocess(argb, w, h)
+    // sha is irrelevant for the raw read; integrity is the classifier's job.
+    val out = OnnxEngine.infer(
+      modelId = "pp-lcnet-doc-ori-raw",
+      modelFile = model,
+      expectedSha256 = sha256Hex(model),
+      inputs = listOf(
+        OnnxEngine.TensorInput(
+          DocOrientationClassifier.INPUT_NAME, input,
+          longArrayOf(1L, 3L, DocOrientationClassifier.INPUT_SIZE.toLong(), DocOrientationClassifier.INPUT_SIZE.toLong())
+        )
+      ),
+      outputNames = listOf(DocOrientationClassifier.OUTPUT_NAME)
+    )
+    return when (out) {
+      is OnnxEngine.Outcome.Err -> null
+      is OnnxEngine.Outcome.Ok -> out.value.firstOrNull()?.data
+    }
+  }
 
   private fun sha256Hex(file: File): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
