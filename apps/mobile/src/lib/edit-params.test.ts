@@ -193,3 +193,29 @@ describe("editParamsToOptions", () => {
     expect(hasEdits({ ...emptyEditParams(), filter: "bw" })).toBe(true);
   });
 });
+
+describe("processing provenance (T6 S6)", () => {
+  const provenance = {
+    orientation: { source: "neural", model: "pp-lcnet-doc-ori", version: "7330ab7", sha256: "af9a", probability: 0.91 },
+  };
+
+  it("survives a parse and serialize round trip, so a later manual edit keeps it", () => {
+    const raw = JSON.stringify({ ...JSON.parse(serializeEditParams(emptyEditParams())), auto: true, processing: provenance });
+    const parsed = parseEditParams(raw);
+    expect(parsed.processing).toEqual(provenance);
+    const edited = { ...parsed, quarterTurns: 1 as const, auto: false };
+    expect(JSON.parse(serializeEditParams(edited)).processing).toEqual(provenance);
+  });
+
+  it("is omitted when absent, leaving the serialized params unchanged", () => {
+    const json = serializeEditParams(emptyEditParams());
+    expect(JSON.parse(json)).not.toHaveProperty("processing");
+    expect(parseEditParams(json).processing).toBeUndefined();
+  });
+
+  it("ignores a non-object processing value", () => {
+    const raw = JSON.stringify({ processing: "neural" });
+    expect(parseEditParams(raw).processing).toBeUndefined();
+    expect(parseEditParams(JSON.stringify({ processing: [1] })).processing).toBeUndefined();
+  });
+});

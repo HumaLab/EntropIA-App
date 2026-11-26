@@ -2,9 +2,10 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    AutoCorrectResult, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad, EditedPhoto,
-    LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result,
-    StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    AutoCorrectResult, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
+    EditFilter, EditQuad, EditedPhoto, LocationPermission, ModelEntry, ModelsUsage, RecoveryEntry,
+    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
+    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -141,11 +142,37 @@ impl<R: Runtime> Capture<R> {
         &self,
         _path: &str,
         _job_key: Option<String>,
+        _ml_mode: Option<String>,
+        _ml_doc_orientation: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         Self::unsupported().await
     }
 
     pub async fn cancel_auto_correct(&self, _job_key: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn list_models(&self) -> Result<Vec<ModelEntry>> {
+        Self::unsupported().await
+    }
+
+    pub async fn download_model(&self, _id: &str) -> Result<DownloadOutcome> {
+        Self::unsupported().await
+    }
+
+    pub async fn cancel_model_download(&self, _id: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    pub async fn delete_model(&self, _id: &str) -> Result<DeleteReport> {
+        Self::unsupported().await
+    }
+
+    pub async fn install_model_from_file(&self, _id: &str) -> Result<DownloadOutcome> {
+        Self::unsupported().await
+    }
+
+    pub async fn models_usage(&self) -> Result<ModelsUsage> {
         Self::unsupported().await
     }
 

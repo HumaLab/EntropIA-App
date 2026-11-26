@@ -13,6 +13,7 @@
     loadFichaDefaultsForm,
     loadGpsEnabled,
     loadLanguage,
+    loadMlSettings,
     nextFormulaVersion,
     parseLanguage,
     saveAutoCorrectDocuments,
@@ -20,9 +21,14 @@
     saveConsentFormula,
     saveFichaDefaultsForm,
     saveGpsEnabled,
+    saveMlDocOrientation,
+    saveMlMode,
     type FichaDefaultsForm,
+    type MlMode,
   } from "./settings";
   import { resolveGpsToggleAfterPermission } from "./gps";
+  import ModelsScreen from "./ModelsScreen.svelte";
+  import { downloadModel, formatModelBytes, isModelUsable, listModels, modelsUsage, ORIENTATION_MODEL_ID } from "./models";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
@@ -62,19 +68,30 @@
   let languageBusy = $state(false);
   let languageSaved = $state(false);
 
+  // T6 S7 phase-1c neural processing: mode + per-feature toggle.
+  let mlMode = $state<MlMode>("classic");
+  let mlDocOrientation = $state(true);
+  let mlBusy = $state(false);
+  let mlError = $state<string | null>(null);
+  // Models sub-screen (in-settings view, like the editor sheets).
+  let modelsOpen = $state(false);
+  let modelsProbe = $state<{ installed: number; total: number; usage: number | null } | null>(null);
+  let orientationInstalled = $state(true);
+
   let appVersion = $state("…");
 
   async function load(): Promise<void> {
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, version] =
+      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, version] =
         await Promise.all([
           loadConsentFormula(),
           loadFichaDefaultsForm(),
           loadGpsEnabled(),
           loadAutoCorrectSettings(),
           loadLanguage(),
+          loadMlSettings(),
           getVersion().catch(() => "dev"),
         ]);
       formula = storedFormula.formula;
@@ -84,12 +101,37 @@
       gps = storedGps;
       autoDocs = storedAuto.documents;
       autoPhotos = storedAuto.photos;
+      mlMode = storedMl.mode;
+      mlDocOrientation = storedMl.docOrientation;
       language = parseLanguage(storedLang);
       appVersion = version;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
     } finally {
       loading = false;
+    }
+    // The models probe is native-only: a missing bridge (desktop, plain
+    // `vite dev`) leaves it null and hides the models entry, never the
+    // mode selector (the stored settings still apply on the phone).
+    try {
+      const entries = await listModels();
+      let usageBytes: number | null = null;
+      try {
+        usageBytes = (await modelsUsage()).bytes;
+      } catch {
+        usageBytes = null;
+      }
+      modelsProbe = {
+        installed: entries.filter(isModelUsable).length,
+        total: entries.length,
+        usage: usageBytes,
+      };
+      orientationInstalled = entries.some(
+        (entry) => entry.id === ORIENTATION_MODEL_ID && isModelUsable(entry),
+      );
+    } catch {
+      modelsProbe = null;
+      orientationInstalled = false;
     }
   }
 
@@ -188,6 +230,45 @@
     }
   }
 
+  async function switchMlMode(next: MlMode): Promise<void> {
+    if (mlBusy || next === mlMode) return;
+    mlBusy = true;
+    mlError = null;
+    try {
+      await saveMlMode(next);
+      mlMode = next;
+    } catch (failure) {
+      mlError = friendlyBackendError(failure, getLang());
+    } finally {
+      mlBusy = false;
+    }
+  }
+
+  async function toggleMlOrientation(): Promise<void> {
+    if (mlBusy) return;
+    mlBusy = true;
+    mlError = null;
+    try {
+      const next = !mlDocOrientation;
+      await saveMlDocOrientation(next);
+      mlDocOrientation = next;
+    } catch (failure) {
+      mlError = friendlyBackendError(failure, getLang());
+    } finally {
+      mlBusy = false;
+    }
+  }
+
+  /**
+   * T6 S7 gentle hint action: starts the orientation download without
+   * blocking and opens the Models screen, where the progress lives.
+   * Nothing is added to the capture screens.
+   */
+  function downloadOrientationModel(): void {
+    void downloadModel(ORIENTATION_MODEL_ID).catch(() => {});
+    modelsOpen = true;
+  }
+
   async function switchLanguage(next: Lang): Promise<void> {
     if (languageBusy || next === language) return;
     languageBusy = true;
@@ -210,7 +291,9 @@
 </script>
 
 <div class="settings">
-  {#if loading}
+  {#if modelsOpen}
+    <ModelsScreen onBack={() => (modelsOpen = false)} />
+  {:else if loading}
     <p class="loading" role="status">{s.loading}</p>
     <div class="skeleton" aria-hidden="true"></div>
   {:else if loadError}
@@ -351,6 +434,87 @@
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{autoError}</span>
         </div>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.processingTitle}>
+      <h3 class="eyebrow">{s.processingTitle}</h3>
+      <p class="hint">{s.processingHelp}</p>
+      <div class="seg" role="group" aria-label={s.processingTitle}>
+        <button
+          type="button"
+          aria-pressed={mlMode === "classic"}
+          onclick={() => void switchMlMode("classic")}
+          disabled={mlBusy}
+        >
+          {s.mlModeClassic}
+        </button>
+        <button
+          type="button"
+          aria-pressed={mlMode === "smart"}
+          onclick={() => void switchMlMode("smart")}
+          disabled={mlBusy}
+        >
+          {s.mlModeSmart}
+        </button>
+        <button
+          type="button"
+          aria-pressed={mlMode === "advanced"}
+          onclick={() => void switchMlMode("advanced")}
+          disabled={mlBusy}
+        >
+          {s.mlModeAdvanced}
+        </button>
+      </div>
+      <p class="hint">
+        {mlMode === "smart"
+          ? s.mlModeSmartHelp
+          : mlMode === "advanced"
+            ? s.mlModeAdvancedHelp
+            : s.mlModeClassicHelp}
+      </p>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.mlOrientationLabel}</strong>
+          <small>{s.mlOrientationHelp}</small>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={mlDocOrientation}
+          disabled={mlBusy}
+          onchange={() => void toggleMlOrientation()}
+          aria-label={s.mlOrientationLabel}
+        />
+      </label>
+      {#if mlError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{mlError}</span>
+        </div>
+      {/if}
+      {#if mlMode === "smart" && !orientationInstalled && modelsProbe !== null}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{s.modelsHintSmart}</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => downloadOrientationModel()}
+        >
+          {s.modelDownload}
+        </button>
+      {/if}
+      {#if modelsProbe !== null}
+        <button
+          type="button"
+          class="btn btn-ghost"
+          onclick={() => (modelsOpen = true)}
+        >
+          {s.modelsManage}
+          {#if modelsProbe.usage !== null}
+            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsProbe.usage)}</span>
+          {/if}
+        </button>
       {/if}
     </section>
 

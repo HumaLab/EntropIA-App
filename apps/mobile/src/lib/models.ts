@@ -1,0 +1,129 @@
+/**
+ * T6 S7 phase-1c model management (facade over the capture plugin model
+ * commands + pure formatting helpers). Downloads only happen on explicit
+ * user action, never automatically; without models the app behaves like
+ * today (classic mode).
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+
+/** Catalog id of the page-orientation model (mirrors NeuralSettings). */
+export const ORIENTATION_MODEL_ID = "pp-lcnet-doc-ori";
+
+/** Integrity state of one catalog model on disk (mirrors ModelStatus). */
+export type ModelStatus = "installed" | "partial" | "notInstalled" | "corrupt";
+
+export interface ModelFileInfo {
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+export type ModelTier = "intelligent" | "advanced";
+
+/** One catalog entry with its on-disk state (from `list_models`). */
+export interface ModelInfo {
+  id: string;
+  version: string;
+  task: string;
+  displayName: string;
+  tier: ModelTier;
+  format: string;
+  license: string;
+  licenseUrl: string;
+  sourceUrl: string;
+  files: ModelFileInfo[];
+  status: ModelStatus;
+  bytesDone: number;
+  totalBytes: number;
+}
+
+/** Outcome of `download_model` / `install_model_from_file`. */
+export type DownloadStatus = "installed" | "cancelled" | "failed" | "checksumMismatch";
+
+export interface DownloadOutcome {
+  status: DownloadStatus;
+  reason?: string | null;
+  bytesDone?: number | null;
+}
+
+export interface DeleteOutcome {
+  deleted: boolean;
+}
+
+export interface ModelsUsage {
+  bytes: number;
+}
+
+/** Human size: `512 B`, `2.0 KB`, `6.5 MB`. Never negative or NaN. */
+export function formatModelBytes(bytes: number): string {
+  const safe = typeof bytes === "number" && Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
+  if (safe < 1024) return `${Math.floor(safe)} B`;
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`;
+  return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Download progress 0..1 from a `list_models` entry: installed reads 1,
+ * a partial download reads done/total, anything else reads 0.
+ */
+export function downloadFraction(info: ModelInfo): number {
+  if (info.status === "installed") return 1;
+  if (info.status !== "partial") return 0;
+  if (!(info.totalBytes > 0)) return 0;
+  const fraction = info.bytesDone / info.totalBytes;
+  if (!Number.isFinite(fraction)) return 0;
+  return Math.min(1, Math.max(0, fraction));
+}
+
+/** Only an installed (verified) model may feed inference. */
+export function isModelUsable(info: ModelInfo): boolean {
+  return info.status === "installed";
+}
+
+/** Raw catalog entries with status (`plugin:capture|list_models`). */
+export async function listModels(): Promise<ModelInfo[]> {
+  const raw = await invoke<{ models?: ModelInfo[] } | ModelInfo[]>(
+    "plugin:capture|list_models",
+    {},
+  );
+  if (Array.isArray(raw)) return raw;
+  return raw?.models ?? [];
+}
+
+/**
+ * Starts (or resumes) the download of one model on a background thread
+ * and resolves when it settles (installed, cancelled or failed).
+ * Progress is pollable through {@link listModels} while it runs
+ * (a `partial` entry carries `bytesDone`/`totalBytes`).
+ */
+export function downloadModel(id: string): Promise<DownloadOutcome> {
+  return invoke<DownloadOutcome>("plugin:capture|download_model", { id });
+}
+
+/** Cancels a running `download_model` job (best-effort). */
+export function cancelModelDownload(id: string): Promise<void> {
+  return invoke<void>("plugin:capture|cancel_model_download", { id });
+}
+
+/** Deletes every installed file of one model (`{deleted}`). */
+export function deleteModel(id: string): Promise<DeleteOutcome> {
+  return invoke<DeleteOutcome>("plugin:capture|delete_model", { id });
+}
+
+/**
+ * Installs one model from a user-picked file through SAF
+ * (`ACTION_OPEN_DOCUMENT`, mirroring save/export): the picker opens,
+ * the chosen stream must match the catalog sha256 exactly, otherwise
+ * the install reports `checksumMismatch`. No network involved (D11).
+ */
+export function installModelFromFile(id: string): Promise<DownloadOutcome> {
+  return invoke<DownloadOutcome>("plugin:capture|install_model_from_file", { id });
+}
+
+/** Total bytes under the model store, including partial downloads. */
+export async function modelsUsage(): Promise<ModelsUsage> {
+  const raw = await invoke<{ bytes?: number } | number>("plugin:capture|models_usage", {});
+  if (typeof raw === "number") return { bytes: raw };
+  return { bytes: raw?.bytes ?? 0 };
+}

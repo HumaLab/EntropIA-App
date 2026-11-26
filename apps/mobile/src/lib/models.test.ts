@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  downloadFraction,
+  formatModelBytes,
+  isModelUsable,
+  type ModelInfo,
+} from "./models";
+
+function model(overrides: Partial<ModelInfo> = {}): ModelInfo {
+  return {
+    id: "pp-lcnet-doc-ori",
+    version: "7330ab7",
+    task: "doc-orientation",
+    displayName: "Orientación de páginas",
+    tier: "intelligent",
+    format: "onnx",
+    license: "Apache-2.0",
+    licenseUrl: "https://example.invalid/license",
+    sourceUrl: "https://example.invalid/model",
+    files: [{ name: "inference.onnx", bytes: 6788069, sha256: "x" }],
+    status: "notInstalled",
+    bytesDone: 0,
+    totalBytes: 6788069,
+    ...overrides,
+  };
+}
+
+describe("formatModelBytes", () => {
+  it("formats bytes, kilobytes and megabytes with one decimal", () => {
+    expect(formatModelBytes(0)).toBe("0 B");
+    expect(formatModelBytes(512)).toBe("512 B");
+    expect(formatModelBytes(2048)).toBe("2.0 KB");
+    expect(formatModelBytes(6788069)).toBe("6.5 MB");
+    expect(formatModelBytes(2313101)).toBe("2.2 MB");
+  });
+
+  it("never shows a negative or NaN size", () => {
+    expect(formatModelBytes(-10)).toBe("0 B");
+    expect(formatModelBytes(Number.NaN)).toBe("0 B");
+  });
+});
+
+describe("downloadFraction", () => {
+  it("is 1 for an installed model and 0 when nothing arrived", () => {
+    expect(downloadFraction(model({ status: "installed" }))).toBe(1);
+    expect(downloadFraction(model({ status: "notInstalled" }))).toBe(0);
+  });
+
+  it("reports done over total for a partial download", () => {
+    expect(
+      downloadFraction(model({ status: "partial", bytesDone: 3394034, totalBytes: 6788069 })),
+    ).toBeCloseTo(0.5, 2);
+  });
+
+  it("clamps outside 0..1 and guards a zero total", () => {
+    expect(downloadFraction(model({ status: "partial", bytesDone: -5, totalBytes: 100 }))).toBe(0);
+    expect(downloadFraction(model({ status: "partial", bytesDone: 200, totalBytes: 100 }))).toBe(1);
+    expect(downloadFraction(model({ status: "partial", bytesDone: 10, totalBytes: 0 }))).toBe(0);
+  });
+});
+
+describe("isModelUsable", () => {
+  it("only an installed model is usable for inference", () => {
+    expect(isModelUsable(model({ status: "installed" }))).toBe(true);
+    expect(isModelUsable(model({ status: "partial" }))).toBe(false);
+    expect(isModelUsable(model({ status: "notInstalled" }))).toBe(false);
+    expect(isModelUsable(model({ status: "corrupt" }))).toBe(false);
+  });
+});

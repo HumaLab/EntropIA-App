@@ -164,9 +164,9 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 | Fase | Contenido | Criterio para integrarlo | Estado |
 |---|---|---|---|
 | 0 | Auditoría, inventario, benchmark de escritorio, evaluación sintética | — | Hecha (falta el teléfono) |
-| 1a | Catálogo y gestor de modelos: descarga reanudable y cancelable, sha256, borrado, espacio, instalación desde archivo | Tests JVM | En curso |
-| 1b | Motor ORT con carga diferida y liberación; clasificador PP-LCNet; integración en `AutoCorrect` con procedencia | Igualar o superar al clásico en la evaluación; prueba en el teléfono | En curso |
-| 1c | Modos Clásica, Inteligente y Avanzada; pantalla de modelos en Ajustes | Sin cambios en la pantalla de captura | Pendiente |
+| 1a | Catálogo y gestor de modelos: descarga reanudable y cancelable, sha256, borrado, espacio, instalación desde archivo | Tests JVM | Hecha |
+| 1b | Motor ORT con carga diferida y liberación; clasificador PP-LCNet; integración en `AutoCorrect` con procedencia | Igualar o superar al clásico en la evaluación; prueba en el teléfono | Hecha en escritorio; falta el teléfono |
+| 1c | Modos Clásica, Inteligente y Avanzada; pantalla de modelos en Ajustes | Sin cambios en la pantalla de captura | Hecha; falta el teléfono |
 | 1d | DocQuad como respaldo (H2) en el editor de esquinas | Ganancia en 30 a 50 fotos reales de archivo | En espera de fotos |
 | 2 | OCR con PP-OCRv6 tiny en una versión derivada (texto con cajas) | CER en español mejor que v5 latin en el mismo conjunto | Pendiente |
 | 3 | PP-DocLayout-S (convertido) y textline_ori | mAP en diarios y expedientes; tiempo | Pendiente |
@@ -174,6 +174,24 @@ Conjunto: 120 fotos **sintéticas** con verdad exacta (diario a varias columnas,
 | 5 | Silero VAD: marcadores sugeridos; RNNoise solo para una copia de escucha | Falsos marcadores por hora | Pendiente |
 | 6 | Whisper y diarización como descargas del modo Avanzado | WER y DER en entrevistas en español; RAM y temperatura en 2 h | Pendiente |
 
+### Fase 1 implementada
+
+- **Ajustes** (`ml.mode`, `ml.docOrientation`):
+  - `ml.mode` vale `classic` (por defecto, igual que hoy), `smart` o `advanced`.
+  - Lo automático o manual sigue siendo el interruptor existente `autocorrect.documents`.
+- **Comandos del plugin:** `list_models`, `download_model`, `cancel_model_download`, `delete_model`, `install_model_from_file` (SAF, sin red) y `models_usage`.
+- **Modelos:**
+  - se guardan en `noBackupFilesDir/models/<id>/<versión>/`;
+  - el sha256 se verifica antes de habilitarlos y otra vez al abrir la sesión;
+  - las sesiones se liberan tras un tiempo sin uso.
+- **Procedencia:**
+  - va en `edit_state.edit_json.processing.orientation`, con fuente, modelo, versión, sha256 y probabilidad;
+  - sobrevive a una edición manual posterior;
+  - `edit_state` es local al teléfono, así que `package-v1` no cambia y Lite y Pro siguen importando igual.
+- **Pantallas:** ninguna pantalla de captura cambió. Los modos y la pantalla «Modelos» viven en Ajustes.
+- **Avisos de la revisión:** el redimensionado de Kotlin ahora reproduce el `BILINEAR` de Pillow. La diferencia de probabilidad contra Python en las 4 páginas de control bajó de 0,0029 a 0,0000.
+
 ## 8. Registro de cambios de este documento
 
 - 2026-11-26: versión inicial (fase 0).
+- 2026-11-26: fase 1 (1a, 1b y 1c) implementada y probada en escritorio; revisión nativa aprobada.

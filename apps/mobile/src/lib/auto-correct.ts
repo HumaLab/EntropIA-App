@@ -32,7 +32,8 @@ import {
 } from "./capture";
 import { clampCropRect, defaultFullCrop } from "./crop-box";
 import { defaultInsetQuad, pointsFromEditQuad } from "./quad-editor";
-import { loadAutoCorrectSettings, loadGpsEnabled, type AutoCorrectSettings } from "./settings";
+import { loadAutoCorrectSettings, loadGpsEnabled, loadMlSettings } from "./settings";
+import type { AutoCorrectSettings, MlSettings } from "./settings";
 import { clampStraightenAngle } from "./straighten-dial";
 import {
   addEdited,
@@ -70,6 +71,19 @@ export interface NativeAutoCorrect {
   rotationDegrees?: number;
   /** R9d |ascender score| for the decision log (0 when gated). */
   orientationConfidence?: number;
+  /**
+   * T6 S7/D8 phase-1c orientation provenance: which engine decided the
+   * rotation (`"neural" | "classic" | "none"`, absent on old
+   * natives), plus the model id/version/sha256 and the max-class
+   * probability when the neural model decided. Stored in
+   * `edit_state.edit_json` under `processing.orientation` (phone-local,
+   * never exported).
+   */
+  orientationSource?: string | null;
+  orientationModelId?: string | null;
+  orientationModelVersion?: string | null;
+  orientationModelSha256?: string | null;
+  orientationProbability?: number | null;
 }
 
 export type AutoCorrectTarget =
@@ -85,9 +99,16 @@ export type AutoCorrectStatus = "working" | "done";
  */
 export const autoCorrectStatuses = new SvelteMap<string, AutoCorrectStatus>();
 
+export interface MlOrientationRequest {
+  mode: string;
+  docOrientation: boolean;
+}
+
 export interface AutoCorrectDeps {
   loadSettings?: () => Promise<AutoCorrectSettings>;
-  correctFn?: (path: string, jobKey: string) => Promise<NativeAutoCorrect>;
+  /** T6 S7 phase-1c: the effective ml mode travels to the native job. */
+  loadMlSettings?: () => Promise<MlSettings>;
+  correctFn?: (path: string, jobKey: string, ml?: MlOrientationRequest) => Promise<NativeAutoCorrect>;
   editFn?: (src: string, options: EditOptions, gps: boolean) => Promise<EditedPhoto>;
   loadGps?: () => Promise<boolean>;
   persistEdited?: (target: AutoCorrectTarget, editedPath: string) => Promise<void>;
@@ -265,6 +286,54 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
   return { ...base, quarterTurns, straighten, auto: true };
 }
 
+/** T6 S7/D8 phase-1c orientation provenance stored in `edit_state`. */
+export interface OrientationProvenance {
+  source: string;
+  model?: string;
+  version?: string;
+  sha256?: string;
+  probability: number;
+}
+
+/**
+ * Merges the native orientation provenance into stored edit params
+ * under `processing.orientation`, e.g.
+ * `{"processing":{"orientation":{"source":"neural",
+ * "model":"pp-lcnet-doc-ori","version":"7330ab7",
+ * "sha256":"…","probability":0.91}}}`.
+ * The edit params survive untouched; the lenient `parseEditParams`
+ * keeps ignoring the extra key, and `edit_state` never travels in
+ * the export package (phone-local, like every other edit param).
+ */
+export function withOrientationProvenance(
+  paramsJson: string,
+  native: NativeAutoCorrect,
+): string {
+  let params: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(paramsJson);
+    params =
+      typeof parsed === "object" && parsed !== null
+        ? (parsed as Record<string, unknown>)
+        : {};
+  } catch {
+    params = {};
+  }
+  const orientation: Record<string, unknown> = {
+    source: native.orientationSource ?? "none",
+    probability: normalizeProbability(native.orientationProbability),
+  };
+  if (native.orientationModelId != null) orientation.model = native.orientationModelId;
+  if (native.orientationModelVersion != null) orientation.version = native.orientationModelVersion;
+  if (native.orientationModelSha256 != null) orientation.sha256 = native.orientationModelSha256;
+  params.processing = { orientation };
+  return JSON.stringify(params);
+}
+
+function normalizeProbability(value: number | null | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 async function defaultPersistEdited(target: AutoCorrectTarget, editedPath: string): Promise<void> {
   if (target.kind === "document") {
     await addEdited(target.pageId, editedPath, "original");
@@ -307,7 +376,12 @@ export async function enqueueAutoCorrect(
       return;
     }
     const correctFn = deps.correctFn ?? autoCorrectPhoto;
-    const native = await correctFn(originalPath, targetId);
+    const loadMl = deps.loadMlSettings ?? loadMlSettings;
+    const ml = await loadMl().catch(() => ({ mode: "classic", docOrientation: true }) as MlSettings);
+    const native = await correctFn(originalPath, targetId, {
+      mode: ml.mode,
+      docOrientation: ml.docOrientation,
+    });
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;
@@ -341,7 +415,7 @@ export async function enqueueAutoCorrect(
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;
     }
-    await (deps.saveParams ?? setEditState)(targetId, serializeEditParams(params));
+    await (deps.saveParams ?? setEditState)(targetId, withOrientationProvenance(serializeEditParams(params), native));
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;

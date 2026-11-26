@@ -213,6 +213,109 @@ pub struct AutoCorrectResult {
     /// R9e |ascender score| for the decision log (0 when gated).
     #[serde(default)]
     pub orientation_confidence: f64,
+    /// T6 S7/D8 phase-1c orientation provenance (mirrors
+    /// `AutoCorrect.Result`): which engine decided (`"neural" |
+    /// "classic" | "none"`, missing on older natives), plus the
+    /// model id/version/sha256 and the max-class probability when the
+    /// neural model decided. The UI stores them in the phone-local
+    /// `edit_state.edit_json` under `processing.orientation`.
+    #[serde(default)]
+    pub orientation_source: Option<String>,
+    #[serde(default)]
+    pub orientation_model_id: Option<String>,
+    #[serde(default)]
+    pub orientation_model_version: Option<String>,
+    #[serde(default)]
+    pub orientation_model_sha256: Option<String>,
+    #[serde(default)]
+    pub orientation_probability: Option<f64>,
+}
+
+/// T6 S7 phase-1c download tier: which capture mode may pull the model
+/// (models are downloaded on demand, never bundled in the APK).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelTier {
+    Intelligent,
+    Advanced,
+}
+
+/// T6 S7 phase-1c on-disk integrity state of one catalog model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelStatus {
+    Installed,
+    Partial,
+    NotInstalled,
+    Corrupt,
+}
+
+/// T6 S7 phase-1c one downloadable weight file (pinned revision).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFileEntry {
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// T6 S7 phase-1c one catalog entry with its on-disk state, as
+/// returned by `list_models` (progress for a `partial` entry travels
+/// in `bytes_done`/`total_bytes`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelEntry {
+    pub id: String,
+    pub version: String,
+    pub task: String,
+    pub display_name: String,
+    pub tier: ModelTier,
+    pub format: String,
+    pub license: String,
+    pub license_url: String,
+    pub source_url: String,
+    pub files: Vec<ModelFileEntry>,
+    pub status: ModelStatus,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+}
+
+/// T6 S7 phase-1c download/install outcome (mirrors DownloadResult).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadStatus {
+    Installed,
+    Cancelled,
+    Failed,
+    ChecksumMismatch,
+}
+
+/// T6 S7 phase-1c outcome of `download_model` and
+/// `install_model_from_file`: `reason` carries the failure cause when
+/// `status` is `failed`; `bytes_done` how far a cancelled download got.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadOutcome {
+    pub status: DownloadStatus,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub bytes_done: Option<u64>,
+}
+
+/// T6 S7 phase-1c outcome of `delete_model`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteReport {
+    pub deleted: bool,
+}
+
+/// T6 S7 phase-1c outcome of `models_usage`: total bytes under the
+/// model store, including partial downloads and old versions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsUsage {
+    pub bytes: u64,
 }
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
@@ -811,6 +914,106 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.rotation_degrees, 0);
         assert_eq!(legacy.orientation_confidence, 0.0);
+    }
+
+    #[test]
+    fn auto_correct_result_carries_neural_provenance() {
+        // T6 S7/D8 phase-1c: the orientation provenance survives the
+        // native bridge; older natives omit every new field (None).
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.85,"rotationDegrees":90,"orientationConfidence":0.28,"orientationSource":"neural","orientationModelId":"pp-lcnet-doc-ori","orientationModelVersion":"7330ab7","orientationModelSha256":"af9a","orientationProbability":0.91}"#,
+        )
+        .unwrap();
+        assert_eq!(result.orientation_source.as_deref(), Some("neural"));
+        assert_eq!(result.orientation_model_id.as_deref(), Some("pp-lcnet-doc-ori"));
+        assert_eq!(result.orientation_model_version.as_deref(), Some("7330ab7"));
+        assert_eq!(result.orientation_model_sha256.as_deref(), Some("af9a"));
+        assert_eq!(result.orientation_probability, Some(0.91));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["orientationSource"], "neural");
+        assert_eq!(value["orientationModelId"], "pp-lcnet-doc-ori");
+        assert_eq!(value["orientationProbability"], 0.91);
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0}"#)
+                .unwrap();
+        assert_eq!(legacy.orientation_source, None);
+        assert_eq!(legacy.orientation_model_id, None);
+        assert_eq!(legacy.orientation_probability, None);
+    }
+
+    #[test]
+    fn model_entry_round_trips_with_status_and_progress() {
+        // T6 S7: `list_models` entries carry the catalog data plus the
+        // on-disk status and the partial-download progress.
+        let entry: ModelEntry = serde_json::from_str(
+            r#"{"id":"pp-lcnet-doc-ori","version":"7330ab7","task":"doc-orientation","displayName":"Orientación de páginas","tier":"intelligent","format":"onnx","license":"Apache-2.0","licenseUrl":"https://example.invalid/l","sourceUrl":"https://example.invalid/s","files":[{"name":"inference.onnx","bytes":6788069,"sha256":"af9a"}],"status":"partial","bytesDone":1024,"totalBytes":6788069}"#,
+        )
+        .unwrap();
+        assert_eq!(entry.tier, ModelTier::Intelligent);
+        assert_eq!(entry.status, ModelStatus::Partial);
+        assert_eq!(entry.bytes_done, 1024);
+        assert_eq!(entry.total_bytes, 6_788_069);
+        let value = serde_json::to_value(&entry).unwrap();
+        assert_eq!(value["displayName"], "Orientación de páginas");
+        assert_eq!(value["status"], "partial");
+        assert_eq!(value["tier"], "intelligent");
+        let back: ModelEntry = serde_json::from_value(value).unwrap();
+        assert_eq!(back.files.len(), 1);
+        assert_eq!(back.files[0].name, "inference.onnx");
+    }
+
+    #[test]
+    fn download_outcome_carries_failure_reason() {
+        // T6 S7: cancelled/failed outcomes carry why (and how far the
+        // download got); installed carries neither.
+        let failed: DownloadOutcome = serde_json::from_str(
+            r#"{"status":"failed","reason":"http 404 for pp-lcnet-doc-ori/inference.onnx"}"#,
+        )
+        .unwrap();
+        assert_eq!(failed.status, DownloadStatus::Failed);
+        assert!(failed.reason.as_deref().unwrap().contains("404"));
+        let value = serde_json::to_value(&failed).unwrap();
+        assert_eq!(value["status"], "failed");
+        let cancelled: DownloadOutcome = serde_json::from_str(
+            r#"{"status":"cancelled","bytesDone":1024}"#,
+        )
+        .unwrap();
+        assert_eq!(cancelled.status, DownloadStatus::Cancelled);
+        assert_eq!(cancelled.bytes_done, Some(1024));
+        let installed: DownloadOutcome =
+            serde_json::from_str(r#"{"status":"installed"}"#).unwrap();
+        assert_eq!(installed.status, DownloadStatus::Installed);
+        assert_eq!(installed.reason, None);
+        let mismatch: DownloadOutcome =
+            serde_json::from_str(r#"{"status":"checksumMismatch"}"#).unwrap();
+        assert_eq!(mismatch.status, DownloadStatus::ChecksumMismatch);
+        let value = serde_json::to_value(&mismatch).unwrap();
+        assert_eq!(value["status"], "checksumMismatch");
+    }
+
+    #[test]
+    fn model_status_camel_case_values_match_the_kotlin_side() {
+        // The Kotlin side sends these exact strings in `list_models`.
+        assert_eq!(serde_json::to_value(ModelStatus::Installed).unwrap(), "installed");
+        assert_eq!(serde_json::to_value(ModelStatus::Partial).unwrap(), "partial");
+        assert_eq!(serde_json::to_value(ModelStatus::NotInstalled).unwrap(), "notInstalled");
+        assert_eq!(serde_json::to_value(ModelStatus::Corrupt).unwrap(), "corrupt");
+        let back: ModelStatus = serde_json::from_str("\"notInstalled\"").unwrap();
+        assert_eq!(back, ModelStatus::NotInstalled);
+    }
+
+    #[test]
+    fn delete_report_and_usage_round_trip() {
+        let deleted: DeleteReport =
+            serde_json::from_str(r#"{"deleted":true}"#).unwrap();
+        assert!(deleted.deleted);
+        let value = serde_json::to_value(&deleted).unwrap();
+        assert_eq!(value["deleted"], true);
+        let usage: ModelsUsage =
+            serde_json::from_str(r#"{"bytes":6788069}"#).unwrap();
+        assert_eq!(usage.bytes, 6_788_069);
+        let value = serde_json::to_value(&usage).unwrap();
+        assert_eq!(value["bytes"], 6_788_069);
     }
 
     #[test]

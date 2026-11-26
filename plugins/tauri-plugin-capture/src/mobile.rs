@@ -2,10 +2,11 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    AutoCorrectResult, CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad,
-    EditedPhoto, InputDevice, InputDeviceList, LocationPermission, RecoveryReport, RecordingInfo,
-    RecordingLevel, RecordingList, RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult,
-    TestSaveReport, ThumbnailInfo,
+    AutoCorrectResult, CaptureExt, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
+    EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList, LocationPermission,
+    ModelEntry, ModelsUsage, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
+    RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
+    ThumbnailInfo,
 };
 
 #[cfg(target_os = "android")]
@@ -238,16 +239,62 @@ impl<R: Runtime> Capture<R> {
     /// S9d automatic capture correction: native-computed edit params
     /// (high-confidence quad, straightening, margin crop). `job_key`
     /// lets the UI cancel the job when its page/item is deleted.
+    /// T6 S7 phase-1c: `ml_mode`/`ml_doc_orientation` travel from
+    /// Settings like `gps_enabled` does; the native side gates the
+    /// neural orientation on them (classic default when missing).
     pub async fn auto_correct(
         &self,
         path: &str,
         job_key: Option<String>,
+        ml_mode: Option<String>,
+        ml_doc_orientation: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         self.invoke(
             "autoCorrect",
-            serde_json::json!({ "path": path, "jobKey": job_key }),
+            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation }),
         )
         .await
+    }
+
+    /// T6 S7 phase-1c catalog entries with on-disk status and progress.
+    pub async fn list_models(&self) -> Result<Vec<ModelEntry>> {
+        let list: crate::ModelList = self.invoke("listModels", serde_json::json!({})).await?;
+        Ok(list.models)
+    }
+
+    /// T6 S7 phase-1c: starts (or resumes) one model download off the
+    /// main thread; resolves when it settles (progress pollable via
+    /// `list_models`).
+    pub async fn download_model(&self, id: &str) -> Result<DownloadOutcome> {
+        self.invoke("downloadModel", serde_json::json!({ "id": id }))
+            .await
+    }
+
+    /// T6 S7 phase-1c: cancels a running `download_model` job.
+    pub async fn cancel_model_download(&self, id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("cancelModelDownload", serde_json::json!({ "id": id }))
+            .await?;
+        Ok(())
+    }
+
+    /// T6 S7 phase-1c: deletes every installed file of one model.
+    pub async fn delete_model(&self, id: &str) -> Result<DeleteReport> {
+        self.invoke("deleteModel", serde_json::json!({ "id": id }))
+            .await
+    }
+
+    /// T6 S7 phase-1c: installs one model from a user-picked file
+    /// through SAF (`ACTION_OPEN_DOCUMENT`); the stream must match the
+    /// catalog sha256 exactly.
+    pub async fn install_model_from_file(&self, id: &str) -> Result<DownloadOutcome> {
+        self.invoke("installModelFromFile", serde_json::json!({ "id": id }))
+            .await
+    }
+
+    /// T6 S7 phase-1c: total bytes under the model store.
+    pub async fn models_usage(&self) -> Result<ModelsUsage> {
+        self.invoke("modelsUsage", serde_json::json!({})).await
     }
 
     /// S9d drops a pending/running `auto_correct` job (best-effort).

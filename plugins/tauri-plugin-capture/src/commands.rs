@@ -1,10 +1,10 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    AutoCorrectResult, CaptureExt, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditQuad,
-    EditedPhoto, InputDevice, LocationPermission, RecoveryReport, RecordingInfo, RecordingLevel,
-    RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
-    ThumbnailInfo,
+    AutoCorrectResult, CaptureExt, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
+    EditFilter, EditQuad, EditedPhoto, InputDevice, LocationPermission, ModelEntry, ModelsUsage,
+    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
+    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
@@ -201,15 +201,78 @@ pub(crate) async fn suggest_corners<R: Runtime>(
 /// (high-confidence quad, straightening angle, margin crop) off the
 /// main thread. `job_key` lets the UI cancel the job when its page or
 /// item is deleted; the UI applies the result through the editor path.
+/// T6 S7 phase-1c: `ml_mode` (`"classic" | "smart" | "advanced"`,
+/// classic when missing) and `ml_doc_orientation` (true when missing)
+/// travel from Settings like `gps_enabled` does; the native side
+/// enables the neural orientation only when the mode, the toggle, the
+/// ORT runtime and the installed model all agree.
 #[command]
 pub(crate) async fn auto_correct<R: Runtime>(
     app: AppHandle<R>,
     path: String,
     job_key: Option<String>,
+    ml_mode: Option<String>,
+    ml_doc_orientation: Option<bool>,
 ) -> Result<AutoCorrectResult> {
-    app.capture().auto_correct(&path, job_key).await
+    app.capture()
+        .auto_correct(&path, job_key, ml_mode, ml_doc_orientation)
+        .await
 }
 
+/// T6 S7 phase-1c model management: catalog entries with on-disk
+/// status and partial-download progress, for the Models screen.
+#[command]
+pub(crate) async fn list_models<R: Runtime>(app: AppHandle<R>) -> Result<Vec<ModelEntry>> {
+    app.capture().list_models().await
+}
+
+/// T6 S7 phase-1c: starts (or resumes) the download of one model off
+/// the main thread and resolves when it settles; progress is pollable
+/// through `list_models` while it runs. Downloads only happen here,
+/// on explicit user action, never automatically.
+#[command]
+pub(crate) async fn download_model<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<DownloadOutcome> {
+    app.capture().download_model(&id).await
+}
+
+/// T6 S7 phase-1c: cancels a running `download_model` job (best-effort).
+#[command]
+pub(crate) async fn cancel_model_download<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<()> {
+    app.capture().cancel_model_download(&id).await
+}
+
+/// T6 S7 phase-1c: deletes every installed file of one model.
+#[command]
+pub(crate) async fn delete_model<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<DeleteReport> {
+    app.capture().delete_model(&id).await
+}
+
+/// T6 S7 phase-1c: installs one model from a user-picked file through
+/// SAF (`ACTION_OPEN_DOCUMENT`, mirroring save/export); the stream
+/// must match the catalog sha256 exactly (D11: no network involved).
+#[command]
+pub(crate) async fn install_model_from_file<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<DownloadOutcome> {
+    app.capture().install_model_from_file(&id).await
+}
+
+/// T6 S7 phase-1c: total bytes under the model store, including
+/// partial downloads and old versions.
+#[command]
+pub(crate) async fn models_usage<R: Runtime>(app: AppHandle<R>) -> Result<ModelsUsage> {
+    app.capture().models_usage().await
+}
 /// S9d drops a pending/running `auto_correct` job (page/item deleted).
 /// Best-effort: a late native result is ignored via the UI epoch guard.
 #[command]

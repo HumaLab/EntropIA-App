@@ -24,6 +24,12 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-suggest-corners`
 - `allow-auto-correct`
 - `allow-cancel-auto-correct`
+- `allow-list-models`
+- `allow-download-model`
+- `allow-cancel-model-download`
+- `allow-delete-model`
+- `allow-install-model-from-file`
+- `allow-models-usage`
 - `allow-share-export`
 - `allow-save-export`
 
@@ -84,6 +90,32 @@ Enables the cancel_auto_correct command without any pre-configured scope.
 <td>
 
 Denies the cancel_auto_correct command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-cancel-model-download`
+
+</td>
+<td>
+
+Enables the cancel_model_download command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-cancel-model-download`
+
+</td>
+<td>
+
+Denies the cancel_model_download command without any pre-configured scope.
 
 </td>
 </tr>
@@ -195,6 +227,58 @@ Denies the current_location command without any pre-configured scope.
 <tr>
 <td>
 
+`capture:allow-delete-model`
+
+</td>
+<td>
+
+Enables the delete_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-delete-model`
+
+</td>
+<td>
+
+Denies the delete_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-download-model`
+
+</td>
+<td>
+
+Enables the download_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-download-model`
+
+</td>
+<td>
+
+Denies the download_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `capture:allow-edit-photo`
 
 </td>
@@ -214,6 +298,32 @@ Enables the edit_photo command without any pre-configured scope.
 <td>
 
 Denies the edit_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-install-model-from-file`
+
+</td>
+<td>
+
+Enables the install_model_from_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-install-model-from-file`
+
+</td>
+<td>
+
+Denies the install_model_from_file command without any pre-configured scope.
 
 </td>
 </tr>
@@ -247,6 +357,32 @@ Denies the list_input_devices command without any pre-configured scope.
 <tr>
 <td>
 
+`capture:allow-list-models`
+
+</td>
+<td>
+
+Enables the list_models command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-list-models`
+
+</td>
+<td>
+
+Denies the list_models command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `capture:allow-list-recordings`
 
 </td>
@@ -266,6 +402,32 @@ Enables the list_recordings command without any pre-configured scope.
 <td>
 
 Denies the list_recordings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-models-usage`
+
+</td>
+<td>
+
+Enables the models_usage command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-models-usage`
+
+</td>
+<td>
+
+Denies the models_usage command without any pre-configured scope.
 
 </td>
 </tr>

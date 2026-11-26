@@ -1,0 +1,65 @@
+package app.tauri.capture.ml
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * T6 S7 phase-1c mode gate ([NeuralSettings], pure JVM): the neural
+ * orientation only runs when every gate holds — a neural mode, the
+ * per-feature toggle on, the ORT runtime packaged, and the model file
+ * installed and verified. Anything else behaves exactly like today
+ * (classic, null model).
+ */
+class NeuralSettingsTest {
+
+  @Test
+  fun `unknown blank and null modes fall back to classic`() {
+    assertEquals(NeuralSettings.MODE_CLASSIC, NeuralSettings.normalizeMode(null))
+    assertEquals(NeuralSettings.MODE_CLASSIC, NeuralSettings.normalizeMode(""))
+    assertEquals(NeuralSettings.MODE_CLASSIC, NeuralSettings.normalizeMode("  "))
+    assertEquals(NeuralSettings.MODE_CLASSIC, NeuralSettings.normalizeMode("turbo"))
+    assertEquals(NeuralSettings.MODE_CLASSIC, NeuralSettings.normalizeMode("CLASSIC "))
+  }
+
+  @Test
+  fun `smart and advanced survive normalization`() {
+    assertEquals(NeuralSettings.MODE_SMART, NeuralSettings.normalizeMode("smart"))
+    assertEquals(NeuralSettings.MODE_SMART, NeuralSettings.normalizeMode(" Smart "))
+    assertEquals(NeuralSettings.MODE_ADVANCED, NeuralSettings.normalizeMode("ADVANCED"))
+  }
+
+  @Test
+  fun `classic never uses the neural model`() {
+    assertFalse(NeuralSettings.shouldUseNeural("classic", true, true, true))
+    assertFalse(NeuralSettings.shouldUseNeural(null, true, true, true))
+    assertFalse(NeuralSettings.shouldUseNeural("turbo", true, true, true))
+  }
+
+  @Test
+  fun `smart and advanced use the neural model when everything is ready`() {
+    assertTrue(NeuralSettings.shouldUseNeural("smart", true, true, true))
+    assertTrue(NeuralSettings.shouldUseNeural("advanced", true, true, true))
+  }
+
+  @Test
+  fun `a single missing gate disables the neural model`() {
+    // Feature toggle off (default true, meaningful only off-classic).
+    assertFalse(NeuralSettings.shouldUseNeural("smart", false, true, true))
+    assertFalse(NeuralSettings.shouldUseNeural("advanced", false, true, true))
+    // ORT runtime absent (entropia.neural=false): behaves like today.
+    assertFalse(NeuralSettings.shouldUseNeural("smart", true, false, true))
+    // Model not installed: behaves like today.
+    assertFalse(NeuralSettings.shouldUseNeural("smart", true, true, false))
+    assertFalse(NeuralSettings.shouldUseNeural("advanced", true, true, false))
+  }
+
+  @Test
+  fun `orientation model id matches the catalog entry`() {
+    assertEquals(
+      ModelCatalog.byId(NeuralSettings.ORIENTATION_MODEL_ID)?.id,
+      NeuralSettings.ORIENTATION_MODEL_ID
+    )
+  }
+}

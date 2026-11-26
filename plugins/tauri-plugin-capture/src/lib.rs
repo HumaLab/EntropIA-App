@@ -22,8 +22,9 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    AutoCorrectResult, CurrentLocation, DocumentSession, EditCrop, EditFilter, EditPoint, EditQuad,
-    EditedPhoto, InputDevice, InputDeviceRef, InputDeviceType, LocationPermission, RecoveryEntry,
+    AutoCorrectResult, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, DownloadStatus,
+    EditCrop, EditFilter, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef, InputDeviceType,
+    LocationPermission, ModelEntry, ModelFileEntry, ModelStatus, ModelTier, ModelsUsage, RecoveryEntry,
     RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus,
     StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
@@ -52,6 +53,14 @@ impl<R: Runtime, T: Manager<R>> CaptureExt<R> for T {
 pub struct InputDeviceList {
     #[serde(default)]
     pub inputs: Vec<InputDevice>,
+}
+
+/// T6 S7 phase-1c envelope for `listModels` (`{models: [...]}`).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelList {
+    #[serde(default)]
+    pub models: Vec<ModelEntry>,
 }
 
 #[cfg(test)]
@@ -146,6 +155,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::suggest_corners,
             commands::auto_correct,
             commands::cancel_auto_correct,
+            commands::list_models,
+            commands::download_model,
+            commands::cancel_model_download,
+            commands::delete_model,
+            commands::install_model_from_file,
+            commands::models_usage,
             commands::list_input_devices,
             commands::start_recording,
             commands::pause_recording,

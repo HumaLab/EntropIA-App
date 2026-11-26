@@ -33,6 +33,17 @@ describe("friendlyBackendError", () => {
     expect(friendlyBackendError("unsupported on this platform", "en")).toContain("platform");
   });
 
+  it("maps model management errors in both languages (T6 S7)", () => {
+    expect(friendlyBackendError("No se encontró el modelo", "es")).toContain("modelo");
+    expect(friendlyBackendError("No se encontró el modelo", "en")).toContain("Model");
+    expect(friendlyBackendError("No se pudo descargar el modelo", "es")).toContain("conexión");
+    expect(friendlyBackendError("No se pudo descargar el modelo", "en")).toContain("connection");
+    expect(
+      friendlyBackendError("Ya hay una descarga en curso para este modelo", "es"),
+    ).toContain("descarga");
+    expect(friendlyBackendError("Instalación cancelada", "en")).toContain("cancelled");
+  });
+
   it("maps low-space refusals to friendly es/en text", () => {
     expect(friendlyBackendError("No hay espacio suficiente para grabar", "es")).toContain(
       "espacio",

@@ -136,3 +136,65 @@ describe("automatic correction settings (S9e)", () => {
     });
   });
 });
+
+describe("neural processing settings (T6 S7 phase-1c)", () => {
+  it("parses the ml mode with classic as fallback", async () => {
+    const { parseMlMode } = await import("./settings");
+    expect(parseMlMode(null)).toBe("classic");
+    expect(parseMlMode(undefined)).toBe("classic");
+    expect(parseMlMode("classic")).toBe("classic");
+    expect(parseMlMode("smart")).toBe("smart");
+    expect(parseMlMode("advanced")).toBe("advanced");
+    expect(parseMlMode("turbo")).toBe("classic");
+    expect(parseMlMode("")).toBe("classic");
+  });
+
+  it("parses the orientation toggle defaulting ON", async () => {
+    const { parseMlDocOrientation } = await import("./settings");
+    expect(parseMlDocOrientation(null)).toBe(true);
+    expect(parseMlDocOrientation(undefined)).toBe(true);
+    expect(parseMlDocOrientation("true")).toBe(true);
+    expect(parseMlDocOrientation("false")).toBe(false);
+  });
+
+  it("loads the stored mode and toggle with the documented defaults", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "store_get_setting") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${command}`));
+    });
+    await expect(loadMlSettings()).resolves.toEqual({
+      mode: "classic",
+      docOrientation: true,
+    });
+  });
+
+  it("loads stored smart/off over the defaults", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "ml.mode") return Promise.resolve("smart");
+      if (args.key === "ml.docOrientation") return Promise.resolve("false");
+      return Promise.resolve(null);
+    });
+    await expect(loadMlSettings()).resolves.toEqual({
+      mode: "smart",
+      docOrientation: false,
+    });
+  });
+
+  it("saves the mode and toggle under their own keys", async () => {
+    const { saveMlMode, saveMlDocOrientation } = await import("./settings");
+    invokeMock.mockResolvedValue(undefined);
+    await saveMlMode("advanced");
+    await saveMlDocOrientation(false);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.mode",
+      value: "advanced",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.docOrientation",
+      value: "false",
+    });
+  });
+});

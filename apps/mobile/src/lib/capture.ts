@@ -386,6 +386,14 @@ export function editPhoto(
  * job when its page or item is deleted. The returned shape mirrors
  * `edit_photo` inputs: `quad` is null below the gate, `crop` travels
  * only without a quad (with a quad the trim folds into its corners).
+ *
+ * T6 S7 phase-1c: `ml` carries the effective Settings (`mode` + the
+ * `docOrientation` toggle) to the native side, the same way `gpsEnabled`
+ * and `lang` travel; the native enables the neural orientation only when
+ * the mode, the toggle, the ORT runtime and the installed model agree.
+ * Missing (old callers) means classic. The provenance fields
+ * (`orientationSource` et al.) feed `edit_state.edit_json` via
+ * `withOrientationProvenance` (phone-local, never exported).
  */
 export interface AutoCorrectResult {
   quad: EditQuad | null;
@@ -396,9 +404,26 @@ export interface AutoCorrectResult {
   rotationDegrees: number;
   /** R9d |ascender score| for the log (0 when gated). */
   orientationConfidence: number;
+  /** T6 S7/D8 provenance: `"neural" | "classic" | "none"`. */
+  orientationSource?: string | null;
+  /** T6 S7/D8 provenance: model id/version/sha256 (neural only). */
+  orientationModelId?: string | null;
+  orientationModelVersion?: string | null;
+  orientationModelSha256?: string | null;
+  /** T6 S7/D8 provenance: max-class probability (neural) or classic score. */
+  orientationProbability?: number | null;
 }
 
-export async function autoCorrectPhoto(path: string, jobKey: string): Promise<AutoCorrectResult> {
+export interface MlOrientationRequest {
+  mode?: string | null;
+  docOrientation?: boolean | null;
+}
+
+export async function autoCorrectPhoto(
+  path: string,
+  jobKey: string,
+  ml?: MlOrientationRequest,
+): Promise<AutoCorrectResult> {
   const raw = await invoke<{
     quad?: EditQuad | null;
     straightenDegrees?: number;
@@ -406,7 +431,17 @@ export async function autoCorrectPhoto(path: string, jobKey: string): Promise<Au
     confidence?: number;
     rotationDegrees?: number;
     orientationConfidence?: number;
-  }>(`plugin:capture|auto_correct`, { path, jobKey });
+    orientationSource?: string | null;
+    orientationModelId?: string | null;
+    orientationModelVersion?: string | null;
+    orientationModelSha256?: string | null;
+    orientationProbability?: number | null;
+  }>(`plugin:capture|auto_correct`, {
+    path,
+    jobKey,
+    mlMode: ml?.mode ?? null,
+    mlDocOrientation: ml?.docOrientation ?? null,
+  });
   return {
     quad: raw?.quad ?? null,
     straightenDegrees: raw?.straightenDegrees ?? 0,
@@ -414,6 +449,11 @@ export async function autoCorrectPhoto(path: string, jobKey: string): Promise<Au
     confidence: raw?.confidence ?? 0,
     rotationDegrees: raw?.rotationDegrees ?? 0,
     orientationConfidence: raw?.orientationConfidence ?? 0,
+    orientationSource: raw?.orientationSource ?? null,
+    orientationModelId: raw?.orientationModelId ?? null,
+    orientationModelVersion: raw?.orientationModelVersion ?? null,
+    orientationModelSha256: raw?.orientationModelSha256 ?? null,
+    orientationProbability: raw?.orientationProbability ?? null,
   };
 }
 

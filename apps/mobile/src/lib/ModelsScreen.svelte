@@ -1,0 +1,328 @@
+<script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+  import { currentStrings, getLang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
+  import {
+    cancelModelDownload,
+    deleteModel,
+    downloadModel,
+    downloadFraction,
+    formatModelBytes,
+    installModelFromFile,
+    isModelUsable,
+    listModels,
+    modelsUsage,
+    type ModelInfo,
+  } from "./models";
+
+  const s = currentStrings();
+
+  interface Props {
+    onBack: () => void;
+  }
+
+  let { onBack }: Props = $props();
+
+  let loading = $state(true);
+  let loadError = $state<string | null>(null);
+  let models = $state<ModelInfo[]>([]);
+  let usage = $state<number | null>(null);
+  let busy = $state<Record<string, boolean>>({});
+  let downloading = new SvelteSet<string>();
+  let armedDelete = $state<string | null>(null);
+  let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  function statusLabel(model: ModelInfo): string {
+    switch (model.status) {
+      case "installed":
+        return s.modelStatusInstalled;
+      case "partial":
+        return s.modelStatusPartial;
+      case "corrupt":
+        return s.modelStatusCorrupt;
+      default:
+        return s.modelStatusNotInstalled;
+    }
+  }
+
+  function tierLabel(model: ModelInfo): string {
+    return model.tier === "advanced" ? s.mlModeAdvanced : s.mlModeSmart;
+  }
+
+  function progressPercent(model: ModelInfo): number {
+    return Math.round(downloadFraction(model) * 100);
+  }
+
+  async function refresh(): Promise<void> {
+    try {
+      models = await listModels();
+    } catch (failure) {
+      loadError = friendlyBackendError(failure, getLang());
+      return;
+    }
+    try {
+      usage = (await modelsUsage()).bytes;
+    } catch {
+      usage = null;
+    }
+    // Settle the poll loop: a download that stopped being partial is done.
+    // Keep polling while any entry is partial: the job may have started
+    // from the Settings hint (outside this screen).
+    for (const id of Array.from(downloading)) {
+      const current = models.find((model) => model.id === id);
+      if (!current || current.status !== "partial") downloading.delete(id);
+    }
+    if (downloading.size === 0 && !models.some((model) => model.status === "partial")) {
+      stopPolling();
+    } else {
+      startPolling();
+    }
+  }
+
+  function startPolling(): void {
+    if (pollTimer !== null) return;
+    pollTimer = setInterval(() => void refresh(), 1000);
+  }
+
+  function stopPolling(): void {
+    if (pollTimer !== null) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  async function load(): Promise<void> {
+    loading = true;
+    loadError = null;
+    try {
+      await refresh();
+    } finally {
+      loading = false;
+    }
+  }
+
+  function setBusy(id: string, on: boolean): void {
+    busy = { ...busy, [id]: on };
+  }
+
+  async function startDownload(id: string): Promise<void> {
+    if (busy[id]) return;
+    setBusy(id, true);
+    error = null;
+    notice = null;
+    armedDelete = null;
+    downloading.add(id);
+    startPolling();
+    try {
+      const outcome = await downloadModel(id);
+      if (outcome.status === "failed") {
+        error = friendlyBackendError(outcome.reason ?? "No se pudo descargar el modelo", getLang());
+      } else if (outcome.status === "checksumMismatch") {
+        error = s.modelChecksumError;
+      }
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      downloading.delete(id);
+      setBusy(id, false);
+      await refresh();
+    }
+  }
+
+  async function cancelDownload(id: string): Promise<void> {
+    try {
+      await cancelModelDownload(id);
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      downloading.delete(id);
+      await refresh();
+    }
+  }
+
+  async function installFromFile(id: string): Promise<void> {
+    if (busy[id]) return;
+    setBusy(id, true);
+    error = null;
+    notice = null;
+    armedDelete = null;
+    try {
+      const outcome = await installModelFromFile(id);
+      if (outcome.status === "installed") {
+        notice = s.modelInstalledOk;
+      } else if (outcome.status === "checksumMismatch") {
+        error = s.modelChecksumError;
+      } else if (outcome.status === "failed") {
+        error = friendlyBackendError(outcome.reason ?? "No se pudo instalar el modelo", getLang());
+      }
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      setBusy(id, false);
+      await refresh();
+    }
+  }
+
+  async function removeModel(id: string): Promise<void> {
+    if (busy[id]) return;
+    if (armedDelete !== id) {
+      armedDelete = id;
+      return;
+    }
+    armedDelete = null;
+    setBusy(id, true);
+    error = null;
+    notice = null;
+    try {
+      await deleteModel(id);
+      notice = s.modelDeleted;
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      setBusy(id, false);
+      await refresh();
+    }
+  }
+
+  $effect(() => {
+    void load();
+    return () => stopPolling();
+  });
+</script>
+
+<div class="models">
+  <div class="models-head">
+    <button type="button" class="btn btn-ghost" onclick={onBack}>
+      <Icon name="back" size={18} />{s.modelsBack}
+    </button>
+    <h3 class="eyebrow">{s.modelsTitle}</h3>
+  </div>
+
+  {#if loading}
+    <p class="loading" role="status">{s.loading}</p>
+    <div class="skeleton" aria-hidden="true"></div>
+  {:else if loadError}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{loadError}</span>
+    </div>
+    <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
+  {:else}
+    {#each models as model (model.id)}
+      {@const pct = progressPercent(model)}
+      <section class="card" aria-label={model.displayName}>
+        <h4 class="model-name">{model.displayName}</h4>
+        <p class="meta">{model.task} · {tierLabel(model)} · {formatModelBytes(model.totalBytes)}</p>
+        <p class="meta">{s.modelLicenseLabel}: {model.license}</p>
+        <p class="model-status" role="status">
+          {#if model.status === "installed"}
+            <Icon name="check" size={16} />
+          {:else if model.status === "corrupt"}
+            <Icon name="warning" size={16} />
+          {:else}
+            <Icon name="info" size={16} />
+          {/if}
+          <span>{statusLabel(model)}</span>
+        </p>
+        {#if model.status === "partial"}
+          <div
+            class="meter"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-label={model.displayName}
+          >
+            <i style={`width: ${pct}%`}></i>
+          </div>
+          <p class="meta progress-line" aria-live="polite">{pct} %</p>
+        {/if}
+        <div class="model-actions">
+          {#if downloading.has(model.id) || (model.status === "partial" && busy[model.id])}
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void cancelDownload(model.id)}
+            >
+              <Icon name="close" size={18} />{s.modelCancel}
+            </button>
+          {:else if !isModelUsable(model)}
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void startDownload(model.id)}
+              disabled={busy[model.id] === true}
+            >
+              {s.modelDownload}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void installFromFile(model.id)}
+            disabled={busy[model.id] === true}
+          >
+            {s.modelInstallFile}
+          </button>
+          {#if isModelUsable(model) || model.status === "partial" || model.status === "corrupt"}
+            <button
+              type="button"
+              class="btn btn-ghost btn-danger"
+              onclick={() => void removeModel(model.id)}
+              disabled={busy[model.id] === true}
+            >
+              <Icon name="trash" size={18} />{armedDelete === model.id ? s.deleteModelArmed : s.modelDelete}
+            </button>
+          {/if}
+        </div>
+      </section>
+    {/each}
+
+    {#if usage !== null}
+      <p class="meta" role="status">{s.spaceUsed}: {formatModelBytes(usage)}</p>
+    {/if}
+    {#if error}
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{error}</span>
+      </div>
+    {/if}
+    {#if notice}
+      <div class="banner banner-success" role="status">
+        <Icon name="check" size={18} /><span>{notice}</span>
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .models {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+
+  .models-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .model-name {
+    margin: 0 0 var(--sp-1);
+    font-size: var(--fs-base);
+  }
+
+  .model-status {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    font-size: var(--fs-sm);
+  }
+
+  .model-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+  }
+</style>

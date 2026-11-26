@@ -362,6 +362,48 @@ const KNOWN: Record<string, Entry> = {
     es: "No soportado en esta plataforma.",
     en: "Unsupported on this platform.",
   },
+  // T6 S7 phase-1c model management (Spanish backend).
+  "No se encontró el modelo": {
+    es: "No se encontró el modelo.",
+    en: "Model not found.",
+  },
+  "No se pudo descargar el modelo": {
+    es: "No se pudo descargar el modelo. Revisá la conexión e intentá de nuevo.",
+    en: "Could not download the model. Check the connection and try again.",
+  },
+  "Ya hay una descarga en curso para este modelo": {
+    es: "Ya hay una descarga en curso para este modelo.",
+    en: "A download is already running for this model.",
+  },
+  "Instalación cancelada": { es: "Instalación cancelada.", en: "Install cancelled." },
+  "No se pudo instalar el modelo": {
+    es: "No se pudo instalar el modelo.",
+    en: "Could not install the model.",
+  },
+  "No se pudo borrar el modelo": {
+    es: "No se pudo borrar el modelo.",
+    en: "Could not delete the model.",
+  },
+  "No se pudo listar los modelos": {
+    es: "No se pudo listar los modelos.",
+    en: "Could not list the models.",
+  },
+  "No se pudo medir el espacio usado": {
+    es: "No se pudo medir el espacio usado.",
+    en: "Could not measure the space used.",
+  },
+  "No hay selector de archivos disponible": {
+    es: "No hay selector de archivos disponible.",
+    en: "No file picker available.",
+  },
+  "No se pudo leer el archivo elegido": {
+    es: "No se pudo leer el archivo elegido.",
+    en: "Could not read the chosen file.",
+  },
+  "Este modelo necesita varios archivos": {
+    es: "Este modelo todavía no se puede instalar desde archivo.",
+    en: "This model cannot be installed from a file yet.",
+  },
   "Captura cancelada": { es: "Captura cancelada.", en: "Capture cancelled." },
   "Permiso de micrófono denegado": {
     es: "Permiso de micrófono denegado.",

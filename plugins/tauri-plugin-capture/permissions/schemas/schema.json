@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the cancel_auto_correct command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_model_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-model-download",
+          "markdownDescription": "Enables the cancel_model_download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_model_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-model-download",
+          "markdownDescription": "Denies the cancel_model_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the capture_document_session command without any pre-configured scope.",
           "type": "string",
           "const": "allow-capture-document-session",
@@ -367,6 +379,30 @@
           "markdownDescription": "Denies the current_location command without any pre-configured scope."
         },
         {
+          "description": "Enables the delete_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-model",
+          "markdownDescription": "Enables the delete_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-model",
+          "markdownDescription": "Denies the delete_model command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the download_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-download-model",
+          "markdownDescription": "Enables the download_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the download_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-download-model",
+          "markdownDescription": "Denies the download_model command without any pre-configured scope."
+        },
+        {
           "description": "Enables the edit_photo command without any pre-configured scope.",
           "type": "string",
           "const": "allow-edit-photo",
@@ -377,6 +413,18 @@
           "type": "string",
           "const": "deny-edit-photo",
           "markdownDescription": "Denies the edit_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_model_from_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-model-from-file",
+          "markdownDescription": "Enables the install_model_from_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_model_from_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-model-from-file",
+          "markdownDescription": "Denies the install_model_from_file command without any pre-configured scope."
         },
         {
           "description": "Enables the list_input_devices command without any pre-configured scope.",
@@ -391,6 +439,18 @@
           "markdownDescription": "Denies the list_input_devices command without any pre-configured scope."
         },
         {
+          "description": "Enables the list_models command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-models",
+          "markdownDescription": "Enables the list_models command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_models command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-models",
+          "markdownDescription": "Denies the list_models command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_recordings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-recordings",
@@ -401,6 +461,18 @@
           "type": "string",
           "const": "deny-list-recordings",
           "markdownDescription": "Denies the list_recordings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the models_usage command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-models-usage",
+          "markdownDescription": "Enables the models_usage command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the models_usage command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-models-usage",
+          "markdownDescription": "Denies the models_usage command without any pre-configured scope."
         },
         {
           "description": "Enables the pause_recording command without any pre-configured scope.",
@@ -559,10 +631,10 @@
           "markdownDescription": "Denies the thumbnail_photo command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-share-export`\n- `allow-save-export`",
+          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-share-export`\n- `allow-save-export`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`"
         }
       ]
     }

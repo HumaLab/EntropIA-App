@@ -107,7 +107,6 @@ export interface AutoCorrectSettings {
   documents: boolean;
   photos: boolean;
 }
-
 /** Documents default ON: anything but `"false"` corrects. */
 export function parseAutoCorrectDocuments(raw: string | null | undefined): boolean {
   return raw !== "false";
@@ -181,6 +180,51 @@ export async function saveAutoCorrectDocuments(on: boolean): Promise<void> {
 
 export async function saveAutoCorrectPhotos(on: boolean): Promise<void> {
   await setSetting("autocorrect.photos", on ? "true" : "false");
+}
+
+/**
+ * T6 S7 phase-1c neural processing mode (stored like the GPS switch):
+ * - `"classic"` (default) behaves exactly like today: no model runs.
+ * - `"smart"` ("Inteligente") uses installed INTELLIGENT-tier models.
+ * - `"advanced"` ("Avanzada") also uses ADVANCED-tier models (none
+ *   exist yet, so today it behaves like `"smart"`).
+ */
+export type MlMode = "classic" | "smart" | "advanced";
+
+/** Lenient mode parse: anything but smart/advanced is classic. */
+export function parseMlMode(raw: string | null | undefined): MlMode {
+  if (raw === "smart") return "smart";
+  if (raw === "advanced") return "advanced";
+  return "classic";
+}
+
+/** Per-feature toggle for the neural orientation (default ON). */
+export function parseMlDocOrientation(raw: string | null | undefined): boolean {
+  return raw !== "false";
+}
+
+export interface MlSettings {
+  mode: MlMode;
+  docOrientation: boolean;
+}
+
+export async function loadMlSettings(): Promise<MlSettings> {
+  const [mode, docOrientation] = await Promise.all([
+    getSetting("ml.mode").catch(() => null),
+    getSetting("ml.docOrientation").catch(() => null),
+  ]);
+  return {
+    mode: parseMlMode(mode),
+    docOrientation: parseMlDocOrientation(docOrientation),
+  };
+}
+
+export async function saveMlMode(mode: MlMode): Promise<void> {
+  await setSetting("ml.mode", mode);
+}
+
+export async function saveMlDocOrientation(on: boolean): Promise<void> {
+  await setSetting("ml.docOrientation", on ? "true" : "false");
 }
 
 /**

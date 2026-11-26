@@ -15,6 +15,12 @@ import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.Logger
+import app.tauri.capture.ml.DocOrientationClassifier
+import app.tauri.capture.ml.ModelCatalog
+import app.tauri.capture.ml.ModelStore
+import app.tauri.capture.ml.NeuralSettings
+import app.tauri.capture.ml.OnnxEngine
+import java.util.concurrent.atomic.AtomicBoolean
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -1548,7 +1554,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           } catch (_: Exception) {
             null
           }
-          val result = AutoCorrect.correct(pixels, w, h, focalPx, refPixels, refW, refH)
+          // T6 S7 phase-1c: the neural orientation only runs when the
+          // mode, the per-feature toggle, the ORT runtime and the
+          // installed model all agree (NeuralSettings); anything else
+          // passes null, i.e. the classic pipeline exactly like today.
+          val orientationModel = neuralOrientationModel(invoke)
+          val result = AutoCorrect.correct(
+            pixels, w, h, focalPx, refPixels, refW, refH,
+            orientationModel = orientationModel
+          )
+          try {
+            if (orientationModel != null) scheduleNeuralRelease()
+          } catch (_: Exception) {
+          }
           if (Thread.currentThread().isInterrupted) {
             Log.i(AUTO_CORRECT_TAG, "result job=$jobKey none reason=cancelled-after-compute")
             return@Runnable
@@ -1587,6 +1605,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("crop", c)
           }
           ret.put("confidence", result.confidence)
+          // T6 S7/D8 phase-1c provenance for edit_state.edit_json
+          // (the TS side stores it under processing.orientation).
+          ret.put("orientationSource", result.orientationSource)
+          if (result.orientationModelId != null) ret.put("orientationModelId", result.orientationModelId)
+          if (result.orientationModelVersion != null) {
+            ret.put("orientationModelVersion", result.orientationModelVersion)
+          }
+          if (result.orientationModelSha256 != null) {
+            ret.put("orientationModelSha256", result.orientationModelSha256)
+          }
+          ret.put("orientationProbability", result.orientationProbability)
           invoke.resolve(ret)
         } finally {
           try {
@@ -1636,6 +1665,425 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: Exception) {
       Logger.error("cancelAutoCorrect failed: ${e.message}")
       invoke.reject("No se pudo cancelar la corrección")
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // T6 S7 phase-1c: neural model management + mode gate. One ModelStore
+  // rooted at noBackupFilesDir/models (never backed up, never in the
+  // APK) and the single OnnxEngine singleton (lazy: untouched until a
+  // neural job needs it). Downloads only happen here, on explicit user
+  // action from the Models screen, never automatically. Without models
+  // (or without ORT) everything behaves like today (classic mode).
+  // ------------------------------------------------------------------
+
+  private val modelStore: ModelStore by lazy {
+    ModelStore(File(activity.noBackupFilesDir, "models"))
+  }
+
+  private val modelExecutor: java.util.concurrent.ExecutorService =
+    java.util.concurrent.Executors.newFixedThreadPool(2) { runnable ->
+      Thread(runnable, "model-store").apply { isDaemon = true }
+    }
+
+  private val modelJobs =
+    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<*>>()
+  private val modelCancel =
+    java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean>()
+
+  private data class ModelProgress(@Volatile var done: Long, @Volatile var total: Long)
+
+  private val modelProgress =
+    java.util.concurrent.ConcurrentHashMap<String, ModelProgress>()
+
+  /** Idle countdown for the neural session: no onTrimMemory hook exists
+   * on the plugin base, so a quiet phone releases the session after
+   * this delay (each neural job reschedules it). */
+  private val neuralIdleMs = 60_000L
+  private val modelIdleScheduler =
+    java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+      Thread(runnable, "model-idle").apply { isDaemon = true }
+    }
+
+  @Volatile
+  private var neuralReleaseTask: java.util.concurrent.ScheduledFuture<*>? = null
+
+  private fun scheduleNeuralRelease() {
+    try {
+      neuralReleaseTask?.cancel(false)
+      neuralReleaseTask = modelIdleScheduler.schedule(
+        {
+          try {
+            OnnxEngine.release(NeuralSettings.ORIENTATION_MODEL_ID)
+          } catch (_: Exception) {
+          }
+        },
+        neuralIdleMs,
+        java.util.concurrent.TimeUnit.MILLISECONDS
+      )
+    } catch (_: Exception) {
+    }
+  }
+
+  /** Best-effort release when the plugin goes down (idle timeout covers
+   * the rest). Never throws. */
+  override fun onDestroy() {
+    try {
+      neuralReleaseTask?.cancel(false)
+    } catch (_: Exception) {
+    }
+    try {
+      OnnxEngine.releaseAll()
+    } catch (_: Exception) {
+    }
+    super.onDestroy()
+  }
+
+  /**
+   * T6 S7 phase-1c mode gate: the effective ml settings travel from
+   * Settings like `gpsEnabled` does (`mlMode` string, `mlDocOrientation`
+   * bool, both missing on old callers = classic). Returns the neural
+   * orientation model when every gate holds, null (= classic) otherwise.
+   * Never throws: any failure means classic.
+   */
+  private fun neuralOrientationModel(invoke: Invoke): AutoCorrect.OrientationModel? {
+    return try {
+      val args = invoke.getArgs()
+      val mlMode = try {
+        args.getString("mlMode", null)
+      } catch (_: Exception) {
+        null
+      }
+      val featureOn = try {
+        args.optBoolean("mlDocOrientation", true)
+      } catch (_: Exception) {
+        true
+      }
+      if (!NeuralSettings.shouldUseNeural(
+          mlMode, featureOn, OnnxEngine.isRuntimeAvailable(), true
+        )
+      ) {
+        return null
+      }
+      val spec = ModelCatalog.byId(NeuralSettings.ORIENTATION_MODEL_ID) ?: return null
+      val file = modelStore.installedFile(spec.id) ?: return null
+      if (!NeuralSettings.shouldUseNeural(mlMode, featureOn, true, true)) return null
+      val sha = spec.files.find { it.name == file.name }?.sha256 ?: return null
+      DocOrientationClassifier(
+        modelFile = file,
+        modelId = spec.id,
+        modelVersion = spec.version,
+        modelSha256 = sha
+      )
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun modelStatusString(id: String): Triple<String, Long, Long> {
+    val spec = ModelCatalog.byId(id) ?: return Triple("notInstalled", 0L, 0L)
+    val live = modelProgress[id]
+    return when (val status = modelStore.status(id)) {
+      is app.tauri.capture.ml.ModelStatus.Installed ->
+        Triple("installed", spec.totalBytes, spec.totalBytes)
+      is app.tauri.capture.ml.ModelStatus.Partial -> {
+        val done = live?.done ?: status.bytesDone
+        val total = if (live?.total ?: 0L > 0L) live?.total ?: spec.totalBytes else status.total
+        Triple("partial", done, total)
+      }
+      is app.tauri.capture.ml.ModelStatus.Corrupt -> Triple("corrupt", 0L, spec.totalBytes)
+      is app.tauri.capture.ml.ModelStatus.NotInstalled -> {
+        if (live != null) Triple("partial", live.done, live.total)
+        else Triple("notInstalled", 0L, spec.totalBytes)
+      }
+    }
+  }
+
+  @Command
+  fun listModels(invoke: Invoke) {
+    try {
+      val array = JSArray()
+      for (spec in ModelCatalog.all) {
+        val (status, done, total) = modelStatusString(spec.id)
+        val entry = JSObject()
+        entry.put("id", spec.id)
+        entry.put("version", spec.version)
+        entry.put("task", spec.task)
+        entry.put("displayName", spec.displayName)
+        entry.put("tier", spec.tier.name.lowercase(java.util.Locale.US))
+        entry.put("format", spec.format)
+        entry.put("license", spec.license)
+        entry.put("licenseUrl", spec.licenseUrl)
+        entry.put("sourceUrl", spec.sourceUrl)
+        val files = JSArray()
+        for (file in spec.files) {
+          val f = JSObject()
+          f.put("name", file.name)
+          f.put("bytes", file.bytes)
+          f.put("sha256", file.sha256)
+          files.put(f)
+        }
+        entry.put("files", files)
+        entry.put("status", status)
+        entry.put("bytesDone", done)
+        entry.put("totalBytes", total)
+        array.put(entry)
+      }
+      val ret = JSObject()
+      ret.put("models", array)
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("listModels failed: ${e.message}")
+      invoke.reject("No se pudo listar los modelos")
+    }
+  }
+
+  private fun downloadOutcomeJson(outcome: app.tauri.capture.ml.DownloadResult): JSObject {
+    val ret = JSObject()
+    when (outcome) {
+      is app.tauri.capture.ml.DownloadResult.Installed -> ret.put("status", "installed")
+      is app.tauri.capture.ml.DownloadResult.Cancelled -> {
+        ret.put("status", "cancelled")
+        ret.put("bytesDone", outcome.bytesDone)
+      }
+      is app.tauri.capture.ml.DownloadResult.ChecksumMismatch -> ret.put("status", "checksumMismatch")
+      is app.tauri.capture.ml.DownloadResult.Failed -> {
+        ret.put("status", "failed")
+        ret.put("reason", outcome.reason)
+      }
+    }
+    return ret
+  }
+
+  /** Maps a technical store failure to the readable message the UI shows. */
+  private fun readableDownloadFailure(reason: String): String {
+    return when {
+      reason.contains("busy") -> "Ya hay una descarga en curso para este modelo"
+      else -> "No se pudo descargar el modelo"
+    }
+  }
+
+  @Command
+  fun downloadModel(invoke: Invoke) {
+    val id = try {
+      invoke.getArgs().getString("id", null)
+    } catch (_: Exception) {
+      null
+    }
+    if (id.isNullOrEmpty() || ModelCatalog.byId(id) == null) {
+      invoke.reject("No se encontró el modelo")
+      return
+    }
+    synchronized(modelJobs) {
+      if (modelJobs[id]?.isDone == false) {
+        invoke.reject("Ya hay una descarga en curso para este modelo")
+        return
+      }
+      val slot = arrayOfNulls<java.util.concurrent.Future<*>>(1)
+      val cancel = AtomicBoolean(false)
+      modelCancel[id] = cancel
+      modelProgress[id] = ModelProgress(0L, ModelCatalog.byId(id)!!.totalBytes)
+      val task = Runnable {
+        try {
+          // ModelStore.download blocks; it runs on the model executor
+          // (never the main thread) and honors the cancel flag.
+          val outcome = modelStore.download(
+            id,
+            { done, total ->
+              modelProgress[id] = ModelProgress(done, total)
+            },
+            cancel
+          )
+          if (Thread.currentThread().isInterrupted || cancel.get()) {
+            val ret = JSObject()
+            ret.put("status", "cancelled")
+            val progress = modelProgress[id]
+            ret.put("bytesDone", progress?.done ?: 0L)
+            invoke.resolve(ret)
+            return@Runnable
+          }
+          val resolved = when (outcome) {
+            is app.tauri.capture.ml.DownloadResult.Failed -> {
+              val ret = JSObject()
+              ret.put("status", "failed")
+              ret.put("reason", readableDownloadFailure(outcome.reason))
+              ret
+            }
+            else -> downloadOutcomeJson(outcome)
+          }
+          invoke.resolve(resolved)
+        } catch (e: Exception) {
+          Logger.error("downloadModel failed: ${e.message}")
+          if (cancel.get()) {
+            try {
+              val ret = JSObject()
+              ret.put("status", "cancelled")
+              ret.put("bytesDone", modelProgress[id]?.done ?: 0L)
+              invoke.resolve(ret)
+            } catch (_: Exception) {
+            }
+          } else {
+            try {
+              invoke.reject("No se pudo descargar el modelo")
+            } catch (_: Exception) {
+            }
+          }
+        } finally {
+          synchronized(modelJobs) {
+            if (modelJobs[id] === slot[0]) modelJobs.remove(id)
+          }
+          modelCancel.remove(id)
+          modelProgress.remove(id)
+        }
+      }
+      slot[0] = modelExecutor.submit(task)
+      modelJobs[id] = slot[0]!!
+    }
+  }
+
+  /**
+   * T6 S7: drops a pending/running `download_model` job (best-effort,
+   * always resolves; the job reports `cancelled` and keeps its `.part`
+   * for a later resume).
+   */
+  @Command
+  fun cancelModelDownload(invoke: Invoke) {
+    try {
+      val id = try {
+        invoke.getArgs().getString("id", null)
+      } catch (_: Exception) {
+        null
+      }
+      if (!id.isNullOrEmpty()) {
+        modelCancel[id]?.set(true)
+        modelJobs.remove(id)?.cancel(true)
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      Logger.error("cancelModelDownload failed: ${e.message}")
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun deleteModel(invoke: Invoke) {
+    try {
+      val id = try {
+        invoke.getArgs().getString("id", null)
+      } catch (_: Exception) {
+        null
+      }
+      if (id.isNullOrEmpty() || ModelCatalog.byId(id) == null) {
+        invoke.reject("No se encontró el modelo")
+        return
+      }
+      if (modelJobs[id]?.isDone == false) {
+        invoke.reject("Ya hay una descarga en curso para este modelo")
+        return
+      }
+      val ret = JSObject()
+      ret.put("deleted", modelStore.delete(id))
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("deleteModel failed: ${e.message}")
+      invoke.reject("No se pudo borrar el modelo")
+    }
+  }
+
+  private var pendingInstallModelId: String? = null
+
+  /**
+   * T6 S7/D11: installs one model from a user-picked file through SAF
+   * (`ACTION_OPEN_DOCUMENT`, mirroring save/export): the picked stream
+   * must match the catalog sha256 exactly, otherwise the install
+   * reports `checksumMismatch`. No network involved. Only single-file
+   * models are supported for now (the phase-1 catalog has one).
+   */
+  @Command
+  fun installModelFromFile(invoke: Invoke) {
+    try {
+      val id = try {
+        invoke.getArgs().getString("id", null)
+      } catch (_: Exception) {
+        null
+      }
+      val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
+      if (spec == null) {
+        invoke.reject("No se encontró el modelo")
+        return
+      }
+      if (spec.files.size != 1) {
+        invoke.reject("Este modelo necesita varios archivos")
+        return
+      }
+      if (modelJobs[id]?.isDone == false) {
+        invoke.reject("Ya hay una descarga en curso para este modelo")
+        return
+      }
+      pendingInstallModelId = spec.id
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+      }
+      try {
+        startActivityForResult(invoke, intent, "onInstallModelResult")
+      } catch (e: android.content.ActivityNotFoundException) {
+        pendingInstallModelId = null
+        Logger.error("installModelFromFile: no document picker: ${e.message}")
+        invoke.reject("No hay selector de archivos disponible")
+      }
+    } catch (e: Exception) {
+      pendingInstallModelId = null
+      Logger.error("installModelFromFile failed: ${e.message}")
+      invoke.reject("No se pudo instalar el modelo")
+    }
+  }
+
+  @ActivityCallback
+  fun onInstallModelResult(invoke: Invoke, result: ActivityResult) {
+    val id = pendingInstallModelId
+    pendingInstallModelId = null
+    val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
+    val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (spec == null || uri == null) {
+      invoke.reject("Instalación cancelada")
+      return
+    }
+    val file = spec.files.single()
+    modelExecutor.submit {
+      try {
+        val stream = activity.contentResolver.openInputStream(uri)
+        if (stream == null) {
+          invoke.reject("No se pudo leer el archivo elegido")
+          return@submit
+        }
+        val outcome = try {
+          stream.use { modelStore.installFromStream(spec.id, file.name, it) }
+        } catch (e: Exception) {
+          Logger.error("onInstallModelResult failed: ${e.message}")
+          invoke.reject("No se pudo instalar el modelo")
+          return@submit
+        }
+        invoke.resolve(downloadOutcomeJson(outcome))
+      } catch (e: Exception) {
+        Logger.error("onInstallModelResult failed: ${e.message}")
+        try {
+          invoke.reject("No se pudo instalar el modelo")
+        } catch (_: Exception) {
+        }
+      }
+    }
+  }
+
+  @Command
+  fun modelsUsage(invoke: Invoke) {
+    try {
+      val ret = JSObject()
+      ret.put("bytes", modelStore.usageBytes())
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("modelsUsage failed: ${e.message}")
+      invoke.reject("No se pudo medir el espacio usado")
     }
   }
 

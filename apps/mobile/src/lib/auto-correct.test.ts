@@ -31,6 +31,7 @@ import {
   needsReplaceConfirm,
   onAutoCorrectDone,
   repairBogusAutoTrims,
+  withOrientationProvenance,
   type AutoCorrectDeps,
   type AutoCorrectDoneEvent,
   type AutoCorrectTarget,
@@ -39,7 +40,7 @@ import {
 } from "./auto-correct";
 import { emptyEditParams, serializeEditParams } from "./edit-params";
 import type { EditOptions, EditedPhoto } from "./capture";
-import type { AutoCorrectSettings } from "./settings";
+import type { AutoCorrectSettings, MlSettings } from "./settings";
 
 const pageTarget: AutoCorrectTarget = { kind: "document", pageId: "page-1" };
 
@@ -71,7 +72,7 @@ function emptyNative() {
 }
 
 interface FlowSpies {
-  correctFn: (path: string, jobKey: string) => Promise<NativeAutoCorrect>;
+  correctFn: (path: string, jobKey: string, ml?: { mode: string; docOrientation: boolean }) => Promise<NativeAutoCorrect>;
   editFn: (src: string, options: EditOptions, gps: boolean) => Promise<EditedPhoto>;
   persistEdited: (target: AutoCorrectTarget, editedPath: string) => Promise<void>;
   saveParams: (targetId: string, json: string) => Promise<void>;
@@ -88,6 +89,7 @@ function flowDeps(
     cancelFn: FlowSpies["cancelFn"];
     log: FlowSpies["log"];
     settings: AutoCorrectSettings;
+    ml: MlSettings;
   }> = {},
 ): { deps: AutoCorrectDeps; spies: Record<keyof FlowSpies, ReturnType<typeof vi.fn>> } {
   const correctFn = vi.fn(overrides.correctFn ?? (async () => nativeQuad()));
@@ -105,9 +107,11 @@ function flowDeps(
   const cancelFn = vi.fn(overrides.cancelFn ?? (async () => {}));
   const log = vi.fn(overrides.log ?? ((_message: string) => {}));
   const settings = overrides.settings ?? { documents: true, photos: false };
+  const ml = overrides.ml ?? { mode: "classic", docOrientation: true };
   return {
     deps: {
       loadSettings: async () => settings,
+      loadMlSettings: async () => ml,
       correctFn,
       editFn,
       loadGps: async () => false,
@@ -242,7 +246,10 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     // Native compute runs on the original with the page as job key.
     expect(spies.correctFn).toHaveBeenCalledTimes(1);
-    expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1");
+    expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
+      mode: "classic",
+      docOrientation: true,
+    });
     // The edit runs ONCE, from the ORIGINAL file (never re-edits).
     expect(spies.editFn).toHaveBeenCalledTimes(1);
     const [src, options] = spies.editFn.mock.calls[0] as [string, EditOptions];
@@ -397,6 +404,85 @@ describe("R9e manual re-run (Corregir automáticamente)", () => {
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     expect(spies.correctFn).not.toHaveBeenCalled();
     expect(autoCorrectStatuses.has("page-1")).toBe(false);
+  });
+});
+
+describe("orientation provenance (T6 S7/D8 phase-1c)", () => {
+  it("merges the neural provenance under processing.orientation", () => {
+    const paramsJson = serializeEditParams({
+      ...emptyEditParams(),
+      quarterTurns: 1,
+      straighten: -3.5,
+      auto: true,
+    });
+    const merged = withOrientationProvenance(paramsJson, {
+      ...nativeQuad(),
+      orientationSource: "neural",
+      orientationModelId: "pp-lcnet-doc-ori",
+      orientationModelVersion: "7330ab7",
+      orientationModelSha256: "af9a0a4f",
+      orientationProbability: 0.91,
+    });
+    const stored = JSON.parse(merged) as {
+      quarterTurns: number;
+      processing: {
+        orientation: {
+          source: string;
+          model: string;
+          version: string;
+          sha256: string;
+          probability: number;
+        };
+      };
+    };
+    // The edit params survive untouched next to the provenance.
+    expect(stored.quarterTurns).toBe(1);
+    expect(stored.processing.orientation).toEqual({
+      source: "neural",
+      model: "pp-lcnet-doc-ori",
+      version: "7330ab7",
+      sha256: "af9a0a4f",
+      probability: 0.91,
+    });
+  });
+
+  it("stores the classic source without model fields", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "classic",
+      orientationProbability: 0.28,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: Record<string, unknown> };
+    };
+    expect(stored.processing.orientation.source).toBe("classic");
+    expect(stored.processing.orientation).not.toHaveProperty("model");
+    expect(stored.processing.orientation.probability).toBe(0.28);
+  });
+
+  it("passes the effective ml settings to the native job and stores provenance", async () => {
+    const { deps, spies } = flowDeps({
+      correctFn: vi.fn(async () => ({
+        ...nativeQuad(),
+        orientationSource: "neural",
+        orientationModelId: "pp-lcnet-doc-ori",
+        orientationModelVersion: "7330ab7",
+        orientationModelSha256: "af9a0a4f",
+        orientationProbability: 0.91,
+      })),
+      ml: { mode: "smart", docOrientation: true },
+    });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
+      mode: "smart",
+      docOrientation: true,
+    });
+    const [, json] = spies.saveParams.mock.calls[0] as [string, string];
+    const stored = JSON.parse(json) as {
+      processing: { orientation: { source: string; model: string } };
+    };
+    expect(stored.processing.orientation.source).toBe("neural");
+    expect(stored.processing.orientation.model).toBe("pp-lcnet-doc-ori");
   });
 });
 

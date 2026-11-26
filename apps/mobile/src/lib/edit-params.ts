@@ -41,6 +41,13 @@ export interface EditParams {
    * it on open (from then on the params are the user's).
    */
   auto: boolean;
+  /**
+   * T6 S6 (D8): provenance of the automatic steps (engine, model id,
+   * version, sha256, confidence), e.g. `{ orientation: {...} }`. It is
+   * history: a later manual edit keeps it so the record of which model
+   * proposed the derived version is never lost. Absent on old rows.
+   */
+  processing?: Record<string, unknown>;
 }
 
 /** Identity edit: reopening shows the original untouched. */
@@ -136,7 +143,12 @@ export function parseEditParams(raw: unknown): EditParams {
     // (and manual crops) read `false`, so the repair never confuses a
     // user crop with a bogus auto trim.
     auto: source.auto === true,
+    ...(isPlainObject(source.processing) ? { processing: source.processing } : {}),
   };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -198,6 +210,8 @@ export function serializeEditParams(params: EditParams): string {
     filter: params.filter,
     // R9b: explicit so the repair can tell auto trims from user crops.
     auto: params.auto === true,
+    // Only when present, so rows without provenance serialize as before.
+    ...(params.processing ? { processing: params.processing } : {}),
   });
 }
 

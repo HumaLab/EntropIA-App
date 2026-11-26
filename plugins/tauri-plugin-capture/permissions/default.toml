@@ -23,6 +23,12 @@ permissions = [
     "allow-suggest-corners",
     "allow-auto-correct",
     "allow-cancel-auto-correct",
+    "allow-list-models",
+    "allow-download-model",
+    "allow-cancel-model-download",
+    "allow-delete-model",
+    "allow-install-model-from-file",
+    "allow-models-usage",
     "allow-share-export",
     "allow-save-export",
 ]
