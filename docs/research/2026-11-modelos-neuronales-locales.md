@@ -222,7 +222,7 @@ Una rotación errónea es peor que no rotar (S6). Por eso **D5 cambia**: la rota
 Muestra de 63 imágenes de 17 colecciones: boletines de huelga, volantes, recortes de diario, resoluciones con sellos y firmas, y libros encuadernados. A partir de ella se armaron tres conjuntos: 315 versiones rotadas y degradadas, 108 fotos sintéticas con geometría exacta (fondos CC0, sombras, ruido y dedos) y 24 fotos reales con las esquinas marcadas a mano. Las imágenes quedan fuera del repositorio; se reconstruyen con `scripts/ml-bench/hist_synth.py`.
 
 - **Orientación (política de acuerdo, ≥ 0,90):** 78 rotaciones aplicadas con una precisión de 0,940. Los 5 errores salen de una sola imagen de 480 px. Cuando no encuentra la página, no rota.
-- **Esquinas:** en fotos reales de archivo, el clásico se mete dentro del bloque de texto con confianza alta: IoU 0,665, pérdida de contenido 31,5 % y pérdida en la banda del borde 52 %. DocQuad, cuando se anima, pierde 5,5 %.
+- **Esquinas:** en fotos reales de archivo, el clásico se mete dentro del bloque de texto con confianza alta: IoU 0,676, pérdida de contenido 30,3 % y pérdida en la banda del borde 53,5 %. DocQuad, cuando se anima, pierde 7,5 % (cifras corregidas tras la revisión de `hist_eval.py`, que medía las fotos reales sobre un lienzo equivocado).
 
 | Política de esquinas (4 conjuntos, 269 imágenes) | Recortes con pérdida > 3 % | Pérdida en los bordes | Recortes buenos |
 |---|---:|---:|---:|
