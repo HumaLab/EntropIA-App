@@ -20,12 +20,15 @@ Guía para subir EntropIA App a una pista de **prueba interna**. La revisión de
    keyPassword=...
    ```
 
-3. **Compilar el AAB firmado:**
+3. **Compilar el AAB firmado** con Java 21 (el *lint* de release de Android falla con Java 17):
 
    ```sh
+   export JAVA_HOME=~/.jdks/jdk-21*   # Temurin 21
    cd apps/mobile
    pnpm tauri android build --aab --target aarch64 --target armv7
    ```
+
+   Comprobado el 2026-11-26: el AAB pesa unos 38 MB, trae solo `arm64-v8a` y `armeabi-v7a`, y R8 conserva las clases de ONNX Runtime.
 
    Resultado: `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`.
 
@@ -33,6 +36,8 @@ Guía para subir EntropIA App a una pista de **prueba interna**. La revisión de
    - Crear la app «EntropIA» (gratuita, aplicación).
    - Activar **Play App Signing** (Google guarda la clave de la app; vos solo la de carga).
    - Pruebas → **Prueba interna** → crear versión → subir el AAB → agregar los correos de los testers.
+
+**Antes de instalar la versión de Play en un teléfono que ya tiene la versión de desarrollo:** las dos están firmadas con claves distintas, así que Android obliga a desinstalar la de desarrollo, y eso **borra sus lotes**. Exportá primero todos los lotes que quieras conservar.
 
 ## 2. Formularios de Play Console
 
