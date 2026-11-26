@@ -30,6 +30,11 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // T8 S8: on-device benchmark (src/androidTest). Runner + JUnit glue
+    // only; the bench itself uses org.json (on-device) and raw ORT APIs.
+    androidTestImplementation("androidx.test:runner:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:core:1.6.1")
     // D2/D3: ONNX Runtime 1.32.0 (MIT) as the single neural engine,
     // CPU only (no NNAPI: D1). Switchable with the `entropia.neural`
     // Gradle property (default true): when "false" the dependency is
