@@ -127,6 +127,15 @@
 
   // Monotonic token so a slow load cannot overwrite a newer route.
   let loadToken = 0;
+  /**
+   * Separate token for silent background refreshes: they must never
+   * cancel a navigation load. Sharing `loadToken` let an auto-correct
+   * «done» arriving mid-swipe invalidate the sibling `getItem`, so the
+   * viewer stayed on the old photo (route/item mismatch, next swipe
+   * retargeted the old neighbors). Silent refreshes only guard against
+   * each other and check the live route before applying.
+   */
+  let silentToken = 0;
 
   // Status dots cycle the artboard accents (accent / ok / warning).
   const dots = ["var(--accent)", "var(--success)", "var(--warning)"];
@@ -273,10 +282,10 @@
    * defer decision and call this only when no editor owns the target.
    */
   async function refreshOpenItemSilent(itemId: string): Promise<void> {
-    const token = ++loadToken;
+    const token = ++silentToken;
     try {
       const detail = await getItem(itemId);
-      if (token !== loadToken) return;
+      if (token !== silentToken) return;
       if (
         route.screen !== "document" &&
         route.screen !== "photo" &&
@@ -298,12 +307,12 @@
    * burst return (unchanged hash, no loader) still shows fresh counts.
    */
   async function refreshBatchSilent(batchId: string): Promise<void> {
-    const token = ++loadToken;
+    const token = ++silentToken;
     try {
       // The burst flow returns to an unchanged hash, so no loader runs:
       // refresh the header summary live too (Rust computes COUNT/SUM).
       const [summaries, rows] = await Promise.all([listBatches(), listItems(batchId)]);
-      if (token !== loadToken) return;
+      if (token !== silentToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
       batchDetail = selectBatchSummary(summaries, batchId);
       items = rows;
@@ -319,7 +328,7 @@
           }
         }),
       );
-      if (token !== loadToken) return;
+      if (token !== silentToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
       pageCounts = Object.fromEntries(counts);
     } catch {

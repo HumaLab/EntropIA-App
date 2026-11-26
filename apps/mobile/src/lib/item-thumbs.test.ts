@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   documentCoverRelPath,
   isPreviewableType,
+  photoSiblingIds,
   photoThumbRelPath,
   preferredRelPath,
+  resolvePhotoViewerUrl,
 } from "./item-thumbs";
 
 describe("preferredRelPath", () => {
@@ -72,5 +74,65 @@ describe("isPreviewableType", () => {
     expect(isPreviewableType("document")).toBe(true);
     expect(isPreviewableType("interview")).toBe(false);
     expect(isPreviewableType("other")).toBe(false);
+  });
+});
+
+describe("photoSiblingIds", () => {
+  const rows = [
+    { id: "a", itemType: "photo" },
+    { id: "b", itemType: "document" },
+    { id: "c", itemType: "photo" },
+    { id: "d", itemType: "photo" },
+    { id: "e", itemType: "interview" },
+  ];
+
+  it("keeps batch order and filters to photo items only", () => {
+    expect(photoSiblingIds(rows, "a")).toEqual(["a", "c", "d"]);
+    expect(photoSiblingIds(rows, "c")).toEqual(["a", "c", "d"]);
+  });
+
+  it("falls back to the self id when the list misses it", () => {
+    expect(photoSiblingIds(rows, "zzz")).toEqual(["a", "c", "d", "zzz"]);
+    expect(photoSiblingIds([], "solo")).toEqual(["solo"]);
+  });
+});
+
+describe("resolvePhotoViewerUrl", () => {
+  const filesA = [
+    { role: "original", relPath: "a-orig.jpg" },
+    { role: "edited", relPath: "a-edit.jpg" },
+  ];
+  const filesB = [{ role: "original", relPath: "b-orig.jpg" }];
+
+  it("prefers the edited preview when its thumbnail is ready", () => {
+    const thumbs = { "a-edit.jpg": "blob:a-edit", "a-orig.jpg": "blob:a-orig" };
+    expect(resolvePhotoViewerUrl(filesA, thumbs, null)).toBe("blob:a-edit");
+  });
+
+  it("keeps the previous photo on screen while the next preview loads", () => {
+    // RED: navigating A -> B changes the hash before B's async
+    // previewPhoto lands. The naive `thumbs[preferredRelPath]` is
+    // undefined here, which unmounts PhotoViewer and drops the
+    // viewer (Play bug: swipe closes the viewer instead of showing B).
+    // The viewer must stay mounted on the fallback until B arrives.
+    const thumbsOnlyA = { "a-edit.jpg": "blob:a-edit" };
+    expect(resolvePhotoViewerUrl(filesB, thumbsOnlyA, "blob:a-edit")).toBe(
+      "blob:a-edit",
+    );
+  });
+
+  it("switches to the next photo as soon as its thumbnail arrives", () => {
+    const thumbs = {
+      "a-edit.jpg": "blob:a-edit",
+      "b-orig.jpg": "blob:b-orig",
+    };
+    expect(resolvePhotoViewerUrl(filesB, thumbs, "blob:a-edit")).toBe(
+      "blob:b-orig"
+    );
+  });
+
+  it("returns null only when neither the target nor a fallback exists", () => {
+    expect(resolvePhotoViewerUrl(filesB, {}, null)).toBeNull();
+    expect(resolvePhotoViewerUrl([], {}, "blob:a-edit")).toBe("blob:a-edit");
   });
 });

@@ -22,6 +22,7 @@
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import { hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
+  import { photoSiblingIds, resolvePhotoViewerUrl } from "./item-thumbs";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
@@ -53,13 +54,23 @@
   /** S9d: a «done» that arrived while the editor owned the photo;
    * the editor close already refreshes, so this only records intent. */
   let deferredPhoto = $state(false);
-  /** Persisted edit params (`undefined` = not fetched yet). */
-  let storedParams = $state<string | null | undefined>(undefined);
+  /** Persisted edit params per photo (`undefined` = not fetched yet). */
+  let photoParams = $state<Record<string, string | null | undefined>>({});
   /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
   let photoMenuOpen = $state(false);
   let armedRecorrect = $state(false);
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
   let siblingPhotoIds = $state<string[]>([]);
+  /**
+   * Viewer image URL that survives hash navigation: the next photo's
+   * `previewPhoto` has not landed yet when its `getItem` swaps in, so
+   * deriving `src` directly from `thumbs` unmounts `PhotoViewer`
+   * (and its history entry) — the swipe then lands on the ficha with
+   * the viewer closed. Keep the previous URL until the target preview
+   * arrives (documents already do this: all page previews load up
+   * front and the viewer swaps synchronously).
+   */
+  let viewerSrc = $state<string | null>(null);
 
   const photoNeighbors = $derived(neighbors(siblingPhotoIds, item.id));
 
@@ -115,13 +126,46 @@
       try {
         const rows = await listItems(batchId);
         if (item.batchId !== batchId || item.id !== selfId) return;
-        const ids = rows
-          .filter((row) => row.itemType === "photo")
-          .map((row) => row.id);
-        siblingPhotoIds = ids.includes(selfId) ? ids : [...ids, selfId];
+        siblingPhotoIds = photoSiblingIds(rows, selfId);
       } catch {
         if (item.batchId !== batchId || item.id !== selfId) return;
         siblingPhotoIds = [selfId];
+      }
+    })();
+  });
+
+  // Viewer source follows the freshest preview but never unmounts on
+  // the navigation gap: while the next photo's preview loads, keep
+  // showing the previous one so the swipe stays inside the viewer.
+  $effect(() => {
+    if (!viewerOpen) {
+      viewerSrc = null;
+      return;
+    }
+    const shown = edited() ?? original();
+    const next = resolvePhotoViewerUrl(
+      shown ? [shown] : [],
+      thumbs,
+      viewerSrc,
+    );
+    if (next && next !== viewerSrc) viewerSrc = next;
+  });
+
+  // Editor params follow the open photo: navigating with the editor
+  // open (swipe) fetches the new target's stored edit so the keyed
+  // PageEditor below remounts from the right initial params instead
+  // of reusing the previous photo's (single-instance reuse kept the
+  // stale quad/crop on the new image).
+  $effect(() => {
+    if (!editing) return;
+    const targetId = item.id;
+    if (photoParams[targetId] !== undefined) return;
+    void (async () => {
+      try {
+        photoParams[targetId] = await getEditState(targetId);
+      } catch {
+        if (item.id !== targetId) return;
+        photoParams[targetId] = null;
       }
     })();
   });
@@ -179,11 +223,11 @@
     editing = !editing;
     // S9d: the editor now owns the params; the «corregida» chip goes.
     if (editing) clearAutoCorrectFor(item.id);
-    if (editing && storedParams === undefined) {
+    if (editing && photoParams[item.id] === undefined) {
       try {
-        storedParams = await getEditState(item.id);
+        photoParams[item.id] = await getEditState(item.id);
       } catch {
-        storedParams = null;
+        photoParams[item.id] = null;
       }
     }
   }
@@ -313,7 +357,9 @@
         </button>
         {#if editing}
           {@const originalFile = original()}
+          {@const storedParams = photoParams[item.id]}
           {#if originalFile && storedParams !== undefined}
+            {#key item.id}
             <PageEditor
               targetId={item.id}
               originalSrcPath={originalFile.relPath}
@@ -329,7 +375,7 @@
                 editing = false;
                 // Drop the cached params so reopening refetches the
                 // stored edit, then show the new badge/revision.
-                storedParams = undefined;
+                photoParams[item.id] = undefined;
                 // S9d: a correction deferred while the editor owned the
                 // photo lands now (the refresh below picks it up).
                 deferredPhoto = false;
@@ -341,6 +387,7 @@
               persistEdited={(editedPath, filter) => persistPhotoEdit(editedPath, filter)}
               removeEdited={() => resetPhotoEdit()}
             />
+            {/key}
           {:else}
             <p class="loading" role="status">{s.loading}</p>
           {/if}
@@ -433,27 +480,24 @@
       }}
     />
   {/if}
-  {#if viewerOpen}
-    {@const vshown = edited() ?? original()}
-    {#if vshown && thumbs[vshown.relPath]}
-      <PhotoViewer
-        src={thumbs[vshown.relPath]}
-        alt={`${title} (${edited() ? s.editedBadge : s.originalBadge})`}
-        closeLabel={s.closeViewer}
-        onClose={() => (viewerOpen = false)}
-        editLabel={s.editPage}
-        onEdit={() => {
-          viewerOpen = false;
-          void openEditor();
-        }}
-        onPrev={photoNeighbors.prevId !== null ? () => goSibling(-1) : null}
-        onNext={photoNeighbors.nextId !== null ? () => goSibling(1) : null}
-        hasPrev={photoNeighbors.prevId !== null}
-        hasNext={photoNeighbors.nextId !== null}
-        prevLabel={s.prevPhoto}
-        nextLabel={s.nextPhoto}
-      />
-    {/if}
+  {#if viewerOpen && viewerSrc}
+    <PhotoViewer
+      src={viewerSrc}
+      alt={`${title} (${edited() ? s.editedBadge : s.originalBadge})`}
+      closeLabel={s.closeViewer}
+      onClose={() => (viewerOpen = false)}
+      editLabel={s.editPage}
+      onEdit={() => {
+        viewerOpen = false;
+        void openEditor();
+      }}
+      onPrev={photoNeighbors.prevId !== null ? () => goSibling(-1) : null}
+      onNext={photoNeighbors.nextId !== null ? () => goSibling(1) : null}
+      hasPrev={photoNeighbors.prevId !== null}
+      hasNext={photoNeighbors.nextId !== null}
+      prevLabel={s.prevPhoto}
+      nextLabel={s.nextPhoto}
+    />
   {/if}
 </div>
 

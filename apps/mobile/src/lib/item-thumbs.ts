@@ -53,3 +53,45 @@ export function documentCoverRelPath(
 export function isPreviewableType(itemType: string): boolean {
   return itemType === "photo" || itemType === "document";
 }
+
+export interface SiblingRowLike {
+  id: string;
+  itemType: string;
+}
+
+/**
+ * Batch-order photo ids for viewer/editor swipe: the `listItems` order
+ * filtered to photos, with the open photo appended when the list misses
+ * it (self fallback so the ends still resolve). Pure so the order rule
+ * is unit-tested; the screens only feed it `listItems` rows.
+ */
+export function photoSiblingIds(
+  rows: readonly SiblingRowLike[],
+  selfId: string,
+): string[] {
+  const ids = rows
+    .filter((row) => row.itemType === "photo")
+    .map((row) => row.id);
+  return ids.includes(selfId) ? ids : [...ids, selfId];
+}
+
+/**
+ * Resolve the photo viewer image URL so the viewer stays mounted across
+ * hash navigation (photo A -> photo B). `thumbs` only holds the current
+ * item's previews: right after the hash changes, B's `previewPhoto`
+ * has not landed yet and the naive `thumbs[preferred]` is undefined,
+ * which unmounts `PhotoViewer` (and its history entry) — the Play bug
+ * where a swipe closes the viewer instead of showing the next photo.
+ * Documents never hit this: all page previews load up front and the
+ * viewer swaps synchronously. Keep the previous URL as fallback until
+ * the target preview arrives; only `null` when nothing is showable.
+ */
+export function resolvePhotoViewerUrl(
+  files: readonly ThumbFileLike[],
+  thumbs: Record<string, string>,
+  fallback: string | null,
+): string | null {
+  const rel = preferredRelPath(files);
+  if (!rel) return fallback;
+  return thumbs[rel] ?? fallback;
+}
