@@ -10,9 +10,49 @@ on-device latency/RAM/energy are T8.
 
 ## Layout (repo vs scratch)
 
-- Repo (this dir): `make_synthetic.py`, `run_neural.py`, `score.py`, `README.md`.
+- Repo (this dir): `make_synthetic.py`, `run_neural.py`, `score.py`,
+  `hist_synth.py`, `hist_eval.py`, `README.md`.
 - Scratch (never in repo): `/tmp/entropia-ml/` with `venv/`, `models/`,
-  `eval/{real_src,images,neural,classic,results.md}`.
+  `eval/{real_src,images,neural,classic,results.md}`, plus the historical
+  archive set below (`hist/`, `hist_ori/`, `hist_syn/`, `hist_real/`).
+
+## Historical archive set (T8; real EntropIA Lite/Pro field material)
+
+63 images from a local EntropIA Lite/Pro store (labor-movement
+collections of Mar del Plata: strike bulletins, leaflets, newspaper
+clippings, typed resolutions with stamps and signatures, yellowed paper,
+bound books). Privacy: every image (source and derived) stays under
+`/tmp/entropia-ml/hist*`. The repo gets only `hist_synth.py` (eval-set
+builder), `hist_eval.py` (scorer, imports helpers from `score.py`
+read-only) and aggregate numbers — never images.
+
+Rebuild from a local store (the manifest maps each `NN.jpg/png` back to
+its asset path; the contact sheet `hist/sheet.jpg` shows all sources):
+
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/hist_synth.py all  # hist_ori (315) + hist_syn (108) + hist_real (27)
+    for d in hist_ori hist_syn hist_real; do
+      /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/run_neural.py /tmp/entropia-ml/models /tmp/entropia-ml/$d/images /tmp/entropia-ml/$d/neural
+done
+    cd apps/mobile/src-tauri/gen/android
+    for d in hist_ori hist_syn hist_real; do
+      ENTROPIA_EVAL_DIR=/tmp/entropia-ml/$d ENTROPIA_ML_MODELS=/tmp/entropia-ml/models ANDROID_HOME=$HOME/Android/Sdk \
+        ./gradlew --offline :tauri-plugin-capture:cleanTestDebugUnitTest :tauri-plugin-capture:testDebugUnitTest --tests '*EvalHarnessTest*'
+done
+    /tmp/entropia-ml/venv/bin/python -I scripts/ml-bench/hist_eval.py  # writes hist/eval_tables.md + hist/eval_summary.json
+
+What it builds: `hist_ori` (lossless 0/90/180/270 rotations of all 63
+upright sources + one degraded upright variant each), `hist_syn` (each
+of the 36 flat pages composited as a photographed document with exact
+GT corners: perspective incl. strong, visible paper margin band,
+wood/dark/clutter/light-table backgrounds — CC0 Poly Haven textures in
+`hist/bg/` with `LICENSES`, or procedural — shadows, noise, blur, JPEG,
+fingers), `hist_real` (the 27 phone photos with hand-annotated GT
+corners in `hist/gt_real.json`; close-ups without a usable page
+boundary are orientation-only). Full tables, method and limits:
+`/tmp/entropia-ml/hist/results.md` (scratch). Headline: production
+orientation agreement @0.90 applies 83/315 with 5 wrong (all one tiny
+source); corners D6 holds (classic detects ~2x DocQuad, DocQuad precise
+when it fires); rim edge-content loss is 2-3x plain content loss.
 
 ## 0. One-time setup
 
