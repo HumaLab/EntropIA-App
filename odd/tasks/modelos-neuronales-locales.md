@@ -30,8 +30,9 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 | T5 | Fase 1: motor ORT, orientación PP-LCNet con respaldo clásico, procedencia (D5, D8). DocQuad no se integra (D6) | S4-S6 | worker | hecha: 19 tests, inferencia real en la JVM; umbral 0,30 sintético (L7) | ad42b20 |
 | T5b | Avisos de la revisión nativa R3-001 a R3-005 (redimensionado igual a PIL, umbral del clasificador, progreso al reanudar, conexiones en redirecciones, tamaño en la instalación sin red) | S4, S5 | worker | hecha | dbcb9ff |
 | T6 | Fase 1: modos Clásica/Inteligente/Avanzada, pantalla de modelos, conexión con `AutoCorrect` y procedencia en `edit_state` | S4, S6, S7 | worker | hecha; la procedencia sobrevive a la edición manual (inline); avisos de la revisión en T6b | 5aca216, 0c892b6 |
-| T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | en pausa hasta T8 (L13) | — |
-| T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | usuario | pendiente (sin dispositivo conectado) | — |
+| T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | en pausa (L13); T8 ya tiene medidas del S22 | — |
+| T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | worker | S22 medido y 17 fotos reales evaluadas; faltan gama baja y media y R3-006 | ver git log |
+| T5c | Corrección del softmax doble y política de acuerdo para la orientación (≥ 0,90) | S5, S6 | worker | hecha: 280 tests | ver git log |
 
 ## Log
 
@@ -48,3 +49,6 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 - L11 Revisión nativa `review-29060c196c55351f` sobre 685d208..5aca216 (cuatro lentes): aprobada y acusada. Catorce avisos no bloqueantes, corregidos en 0c892b6 (T6b). Suites: vitest 456, Kotlin 270, Rust 47 + 90, svelte-check sin errores.
 - L12 Estado al cierre de la sesión: fases 0 y 1 hechas en escritorio. Pendientes: T2b (fuente de ORT), T7 (fases 2 a 6), T8 (teléfono y 30 a 50 fotos reales anotadas para DocQuad y el umbral).
 - L13 Decisión del usuario (2026-11-26), ante el costo del AAR oficial de ORT: «Pausar y probar primero en el teléfono». La fase 2 espera a medir la fase 1 en un dispositivo (T8).
+- L14 S22 conectado. Copia de los datos de la app en /tmp/entropia-ml/backup antes de cualquier prueba. Benchmark instrumentado: PP-LCNet 10 ms, DocQuad 48 ms, OCR tiny 154 + 63 ms, UVDoc 565 ms, VAD 0,3 ms; 50 corridas seguidas sin fallas; sin calentamiento.
+- L15 17 fotos reales: el clásico gana en esquinas (D6 se mantiene). Error encontrado: softmax doble sobre una salida que ya era probabilidad. D5 revisada: política de acuerdo, ≥ 0,90; 0 rotaciones erróneas en 137 imágenes.
+- L16 Pedido del usuario: «comintea y pushea directo a main». Ante la pregunta de si subir ya o esperar la corrección, eligió «Esperar la corrección y subir todo junto».
