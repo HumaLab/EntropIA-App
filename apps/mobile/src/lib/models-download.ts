@@ -1,0 +1,44 @@
+/**
+ * R2-007/R2-008/R3-002/R3-003 Settings+Models download-state helpers
+ * (pure, pinned in `models-download.test.ts`).
+ *
+ * The backend owns download state: `list_models` reports a `partial`
+ * entry with `bytesDone`/`totalBytes` while a job runs, so every screen
+ * derives progress/Cancel from the entries instead of tracking jobs
+ * locally. A Settings-started download therefore shows up in the Models
+ * screen (progress + Cancel) with no fire-and-forget bookkeeping, and
+ * the Settings hint re-derives from the same entries on return.
+ */
+
+import { isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+
+/**
+ * R2-007 single source for the Settings hint: true only when the
+ * orientation entry is installed (usable for inference).
+ */
+export function isOrientationInstalled(entries: ModelInfo[]): boolean {
+  return entries.some(
+    (entry) => entry.id === ORIENTATION_MODEL_ID && isModelUsable(entry),
+  );
+}
+
+/**
+ * R2-008/R3-002 true when the entry must show progress + Cancel: either
+ * this screen started the job (local id) or the backend reports a
+ * `partial` entry (a job started elsewhere, e.g. the Settings hint).
+ */
+export function isDownloadActive(
+  entry: ModelInfo,
+  localDownloading: ReadonlySet<string>,
+): boolean {
+  return localDownloading.has(entry.id) || entry.status === "partial";
+}
+
+/**
+ * R3-003 `delete_model` reports success through the `deleted` flag: the
+ * backend answers `{deleted:false}` when it removed nothing, which must
+ * read as a failure, never as «Modelo borrado».
+ */
+export function deletionSucceeded(outcome: { deleted: boolean }): boolean {
+  return outcome.deleted === true;
+}

@@ -36,10 +36,11 @@ import {
   type AutoCorrectDoneEvent,
   type AutoCorrectTarget,
   type NativeAutoCorrect,
+  type OrientationProvenance,
   type RepairDeps,
 } from "./auto-correct";
 import { emptyEditParams, serializeEditParams } from "./edit-params";
-import type { EditOptions, EditedPhoto } from "./capture";
+import type { EditOptions, EditedPhoto, MlOrientationRequest } from "./capture";
 import type { AutoCorrectSettings, MlSettings } from "./settings";
 
 const pageTarget: AutoCorrectTarget = { kind: "document", pageId: "page-1" };
@@ -72,7 +73,7 @@ function emptyNative() {
 }
 
 interface FlowSpies {
-  correctFn: (path: string, jobKey: string, ml?: { mode: string; docOrientation: boolean }) => Promise<NativeAutoCorrect>;
+  correctFn: (path: string, jobKey: string, ml?: MlOrientationRequest) => Promise<NativeAutoCorrect>;
   editFn: (src: string, options: EditOptions, gps: boolean) => Promise<EditedPhoto>;
   persistEdited: (target: AutoCorrectTarget, editedPath: string) => Promise<void>;
   saveParams: (targetId: string, json: string) => Promise<void>;
@@ -818,5 +819,59 @@ describe("autoCorrectRefreshAction (S9d screen decision)", () => {
     expect(
       action(event, { kind: "document", pageIds: ["item-9"], editingPageId: null }),
     ).toBe("ignore");
+  });
+});
+
+describe("withOrientationProvenance merge (R2-001/R2-005)", () => {
+  function neuralNative(): NativeAutoCorrect {
+    return {
+      ...nativeQuad(),
+      orientationSource: "neural",
+      orientationModelId: "pp-lcnet-doc-ori",
+      orientationModelVersion: "7330ab7",
+      orientationModelSha256: "af9a0a4f",
+      orientationProbability: 0.91,
+    };
+  }
+
+  it("merges into an existing processing object without dropping sibling keys", () => {
+    const base = JSON.parse(serializeEditParams(emptyEditParams())) as Record<
+      string,
+      unknown
+    >;
+    base.processing = { ocr: { engine: "tesseract" }, note: "keep" };
+    const merged = withOrientationProvenance(JSON.stringify(base), neuralNative());
+    const stored = JSON.parse(merged) as {
+      processing: {
+        ocr: { engine: string };
+        note: string;
+        orientation: OrientationProvenance;
+      };
+    };
+    // Sibling keys survive next to the orientation provenance.
+    expect(stored.processing.ocr).toEqual({ engine: "tesseract" });
+    expect(stored.processing.note).toBe("keep");
+    expect(stored.processing.orientation).toEqual({
+      source: "neural",
+      model: "pp-lcnet-doc-ori",
+      version: "7330ab7",
+      sha256: "af9a0a4f",
+      probability: 0.91,
+    });
+    // The typed provenance shape travels with the stored params.
+    const provenance: OrientationProvenance = stored.processing.orientation;
+    expect(provenance.source).toBe("neural");
+    expect(provenance.probability).toBe(0.91);
+  });
+
+  it("normalizes an unknown source to none instead of storing it raw", () => {
+    const merged = withOrientationProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      orientationSource: "weird-engine",
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { orientation: OrientationProvenance };
+    };
+    expect(stored.processing.orientation.source).toBe("none");
   });
 });

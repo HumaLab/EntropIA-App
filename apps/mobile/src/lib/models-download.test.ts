@@ -1,0 +1,82 @@
+/**
+ * R2-007/R2-008/R3-002/R3-003 Settings+Models download-state helpers.
+ *
+ * The backend owns download state: `list_models` reports a `partial`
+ * entry with `bytesDone`/`totalBytes` while a job runs, so every screen
+ * derives progress/Cancel from the entries instead of tracking jobs
+ * locally. A Settings-started download therefore shows up in the Models
+ * screen (progress + Cancel) with no fire-and-forget bookkeeping.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { deletionSucceeded, isDownloadActive, isOrientationInstalled } from "./models-download";
+import { ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+
+function model(overrides: Partial<ModelInfo> = {}): ModelInfo {
+  return {
+    id: ORIENTATION_MODEL_ID,
+    version: "7330ab7",
+    task: "doc-orientation",
+    displayName: "Orientación de páginas",
+    tier: "intelligent",
+    format: "onnx",
+    license: "Apache-2.0",
+    licenseUrl: "https://example.invalid/license",
+    sourceUrl: "https://example.invalid/model",
+    files: [{ name: "inference.onnx", bytes: 6788069, sha256: "x" }],
+    status: "notInstalled",
+    bytesDone: 0,
+    totalBytes: 6788069,
+    ...overrides,
+  };
+}
+
+describe("isOrientationInstalled (R2-007 single source)", () => {
+  it("is true only for a usable (installed) orientation entry", () => {
+    expect(isOrientationInstalled([model({ status: "installed" })])).toBe(true);
+    expect(isOrientationInstalled([model({ status: "partial" })])).toBe(false);
+    expect(isOrientationInstalled([model({ status: "corrupt" })])).toBe(false);
+    expect(isOrientationInstalled([model({ status: "notInstalled" })])).toBe(false);
+  });
+
+  it("ignores other models and an empty catalog", () => {
+    expect(isOrientationInstalled([])).toBe(false);
+    expect(
+      isOrientationInstalled([model({ id: "other-model", status: "installed" })]),
+    ).toBe(false);
+    expect(
+      isOrientationInstalled([
+        model({ id: "other-model", status: "installed" }),
+        model({ status: "installed" }),
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("isDownloadActive (R2-008/R3-002 backend-driven state)", () => {
+  it("treats a backend partial entry as active even without a local job", () => {
+    // A Settings-started job: this screen owns no job id, yet the entry
+    // carries progress, so it must show Cancel, not Download.
+    const partial = model({ status: "partial", bytesDone: 1024 });
+    expect(isDownloadActive(partial, new Set())).toBe(true);
+  });
+
+  it("treats a locally started job as active before progress arrives", () => {
+    const fresh = model({ status: "notInstalled" });
+    expect(isDownloadActive(fresh, new Set([ORIENTATION_MODEL_ID]))).toBe(true);
+    expect(isDownloadActive(fresh, new Set())).toBe(false);
+  });
+
+  it("is inactive for settled entries without a local job", () => {
+    expect(isDownloadActive(model({ status: "installed" }), new Set())).toBe(false);
+    expect(isDownloadActive(model({ status: "corrupt" }), new Set())).toBe(false);
+  });
+});
+
+describe("deletionSucceeded (R3-003 deleted flag)", () => {
+  it("reports success only when the backend removed something", () => {
+    expect(deletionSucceeded({ deleted: true })).toBe(true);
+    expect(deletionSucceeded({ deleted: false })).toBe(false);
+  });
+});

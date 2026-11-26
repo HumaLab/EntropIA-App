@@ -81,14 +81,13 @@ export function isModelUsable(info: ModelInfo): boolean {
   return info.status === "installed";
 }
 
-/** Raw catalog entries with status (`plugin:capture|list_models`). */
+/**
+ * Raw catalog entries with status. The Rust shim (`mobile.rs`
+ * `list_models`) returns the array directly, so no envelope shape is
+ * accepted here (R2-004: match the contract exactly).
+ */
 export async function listModels(): Promise<ModelInfo[]> {
-  const raw = await invoke<{ models?: ModelInfo[] } | ModelInfo[]>(
-    "plugin:capture|list_models",
-    {},
-  );
-  if (Array.isArray(raw)) return raw;
-  return raw?.models ?? [];
+  return invoke<ModelInfo[]>("plugin:capture|list_models", {});
 }
 
 /**
@@ -121,9 +120,11 @@ export function installModelFromFile(id: string): Promise<DownloadOutcome> {
   return invoke<DownloadOutcome>("plugin:capture|install_model_from_file", { id });
 }
 
-/** Total bytes under the model store, including partial downloads. */
+/**
+ * Total bytes under the model store, including partial downloads. The
+ * Rust shim (`mobile.rs` `models_usage`) returns `{bytes}`, so no bare
+ * number shape is accepted here (R2-004: match the contract exactly).
+ */
 export async function modelsUsage(): Promise<ModelsUsage> {
-  const raw = await invoke<{ bytes?: number } | number>("plugin:capture|models_usage", {});
-  if (typeof raw === "number") return { bytes: raw };
-  return { bytes: raw?.bytes ?? 0 };
+  return invoke<ModelsUsage>("plugin:capture|models_usage", {});
 }

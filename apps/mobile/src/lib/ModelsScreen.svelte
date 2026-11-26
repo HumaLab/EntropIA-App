@@ -15,14 +15,22 @@
     modelsUsage,
     type ModelInfo,
   } from "./models";
+  import { deletionSucceeded, isDownloadActive } from "./models-download";
 
   const s = currentStrings();
 
   interface Props {
     onBack: () => void;
+    /**
+     * R2-008 id the screen must download on mount (the Settings hint
+     * hands the job over instead of firing and forgetting). Owned here:
+     * progress, Cancel and the failure message all live on this screen.
+     */
+    autoStartId?: string | null;
   }
 
-  let { onBack }: Props = $props();
+  let { onBack, autoStartId = null }: Props = $props();
+  let autoStarted = $state(false);
 
   let loading = $state(true);
   let loadError = $state<string | null>(null);
@@ -100,6 +108,25 @@
     } finally {
       loading = false;
     }
+    // R2-008 the handed-over hint download starts exactly once, owned
+    // by this screen (never when already usable or already running).
+    if (!autoStarted && autoStartId != null) {
+      autoStarted = true;
+      const target = models.find((model) => model.id === autoStartId);
+      if (target != null && !isModelUsable(target) && !isDownloadActive(target, downloading)) {
+        void startDownload(target.id);
+      }
+    }
+  }
+
+  /**
+   * R2-008/R3-002 Cancel is backend-driven, not job-driven: any
+   * `partial` entry (a job started from the Settings hint included)
+   * offers Cancel, so a running download never reads as a fresh
+   * Download that fails with «already running».
+   */
+  function showCancel(model: ModelInfo): boolean {
+    return isDownloadActive(model, downloading);
   }
 
   function setBusy(id: string, on: boolean): void {
@@ -175,8 +202,15 @@
     error = null;
     notice = null;
     try {
-      await deleteModel(id);
-      notice = s.modelDeleted;
+      // R3-003 the `deleted` flag is the success signal: the backend
+      // answers `{deleted:false}` when it removed nothing, which must
+      // read as a failure and refresh the usage, never as «borrado».
+      const outcome = await deleteModel(id);
+      if (deletionSucceeded(outcome)) {
+        notice = s.modelDeleted;
+      } else {
+        error = friendlyBackendError("No se pudo borrar el modelo", getLang());
+      }
     } catch (failure) {
       error = friendlyBackendError(failure, getLang());
     } finally {
@@ -238,7 +272,7 @@
           <p class="meta progress-line" aria-live="polite">{pct} %</p>
         {/if}
         <div class="model-actions">
-          {#if downloading.has(model.id) || (model.status === "partial" && busy[model.id])}
+          {#if showCancel(model)}
             <button
               type="button"
               class="btn btn-secondary"

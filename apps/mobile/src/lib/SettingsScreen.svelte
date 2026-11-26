@@ -28,7 +28,8 @@
   } from "./settings";
   import { resolveGpsToggleAfterPermission } from "./gps";
   import ModelsScreen from "./ModelsScreen.svelte";
-  import { downloadModel, formatModelBytes, isModelUsable, listModels, modelsUsage, ORIENTATION_MODEL_ID } from "./models";
+  import { formatModelBytes, listModels, modelsUsage, ORIENTATION_MODEL_ID } from "./models";
+  import { isOrientationInstalled } from "./models-download";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
@@ -75,10 +76,42 @@
   let mlError = $state<string | null>(null);
   // Models sub-screen (in-settings view, like the editor sheets).
   let modelsOpen = $state(false);
-  let modelsProbe = $state<{ installed: number; total: number; usage: number | null } | null>(null);
+  // R2-007 the probe derives from one source (`list_models` entries):
+  // bridge reachability, the orientation hint gate, and the used space.
+  let modelsAvailable = $state(false);
+  let modelsUsageBytes = $state<number | null>(null);
   let orientationInstalled = $state(true);
+  // R2-008 the Settings hint never starts a download itself: the id
+  // travels to the Models screen, which owns the job (progress +
+  // Cancel + failure message), so nothing fires and forgets.
+  let pendingModelDownload = $state<string | null>(null);
 
   let appVersion = $state("…");
+
+  /**
+   * R2-007 re-derives the models probe from the backend. Runs on load
+   * and every time the Models screen closes (downloads/deletes there
+   * must refresh the hint and the used space on return).
+   */
+  async function refreshModelsProbe(): Promise<void> {
+    try {
+      const entries = await listModels();
+      modelsAvailable = true;
+      orientationInstalled = isOrientationInstalled(entries);
+      try {
+        modelsUsageBytes = (await modelsUsage()).bytes;
+      } catch {
+        modelsUsageBytes = null;
+      }
+    } catch {
+      // No native bridge (desktop, plain `vite dev`): the models entry
+      // stays hidden, never the mode selector (stored settings still
+      // apply on the phone).
+      modelsAvailable = false;
+      modelsUsageBytes = null;
+      orientationInstalled = false;
+    }
+  }
 
   async function load(): Promise<void> {
     loading = true;
@@ -110,29 +143,7 @@
     } finally {
       loading = false;
     }
-    // The models probe is native-only: a missing bridge (desktop, plain
-    // `vite dev`) leaves it null and hides the models entry, never the
-    // mode selector (the stored settings still apply on the phone).
-    try {
-      const entries = await listModels();
-      let usageBytes: number | null = null;
-      try {
-        usageBytes = (await modelsUsage()).bytes;
-      } catch {
-        usageBytes = null;
-      }
-      modelsProbe = {
-        installed: entries.filter(isModelUsable).length,
-        total: entries.length,
-        usage: usageBytes,
-      };
-      orientationInstalled = entries.some(
-        (entry) => entry.id === ORIENTATION_MODEL_ID && isModelUsable(entry),
-      );
-    } catch {
-      modelsProbe = null;
-      orientationInstalled = false;
-    }
+    await refreshModelsProbe();
   }
 
   async function saveFormula(): Promise<void> {
@@ -260,13 +271,22 @@
   }
 
   /**
-   * T6 S7 gentle hint action: starts the orientation download without
-   * blocking and opens the Models screen, where the progress lives.
-   * Nothing is added to the capture screens.
+   * T6 S7 gentle hint action: hands the orientation download to the
+   * Models screen (which owns the job: progress, Cancel, failures) and
+   * opens it. Nothing is added to the capture screens, and nothing
+   * fires and forgets here (R2-008).
    */
   function downloadOrientationModel(): void {
-    void downloadModel(ORIENTATION_MODEL_ID).catch(() => {});
+    pendingModelDownload = ORIENTATION_MODEL_ID;
     modelsOpen = true;
+  }
+
+  /** R2-007 closing the Models screen re-derives the probe (a download
+   * or delete there must refresh the hint and the used space). */
+  function closeModels(): void {
+    modelsOpen = false;
+    pendingModelDownload = null;
+    void refreshModelsProbe();
   }
 
   async function switchLanguage(next: Lang): Promise<void> {
@@ -292,7 +312,7 @@
 
 <div class="settings">
   {#if modelsOpen}
-    <ModelsScreen onBack={() => (modelsOpen = false)} />
+    <ModelsScreen onBack={closeModels} autoStartId={pendingModelDownload} />
   {:else if loading}
     <p class="loading" role="status">{s.loading}</p>
     <div class="skeleton" aria-hidden="true"></div>
@@ -492,7 +512,7 @@
           <Icon name="warning" size={18} /><span>{mlError}</span>
         </div>
       {/if}
-      {#if mlMode === "smart" && !orientationInstalled && modelsProbe !== null}
+      {#if mlMode === "smart" && !orientationInstalled && modelsAvailable}
         <div class="banner banner-warning" role="status">
           <Icon name="warning" size={18} /><span>{s.modelsHintSmart}</span>
         </div>
@@ -504,15 +524,15 @@
           {s.modelDownload}
         </button>
       {/if}
-      {#if modelsProbe !== null}
+      {#if modelsAvailable}
         <button
           type="button"
           class="btn btn-ghost"
           onclick={() => (modelsOpen = true)}
         >
           {s.modelsManage}
-          {#if modelsProbe.usage !== null}
-            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsProbe.usage)}</span>
+          {#if modelsUsageBytes !== null}
+            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</span>
           {/if}
         </button>
       {/if}

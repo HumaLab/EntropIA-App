@@ -249,45 +249,6 @@ class DocOrientationClassifier(
       return AxisTaps(start, count, index.toIntArray(), weight.toDoubleArray(), denom)
     }
 
-    /**
-     * Legacy point-sampled bilinear resize (2x2 taps, half-pixel
-     * centers, clamped edges). Retained for source compatibility;
-     * [preprocess] now uses the PIL-equivalent [resizePillowBilinear].
-     */
-    internal fun resizeBilinear(src: IntArray, w: Int, h: Int, dw: Int, dh: Int): IntArray {
-      val out = IntArray(dw * dh)
-      val xScale = w.toDouble() / dw
-      val yScale = h.toDouble() / dh
-      for (y in 0 until dh) {
-        val sy = (y + 0.5) * yScale - 0.5
-        val y0 = sy.toInt().coerceIn(0, h - 1)
-        val y1 = (y0 + 1).coerceIn(0, h - 1)
-        val fy = (sy - y0).coerceIn(0.0, 1.0)
-        for (x in 0 until dw) {
-          val sx = (x + 0.5) * xScale - 0.5
-          val x0 = sx.toInt().coerceIn(0, w - 1)
-          val x1 = (x0 + 1).coerceIn(0, w - 1)
-          val fx = (sx - x0).coerceIn(0.0, 1.0)
-          out[y * dw + x] = bilerp(
-            src[y0 * w + x0], src[y0 * w + x1],
-            src[y1 * w + x0], src[y1 * w + x1], fx, fy
-          )
-        }
-      }
-      return out
-    }
-
-    private fun bilerp(c00: Int, c10: Int, c01: Int, c11: Int, fx: Double, fy: Double): Int {
-      fun chan(c: Int, shift: Int) = ((c shr shift) and 0xFF).toDouble()
-      var rgb = 0
-      for (shift in intArrayOf(16, 8, 0)) {
-        val top = chan(c00, shift) * (1 - fx) + chan(c10, shift) * fx
-        val bot = chan(c01, shift) * (1 - fx) + chan(c11, shift) * fx
-        rgb = rgb or ((top * (1 - fy) + bot * fy).roundToInt().coerceIn(0, 255) shl shift)
-      }
-      return (0xFF shl 24) or rgb
-    }
-
     private fun softmax(logits: FloatArray): FloatArray {
       var max = logits[0]
       for (v in logits) if (v > max) max = v

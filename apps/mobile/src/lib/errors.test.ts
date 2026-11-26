@@ -87,6 +87,36 @@ describe("friendlyBackendError", () => {
   });
 });
 
+/**
+ * R2-009/R2-010 coupling: exact user-facing literals from the
+ * CapturePlugin model commands (companion `MODEL_ERR_*` constants in
+ * `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/CapturePlugin.kt`).
+ * If Kotlin renames one, update both sides; this test pins the TS side.
+ */
+const KOTLIN_MODEL_ERRORS = [
+  "No se encontró el modelo",
+  "Ya hay una descarga en curso para este modelo",
+  "No se pudo descargar el modelo",
+  "Instalación cancelada",
+  "No se pudo instalar el modelo",
+  "No se pudo borrar el modelo",
+  "No se pudo listar los modelos",
+  "No se pudo medir el espacio usado",
+  "No hay selector de archivos disponible",
+  "No se pudo leer el archivo elegido",
+  "Este modelo necesita varios archivos",
+];
+
+describe("Kotlin model error coupling (R2-009/R2-010)", () => {
+  it("pins every Kotlin model literal to a friendly message", () => {
+    expect(KOTLIN_MODEL_ERRORS.length).toBeGreaterThan(0);
+    for (const message of KOTLIN_MODEL_ERRORS) {
+      expect(friendlyBackendError(message, "es")).not.toMatch(/^Error:/);
+      expect(friendlyBackendError(message, "en")).not.toMatch(/^Error:/);
+    }
+  });
+});
+
 describe("move errors", () => {
   it("maps a same-batch move in both languages", () => {
     expect(friendlyBackendError("item is already in that batch", "es")).toBe(

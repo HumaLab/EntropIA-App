@@ -10,6 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 import type { Coordinates } from "./gps";
+import type { MlMode } from "./settings";
 
 export type CaptureLocation = "written" | "none";
 
@@ -414,8 +415,14 @@ export interface AutoCorrectResult {
   orientationProbability?: number | null;
 }
 
+/**
+ * T6 S7 phase-1c: the effective Settings (`mode` + the `docOrientation`
+ * toggle) travelling to the native `auto_correct` job. Single
+ * definition (R2-005): `auto-correct.ts` reuses this one instead of
+ * declaring its own. Missing/null (old callers) means classic.
+ */
 export interface MlOrientationRequest {
-  mode?: string | null;
+  mode?: MlMode | null;
   docOrientation?: boolean | null;
 }
 

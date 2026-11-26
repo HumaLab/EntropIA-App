@@ -17,10 +17,10 @@ import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.capture.ml.DocOrientationClassifier
 import app.tauri.capture.ml.ModelCatalog
+import app.tauri.capture.ml.ModelJobs
 import app.tauri.capture.ml.ModelStore
 import app.tauri.capture.ml.NeuralSettings
 import app.tauri.capture.ml.OnnxEngine
-import java.util.concurrent.atomic.AtomicBoolean
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -1686,15 +1686,13 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       Thread(runnable, "model-store").apply { isDaemon = true }
     }
 
-  private val modelJobs =
-    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<*>>()
-  private val modelCancel =
-    java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean>()
-
-  private data class ModelProgress(@Volatile var done: Long, @Volatile var total: Long)
-
-  private val modelProgress =
-    java.util.concurrent.ConcurrentHashMap<String, ModelProgress>()
+  /**
+   * R3-001/R2-003 one holder (future, cancel flag, progress) per model
+   * id, removed only by its owner (see `ml/ModelJobs.kt`): a restarted
+   * download after cancel keeps its own flag and progress, and a stale
+   * task's settle path never clears the new job.
+   */
+  private val modelJobs = ModelJobs()
 
   /** Idle countdown for the neural session: no onTrimMemory hook exists
    * on the plugin base, so a quiet phone releases the session after
@@ -1759,18 +1757,22 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (_: Exception) {
         true
       }
-      if (!NeuralSettings.shouldUseNeural(
-          mlMode, featureOn, OnnxEngine.isRuntimeAvailable(), true
-        )
-      ) {
-        return null
+      // R2-002 resolve the runtime and the installed file first, then a
+      // single gate call with the real values (no literal stand-ins).
+      val runtimeAvailable = try {
+        OnnxEngine.isRuntimeAvailable()
+      } catch (_: Exception) {
+        false
       }
       val spec = ModelCatalog.byId(NeuralSettings.ORIENTATION_MODEL_ID) ?: return null
-      val file = modelStore.installedFile(spec.id) ?: return null
-      if (!NeuralSettings.shouldUseNeural(mlMode, featureOn, true, true)) return null
-      val sha = spec.files.find { it.name == file.name }?.sha256 ?: return null
+      val file = modelStore.installedFile(spec.id)
+      if (!NeuralSettings.shouldUseNeural(mlMode, featureOn, runtimeAvailable, file != null)) {
+        return null
+      }
+      val modelFile = file ?: return null
+      val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
       DocOrientationClassifier(
-        modelFile = file,
+        modelFile = modelFile,
         modelId = spec.id,
         modelVersion = spec.version,
         modelSha256 = sha
@@ -1780,22 +1782,43 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private fun modelStatusString(id: String): Triple<String, Long, Long> {
-    val spec = ModelCatalog.byId(id) ?: return Triple("notInstalled", 0L, 0L)
-    val live = modelProgress[id]
+  /**
+   * R2-010 one catalog row for `list_models`: status plus the partial
+   * progress (replaces the old `Triple`, whose Elvis/`>` precedence
+   * trap read the live total through a shared id key).
+   */
+  private data class ModelStatusView(val status: String, val bytesDone: Long, val totalBytes: Long)
+
+  private fun modelStatusView(id: String): ModelStatusView {
+    val spec = ModelCatalog.byId(id) ?: return ModelStatusView("notInstalled", 0L, 0L)
+    // R2-003 progress comes from the current holder only: a stale
+    // task writes to its own holder, never to a shared id key.
+    val live = modelJobs.get(id)
     return when (val status = modelStore.status(id)) {
       is app.tauri.capture.ml.ModelStatus.Installed ->
-        Triple("installed", spec.totalBytes, spec.totalBytes)
+        ModelStatusView("installed", spec.totalBytes, spec.totalBytes)
       is app.tauri.capture.ml.ModelStatus.Partial -> {
-        val done = live?.done ?: status.bytesDone
-        val total = if (live?.total ?: 0L > 0L) live?.total ?: spec.totalBytes else status.total
-        Triple("partial", done, total)
+        val done = live?.bytesDone ?: status.bytesDone
+        val total = live?.totalBytes?.takeIf { it > 0L } ?: status.total
+        ModelStatusView("partial", done, total)
       }
-      is app.tauri.capture.ml.ModelStatus.Corrupt -> Triple("corrupt", 0L, spec.totalBytes)
+      is app.tauri.capture.ml.ModelStatus.Corrupt -> ModelStatusView("corrupt", 0L, spec.totalBytes)
       is app.tauri.capture.ml.ModelStatus.NotInstalled -> {
-        if (live != null) Triple("partial", live.done, live.total)
-        else Triple("notInstalled", 0L, spec.totalBytes)
+        if (live != null) ModelStatusView("partial", live.bytesDone, live.totalBytes)
+        else ModelStatusView("notInstalled", 0L, spec.totalBytes)
       }
+    }
+  }
+
+  /**
+   * R2-009 reads the `id` arg shared by every model command (null when
+   * absent or unreadable; the caller rejects with [MODEL_ERR_NOT_FOUND]).
+   */
+  private fun modelIdArg(invoke: Invoke): String? {
+    return try {
+      invoke.getArgs().getString("id", null)
+    } catch (_: Exception) {
+      null
     }
   }
 
@@ -1804,7 +1827,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     try {
       val array = JSArray()
       for (spec in ModelCatalog.all) {
-        val (status, done, total) = modelStatusString(spec.id)
+        val view = modelStatusView(spec.id)
         val entry = JSObject()
         entry.put("id", spec.id)
         entry.put("version", spec.version)
@@ -1824,9 +1847,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           files.put(f)
         }
         entry.put("files", files)
-        entry.put("status", status)
-        entry.put("bytesDone", done)
-        entry.put("totalBytes", total)
+        entry.put("status", view.status)
+        entry.put("bytesDone", view.bytesDone)
+        entry.put("totalBytes", view.totalBytes)
         array.put(entry)
       }
       val ret = JSObject()
@@ -1834,7 +1857,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("listModels failed: ${e.message}")
-      invoke.reject("No se pudo listar los modelos")
+      invoke.reject(MODEL_ERR_LIST)
     }
   }
 
@@ -1858,86 +1881,86 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   /** Maps a technical store failure to the readable message the UI shows. */
   private fun readableDownloadFailure(reason: String): String {
     return when {
-      reason.contains("busy") -> "Ya hay una descarga en curso para este modelo"
-      else -> "No se pudo descargar el modelo"
+      reason.contains("busy") -> MODEL_ERR_BUSY
+      else -> MODEL_ERR_DOWNLOAD
     }
   }
 
   @Command
   fun downloadModel(invoke: Invoke) {
-    val id = try {
-      invoke.getArgs().getString("id", null)
-    } catch (_: Exception) {
-      null
-    }
-    if (id.isNullOrEmpty() || ModelCatalog.byId(id) == null) {
-      invoke.reject("No se encontró el modelo")
+    val id = modelIdArg(invoke)
+    val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
+    if (spec == null) {
+      invoke.reject(MODEL_ERR_NOT_FOUND)
       return
     }
-    synchronized(modelJobs) {
-      if (modelJobs[id]?.isDone == false) {
-        invoke.reject("Ya hay una descarga en curso para este modelo")
-        return
-      }
-      val slot = arrayOfNulls<java.util.concurrent.Future<*>>(1)
-      val cancel = AtomicBoolean(false)
-      modelCancel[id] = cancel
-      modelProgress[id] = ModelProgress(0L, ModelCatalog.byId(id)!!.totalBytes)
-      val task = Runnable {
-        try {
-          // ModelStore.download blocks; it runs on the model executor
-          // (never the main thread) and honors the cancel flag.
-          val outcome = modelStore.download(
-            id,
-            { done, total ->
-              modelProgress[id] = ModelProgress(done, total)
-            },
-            cancel
-          )
-          if (Thread.currentThread().isInterrupted || cancel.get()) {
+    // R2-003 the holder owns this attempt: only a live job blocks a
+    // restart, and only this holder's finish clears the slot.
+    val job = modelJobs.start(spec.id)
+    if (job == null) {
+      invoke.reject(MODEL_ERR_BUSY)
+      return
+    }
+    job.totalBytes = spec.totalBytes
+    val task = Runnable {
+      try {
+        // ModelStore.download blocks; it runs on the model executor
+        // (never the main thread) and honors the holder's cancel flag.
+        // Progress lands on the owner holder, never on a shared id key,
+        // so a stale task cannot overwrite a restarted job's progress.
+        val outcome = modelStore.download(
+          spec.id,
+          { done, total ->
+            job.bytesDone = done
+            job.totalBytes = total
+          },
+          job.cancel
+        )
+        if (Thread.currentThread().isInterrupted || job.cancel.get()) {
+          val ret = JSObject()
+          ret.put("status", "cancelled")
+          ret.put("bytesDone", job.bytesDone)
+          invoke.resolve(ret)
+          return@Runnable
+        }
+        val resolved = when (outcome) {
+          is app.tauri.capture.ml.DownloadResult.Failed -> {
+            val ret = JSObject()
+            ret.put("status", "failed")
+            ret.put("reason", readableDownloadFailure(outcome.reason))
+            ret
+          }
+          else -> downloadOutcomeJson(outcome)
+        }
+        invoke.resolve(resolved)
+      } catch (e: Exception) {
+        Logger.error("downloadModel failed: ${e.message}")
+        if (job.cancel.get()) {
+          try {
             val ret = JSObject()
             ret.put("status", "cancelled")
-            val progress = modelProgress[id]
-            ret.put("bytesDone", progress?.done ?: 0L)
+            ret.put("bytesDone", job.bytesDone)
             invoke.resolve(ret)
-            return@Runnable
+          } catch (_: Exception) {
           }
-          val resolved = when (outcome) {
-            is app.tauri.capture.ml.DownloadResult.Failed -> {
-              val ret = JSObject()
-              ret.put("status", "failed")
-              ret.put("reason", readableDownloadFailure(outcome.reason))
-              ret
-            }
-            else -> downloadOutcomeJson(outcome)
+        } else {
+          try {
+            invoke.reject(MODEL_ERR_DOWNLOAD)
+          } catch (_: Exception) {
           }
-          invoke.resolve(resolved)
-        } catch (e: Exception) {
-          Logger.error("downloadModel failed: ${e.message}")
-          if (cancel.get()) {
-            try {
-              val ret = JSObject()
-              ret.put("status", "cancelled")
-              ret.put("bytesDone", modelProgress[id]?.done ?: 0L)
-              invoke.resolve(ret)
-            } catch (_: Exception) {
-            }
-          } else {
-            try {
-              invoke.reject("No se pudo descargar el modelo")
-            } catch (_: Exception) {
-            }
-          }
-        } finally {
-          synchronized(modelJobs) {
-            if (modelJobs[id] === slot[0]) modelJobs.remove(id)
-          }
-          modelCancel.remove(id)
-          modelProgress.remove(id)
         }
+      } finally {
+        // Identity-guarded: a restart after cancel owns the slot now,
+        // so this stale settle path must not clear the new holder.
+        modelJobs.finish(spec.id, job)
       }
-      slot[0] = modelExecutor.submit(task)
-      modelJobs[id] = slot[0]!!
+    }
+    try {
+      job.future = modelExecutor.submit(task)
+    } catch (e: Exception) {
+      Logger.error("downloadModel submit failed: ${e.message}")
+      modelJobs.finish(spec.id, job)
+      invoke.reject(MODEL_ERR_DOWNLOAD)
     }
   }
 
@@ -1949,14 +1972,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun cancelModelDownload(invoke: Invoke) {
     try {
-      val id = try {
-        invoke.getArgs().getString("id", null)
-      } catch (_: Exception) {
-        null
-      }
+      val id = modelIdArg(invoke)
       if (!id.isNullOrEmpty()) {
-        modelCancel[id]?.set(true)
-        modelJobs.remove(id)?.cancel(true)
+        // R2-003 frees the slot with the old holder flagged, so a
+        // restart claims a fresh holder the stale task cannot clear.
+        modelJobs.cancel(id)
       }
       invoke.resolve()
     } catch (e: Exception) {
@@ -1968,17 +1988,13 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun deleteModel(invoke: Invoke) {
     try {
-      val id = try {
-        invoke.getArgs().getString("id", null)
-      } catch (_: Exception) {
-        null
-      }
+      val id = modelIdArg(invoke)
       if (id.isNullOrEmpty() || ModelCatalog.byId(id) == null) {
-        invoke.reject("No se encontró el modelo")
+        invoke.reject(MODEL_ERR_NOT_FOUND)
         return
       }
-      if (modelJobs[id]?.isDone == false) {
-        invoke.reject("Ya hay una descarga en curso para este modelo")
+      if (modelJobs.isBusy(id)) {
+        invoke.reject(MODEL_ERR_BUSY)
         return
       }
       val ret = JSObject()
@@ -1986,7 +2002,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("deleteModel failed: ${e.message}")
-      invoke.reject("No se pudo borrar el modelo")
+      invoke.reject(MODEL_ERR_DELETE)
     }
   }
 
@@ -2002,22 +2018,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun installModelFromFile(invoke: Invoke) {
     try {
-      val id = try {
-        invoke.getArgs().getString("id", null)
-      } catch (_: Exception) {
-        null
-      }
+      val id = modelIdArg(invoke)
       val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
       if (spec == null) {
-        invoke.reject("No se encontró el modelo")
+        invoke.reject(MODEL_ERR_NOT_FOUND)
         return
       }
       if (spec.files.size != 1) {
-        invoke.reject("Este modelo necesita varios archivos")
+        invoke.reject(MODEL_ERR_MULTI_FILE)
         return
       }
-      if (modelJobs[id]?.isDone == false) {
-        invoke.reject("Ya hay una descarga en curso para este modelo")
+      if (modelJobs.isBusy(spec.id)) {
+        invoke.reject(MODEL_ERR_BUSY)
         return
       }
       pendingInstallModelId = spec.id
@@ -2030,12 +2042,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (e: android.content.ActivityNotFoundException) {
         pendingInstallModelId = null
         Logger.error("installModelFromFile: no document picker: ${e.message}")
-        invoke.reject("No hay selector de archivos disponible")
+        invoke.reject(MODEL_ERR_NO_PICKER)
       }
     } catch (e: Exception) {
       pendingInstallModelId = null
       Logger.error("installModelFromFile failed: ${e.message}")
-      invoke.reject("No se pudo instalar el modelo")
+      invoke.reject(MODEL_ERR_INSTALL)
     }
   }
 
@@ -2046,7 +2058,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
     val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
     if (spec == null || uri == null) {
-      invoke.reject("Instalación cancelada")
+      invoke.reject(MODEL_ERR_CANCELLED)
       return
     }
     val file = spec.files.single()
@@ -2054,21 +2066,21 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       try {
         val stream = activity.contentResolver.openInputStream(uri)
         if (stream == null) {
-          invoke.reject("No se pudo leer el archivo elegido")
+          invoke.reject(MODEL_ERR_READ_FILE)
           return@submit
         }
         val outcome = try {
           stream.use { modelStore.installFromStream(spec.id, file.name, it) }
         } catch (e: Exception) {
           Logger.error("onInstallModelResult failed: ${e.message}")
-          invoke.reject("No se pudo instalar el modelo")
+          invoke.reject(MODEL_ERR_INSTALL)
           return@submit
         }
         invoke.resolve(downloadOutcomeJson(outcome))
       } catch (e: Exception) {
         Logger.error("onInstallModelResult failed: ${e.message}")
         try {
-          invoke.reject("No se pudo instalar el modelo")
+          invoke.reject(MODEL_ERR_INSTALL)
         } catch (_: Exception) {
         }
       }
@@ -2083,13 +2095,32 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("modelsUsage failed: ${e.message}")
-      invoke.reject("No se pudo medir el espacio usado")
+      invoke.reject(MODEL_ERR_USAGE)
     }
   }
 
   companion object {
     /** R9 field-diagnosis logcat tag: every auto-correct decision lands here. */
     const val AUTO_CORRECT_TAG = "EntropiaAutoCorrect"
+
+    /**
+     * R2-009/R2-010 user-facing model errors: single source for the
+     * literals shared by `readableDownloadFailure` and every model
+     * command reject. Mirrored by the `KOTLIN_MODEL_ERRORS` fixture in
+     * `apps/mobile/src/lib/errors.test.ts` — rename on both sides, and
+     * keep them exact: the TS `KNOWN` map keys on the raw text.
+     */
+    const val MODEL_ERR_NOT_FOUND = "No se encontró el modelo"
+    const val MODEL_ERR_BUSY = "Ya hay una descarga en curso para este modelo"
+    const val MODEL_ERR_DOWNLOAD = "No se pudo descargar el modelo"
+    const val MODEL_ERR_LIST = "No se pudo listar los modelos"
+    const val MODEL_ERR_USAGE = "No se pudo medir el espacio usado"
+    const val MODEL_ERR_DELETE = "No se pudo borrar el modelo"
+    const val MODEL_ERR_INSTALL = "No se pudo instalar el modelo"
+    const val MODEL_ERR_CANCELLED = "Instalación cancelada"
+    const val MODEL_ERR_READ_FILE = "No se pudo leer el archivo elegido"
+    const val MODEL_ERR_NO_PICKER = "No hay selector de archivos disponible"
+    const val MODEL_ERR_MULTI_FILE = "Este modelo necesita varios archivos"
 
     /**
      * R8 file names the share/save export commands accept: only our own

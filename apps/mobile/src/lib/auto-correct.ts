@@ -29,6 +29,7 @@ import {
   type EditedPhoto,
   type EditOptions,
   type EditQuad,
+  type MlOrientationRequest,
 } from "./capture";
 import { clampCropRect, defaultFullCrop } from "./crop-box";
 import { defaultInsetQuad, pointsFromEditQuad } from "./quad-editor";
@@ -98,11 +99,6 @@ export type AutoCorrectStatus = "working" | "done";
  * reactive in components); absent means no chip.
  */
 export const autoCorrectStatuses = new SvelteMap<string, AutoCorrectStatus>();
-
-export interface MlOrientationRequest {
-  mode: string;
-  docOrientation: boolean;
-}
 
 export interface AutoCorrectDeps {
   loadSettings?: () => Promise<AutoCorrectSettings>;
@@ -286,9 +282,14 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
   return { ...base, quarterTurns, straighten, auto: true };
 }
 
-/** T6 S7/D8 phase-1c orientation provenance stored in `edit_state`. */
+/**
+ * T6 S7/D8 phase-1c orientation provenance stored in `edit_state`
+ * under `processing.orientation` (phone-local, never exported).
+ */
+export type OrientationSource = "neural" | "classic" | "none";
+
 export interface OrientationProvenance {
-  source: string;
+  source: OrientationSource;
   model?: string;
   version?: string;
   sha256?: string;
@@ -301,9 +302,11 @@ export interface OrientationProvenance {
  * `{"processing":{"orientation":{"source":"neural",
  * "model":"pp-lcnet-doc-ori","version":"7330ab7",
  * "sha256":"…","probability":0.91}}}`.
- * The edit params survive untouched; the lenient `parseEditParams`
- * keeps ignoring the extra key, and `edit_state` never travels in
- * the export package (phone-local, like every other edit param).
+ * The merge keeps every existing `processing` sibling (and every edit
+ * param) untouched; the lenient `parseEditParams` keeps ignoring the
+ * extra key, and `edit_state` never travels in the export package
+ * (phone-local, like every other edit param). Unknown wire sources
+ * normalize to `"none"`.
  */
 export function withOrientationProvenance(
   paramsJson: string,
@@ -314,20 +317,31 @@ export function withOrientationProvenance(
     const parsed: unknown = JSON.parse(paramsJson);
     params =
       typeof parsed === "object" && parsed !== null
-        ? (parsed as Record<string, unknown>)
+        ? { ...(parsed as Record<string, unknown>) }
         : {};
   } catch {
     params = {};
   }
-  const orientation: Record<string, unknown> = {
-    source: native.orientationSource ?? "none",
+  const orientation: OrientationProvenance = {
+    source: toOrientationSource(native.orientationSource),
     probability: normalizeProbability(native.orientationProbability),
   };
   if (native.orientationModelId != null) orientation.model = native.orientationModelId;
   if (native.orientationModelVersion != null) orientation.version = native.orientationModelVersion;
   if (native.orientationModelSha256 != null) orientation.sha256 = native.orientationModelSha256;
-  params.processing = { orientation };
+  const existing = params.processing;
+  const processing: Record<string, unknown> =
+    typeof existing === "object" && existing !== null
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  processing.orientation = orientation;
+  params.processing = processing;
   return JSON.stringify(params);
+}
+
+/** Lenient wire source: anything but neural/classic is none. */
+function toOrientationSource(raw: string | null | undefined): OrientationSource {
+  return raw === "neural" || raw === "classic" ? raw : "none";
 }
 
 function normalizeProbability(value: number | null | undefined): number {
