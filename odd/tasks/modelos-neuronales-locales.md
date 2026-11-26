@@ -30,7 +30,7 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 | T5 | Fase 1: motor ORT, orientación PP-LCNet con respaldo clásico, procedencia (D5, D8). DocQuad no se integra (D6) | S4-S6 | worker | hecha: 19 tests, inferencia real en la JVM; umbral 0,30 sintético (L7) | ad42b20 |
 | T5b | Avisos de la revisión nativa R3-001 a R3-005 (redimensionado igual a PIL, umbral del clasificador, progreso al reanudar, conexiones en redirecciones, tamaño en la instalación sin red) | S4, S5 | worker | hecha | dbcb9ff |
 | T6 | Fase 1: modos Clásica/Inteligente/Avanzada, pantalla de modelos, conexión con `AutoCorrect` y procedencia en `edit_state` | S4, S6, S7 | worker | hecha; la procedencia sobrevive a la edición manual (inline); avisos de la revisión en T6b | 5aca216, 0c892b6 |
-| T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | pendiente | — |
+| T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | en pausa hasta T8 (L13) | — |
 | T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | usuario | pendiente (sin dispositivo conectado) | — |
 
 ## Log
@@ -47,3 +47,4 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 - L10 APK universal de debug: 683 344 097 B contra 258 031 801 B antes de T5. La diferencia es sobre todo `libonnxruntime.so` en 4 ABI (unos 151 MB sin comprimir) más símbolos de debug: no es la cifra de un release por ABI.
 - L11 Revisión nativa `review-29060c196c55351f` sobre 685d208..5aca216 (cuatro lentes): aprobada y acusada. Catorce avisos no bloqueantes, corregidos en 0c892b6 (T6b). Suites: vitest 456, Kotlin 270, Rust 47 + 90, svelte-check sin errores.
 - L12 Estado al cierre de la sesión: fases 0 y 1 hechas en escritorio. Pendientes: T2b (fuente de ORT), T7 (fases 2 a 6), T8 (teléfono y 30 a 50 fotos reales anotadas para DocQuad y el umbral).
+- L13 Decisión del usuario (2026-11-26), ante el costo del AAR oficial de ORT: «Pausar y probar primero en el teléfono». La fase 2 espera a medir la fase 1 en un dispositivo (T8).
