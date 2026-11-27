@@ -107,6 +107,22 @@ object AutoCorrect {
    */
   const val CORNER_MODEL_THRESHOLD = 0.50f
   const val CORNER_AGREEMENT_IOU = 0.80
+  /**
+   * Field50 high-agreement path (P6): when classic and DQ agree at IoU >=
+   * 0.90, the hull applies regardless of DQ confidence (no floor: DQ present
+   * and geometrically valid is enough). Two independent methods agreeing
+   * this closely is strong evidence even when DQ is miscalibrated low
+   * (field50: 15 abstains with IoU 0.93-0.96 and DQ < 0.5; 00013 IoU 0.91
+   * DQ 0.13). The hull is outer (excess background, S6-safe). Otherwise
+   * current P4 (IoU >= 0.80 and DQ >= 0.5). Provenance stays
+   * "classic+model-hull" with IoU and confidence recorded, so the HI path
+   * is distinguishable (conf < 0.5, IoU >= 0.90). Answers "why 80%, why not
+   * 70/60": 0.80/0.5 were tested (0.80/0.85/0.90, DQ 0.3/0.5/0.7) and chosen
+   * to minimize harmful crops; lowering IoU to 0.70 would rescue 00001
+   * (IoU 0.788) but also many spreads (nocrop IoUs 0.7-0.8). The HI path
+   * rescues only very-high-agreement low-conf cases safely.
+   */
+  const val CORNER_AGREEMENT_IOU_HI = 0.90
   /** Provenance source recorded when the hull of both quads applies. */
   const val CORNER_SOURCE_HULL = "classic+model-hull"
   /**
@@ -124,8 +140,103 @@ object AutoCorrect {
    * good quads below 0.90 with excess background.
    */
   const val CORNER_RESCUE_OUTSET_PCT = 1.0
+  /**
+   * D6 step 4: default safety outset for the hull/agreement quad
+   * (percent of the page diagonal, same helper as the rescue outset,
+   * clamped to the frame). The tight hull regressed spreads (open books
+   * lock both detectors on the text block, cutting page margins): a
+   * uniform-outset sweep (0/0.5/1/1.5/2/2.3/2.4/2.5/2.6/3% per preset,
+   * Python mirror + Kotlin-harness verification) shows 2.4% is the
+   * smallest outset with every type's harm>3% AND harm>1% at or below
+   * the previous-production (pre-tight) profile on the 321-image pool
+   * for presets L1-L3 (2.3% still leaves spread harm>1% at 11 vs 8
+   * allowed). L1-L3 keep this default; L4/L5 deliberately tighten it
+   * (see PRESETS): the slider also regulates the margin, so Decidido
+   * crops tighter to the paper at an explicit book-margin cost.
+   * A directional paper-edge signal was prototyped and rejected: local
+   * margin misses need local (corner) expansion, but rotated locks point
+   * the corner/edge rays into dark background, so ray marching cannot
+   * reach the true page corners (see scratch sweep_paper/prof_sector).
+   */
+  const val CORNER_HULL_OUTSET_PCT = 2.4
+  /**
+   * Slider outset for L4 «Amplio»: tighter to the paper than the
+   * default. Mirror sweep (validated 0.9998 vs harness): on 321,
+   * single 29/47 ok90/85 h3 2 h1 2, spread 21/23 h3 4 h1 11 (pre-tight
+   * allows 2/8: spread exceeds by +2 h3, +3 h1); the L3->L4 step adds
+   * +47 correct at that spread cost. L4 may exceed previous-production
+   * harm: that is the user's explicit choice for the decided end.
+   */
+  const val CORNER_HULL_OUTSET_L4_PCT = 1.5
+  /**
+   * Slider outset for L5 «Decidido»: closest to the paper (~0.5%).
+   * Mirror sweep: on 321, single 47/53 h3 2 h1 7 (at the pre-tight
+   * bound 2/7), spread 21/22 h3 10 h1 15 (pre-tight 2/8: +8 h3, +7 h1);
+   * on 383, single h3 3/h1 10 vs tight-PROD 2/3 (+1/+7), spread h3 14/h1
+   * 19 vs 6/11 (+8/+8). The L4->L5 step adds +33 correct on 321 at that
+   * book-margin cost. L5 may exceed previous-production harm: that is
+   * the user's explicit choice for the decided end.
+   */
+  const val CORNER_HULL_OUTSET_L5_PCT = 0.5
   /** Provenance source recorded when the outset model quad applies alone. */
   const val CORNER_SOURCE_RESCUE = "model-rescue"
+
+  /**
+   * D6 step 3: the 5-position «Recorte automático» slider as data. The
+   * five gates of the corner agreement policy travel together; the
+   * defaults ARE the measured current gates (preset 3, the recommended
+   * middle), so existing callers without a policy behave identically.
+   * A null [highAgreementIou] switches the P6 high-agreement path off
+   * (L1 «Prudente»: P4 only); a null [rescueThreshold] switches the
+   * rescue off. [fromLevel] clamps 1..5 (anything else is classic-side
+   * input and must never crash the policy). [hullOutsetPct] is the D6
+   * step 4 safety outset applied to the hull/agreement quad (percent of
+   * the page diagonal, same helper as the rescue outset).
+   */
+  data class CropPolicy(
+    val agreementIou: Double = CORNER_AGREEMENT_IOU,
+    val modelMinConf: Double = CORNER_MODEL_THRESHOLD.toDouble(),
+    val highAgreementIou: Double? = CORNER_AGREEMENT_IOU_HI,
+    val rescueThreshold: Double? = CORNER_RESCUE_THRESHOLD,
+    val rescueOutsetPct: Double = CORNER_RESCUE_OUTSET_PCT,
+    val hullOutsetPct: Double = CORNER_HULL_OUTSET_PCT
+  ) {
+    companion object {
+      /** Slider middle: the recommended default (preset 3). */
+      const val DEFAULT_LEVEL = 3
+
+      /**
+       * Measured presets (field50 + pooled type-balanced sweep, rescue
+       * outset k = 1%): L1-L3 keep the 2.4% hull outset (every type at
+       * or below the previous-production harm profile; L3 is the
+       * recommended middle and the harness-measured default). L4/L5
+       * tighten only the outset (gates keep loosening monotonically):
+       * L4 1.5%, L5 0.5%. Each slider step is a meaningful tradeoff:
+       * correct rises every step while the decided end pays an explicit
+       * book-margin cost (mirror sweep, validated 0.9998 vs harness;
+       * per-type tables in results_v2.md «slider outset»: L4 spread
+       * 4/11 h3/h1 vs pre-tight 2/8 on 321; L5 spread 10/15 vs 2/8 on
+       * 321 and 14/19 vs tight-PROD 6/11 on 383). L4/L5 may exceed
+       * previous-production harm: that is the user's explicit choice
+       * for the decided end. L5 keeps rescue 0.75 (not 0.70): 0.70
+       * admits a second marble-bulletin rescue at DQ 0.725 (IMG_2699
+       * loss 0.504) that 0.75 abstains on, for one fewer correct crop;
+       * 0.75 matches tight-PROD harm on every type on the 383-image
+       * pool while 0.70 exceeds it on singles.
+       */
+      val PRESETS: List<CropPolicy> = listOf(
+        CropPolicy(0.80, 0.50, null, null, 1.0, 2.4),
+        CropPolicy(0.80, 0.50, 0.93, 0.80, 1.0, 2.4),
+        CropPolicy(),
+        CropPolicy(0.80, 0.50, 0.88, 0.80, 1.0, CORNER_HULL_OUTSET_L4_PCT),
+        CropPolicy(0.80, 0.50, 0.88, 0.75, 1.0, CORNER_HULL_OUTSET_L5_PCT)
+      )
+
+      /** Level 1..5 to its preset (anything else clamps, never throws). */
+      fun fromLevel(level: Int): CropPolicy =
+        PRESETS[level.coerceIn(1, 5) - 1]
+    }
+  }
 
   /** Quarter-turn corrections the neural/classic orientation may emit. */
   private val VALID_ROTATIONS = setOf(0, 90, 180, 270)
@@ -402,7 +513,8 @@ object AutoCorrect {
     refW: Int = 0,
     refH: Int = 0,
     orientationModel: OrientationModel? = null,
-    cornerModel: CornerModel? = null
+    cornerModel: CornerModel? = null,
+    cropPolicy: CropPolicy = CropPolicy()
   ): Result {
     if (w <= 0 || h <= 0 || pixels.size < w * h) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
@@ -506,16 +618,34 @@ object AutoCorrect {
           cornerModelConfidence = validGuess.confidence
           val iou = if (quad != null) quadIoU(quad, validGuess.quad) else null
           cornerAgreementIoU = iou
-          val agree = quad != null &&
-            validGuess.confidence >= CORNER_MODEL_THRESHOLD &&
-            iou != null && iou >= CORNER_AGREEMENT_IOU
+          val agreeHi = quad != null &&
+            cropPolicy.highAgreementIou != null &&
+            iou != null && iou >= cropPolicy.highAgreementIou
+          val agreeStd = quad != null &&
+            validGuess.confidence >= cropPolicy.modelMinConf &&
+            iou != null && iou >= cropPolicy.agreementIou
+          val agree = agreeHi || agreeStd
           if (agree) {
+            // D6 step 4: the hull carries the outward safety outset
+            // ([hullOutsetPct] % of the page diagonal, same helper as
+            // the rescue outset, clamped to the frame) before the
+            // geometric gate; otherwise tight text-block locks cut page
+            // margins. An outset that fails the gate abstains (S6),
+            // exactly like a fit failure below.
             val hull = hullQuadFor(quad!!, validGuess.quad)
-            val fits = hull != null &&
-              acceptQuad(CornerDetect.SuggestResult(hull, confidence))
+            val expanded = if (hull != null) {
+              rescueQuadFor(
+                hull, w, h, cropPolicy.hullOutsetPct
+              )
+            } else {
+              null
+            }
+            val fits = expanded != null &&
+              acceptQuad(CornerDetect.SuggestResult(expanded, confidence))
             if (fits) {
-              quad = hull
+              quad = expanded
               cornerSource = CORNER_SOURCE_HULL
+              cornerOutsetPct = cropPolicy.hullOutsetPct
             } else {
               // The fit failed its own gate: abstain on corners, never
               // force — but the full-frame orientation fallback below
@@ -527,14 +657,15 @@ object AutoCorrect {
               )
             }
           } else if (quad == null &&
-            validGuess.confidence >= CORNER_RESCUE_THRESHOLD
+            cropPolicy.rescueThreshold != null &&
+            validGuess.confidence >= cropPolicy.rescueThreshold
           ) {
             // T9 rescue: classic absent, confident model. The outset quad
             // applies as-is (no trim folding, like the hull) iff it
             // passes the geometric gate; otherwise abstain to the
             // full-frame fallback (S6).
             val rescued = rescueQuadFor(
-              validGuess.quad, w, h, CORNER_RESCUE_OUTSET_PCT
+              validGuess.quad, w, h, cropPolicy.rescueOutsetPct
             )
             val fits = rescued != null &&
               acceptQuad(
@@ -543,7 +674,7 @@ object AutoCorrect {
             if (fits) {
               quad = rescued
               cornerSource = CORNER_SOURCE_RESCUE
-              cornerOutsetPct = CORNER_RESCUE_OUTSET_PCT
+              cornerOutsetPct = cropPolicy.rescueOutsetPct
             } else {
               return fullFrameFallback(
                 pixels, w, h, 0.0, orientationModel,
@@ -1072,35 +1203,62 @@ object AutoCorrect {
 
   /**
    * T5/T6 S5-S6 P4: the hull of two agreeing quads reduced to a quad.
-   * First try: the per-corner outermost choice (TL takes the minima,
-   * BR the maxima, ...), which preserves the perspective shape; it
-   * must be a valid quad containing all eight corners, else it is
-   * discarded. Fallback: the axis-aligned bounding box of all eight
-   * corners as a quad, which contains both quads by construction. Both
-   * err toward excess background (never smaller than either quad),
-   * which S6 prefers over content loss. Returns null when even the
-   * bounding box is not a valid quad — the caller then abstains.
-   * The caller re-validates the fit with [acceptQuad].
+   * Tight fit: for each corner take the corner of the two input quads
+   * that is farther from the quads' centroid along that corner's
+   * diagonal direction (the perspective-aware outermost choice); it must
+   * be a valid quad containing all eight corners (small tolerance),
+   * else only the violating edges move outward minimally (edge lines
+   * shift to cover the farthest vertex, corners re-intersected), which
+   * keeps the perspective shape tight instead of rectifying it. Fallback:
+   * the axis-aligned bounding box of all eight corners as a quad — but
+   * only when both quads are near axis-aligned, where the box IS tight;
+   * on rotated/perspective quads the box would add background the
+   * scorer reads as lost correctness, so the fit returns null and the
+   * caller abstains (S6). Every fit errs toward excess background (never
+   * smaller than either quad). Returns null when no fit validates — the
+   * caller then abstains. The caller re-validates the fit with
+   * [acceptQuad].
    */
   internal fun hullQuadFor(
     classic: List<EditMath.NPoint>,
     model: List<EditMath.NPoint>
   ): List<EditMath.NPoint>? {
     if (classic.size != 4 || model.size != 4) return null
-    val perCorner = listOf(
-      EditMath.NPoint(minOf(classic[0].x, model[0].x), minOf(classic[0].y, model[0].y)),
-      EditMath.NPoint(maxOf(classic[1].x, model[1].x), minOf(classic[1].y, model[1].y)),
-      EditMath.NPoint(maxOf(classic[2].x, model[2].x), maxOf(classic[2].y, model[2].y)),
-      EditMath.NPoint(minOf(classic[3].x, model[3].x), maxOf(classic[3].y, model[3].y))
-    )
-    if (EditMath.isValidQuad(perCorner) &&
-      (classic + model).all { quadContains(perCorner, it) }
-    ) return perCorner
+    val pts = classic + model
+    val ox = pts.sumOf { it.x } / 8.0
+    val oy = pts.sumOf { it.y } / 8.0
+    if (!ox.isFinite() || !oy.isFinite()) return null
+    // Per-corner diagonal pick: the corner farther from the centroid
+    // along the corner-mean direction. Axis-blind min/max (TL takes the
+    // minima, ...) misfires on rotated quads, where "top-left" is not
+    // the min-x/min-y corner; the diagonal projection is.
+    val picked = (0 until 4).map { i ->
+      val mx = (classic[i].x + model[i].x) / 2.0
+      val my = (classic[i].y + model[i].y) / 2.0
+      var dx = mx - ox
+      var dy = my - oy
+      val n = sqrt(dx * dx + dy * dy)
+      if (!(n > 1e-12)) return null
+      dx /= n
+      dy /= n
+      val dc = (classic[i].x - ox) * dx + (classic[i].y - oy) * dy
+      val dm = (model[i].x - ox) * dx + (model[i].y - oy) * dy
+      if (dm > dc) model[i] else classic[i]
+    }
+    if (EditMath.isValidQuad(picked) && containsAll(picked, pts)) return picked
+    // Only the violating edges move outward minimally; a self-crossing
+    // or degenerate pick cannot be edge-expanded, so it fails here.
+    val expanded = expandEdgesToContain(picked, pts)
+    if (expanded != null) return expanded
+    // Near axis-aligned the bounding box is tight: keep it. Otherwise
+    // the box would rectify the perspective (excess background the
+    // scorer reads as lost correctness), so abstain instead.
+    if (!isNearAxisAlignedQuad(classic) || !isNearAxisAlignedQuad(model)) return null
     var minX = Double.POSITIVE_INFINITY
     var minY = Double.POSITIVE_INFINITY
     var maxX = Double.NEGATIVE_INFINITY
     var maxY = Double.NEGATIVE_INFINITY
-    for (p in classic + model) {
+    for (p in pts) {
       if (p.x < minX) minX = p.x
       if (p.y < minY) minY = p.y
       if (p.x > maxX) maxX = p.x
@@ -1114,6 +1272,133 @@ object AutoCorrect {
       EditMath.NPoint(minX, maxY)
     )
     return if (EditMath.isValidQuad(box)) box else null
+  }
+
+  /**
+   * True when every point of [pts] lies inside the convex [quad] (edge
+   * half-planes, 1e-7 tolerance: touching counts as contained). The
+   * quad must be convex with consistent winding; anything else fails.
+   */
+  internal fun containsAll(quad: List<EditMath.NPoint>, pts: List<EditMath.NPoint>): Boolean {
+    if (quad.size != 4) return false
+    var s = 0.0
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      s += a.x * b.y - b.x * a.y
+    }
+    if (!s.isFinite() || kotlin.math.abs(s) < 1e-12) return false
+    val ccw = s > 0
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      val dx = b.x - a.x
+      val dy = b.y - a.y
+      val len = sqrt(dx * dx + dy * dy)
+      if (!(len > 1e-12)) return false
+      // Outward unit normal: interior is left iff counter-clockwise.
+      val nx = if (ccw) dy / len else -dy / len
+      val ny = if (ccw) -dx / len else dx / len
+      val c = nx * a.x + ny * a.y
+      for (p in pts) {
+        if (!p.x.isFinite() || !p.y.isFinite()) return false
+        if (nx * p.x + ny * p.y - c > 1e-7) return false
+      }
+    }
+    return true
+  }
+
+  /**
+   * Minimal outward edge expansion: each edge line of the convex [quad]
+   * shifts outward (parallel) just enough to cover the farthest point of
+   * [pts] outside it; corners are re-intersected from the shifted lines,
+   * so edge orientations (the perspective shape) are preserved. Returns
+   * null when the base is not a valid convex quad, shifted lines run
+   * near-parallel, or the result is not a valid quad containing [pts].
+   */
+  internal fun expandEdgesToContain(
+    quad: List<EditMath.NPoint>,
+    pts: List<EditMath.NPoint>
+  ): List<EditMath.NPoint>? {
+    if (!EditMath.isValidQuad(quad)) return null
+    var s = 0.0
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      s += a.x * b.y - b.x * a.y
+    }
+    if (!s.isFinite() || kotlin.math.abs(s) < 1e-12) return null
+    val ccw = s > 0
+    val nx = DoubleArray(4)
+    val ny = DoubleArray(4)
+    val c = DoubleArray(4)
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      val dx = b.x - a.x
+      val dy = b.y - a.y
+      val len = sqrt(dx * dx + dy * dy)
+      if (!(len > 1e-12)) return null
+      nx[i] = if (ccw) dy / len else -dy / len
+      ny[i] = if (ccw) -dx / len else dx / len
+      c[i] = nx[i] * a.x + ny[i] * a.y
+    }
+    for (i in 0 until 4) {
+      var need = 0.0
+      for (p in pts) {
+        if (!p.x.isFinite() || !p.y.isFinite()) return null
+        val d = nx[i] * p.x + ny[i] * p.y - c[i]
+        if (d > need) need = d
+      }
+      if (need > 1e-9) c[i] += need
+    }
+    // Corner i is the meeting of incoming edge (i+3)%4 and edge i.
+    val out = (0 until 4).map { i ->
+      val a = (i + 3) % 4
+      val det = nx[a] * ny[i] - nx[i] * ny[a]
+      if (kotlin.math.abs(det) < 1e-12) return null
+      EditMath.NPoint(
+        (c[a] * ny[i] - c[i] * ny[a]) / det,
+        (nx[a] * c[i] - nx[i] * c[a]) / det
+      )
+    }
+    if (!EditMath.isValidQuad(out)) return null
+    if (!containsAll(out, pts)) return null
+    return out
+  }
+
+  /**
+   * True when the quad is near axis-aligned: every edge runs within 12
+   * degrees of horizontal/vertical AND the quad fills at least 90 % of
+   * its bounding box. Only there is the bbox fallback tight; rotated or
+   * keystoned quads fail here and the hull fit abstains instead.
+   */
+  internal fun isNearAxisAlignedQuad(quad: List<EditMath.NPoint>): Boolean {
+    if (quad.size != 4) return false
+    val tol = Math.toRadians(12.0)
+    val halfPi = Math.PI / 2.0
+    for (i in 0 until 4) {
+      val a = quad[i]
+      val b = quad[(i + 1) % 4]
+      if (!a.x.isFinite() || !a.y.isFinite() || !b.x.isFinite() || !b.y.isFinite()) return false
+      val ang = kotlin.math.atan2(b.y - a.y, b.x - a.x)
+      val m = ((ang % halfPi) + halfPi) % halfPi
+      val dev = minOf(m, halfPi - m)
+      if (!(dev <= tol)) return false
+    }
+    var minX = Double.POSITIVE_INFINITY
+    var minY = Double.POSITIVE_INFINITY
+    var maxX = Double.NEGATIVE_INFINITY
+    var maxY = Double.NEGATIVE_INFINITY
+    for (p in quad) {
+      if (p.x < minX) minX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.x > maxX) maxX = p.x
+      if (p.y > maxY) maxY = p.y
+    }
+    val box = (maxX - minX) * (maxY - minY)
+    if (!(box > 1e-12)) return false
+    return EditMath.quadArea(quad) / box >= 0.90
   }
 
   /**

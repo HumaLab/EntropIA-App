@@ -28,6 +28,19 @@ object NeuralSettings {
   const val CORNER_MODEL_ID = "docquadnet-256"
 
   /**
+   * D6 step 3: the «Recorte automático» slider level (1..5, default 3).
+   * Lenient: anything unparseable or out of range clamps into 1..5 with
+   * 3 (the recommended middle) as the fallback, so a corrupt setting
+   * can never crash the policy or silently disable the crop.
+   */
+  const val CROP_LEVEL_DEFAULT = 3
+
+  fun parseCropLevel(raw: String?): Int {
+    val parsed = raw?.trim()?.toIntOrNull() ?: return CROP_LEVEL_DEFAULT
+    return parsed.coerceIn(1, 5)
+  }
+
+  /**
    * Lenient mode parse: anything but a clean "smart"/"advanced" is
    * classic (unknown values must never enable the neural path).
    */

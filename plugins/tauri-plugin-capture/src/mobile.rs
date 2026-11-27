@@ -244,6 +244,8 @@ impl<R: Runtime> Capture<R> {
     /// neural orientation on them (classic default when missing).
     /// T5/T6 S5-S6: `ml_page_corners` travels the same way for the
     /// optional corner model (Smart/Advanced P4 hull agreement).
+    /// D6 step 3: `ml_crop_level` (1..5, 3 when missing) travels the
+    /// same way for the «Recorte automático» slider.
     pub async fn auto_correct(
         &self,
         path: &str,
@@ -251,10 +253,11 @@ impl<R: Runtime> Capture<R> {
         ml_mode: Option<String>,
         ml_doc_orientation: Option<bool>,
         ml_page_corners: Option<bool>,
+        ml_crop_level: Option<i32>,
     ) -> Result<AutoCorrectResult> {
         self.invoke(
             "autoCorrect",
-            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation, "mlPageCorners": ml_page_corners }),
+            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation, "mlPageCorners": ml_page_corners, "mlCropLevel": ml_crop_level }),
         )
         .await
     }

@@ -1615,10 +1615,22 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           // missing model stay null, i.e. byte-identical to today.
           val orientationModel = neuralOrientationModel(invoke)
           val cornerModel = neuralCornerModel(invoke)
+          // D6 step 3: the «Recorte automático» slider level (1..5,
+          // default 3) travels like `ml.pageCorners`; missing on old
+          // callers means 3 (the current measured gates). The policy
+          // only matters with a corner model (null paths ignore it).
+          val cropLevelRaw = try {
+            invoke.getArgs().optInt("mlCropLevel", NeuralSettings.CROP_LEVEL_DEFAULT)
+          } catch (_: Exception) {
+            NeuralSettings.CROP_LEVEL_DEFAULT
+          }
+          val cropLevel = NeuralSettings.parseCropLevel(cropLevelRaw.toString())
+          val cropPolicy = AutoCorrect.CropPolicy.fromLevel(cropLevel)
           val result = AutoCorrect.correct(
             pixels, w, h, focalPx, refPixels, refW, refH,
             orientationModel = orientationModel,
-            cornerModel = cornerModel
+            cornerModel = cornerModel,
+            cropPolicy = cropPolicy
           )
           try {
             if (orientationModel != null || cornerModel != null) scheduleNeuralRelease()
@@ -1705,6 +1717,23 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           }
           ret.put("cornerOutsetPct", result.cornerOutsetPct)
           ret.put("cornerConsulted", result.cornerConsulted)
+          // D6 step 3: the crop-policy level + measured gates for
+          // edit_state.edit_json (TS stores them under
+          // processing.corners). Only when a corner model ran: without
+          // one the keys stay absent (byte-identical classic path).
+          if (cornerModel != null) {
+            ret.put("cornerPolicyLevel", cropLevel)
+            ret.put("cornerPolicyAgreementIou", cropPolicy.agreementIou)
+            ret.put("cornerPolicyModelConfidence", cropPolicy.modelMinConf)
+            if (cropPolicy.highAgreementIou != null) {
+              ret.put("cornerPolicyHighAgreementIou", cropPolicy.highAgreementIou)
+            }
+            if (cropPolicy.rescueThreshold != null) {
+              ret.put("cornerPolicyRescueConfidence", cropPolicy.rescueThreshold)
+            }
+            ret.put("cornerPolicyRescueOutsetPct", cropPolicy.rescueOutsetPct)
+            ret.put("cornerPolicyHullOutsetPct", cropPolicy.hullOutsetPct)
+          }
           invoke.resolve(ret)
         } finally {
           try {

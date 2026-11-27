@@ -154,6 +154,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       mode: "smart",
       docOrientation: true,
       pageCorners: true,
+      cropLevel: 3,
     });
   });
 
@@ -193,6 +194,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       mode: "classic",
       docOrientation: true,
       pageCorners: true,
+      cropLevel: 3,
     });
   });
 
@@ -209,6 +211,58 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       mode: "smart",
       docOrientation: false,
       pageCorners: false,
+      cropLevel: 3,
+    });
+  });
+
+  it("parses the crop level clamping 1..5 with default 3", async () => {
+    const { parseMlCropLevel } = await import("./settings");
+    expect(parseMlCropLevel(null)).toBe(3);
+    expect(parseMlCropLevel(undefined)).toBe(3);
+    expect(parseMlCropLevel("")).toBe(3);
+    expect(parseMlCropLevel("abc")).toBe(3);
+    expect(parseMlCropLevel("3")).toBe(3);
+    expect(parseMlCropLevel("1")).toBe(1);
+    expect(parseMlCropLevel("5")).toBe(5);
+    expect(parseMlCropLevel("0")).toBe(1);
+    expect(parseMlCropLevel("-4")).toBe(1);
+    expect(parseMlCropLevel("6")).toBe(5);
+    expect(parseMlCropLevel("99")).toBe(5);
+    expect(parseMlCropLevel("2.9")).toBe(2);
+  });
+
+  it("loads the stored crop level with default 3", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "ml.cropLevel") return Promise.resolve("4");
+      return Promise.resolve(null);
+    });
+    await expect(loadMlSettings()).resolves.toEqual({
+      mode: "classic",
+      docOrientation: true,
+      pageCorners: true,
+      cropLevel: 4,
+    });
+  });
+
+  it("clamps a corrupt stored crop level into 1..5", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "ml.cropLevel") return Promise.resolve("99");
+      return Promise.resolve(null);
+    });
+    await expect(loadMlSettings()).resolves.toMatchObject({ cropLevel: 5 });
+  });
+
+  it("saves the crop level under its own key", async () => {
+    const { saveMlCropLevel } = await import("./settings");
+    invokeMock.mockResolvedValue(undefined);
+    await saveMlCropLevel(2);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.cropLevel",
+      value: "2",
     });
   });
 

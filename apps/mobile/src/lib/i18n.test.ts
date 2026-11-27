@@ -45,4 +45,21 @@ describe("i18n key parity", () => {
     expect(en.prevPage).toBe("Previous page");
     expect(en.nextPage).toBe("Next page");
   });
+
+  it("labels the five crop levels from Prudente to Decidido", () => {
+    expect(es.mlCropLevelLabel).toBe("Recorte automático");
+    expect(en.mlCropLevelLabel).toBe("Automatic cropping");
+    expect([es.mlCropLevel1Name, es.mlCropLevel5Name]).toEqual(["Prudente", "Decidido"]);
+    expect([en.mlCropLevel1Name, en.mlCropLevel5Name]).toEqual(["Cautious", "Decisive"]);
+    for (const level of [1, 2, 3, 4, 5] as const) {
+      const name = `mlCropLevel${level}Name` as const;
+      const help = `mlCropLevel${level}Help` as const;
+      expect(es[name].trim().length, `es.${name}`).toBeGreaterThan(0);
+      expect(en[name].trim().length, `en.${name}`).toBeGreaterThan(0);
+      expect(es[help].trim().length, `es.${help}`).toBeGreaterThan(0);
+      expect(en[help].trim().length, `en.${help}`).toBeGreaterThan(0);
+    }
+    expect(es.mlCropLevelReset).toBe("Restablecer");
+    expect(en.mlCropLevelReset).toBe("Reset");
+  });
 });

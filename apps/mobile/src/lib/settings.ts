@@ -222,18 +222,42 @@ export interface MlSettings {
   mode: MlMode;
   docOrientation: boolean;
   pageCorners: boolean;
+  /**
+   * D6 step 3: the «Recorte automático» slider level (1..5, default 3).
+   * Travels to the native `auto_correct` job like `pageCorners`; the
+   * native side clamps it and maps it to the measured preset (middle
+   * = recommended default). Stored as `ml.cropLevel`.
+   */
+  cropLevel: number;
+}
+
+/** Default slider level: the recommended middle (preset 3). */
+export const ML_CROP_LEVEL_DEFAULT = 3;
+
+/**
+ * Lenient crop-level parse: anything unparseable falls back to the
+ * default, anything out of range clamps into 1..5 (a corrupt setting
+ * can never crash the policy or silently disable the crop).
+ */
+export function parseMlCropLevel(raw: string | null | undefined): number {
+  if (raw == null) return ML_CROP_LEVEL_DEFAULT;
+  const parsed = Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(parsed)) return ML_CROP_LEVEL_DEFAULT;
+  return Math.min(5, Math.max(1, parsed));
 }
 
 export async function loadMlSettings(): Promise<MlSettings> {
-  const [mode, docOrientation, pageCorners] = await Promise.all([
+  const [mode, docOrientation, pageCorners, cropLevel] = await Promise.all([
     getSetting("ml.mode").catch(() => null),
     getSetting("ml.docOrientation").catch(() => null),
     getSetting("ml.pageCorners").catch(() => null),
+    getSetting("ml.cropLevel").catch(() => null),
   ]);
   return {
     mode: parseMlMode(mode),
     docOrientation: parseMlDocOrientation(docOrientation),
     pageCorners: parseMlPageCorners(pageCorners),
+    cropLevel: parseMlCropLevel(cropLevel),
   };
 }
 
@@ -247,6 +271,12 @@ export async function saveMlDocOrientation(on: boolean): Promise<void> {
 
 export async function saveMlPageCorners(on: boolean): Promise<void> {
   await setSetting("ml.pageCorners", on ? "true" : "false");
+}
+
+/** Persist the «Recorte automático» slider level (1..5, clamped). */
+export async function saveMlCropLevel(level: number): Promise<void> {
+  const safe = Number.isFinite(level) ? Math.min(5, Math.max(1, Math.round(level))) : ML_CROP_LEVEL_DEFAULT;
+  await setSetting("ml.cropLevel", String(safe));
 }
 
 /**

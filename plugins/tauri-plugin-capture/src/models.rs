@@ -296,6 +296,29 @@ pub struct AutoCorrectResult {
     /// model-rescue quad; absent on other corner paths and old natives.
     #[serde(default)]
     pub corner_outset_pct: Option<f64>,
+    /// D6 step 3: the «Recorte automático» slider level (1..5) the
+    /// native side applied, plus the measured gates of that preset.
+    /// Present only when a corner model ran (consulted, whatever the
+    /// outcome); missing (None) on older natives and in classic mode,
+    /// where the TS merge keeps byte-identical output. Null gates mean
+    /// that path is off (L1 «Prudente»: P4 only).
+    #[serde(default)]
+    pub corner_policy_level: Option<i32>,
+    #[serde(default)]
+    pub corner_policy_agreement_iou: Option<f64>,
+    #[serde(default)]
+    pub corner_policy_model_confidence: Option<f64>,
+    #[serde(default)]
+    pub corner_policy_high_agreement_iou: Option<f64>,
+    #[serde(default)]
+    pub corner_policy_rescue_confidence: Option<f64>,
+    #[serde(default)]
+    pub corner_policy_rescue_outset_pct: Option<f64>,
+    /// D6 step 4: the hull/agreement-quad safety outset (% of the page
+    /// diagonal) of the applied preset. Present exactly when the other
+    /// policy keys are; missing (None) on older natives.
+    #[serde(default)]
+    pub corner_policy_hull_outset_pct: Option<f64>,
 }
 
 /// T6 S7 phase-1c download tier: which capture mode may pull the model
@@ -1082,6 +1105,35 @@ mod tests {
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["cornerSource"], "classic+model-hull");
         assert_eq!(value["cornerConsulted"], true);
+    }
+
+    #[test]
+    fn auto_correct_result_carries_crop_policy_provenance() {
+        // D6 step 3: the crop-policy level + measured gates travel the
+        // bridge (Kotlin CapturePlugin -> Rust -> TS) whenever a corner
+        // model ran; older natives omit every key (None, legacy serde).
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0,"rotationDegrees":0,"orientationConfidence":0.0,"cornerSource":"classic+model-hull","cornerModelId":"docquadnet-256","cornerConsulted":true,"cornerPolicyLevel":3,"cornerPolicyAgreementIou":0.8,"cornerPolicyModelConfidence":0.5,"cornerPolicyHighAgreementIou":0.9,"cornerPolicyRescueConfidence":0.8,"cornerPolicyRescueOutsetPct":1.0,"cornerPolicyHullOutsetPct":2.4}"#,
+        )
+        .unwrap();
+        assert_eq!(result.corner_policy_level, Some(3));
+        assert_eq!(result.corner_policy_agreement_iou, Some(0.8));
+        assert_eq!(result.corner_policy_model_confidence, Some(0.5));
+        assert_eq!(result.corner_policy_high_agreement_iou, Some(0.9));
+        assert_eq!(result.corner_policy_rescue_confidence, Some(0.8));
+        assert_eq!(result.corner_policy_rescue_outset_pct, Some(1.0));
+        assert_eq!(result.corner_policy_hull_outset_pct, Some(2.4));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["cornerPolicyLevel"], 3);
+        assert_eq!(value["cornerPolicyHighAgreementIou"], 0.9);
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.0}"#)
+                .unwrap();
+        assert_eq!(legacy.corner_policy_level, None);
+        assert_eq!(legacy.corner_policy_high_agreement_iou, None);
+        assert_eq!(legacy.corner_policy_hull_outset_pct, None);
+        let value = serde_json::to_value(&legacy).unwrap();
+        assert!(value["cornerPolicyLevel"].is_null());
     }
 
     #[test]

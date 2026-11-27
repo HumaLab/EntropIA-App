@@ -21,6 +21,7 @@
     saveConsentFormula,
     saveFichaDefaultsForm,
     saveGpsEnabled,
+    saveMlCropLevel,
     saveMlDocOrientation,
     saveMlMode,
     saveMlPageCorners,
@@ -80,6 +81,8 @@
   let mlMode = $state<MlMode>("classic");
   let mlDocOrientation = $state(true);
   let mlPageCorners = $state(true);
+  // D6 step 3: the «Recorte automático» slider level (1..5, default 3).
+  let cropLevel = $state(3);
   let mlBusy = $state(false);
   let mlError = $state<string | null>(null);
   // Models sub-screen (in-settings view, like the editor sheets).
@@ -148,6 +151,7 @@
       mlMode = storedMl.mode;
       mlDocOrientation = storedMl.docOrientation;
       mlPageCorners = storedMl.pageCorners;
+      cropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
       appVersion = version;
     } catch (failure) {
@@ -290,6 +294,37 @@
       const next = !mlPageCorners;
       await saveMlPageCorners(next);
       mlPageCorners = next;
+    } catch (failure) {
+      mlError = friendlyBackendError(failure, getLang());
+    } finally {
+      mlBusy = false;
+    }
+  }
+
+  /**
+   * D6 step 3: one-line explanation per slider position, from the
+   * Settings strings (no native round-trip: the names ride on `s`).
+   */
+  function cropLevelName(level: number): string {
+    return (
+      [s.mlCropLevel1Name, s.mlCropLevel2Name, s.mlCropLevel3Name, s.mlCropLevel4Name, s.mlCropLevel5Name] as const
+    )[Math.min(5, Math.max(1, Math.round(level))) - 1];
+  }
+
+  function cropLevelHelp(level: number): string {
+    return (
+      [s.mlCropLevel1Help, s.mlCropLevel2Help, s.mlCropLevel3Help, s.mlCropLevel4Help, s.mlCropLevel5Help] as const
+    )[Math.min(5, Math.max(1, Math.round(level))) - 1];
+  }
+
+  async function setMlCropLevel(next: number): Promise<void> {
+    if (mlBusy) return;
+    mlBusy = true;
+    mlError = null;
+    try {
+      const safe = Math.min(5, Math.max(1, Math.round(next)));
+      await saveMlCropLevel(safe);
+      cropLevel = safe;
     } catch (failure) {
       mlError = friendlyBackendError(failure, getLang());
     } finally {
@@ -557,6 +592,41 @@
           aria-label={s.mlCornersLabel}
         />
       </label>
+      {#if mlMode !== "classic" && mlPageCorners}
+        <div class="switch-row">
+          <span class="switch-text">
+            <strong>{s.mlCropLevelLabel} · {cropLevelName(cropLevel)}</strong>
+            <small>{s.mlCropLevelHelp}</small>
+          </span>
+        </div>
+        <div class="crop-slider">
+          <span class="crop-end" aria-hidden="true">{s.mlCropLevel1Name}</span>
+          <input
+            type="range"
+            min="1"
+            max="5"
+            step="1"
+            value={cropLevel}
+            disabled={mlBusy}
+            aria-label={s.mlCropLevelLabel}
+            aria-valuetext={cropLevelName(cropLevel)}
+            oninput={(event) => {
+              cropLevel = Number(event.currentTarget.value);
+            }}
+            onchange={() => void setMlCropLevel(cropLevel)}
+          />
+          <span class="crop-end" aria-hidden="true">{s.mlCropLevel5Name}</span>
+        </div>
+        <p class="hint">{cropLevelHelp(cropLevel)}</p>
+        <button
+          type="button"
+          class="btn btn-ghost"
+          disabled={mlBusy || cropLevel === 3}
+          onclick={() => void setMlCropLevel(3)}
+        >
+          {s.mlCropLevelReset}
+        </button>
+      {/if}
       {#if mlError}
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{mlError}</span>
@@ -680,6 +750,23 @@
   .switch-text small {
     font-size: var(--fs-sm);
     color: var(--muted);
+  }
+
+  .crop-slider {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .crop-slider input[type="range"] {
+    flex: 1;
+    min-height: var(--touch-min);
+  }
+
+  .crop-end {
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    white-space: nowrap;
   }
 
   .disclosure {

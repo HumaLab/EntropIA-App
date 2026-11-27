@@ -208,6 +208,9 @@ pub(crate) async fn suggest_corners<R: Runtime>(
 /// ORT runtime and the installed model all agree.
 /// T5/T6 S5-S6: `ml_page_corners` (true when missing) travels the same
 /// way for the optional corner model (Smart/Advanced P4 hull agreement).
+/// D6 step 3: `ml_crop_level` (1..5, 3 when missing) travels the same
+/// way for the «Recorte automático» slider; the native side clamps it
+/// and maps it to the measured preset (default 3 = current gates).
 #[command]
 pub(crate) async fn auto_correct<R: Runtime>(
     app: AppHandle<R>,
@@ -216,6 +219,7 @@ pub(crate) async fn auto_correct<R: Runtime>(
     ml_mode: Option<String>,
     ml_doc_orientation: Option<bool>,
     ml_page_corners: Option<bool>,
+    ml_crop_level: Option<i32>,
 ) -> Result<AutoCorrectResult> {
     app.capture()
         .auto_correct(
@@ -224,6 +228,7 @@ pub(crate) async fn auto_correct<R: Runtime>(
             ml_mode,
             ml_doc_orientation,
             ml_page_corners,
+            ml_crop_level,
         )
         .await
 }

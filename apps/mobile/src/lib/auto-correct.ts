@@ -118,8 +118,31 @@ export interface NativeAutoCorrect {
   cornerModelSha256?: string | null;
   cornerModelConfidence?: number | null;
   cornerAgreementIoU?: number | null;
-  /** T9 rescue safety outset in percent of the page diagonal (1 when rescued). */
+  /**
+   * Safety outset in percent of the page diagonal: the rescue outset
+   * (1) on the rescue path, the hull outset (2.4) on the hull path,
+   * 0 when no outset quad applied.
+   */
   cornerOutsetPct?: number | null;
+  /**
+   * D6 step 3: the «Recorte automático» slider level (1..5) the native
+   * side applied, plus the measured gates of that preset. Present only
+   * when a corner model ran; absent on old natives and in classic mode.
+   */
+  cornerPolicyLevel?: number | null;
+  cornerPolicyAgreementIou?: number | null;
+  cornerPolicyModelConfidence?: number | null;
+  /** Null when the high-agreement path is off (L1 «Prudente»). */
+  cornerPolicyHighAgreementIou?: number | null;
+  /** Null when the rescue is off (L1 «Prudente»). */
+  cornerPolicyRescueConfidence?: number | null;
+  cornerPolicyRescueOutsetPct?: number | null;
+  /**
+   * D6 step 4: the hull/agreement-quad safety outset (% of the page
+   * diagonal) of the applied preset. Present exactly when the other
+   * policy keys are; absent on old natives.
+   */
+  cornerPolicyHullOutsetPct?: number | null;
   /**
    * T5/T6 S6/D8: true when a corner model was present and ran on the
    * detection input, even when the vote lost (abstain, S6) or
@@ -463,6 +486,19 @@ export interface CornerProvenance {
   /** T9 rescue safety outset in percent of the page diagonal. */
   outset?: number;
   /**
+   * D6 step 3: the «Recorte automático» slider level (1..5) the native
+   * side applied. Present only when the native reported it (new
+   * natives with a corner model); absent on old natives, where the
+   * merge stays byte-identical to the pre-level shape.
+   */
+  level?: number;
+  /**
+   * D6 step 3: the measured gates of the applied level (null = that
+   * path is off, e.g. L1 «Prudente» switches HI and rescue off).
+   * Present exactly when `level` is.
+   */
+  policyParams?: CropPolicyParams;
+  /**
    * B/D8: true when the native side consulted a corner model for
    * this decision — including when the vote lost (abstain, source
    * "none", S6) or inference failed (no `model` key then).
@@ -474,6 +510,24 @@ export interface CornerProvenance {
   policy?: string;
   /** Policy gates, recorded beside a consulted vote. */
   thresholds?: { modelConfidence: number; agreementIoU?: number; outsetPct?: number };
+}
+
+/**
+ * D6 step 3: the measured gates of one «Recorte automático» level.
+ * Mirrors Kotlin `AutoCorrect.CropPolicy` (the native side is the
+ * single source of truth; the TS side only records what the native
+ * reported, never its own copy of the table).
+ */
+export interface CropPolicyParams {
+  agreementIoU: number;
+  modelConfidence: number;
+  /** Null = the high-agreement path is off (L1 «Prudente»: P4 only). */
+  highAgreementIoU: number | null;
+  /** Null = the rescue is off (L1 «Prudente»). */
+  rescueConfidence: number | null;
+  outsetPct: number;
+  /** D6 step 4: the hull/agreement-quad safety outset of the level. */
+  hullOutsetPct: number;
 }
 
 /**
@@ -582,6 +636,22 @@ export function withCornerProvenance(
       corners.policy = CORNER_POLICY_HULL_AGREEMENT;
       corners.thresholds = { ...CORNER_POLICY_THRESHOLDS };
     }
+    // D6 step 3: the slider level + its measured gates, exactly as
+    // the native reported them (the native is the single source of
+    // truth; no TS copy of the preset table). Old natives carry no
+    // level, so the merge stays byte-identical to the pre-level shape.
+    const level = native.cornerPolicyLevel;
+    if (typeof level === "number" && Number.isFinite(level)) {
+      corners.level = level;
+      corners.policyParams = {
+        agreementIoU: normalizeGate(native.cornerPolicyAgreementIou),
+        modelConfidence: normalizeGate(native.cornerPolicyModelConfidence),
+        highAgreementIoU: normalizeGateOrNull(native.cornerPolicyHighAgreementIou),
+        rescueConfidence: normalizeGateOrNull(native.cornerPolicyRescueConfidence),
+        outsetPct: normalizeGate(native.cornerPolicyRescueOutsetPct),
+        hullOutsetPct: normalizeGate(native.cornerPolicyHullOutsetPct),
+      };
+    }
   }
   const existing = params.processing;
   const processing: Record<string, unknown> =
@@ -605,6 +675,20 @@ function toOrientationSource(raw: string | null | undefined): OrientationSource 
 
 function normalizeProbability(value: number | null | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** Lenient gate value: finite numbers pass through, anything else is 0. */
+function normalizeGate(value: number | null | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Lenient gate value with an off state: finite numbers pass through,
+ * missing/non-finite means the path is off (L1 «Prudente» omits the
+ * high-agreement and rescue gates on the wire).
+ */
+function normalizeGateOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 async function defaultPersistEdited(target: AutoCorrectTarget, editedPath: string): Promise<void> {
@@ -651,12 +735,13 @@ export async function enqueueAutoCorrect(
     const correctFn = deps.correctFn ?? autoCorrectPhoto;
     const loadMl = deps.loadMlSettings ?? loadMlSettings;
     const ml = await loadMl().catch(
-      () => ({ mode: "classic", docOrientation: true, pageCorners: true }) as MlSettings,
+      () => ({ mode: "classic", docOrientation: true, pageCorners: true, cropLevel: 3 }) as MlSettings,
     );
     const native = await correctFn(originalPath, targetId, {
       mode: ml.mode,
       docOrientation: ml.docOrientation,
       pageCorners: ml.pageCorners,
+      cropLevel: ml.cropLevel,
     });
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);

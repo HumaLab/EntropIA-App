@@ -458,6 +458,25 @@ export interface AutoCorrectResult {
   /** T5/T6 S5-S6/D8 quad IoU(classic, model) the agreement gate read. */
   cornerAgreementIoU?: number | null;
   /**
+   * D6 step 3: the «Recorte automático» slider level (1..5) the native
+   * side applied, plus the measured gates of that preset. Present only
+   * when a corner model ran; absent on old natives and in classic mode.
+   */
+  cornerPolicyLevel?: number | null;
+  cornerPolicyAgreementIou?: number | null;
+  cornerPolicyModelConfidence?: number | null;
+  /** Null when the high-agreement path is off (L1 «Prudente»). */
+  cornerPolicyHighAgreementIou?: number | null;
+  /** Null when the rescue is off (L1 «Prudente»). */
+  cornerPolicyRescueConfidence?: number | null;
+  cornerPolicyRescueOutsetPct?: number | null;
+  /**
+   * D6 step 4: the hull/agreement-quad safety outset (% of the page
+   * diagonal) of the applied preset. Present exactly when the other
+   * policy keys are; absent on old natives.
+   */
+  cornerPolicyHullOutsetPct?: number | null;
+  /**
    * T5/T6 S6/D8: true when a corner model was present and ran on the
    * detection input, even when the vote lost (abstain, S6) or
    * inference failed. Absent on old natives and in classic mode.
@@ -477,6 +496,13 @@ export interface MlOrientationRequest {
   mode?: MlMode | null;
   docOrientation?: boolean | null;
   pageCorners?: boolean | null;
+  /**
+   * D6 step 3: the «Recorte automático» slider level (1..5, default 3)
+   * travelling to the native `auto_correct` job like `pageCorners`;
+   * the native side clamps it and maps it to the measured preset.
+   * Missing/null (old callers) means 3 (the current measured gates).
+   */
+  cropLevel?: number | null;
 }
 
 export async function autoCorrectPhoto(
@@ -506,12 +532,20 @@ export async function autoCorrectPhoto(
     cornerModelConfidence?: number | null;
     cornerAgreementIoU?: number | null;
     cornerConsulted?: boolean | null;
+    cornerPolicyLevel?: number | null;
+    cornerPolicyAgreementIou?: number | null;
+    cornerPolicyModelConfidence?: number | null;
+    cornerPolicyHighAgreementIou?: number | null;
+    cornerPolicyRescueConfidence?: number | null;
+    cornerPolicyRescueOutsetPct?: number | null;
+    cornerPolicyHullOutsetPct?: number | null;
   }>(`plugin:capture|auto_correct`, {
     path,
     jobKey,
     mlMode: ml?.mode ?? null,
     mlDocOrientation: ml?.docOrientation ?? null,
     mlPageCorners: ml?.pageCorners ?? null,
+    mlCropLevel: ml?.cropLevel ?? null,
   });
   return {
     quad: raw?.quad ?? null,
@@ -535,6 +569,13 @@ export async function autoCorrectPhoto(
     cornerModelConfidence: raw?.cornerModelConfidence ?? null,
     cornerAgreementIoU: raw?.cornerAgreementIoU ?? null,
     cornerConsulted: raw?.cornerConsulted ?? null,
+    cornerPolicyLevel: raw?.cornerPolicyLevel ?? null,
+    cornerPolicyAgreementIou: raw?.cornerPolicyAgreementIou ?? null,
+    cornerPolicyModelConfidence: raw?.cornerPolicyModelConfidence ?? null,
+    cornerPolicyHighAgreementIou: raw?.cornerPolicyHighAgreementIou ?? null,
+    cornerPolicyRescueConfidence: raw?.cornerPolicyRescueConfidence ?? null,
+    cornerPolicyRescueOutsetPct: raw?.cornerPolicyRescueOutsetPct ?? null,
+    cornerPolicyHullOutsetPct: raw?.cornerPolicyHullOutsetPct ?? null,
   };
 }
 

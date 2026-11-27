@@ -114,7 +114,7 @@ function flowDeps(
   const cancelFn = vi.fn(overrides.cancelFn ?? (async () => {}));
   const log = vi.fn(overrides.log ?? ((_message: string) => {}));
   const settings = overrides.settings ?? { documents: true, photos: false };
-  const ml = overrides.ml ?? { mode: "classic", docOrientation: true, pageCorners: true };
+  const ml = overrides.ml ?? { mode: "classic", docOrientation: true, pageCorners: true, cropLevel: 3 };
   return {
     deps: {
       loadSettings: async () => settings,
@@ -257,6 +257,7 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
       mode: "classic",
       docOrientation: true,
       pageCorners: true,
+      cropLevel: 3,
     });
     // The edit runs ONCE, from the ORIGINAL file (never re-edits).
     expect(spies.editFn).toHaveBeenCalledTimes(1);
@@ -478,13 +479,14 @@ describe("orientation provenance (T6 S7/D8 phase-1c)", () => {
         orientationModelSha256: "af9a0a4f",
         orientationProbability: 0.91,
       })),
-      ml: { mode: "smart", docOrientation: true, pageCorners: true },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3 },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
       mode: "smart",
       docOrientation: true,
       pageCorners: true,
+      cropLevel: 3,
     });
     const [, json] = spies.saveParams.mock.calls[0] as [string, string];
     const stored = JSON.parse(json) as {
@@ -1125,7 +1127,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
         cornerAgreementIoU: 0.92,
         cornerConsulted: true,
       })),
-      ml: { mode: "smart", docOrientation: true, pageCorners: true },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3 },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     const [, json] = spies.saveParams.mock.calls[0] as [string, string];
@@ -1135,6 +1137,92 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
     expect(stored.processing.corners.source).toBe("classic+model-hull");
     expect(stored.processing.corners.model).toBe("docquadnet-256");
     expect(stored.processing.corners.policy).toBe("hull-agreement");
+  });
+
+  it("sends the crop level to the native job", async () => {
+    const { deps, spies } = flowDeps({
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 5 },
+    });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
+      mode: "smart",
+      docOrientation: true,
+      pageCorners: true,
+      cropLevel: 5,
+    });
+  });
+
+  it("merges the crop level and policy params under processing.corners", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "a72a7cf",
+      cornerModelSha256: "f0f2f52d",
+      cornerModelConfidence: 0.9,
+      cornerAgreementIoU: 0.92,
+      cornerConsulted: true,
+      cornerPolicyLevel: 5,
+      cornerPolicyAgreementIou: 0.8,
+      cornerPolicyModelConfidence: 0.5,
+      cornerPolicyHighAgreementIou: 0.88,
+      cornerPolicyRescueConfidence: 0.7,
+      cornerPolicyRescueOutsetPct: 1,
+      cornerPolicyHullOutsetPct: 2.4,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.level).toBe(5);
+    expect(stored.processing.corners.policyParams).toEqual({
+      agreementIoU: 0.8,
+      modelConfidence: 0.5,
+      highAgreementIoU: 0.88,
+      rescueConfidence: 0.7,
+      outsetPct: 1,
+      hullOutsetPct: 2.4,
+    });
+  });
+
+  it("records null gates for a P4-only level and omits level on old natives", async () => {
+    const off = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerModelConfidence: 0,
+      cornerConsulted: true,
+      cornerPolicyLevel: 1,
+      cornerPolicyAgreementIou: 0.8,
+      cornerPolicyModelConfidence: 0.5,
+      cornerPolicyHighAgreementIou: null,
+      cornerPolicyRescueConfidence: null,
+      cornerPolicyRescueOutsetPct: 1,
+      cornerPolicyHullOutsetPct: 2.4,
+    });
+    const storedOff = JSON.parse(off) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(storedOff.processing.corners.level).toBe(1);
+    expect(storedOff.processing.corners.policyParams).toEqual({
+      agreementIoU: 0.8,
+      modelConfidence: 0.5,
+      highAgreementIoU: null,
+      rescueConfidence: null,
+      outsetPct: 1,
+      hullOutsetPct: 2.4,
+    });
+    // Old natives carry no policy keys: the merge stays byte-identical
+    // to the pre-level shape (no level, no policyParams).
+    const legacy = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerModelConfidence: 0,
+      cornerConsulted: true,
+    });
+    const storedLegacy = JSON.parse(legacy) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(storedLegacy.processing.corners).not.toHaveProperty("level");
+    expect(storedLegacy.processing.corners).not.toHaveProperty("policyParams");
   });
 });
 

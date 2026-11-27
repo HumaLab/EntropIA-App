@@ -341,6 +341,26 @@ class EvalHarnessTest {
       var prodCornerJson = ""
       if (prodCorner != null) {
         try {
+          // Live DQ guess on the same detection decode the agreement
+          // policy reads (preset sweeps score thresholds against THIS
+          // quad, not the desktop run_neural.py one, whose numerics
+          // differ at the gates).
+          val liveDqGuess = try {
+            prodCorner.first.predict(det.pixels, det.w, det.h)
+          } catch (_: Exception) {
+            null
+          }
+          val liveDqJson = if (liveDqGuess != null) {
+            val pts = liveDqGuess.quad.map { p ->
+              val dx = p.x * (det.w - 1) * det.stride
+              val dy = p.y * (det.h - 1) * det.stride
+              "[${fmt(dx)}, ${fmt(dy)}]"
+            }
+            ", \"prod_dq_quad\": [${pts.joinToString(", ")}], " +
+              "\"prod_dq_conf\": ${liveDqGuess.confidence}"
+          } else {
+            ", \"prod_dq_quad\": null, \"prod_dq_conf\": null"
+          }
           val pc = AutoCorrect.correct(
             det.pixels, det.w, det.h, null, ref.pixels, ref.w, ref.h, null, prodCorner.first
           )
@@ -362,7 +382,7 @@ class EvalHarnessTest {
             "\"prod_corner_consulted\": ${pc.cornerConsulted}, " +
             "\"prod_corner_model_confidence\": ${pc.cornerModelConfidence}, " +
             "\"prod_corner_agreement_iou\": $pcIou, " +
-            "\"prod_corner_outset\": ${pc.cornerOutsetPct}"
+            "\"prod_corner_outset\": ${pc.cornerOutsetPct}" + liveDqJson
         } catch (_: Exception) {
           prodCornerJson = ", \"prod_corner_error\": \"inference-failed\""
         }

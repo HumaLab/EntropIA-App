@@ -73,6 +73,22 @@ class NeuralSettingsTest {
   }
 
   @Test
+  fun `crop level clamps to 1-5 with default 3`() {
+    assertEquals(3, NeuralSettings.parseCropLevel(null))
+    assertEquals(3, NeuralSettings.parseCropLevel(""))
+    assertEquals(3, NeuralSettings.parseCropLevel("  "))
+    assertEquals(3, NeuralSettings.parseCropLevel("abc"))
+    assertEquals(3, NeuralSettings.parseCropLevel("3"))
+    assertEquals(1, NeuralSettings.parseCropLevel("1"))
+    assertEquals(5, NeuralSettings.parseCropLevel("5"))
+    assertEquals(1, NeuralSettings.parseCropLevel("0"))
+    assertEquals(1, NeuralSettings.parseCropLevel("-4"))
+    assertEquals(5, NeuralSettings.parseCropLevel("6"))
+    assertEquals(5, NeuralSettings.parseCropLevel("99"))
+    assertEquals(3, NeuralSettings.parseCropLevel("classic"))
+  }
+
+  @Test
   fun `page corners gate mirrors the orientation gate`() {
     // Same tiering: classic never, smart/advanced when everything is
     // ready, never with a single missing gate (feature toggle,

@@ -303,10 +303,15 @@ class AutoCorrectCornerModelTest {
     val (px, w, h) = pageWithQuad()
     val classic = AutoCorrect.correct(px, w, h)
     assertNotNull("fixture must yield a classic quad", classic.quad)
-    // Good quad, but below the apply gate: ambiguity, not failure.
+    // Low confidence with IoU below the high-agreement gate (0.90): ambiguity,
+    // not failure. Identical quads (IoU=1.0) with low confidence now hull via
+    // the HI path (see `high agreement with low model confidence still applies
+    // hull`); this test uses an inner quad (IoU in [0.80,0.90)) to pin the
+    // genuine-abstain case. Field50 00013 (IoU 0.91, DQ 0.13) is the HI rescue.
+    val inner = shrink(classic.quad!!, 0.92)
     val got = AutoCorrect.correct(
       px, w, h,
-      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(classic.quad!!, 0.3) }
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.3) }
     )
     assertNull("low confidence must abstain, not apply classic", got.quad)
     assertEquals(0, got.rotationDegrees)
@@ -497,5 +502,475 @@ class AutoCorrectCornerModelTest {
     assertNull(got.quad)
     assertEquals("none", got.cornerSource)
     assertTrue(got.cornerConsulted)
+  }
+
+  @Test
+  fun `high agreement with low model confidence still applies hull`() {
+    // Field50 00013: classic+DQ agree at IoU 0.91 with DQ 0.13 (<0.5).
+    // P4 abstains; P6 (IoU>=0.90, no DQ floor) must hull (outer, S6-safe).
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull("fixture must yield a classic quad", classic.quad)
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(classic.quad!!, 0.13) }
+    )
+    assertNotNull("IoU=1.0 with DQ 0.13 must hull, not abstain", got.quad)
+    assertEquals("classic+model-hull", got.cornerSource)
+    assertTrue(got.cornerConsulted)
+    assertEquals(0.13, got.cornerModelConfidence, 1e-9)
+    assertNotNull(got.cornerAgreementIoU)
+    assertTrue("IoU must clear 0.90", got.cornerAgreementIoU!! >= 0.90)
+  }
+
+  @Test
+  fun `just below high agreement with low confidence still abstains`() {
+    // Same low confidence (0.13) but IoU below 0.90: ambiguity, abstain.
+    // Uses a shrunk quad with IoU in [0.80,0.90): P4 needs DQ>=0.5, P6 needs >=0.90.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull("fixture must yield a classic quad", classic.quad)
+    val inner = shrink(classic.quad!!, 0.92)
+    val probe = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.9) }
+    )
+    // Pin the fixture: high-conf inner must agree with IoU in [0.80,0.90).
+    // If the fixture drifts (IoU>=0.90 or <0.80), the test below is void.
+    assertNotNull(probe.cornerAgreementIoU)
+    val iou = probe.cornerAgreementIoU!!
+    assertTrue("fixture IoU $iou must be in [0.80,0.90) for a boundary test", iou >= 0.80 && iou < 0.90)
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.13) }
+    )
+    assertNull("IoU<0.90 with DQ 0.13 must abstain", got.quad)
+    assertEquals("none", got.cornerSource)
+    assertTrue(got.cornerConsulted)
+  }
+
+  /** Convex-hull area of points (Andrew monotone chain + shoelace). */
+  private fun convexHullArea(pts: List<EditMath.NPoint>): Double {
+    if (pts.size < 3) return 0.0
+    val sorted = pts.sortedWith(compareBy({ it.x }, { it.y }))
+    fun cross(o: EditMath.NPoint, a: EditMath.NPoint, b: EditMath.NPoint): Double =
+      (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+    val lower = mutableListOf<EditMath.NPoint>()
+    for (p in sorted) {
+      while (lower.size >= 2 && cross(lower[lower.size - 2], lower[lower.size - 1], p) <= 1e-12) {
+        lower.removeAt(lower.size - 1)
+      }
+      lower.add(p)
+    }
+    val upper = mutableListOf<EditMath.NPoint>()
+    for (p in sorted.asReversed()) {
+      while (upper.size >= 2 && cross(upper[upper.size - 2], upper[upper.size - 1], p) <= 1e-12) {
+        upper.removeAt(upper.size - 1)
+      }
+      upper.add(p)
+    }
+    lower.removeAt(lower.size - 1)
+    upper.removeAt(upper.size - 1)
+    val hull = lower + upper
+    var sum = 0.0
+    for (i in hull.indices) {
+      val a = hull[i]
+      val b = hull[(i + 1) % hull.size]
+      sum += a.x * b.y - b.x * a.y
+    }
+    return kotlin.math.abs(sum) / 2.0
+  }
+
+  @Test
+  fun `hull outset expands the agreement quad and is recorded`() {
+    // D6 step 4: the hull/agreement quad carries an outward outset (% of
+    // the page diagonal, same helper as the rescue outset, clamped to the
+    // frame). The outset quad must still contain both input quads and is
+    // recorded in provenance (cornerOutsetPct).
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull("fixture must yield a classic quad", classic.quad)
+    val inner = shrink(classic.quad!!, 0.96)
+    val flat = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = 0.90, rescueThreshold = 0.80, rescueOutsetPct = 1.0,
+      hullOutsetPct = 0.0
+    )
+    val wide = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = 0.90, rescueThreshold = 0.80, rescueOutsetPct = 1.0,
+      hullOutsetPct = 2.0
+    )
+    val ref = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.9) },
+      cropPolicy = flat
+    )
+    assertNotNull("flat outset 0 must hull", ref.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_HULL, ref.cornerSource)
+    assertEquals(0.0, ref.cornerOutsetPct, 1e-9)
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.9) },
+      cropPolicy = wide
+    )
+    assertNotNull("outset 2 must hull", got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_HULL, got.cornerSource)
+    assertEquals(2.0, got.cornerOutsetPct, 1e-9)
+    assertTrue(
+      "outset quad must be larger: " +
+        "${EditMath.quadArea(got.quad!!)} > ${EditMath.quadArea(ref.quad!!)}",
+      EditMath.quadArea(got.quad!!) > EditMath.quadArea(ref.quad!!)
+    )
+    val hull = AutoCorrect.hullQuadFor(classic.quad!!, inner)
+    assertNotNull(hull)
+    for (p in classic.quad!! + inner) {
+      assertTrue("outset quad ${got.quad} must contain $p", pointInQuad(p, got.quad!!))
+    }
+    for (p in got.quad!!) {
+      assertTrue("outset quad must clamp to the frame: $p", p.x in 0.0..1.0 && p.y in 0.0..1.0)
+    }
+  }
+
+  @Test
+  fun `hull outset failing the gate abstains`() {
+    // A huge outset pushes the hull past the area/full-frame gate: S6
+    // abstains instead of applying a near-frame crop.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull("fixture must yield a classic quad", classic.quad)
+    val huge = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = 0.90, rescueThreshold = 0.80, rescueOutsetPct = 1.0,
+      hullOutsetPct = 30.0
+    )
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(classic.quad!!, 0.9) },
+      cropPolicy = huge
+    )
+    assertNull("outset past the gate must abstain", got.quad)
+    assertEquals("none", got.cornerSource)
+    assertTrue(got.cornerConsulted)
+  }
+
+  @Test
+  fun `crop policy levels map to the measured presets`() {
+    // D6 step 2/3: the 5-position «Recorte automático» slider. L1 is P4
+    // only (HI + rescue off via null = unreachable), L3 is the current
+    // measured gates (== CropPolicy() defaults), L5 the most permissive.
+    // L1-L3 keep the 2.4% hull outset; L4/L5 tighten only the outset
+    // (1.5/0.5): the slider also regulates the margin, so Decidido crops
+    // tighter at an explicit book-margin cost. Out-of-range levels clamp.
+    val l1 = AutoCorrect.CropPolicy.fromLevel(1)
+    assertEquals(0.80, l1.agreementIou, 0.0)
+    assertEquals(0.50, l1.modelMinConf, 0.0)
+    assertNull("L1 must switch the high-agreement path off", l1.highAgreementIou)
+    assertNull("L1 must switch the rescue off", l1.rescueThreshold)
+    assertEquals(1.0, l1.rescueOutsetPct, 0.0)
+    assertEquals(2.4, l1.hullOutsetPct, 0.0)
+    val l2 = AutoCorrect.CropPolicy.fromLevel(2)
+    assertEquals(0.80, l2.agreementIou, 0.0)
+    assertEquals(0.50, l2.modelMinConf, 0.0)
+    assertEquals(0.93, l2.highAgreementIou!!, 0.0)
+    assertEquals(0.80, l2.rescueThreshold!!, 0.0)
+    assertEquals(2.4, l2.hullOutsetPct, 0.0)
+    val l3 = AutoCorrect.CropPolicy.fromLevel(3)
+    assertEquals("L3 must equal the policy defaults", l3, AutoCorrect.CropPolicy())
+    assertEquals(AutoCorrect.CORNER_AGREEMENT_IOU, l3.agreementIou, 0.0)
+    assertEquals(AutoCorrect.CORNER_MODEL_THRESHOLD.toDouble(), l3.modelMinConf, 0.0)
+    assertEquals(AutoCorrect.CORNER_AGREEMENT_IOU_HI, l3.highAgreementIou!!, 0.0)
+    assertEquals(AutoCorrect.CORNER_RESCUE_THRESHOLD, l3.rescueThreshold!!, 0.0)
+    assertEquals(AutoCorrect.CORNER_RESCUE_OUTSET_PCT, l3.rescueOutsetPct, 0.0)
+    assertEquals(AutoCorrect.CORNER_HULL_OUTSET_PCT, l3.hullOutsetPct, 0.0)
+    val l4 = AutoCorrect.CropPolicy.fromLevel(4)
+    assertEquals(0.80, l4.agreementIou, 0.0)
+    assertEquals(0.50, l4.modelMinConf, 0.0)
+    assertEquals(0.88, l4.highAgreementIou!!, 0.0)
+    assertEquals(0.80, l4.rescueThreshold!!, 0.0)
+    assertEquals(1.5, l4.hullOutsetPct, 0.0)
+    assertEquals(AutoCorrect.CORNER_HULL_OUTSET_L4_PCT, l4.hullOutsetPct, 0.0)
+    val l5 = AutoCorrect.CropPolicy.fromLevel(5)
+    assertEquals(0.80, l5.agreementIou, 0.0)
+    assertEquals(0.50, l5.modelMinConf, 0.0)
+    assertEquals(0.88, l5.highAgreementIou!!, 0.0)
+    assertEquals(0.75, l5.rescueThreshold!!, 0.0)
+    assertEquals(0.5, l5.hullOutsetPct, 0.0)
+    assertEquals(AutoCorrect.CORNER_HULL_OUTSET_L5_PCT, l5.hullOutsetPct, 0.0)
+    // Monotonic margin: Prudente leaves the widest strip, Decidido the tightest.
+    assertTrue(l1.hullOutsetPct >= l2.hullOutsetPct)
+    assertTrue(l2.hullOutsetPct >= l3.hullOutsetPct)
+    assertTrue(l3.hullOutsetPct >= l4.hullOutsetPct)
+    assertTrue(l4.hullOutsetPct >= l5.hullOutsetPct)
+    assertEquals(AutoCorrect.CropPolicy.fromLevel(1), AutoCorrect.CropPolicy.fromLevel(0))
+    assertEquals(AutoCorrect.CropPolicy.fromLevel(1), AutoCorrect.CropPolicy.fromLevel(-4))
+    assertEquals(AutoCorrect.CropPolicy.fromLevel(5), AutoCorrect.CropPolicy.fromLevel(6))
+    assertEquals(AutoCorrect.CropPolicy.fromLevel(5), AutoCorrect.CropPolicy.fromLevel(99))
+  }
+
+  @Test
+  fun `null high agreement disables the low confidence hull`() {
+    // Identical quads (IoU 1.0) with DQ 0.13: the default HI path hulls;
+    // with highAgreementIou null the low-confidence vote is ambiguity.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull(classic.quad)
+    val noHi = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = null, rescueThreshold = 0.80, rescueOutsetPct = 1.0
+    )
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(classic.quad!!, 0.13) },
+      cropPolicy = noHi
+    )
+    assertNull("HI off must abstain on DQ 0.13", got.quad)
+    assertEquals("none", got.cornerSource)
+    assertTrue(got.cornerConsulted)
+  }
+
+  @Test
+  fun `custom model floor applies where the default abstains`() {
+    // Shrink 0.92 pins IoU in [0.80, 0.90): DQ 0.4 clears neither the
+    // default 0.5 floor nor the 0.90 HI gate; a 0.3 floor hulls.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull(classic.quad)
+    val inner = shrink(classic.quad!!, 0.92)
+    val lowFloor = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.30,
+      highAgreementIou = null, rescueThreshold = null, rescueOutsetPct = 1.0
+    )
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.4) },
+      cropPolicy = lowFloor
+    )
+    assertNotNull("custom floor 0.3 must hull on DQ 0.4", got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_HULL, got.cornerSource)
+    val probe = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.4) }
+    )
+    assertNull("defaults must abstain on DQ 0.4 below HI", probe.quad)
+  }
+
+  @Test
+  fun `stricter agreement gate abstains where the default hulls`() {
+    // Shrink 0.92 pins IoU in [0.80, 0.90): the default 0.80 gate hulls
+    // a confident vote; a 0.95 gate (HI off) abstains.
+    val (px, w, h) = pageWithQuad()
+    val classic = AutoCorrect.correct(px, w, h)
+    assertNotNull(classic.quad)
+    val inner = shrink(classic.quad!!, 0.92)
+    val strict = AutoCorrect.CropPolicy(
+      agreementIou = 0.95, modelMinConf = 0.50,
+      highAgreementIou = null, rescueThreshold = null, rescueOutsetPct = 1.0
+    )
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.9) },
+      cropPolicy = strict
+    )
+    assertNull("0.95 gate must abstain below it", got.quad)
+    assertEquals("none", got.cornerSource)
+    val probe = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(inner, 0.9) }
+    )
+    assertNotNull("defaults must hull this confident agreement", probe.quad)
+    assertTrue(probe.cornerAgreementIoU!! < 0.95)
+  }
+
+  @Test
+  fun `custom rescue threshold rescues where the default abstains`() {
+    // Classic finds nothing: DQ 0.75 clears a 0.70 rescue gate but not
+    // the default 0.80 one.
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val modelQuad = listOf(
+      EditMath.NPoint(0.2, 0.2),
+      EditMath.NPoint(0.8, 0.2),
+      EditMath.NPoint(0.8, 0.8),
+      EditMath.NPoint(0.2, 0.8)
+    )
+    val eager = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = 0.90, rescueThreshold = 0.70, rescueOutsetPct = 1.0
+    )
+    val got = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.75) },
+      cropPolicy = eager
+    )
+    assertNotNull("custom rescue 0.70 must fire on DQ 0.75", got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, got.cornerSource)
+    assertEquals(1.0, got.cornerOutsetPct, 1e-9)
+    val probe = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.75) }
+    )
+    assertNull("defaults must abstain below rescue 0.80", probe.quad)
+  }
+
+  @Test
+  fun `custom rescue outset is recorded and grows the quad`() {
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val modelQuad = listOf(
+      EditMath.NPoint(0.2, 0.2),
+      EditMath.NPoint(0.8, 0.2),
+      EditMath.NPoint(0.8, 0.8),
+      EditMath.NPoint(0.2, 0.8)
+    )
+    val wide = AutoCorrect.CropPolicy(
+      agreementIou = 0.80, modelMinConf = 0.50,
+      highAgreementIou = 0.90, rescueThreshold = 0.80, rescueOutsetPct = 2.0
+    )
+    val got = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.9) },
+      cropPolicy = wide
+    )
+    assertNotNull(got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, got.cornerSource)
+    assertEquals(2.0, got.cornerOutsetPct, 1e-9)
+    val reference = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(modelQuad, 0.9) }
+    )
+    assertNotNull(reference.quad)
+    assertTrue(
+      "outset 2% must grow past outset 1%: " +
+        "${EditMath.quadArea(got.quad!!)} > ${EditMath.quadArea(reference.quad!!)}",
+      EditMath.quadArea(got.quad!!) > EditMath.quadArea(reference.quad!!)
+    )
+  }
+
+  @Test
+  fun `explicit policy with null model equals the default call`() {
+    // No model, no policy effect: the model-less path stays
+    // byte-identical whatever the level.
+    val (px, w, h) = pageWithQuad()
+    val expected = AutoCorrect.correct(px, w, h)
+    val got = AutoCorrect.correct(
+      px, w, h,
+      cornerModel = null,
+      cropPolicy = AutoCorrect.CropPolicy.fromLevel(5)
+    )
+    assertEquals(expected, got)
+    assertEquals("none", got.cornerSource)
+    assertFalse(got.cornerConsulted)
+  }
+
+  private fun bboxArea(pts: List<EditMath.NPoint>): Double {
+    val minX = pts.minOf { it.x }
+    val maxX = pts.maxOf { it.x }
+    val minY = pts.minOf { it.y }
+    val maxY = pts.maxOf { it.y }
+    return (maxX - minX) * (maxY - minY)
+  }
+
+  /** Rotated square (perspective-free rotation): corners at base + k*90 deg. */
+  private fun rotatedQuad(cx: Double, cy: Double, r: Double, baseDeg: Double): List<EditMath.NPoint> {
+    return (0 until 4).map { k ->
+      val a = Math.toRadians(baseDeg + k * 90.0)
+      EditMath.NPoint(cx + r * kotlin.math.cos(a), cy + r * kotlin.math.sin(a))
+    }
+  }
+
+  @Test
+  fun `tight hull of rotated quads contains both within 1_05x hull area`() {
+    // ~20-degree rotated squares: the per-corner min/max fit rarely
+    // contains both, so the old code fell back to the axis-aligned bbox
+    // (far looser than the convex hull). The tight fit must contain
+    // all eight corners with area <= 1.05x the convex-hull area.
+    val classic = rotatedQuad(0.5, 0.5, 0.30, 20.0)
+    val model = rotatedQuad(0.52, 0.49, 0.31, 24.0)
+    val hull = AutoCorrect.hullQuadFor(classic, model)
+    assertNotNull("tight fit must exist for agreeing rotated quads", hull)
+    for (p in classic + model) {
+      assertTrue("tight hull $hull must contain $p", pointInQuad(p, hull!!))
+    }
+    val hullArea = convexHullArea(classic + model)
+    val fitArea = EditMath.quadArea(hull!!)
+    assertTrue(
+      "tight hull area $fitArea must be within 1.05x convex-hull area $hullArea",
+      fitArea <= 1.05 * hullArea
+    )
+    // The bbox fallback would be far looser here: pin that it was not used.
+    val boxArea = bboxArea(classic + model)
+    assertTrue(
+      "tight hull area $fitArea must beat the bbox area $boxArea on rotated quads",
+      fitArea < boxArea
+    )
+  }
+
+  @Test
+  fun `tight hull of perspective quads contains both within 1_05x hull area`() {
+    // Keystone trapezoid (top edge shifted right) plus a shifted model
+    // quad: mixed-corner picks self-intersect or leak, the old code fell
+    // back to the bbox. The tight fit must contain all eight corners
+    // with area <= 1.05x the convex-hull area.
+    val classic = listOf(
+      EditMath.NPoint(0.35, 0.20),
+      EditMath.NPoint(0.75, 0.25),
+      EditMath.NPoint(0.70, 0.85),
+      EditMath.NPoint(0.30, 0.80)
+    )
+    val model = listOf(
+      EditMath.NPoint(0.33, 0.22),
+      EditMath.NPoint(0.78, 0.24),
+      EditMath.NPoint(0.73, 0.87),
+      EditMath.NPoint(0.28, 0.82)
+    )
+    val hull = AutoCorrect.hullQuadFor(classic, model)
+    assertNotNull("tight fit must exist for agreeing perspective quads", hull)
+    for (p in classic + model) {
+      assertTrue("tight hull $hull must contain $p", pointInQuad(p, hull!!))
+    }
+    val hullArea = convexHullArea(classic + model)
+    val fitArea = EditMath.quadArea(hull!!)
+    assertTrue(
+      "tight hull area $fitArea must be within 1.05x convex-hull area $hullArea",
+      fitArea <= 1.05 * hullArea
+    )
+  }
+
+  @Test
+  fun `field spread pair keeps the tight fit instead of the frame box`() {
+    // field50 00015 (spread): unfolded classic nearly frames the page,
+    // liveDQ sits slightly inside/above. Production takes the near-axis
+    // bbox here; the tight diagonal fit must validate instead (or the
+    // test documents the exact step where it bails: picked / expand).
+    val denX = 1528.0
+    val denY = 2038.0
+    val classicPx = listOf(
+      doubleArrayOf(123.6, 147.0),
+      doubleArrayOf(1438.8, 44.6),
+      doubleArrayOf(1434.0, 1941.2),
+      doubleArrayOf(128.3, 2038.0)
+    )
+    val modelPx = listOf(
+      doubleArrayOf(175.1, 139.3),
+      doubleArrayOf(1256.7, 230.9),
+      doubleArrayOf(1324.1, 1693.8),
+      doubleArrayOf(178.4, 1769.2)
+    )
+    val classic = classicPx.map { EditMath.NPoint(it[0] / denX, it[1] / denY) }
+    val model = modelPx.map { EditMath.NPoint(it[0] / denX, it[1] / denY) }
+    val hull = AutoCorrect.hullQuadFor(classic, model)
+    assertNotNull("hull must exist, got null", hull)
+    for (p in classic + model) {
+      assertTrue("hull $hull must contain $p", pointInQuad(p, hull!!))
+    }
+    val fitArea = EditMath.quadArea(hull!!)
+    val boxArea = bboxArea(classic + model)
+    assertTrue(
+      "tight hull area $fitArea must beat the bbox area $boxArea",
+      fitArea < boxArea
+    )
   }
 }
