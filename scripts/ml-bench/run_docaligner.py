@@ -68,18 +68,38 @@ def corner_from_heat(hm128: np.ndarray, w: int, h: int):
             float(m["m01"] / (m["m00"] + 1e-5)), mx, npix)
 
 
-def main() -> int:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+def parse_args(argv: list[str]):
+    """Split options from positionals. Supports --cfg X and --cfg=X."""
     cfg = "lcnet100"
-    for a in sys.argv[1:]:
+    pos: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
         if a.startswith("--cfg="):
             cfg = a.split("=", 1)[1]
         elif a == "--cfg":
-            cfg = sys.argv[sys.argv.index(a) + 1]
+            if i + 1 >= len(argv):
+                return None, f"--cfg needs a value (one of {CFGS})"
+            cfg = argv[i + 1]
+            i += 1
+        elif a.startswith("--"):
+            return None, f"unknown option {a}"
+        else:
+            pos.append(a)
+        i += 1
     if cfg not in CFGS:
-        print(f"unknown cfg {cfg}")
-        return 1
-    models, imgdir, outdir = Path(args[0]), Path(args[1]), Path(args[2])
+        return None, f"unknown cfg {cfg} (one of {CFGS})"
+    if len(pos) < 3:
+        return None, "usage: run_docaligner.py <models_dir> <images_dir> <out_dir> [--cfg lcnet100|fastvit_t8]"
+    return (cfg, pos[0], pos[1], pos[2]), ""
+
+
+def main() -> int:
+    parsed, err = parse_args(sys.argv[1:])
+    if parsed is None:
+        print(err)
+        return 2
+    cfg, models, imgdir, outdir = parsed[0], Path(parsed[1]), Path(parsed[2]), Path(parsed[3])
     outdir.mkdir(parents=True, exist_ok=True)
     so = ort.SessionOptions()
     so.log_severity_level = 3

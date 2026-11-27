@@ -44,6 +44,14 @@ android {
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        // T11 S8: ship native debug symbols with the release AAB so Play
+        // deobfuscates native crashes (BUNDLE-METADATA/com.android.tools.build.debugsymbols
+        // in the bundle, or native-debug-symbols.zip). SYMBOL_TABLE keeps the
+        // symbol table while stripping full debug info: small size cost.
+        // Release minification and the ORT keep rules below are unchanged.
+        ndk {
+            debugSymbolLevel = "SYMBOL_TABLE"
+        }
     }
     buildTypes {
         getByName("debug") {

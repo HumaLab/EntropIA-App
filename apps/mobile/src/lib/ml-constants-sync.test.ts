@@ -1,0 +1,116 @@
+/**
+ * T11 S4/S8: Kotlin <-> TS provenance-constant sync.
+ *
+ * The native side (`AutoCorrect.kt`) is the single source of truth for
+ * the agreement-policy gates; the TS side (`auto-correct.ts`) keeps
+ * literal copies beside the provenance policy names so the stored
+ * `edit_state.processing` stays self-describing. This test reads the
+ * Kotlin source AS TEXT (read-only: it never imports or executes it)
+ * and asserts the mirrored numbers/strings match. Gates the native
+ * side owns but TS never mirrors (full-frame 0.85, HI 0.90, hull
+ * outsets 2.4/1.5/0.5, the five CropPolicy presets, classic 0.60) are
+ * listed as skipped so a future mirroring updates this file on purpose.
+ */
+
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import {
+  CORNER_POLICY_HULL_AGREEMENT,
+  CORNER_POLICY_RESCUE,
+  CORNER_POLICY_THRESHOLDS,
+  CORNER_RESCUE_THRESHOLDS,
+  ORIENTATION_POLICY_AGREEMENT,
+  ORIENTATION_POLICY_THRESHOLD,
+} from "./auto-correct";
+
+const KOTLIN_SOURCE = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/AutoCorrect.kt",
+  ),
+  "utf8",
+);
+
+/** Extract `const val NAME = <number>[f]` from the Kotlin source text. */
+function kotlinNumber(name: string): number {
+  const match = KOTLIN_SOURCE.match(
+    new RegExp(`const val ${name}\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)f?`),
+  );
+  if (!match) throw new Error(`Kotlin constant ${name} not found`);
+  return Number(match[1]);
+}
+
+/** Extract `const val NAME = "<string>"` from the Kotlin source text. */
+function kotlinString(name: string): string {
+  const match = KOTLIN_SOURCE.match(
+    new RegExp(`const val ${name}\\s*=\\s*"([^"]+)"`),
+  );
+  if (!match) throw new Error(`Kotlin string constant ${name} not found`);
+  return match[1];
+}
+
+describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
+  it("orientation agreement threshold mirrors ORIENTATION_NEURAL_THRESHOLD (0.90)", () => {
+    expect(kotlinNumber("ORIENTATION_NEURAL_THRESHOLD")).toBeCloseTo(0.9, 6);
+    expect(ORIENTATION_POLICY_THRESHOLD).toBeCloseTo(
+      kotlinNumber("ORIENTATION_NEURAL_THRESHOLD"),
+      6,
+    );
+    expect(ORIENTATION_POLICY_AGREEMENT).toBe("agreement");
+  });
+
+  it("hull-agreement gates mirror CORNER_MODEL_THRESHOLD (0.50) and CORNER_AGREEMENT_IOU (0.80)", () => {
+    expect(kotlinNumber("CORNER_MODEL_THRESHOLD")).toBeCloseTo(0.5, 6);
+    expect(kotlinNumber("CORNER_AGREEMENT_IOU")).toBeCloseTo(0.8, 6);
+    expect(CORNER_POLICY_THRESHOLDS.modelConfidence).toBeCloseTo(
+      kotlinNumber("CORNER_MODEL_THRESHOLD"),
+      6,
+    );
+    expect(CORNER_POLICY_THRESHOLDS.agreementIoU).toBeCloseTo(
+      kotlinNumber("CORNER_AGREEMENT_IOU"),
+      6,
+    );
+    expect(CORNER_POLICY_HULL_AGREEMENT).toBe("hull-agreement");
+  });
+
+  it("rescue gates mirror CORNER_RESCUE_THRESHOLD (0.80) and CORNER_RESCUE_OUTSET_PCT (1.0)", () => {
+    expect(kotlinNumber("CORNER_RESCUE_THRESHOLD")).toBeCloseTo(0.8, 6);
+    expect(kotlinNumber("CORNER_RESCUE_OUTSET_PCT")).toBeCloseTo(1.0, 6);
+    expect(CORNER_RESCUE_THRESHOLDS.modelConfidence).toBeCloseTo(
+      kotlinNumber("CORNER_RESCUE_THRESHOLD"),
+      6,
+    );
+    expect(CORNER_RESCUE_THRESHOLDS.outsetPct).toBeCloseTo(
+      kotlinNumber("CORNER_RESCUE_OUTSET_PCT"),
+      6,
+    );
+    expect(CORNER_POLICY_RESCUE).toBe("model-rescue");
+  });
+
+  it("provenance wire strings match the Kotlin source constants", () => {
+    expect(kotlinString("CORNER_SOURCE_HULL")).toBe("classic+model-hull");
+    expect(kotlinString("CORNER_SOURCE_RESCUE")).toBe("model-rescue");
+    expect(kotlinString("ORIENTATION_SCOPE_FULL_FRAME")).toBe("full-frame");
+  });
+
+  it("documents gates the native side owns but TS does not mirror", () => {
+    // If any of these Kotlin constants ever gains a TS twin, mirror it
+    // above and drop it from this list. TS intentionally holds NO copy
+    // of the preset table: the native side reports the applied preset
+    // and TS only records it (see CropPolicyParams).
+    const skipped: Array<[string, number]> = [
+      ["ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD", 0.85],
+      ["CORNER_AGREEMENT_IOU_HI", 0.9],
+      ["CORNER_HULL_OUTSET_PCT", 2.4],
+      ["CORNER_HULL_OUTSET_L4_PCT", 1.5],
+      ["CORNER_HULL_OUTSET_L5_PCT", 0.5],
+      ["QUAD_MIN_CONFIDENCE", 0.6],
+    ];
+    for (const [name, expected] of skipped) {
+      expect(kotlinNumber(name)).toBeCloseTo(expected, 6);
+    }
+  });
+});

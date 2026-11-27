@@ -263,8 +263,8 @@ CANDIDATES = ([("classic-P0", "classic", None)]
 
 
 def score_subset(recs, kind, param):
-    n = len(recs)
-    app = ok = gt1 = gt3 = 0
+    n_all = len(recs)
+    app = ok = gt1 = gt3 = errors = 0
     ious, losses = [], []
     for r in recs:
         q = decide(kind, param, r)
@@ -274,7 +274,10 @@ def score_subset(recs, kind, param):
         try:
             m = poly_metrics(r["gt"], q, r["w"], r["h"])
         except Exception:
-            losses.append(0.0)
+            # A metric failure is a measurement error, not an abstain:
+            # count it and exclude it from n instead of scoring a
+            # silent zero loss (which flattered the mean loss).
+            errors += 1
             continue
         app += 1
         ious.append(m["iou"])
@@ -286,7 +289,8 @@ def score_subset(recs, kind, param):
         if m["content_loss"] > 0.03:
             gt3 += 1
     mean = lambda xs: statistics.mean(xs) if xs else 0.0
-    return {"n": n, "applied": app, "det": app / n if n else 0.0,
+    n = n_all - errors
+    return {"n": n, "errors": errors, "applied": app, "det": app / n if n else 0.0,
             "correct": ok, "correct_rate": ok / n if n else 0.0,
             "mean_iou": mean(ious), "harm1": gt1,
             "harm1_rate": gt1 / n if n else 0.0, "harm3": gt3,

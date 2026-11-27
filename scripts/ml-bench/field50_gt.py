@@ -181,7 +181,9 @@ def cmd_verify(args: list[str]) -> int:
         s = VIEW_LONG / max(img.size)
         v = img.resize((round(img.width * s), round(img.height * s)))
         d = ImageDraw.Draw(v)
-        draw_quad(d, quad_of(g, "corners"), s, COLORS["gt"], 2)
+        gq = quad_of(g, "corners")
+        if gq is not None:
+            draw_quad(d, gq, s, COLORS["gt"], 2)
         d.text((10, v.height - 22), f"{iid} {','.join(g.get('flags', []))}",
                fill=(0, 255, 0))
         v.save(str(out / f"v2-{iid}.jpg"), quality=85)

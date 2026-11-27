@@ -47,6 +47,9 @@ def load(dname: str):
     cla = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
            for f in sorted((ev / "classic").glob("*.json"))}
     ids = sorted(set(gts) & set(neu) & set(cla))
+    if not ids:
+        sys.exit(f"hist_eval: no evaluable images in {dname} "
+                   "(GT/neural/classic id sets do not overlap)")
     im = cv2.imread(str(ev / "images" / gts[ids[0]]["image"]), cv2.IMREAD_GRAYSCALE)
     return ev, gts, neu, cla, ids, im.shape[1], im.shape[0]
 
@@ -206,7 +209,7 @@ def main() -> int:
     L.append("## Orientation overall\n")
     L.append("| method | acc | coverage | n |")
     L.append("|---|---|---|---|")
-    L.append(f"| CLASSIC-only | {cok / cvol:.3f} ({cok}/{cvol}) | {cvol / len(ids):.3f} | {len(ids)} |")
+    L.append(f"| CLASSIC-only | {f3(cok / cvol if cvol else float('nan'))} ({cok}/{cvol}) | {cvol / len(ids):.3f} | {len(ids)} |")
     L.append(f"| PP-LCNet-alone (full) | {nok / len(ids):.3f} ({nok}/{len(ids)}) | 1.000 | {len(ids)} |")
 
     # production agreement @0.90
@@ -249,7 +252,7 @@ def main() -> int:
                      ori_ok(gts[i]["orientation"], cla[i]["rotation"]))
             cv = sum(1 for i in idset if not cla_abstains(cla[i]))
             nk = sum(1 for i in idset if neural_label_ok(neu[i], gts[i]["orientation"], "ori_full", sem))
-            L.append(f"| {name} | {len(idset)} | {ck / cv:.3f} ({ck}/{cv}) / {cv / len(idset):.3f} | "
+            L.append(f"| {name} | {len(idset)} | {f3(ck / cv if cv else float('nan'))} ({ck}/{cv}) / {cv / len(idset):.3f} | "
                      f"{nk / len(idset):.3f} ({nk}/{len(idset)}) |")
 
         det_row(ids, "all")

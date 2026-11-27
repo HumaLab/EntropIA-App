@@ -190,3 +190,34 @@ labelled `orientation: 0`; they now read `90` with a `rotated` flag
 (`real_eval/images/doc-20261124-224316-002.json`,
 `doc-20261124-224331-003.json`; source GT under
 `/tmp/entropia-ml/real/gt/` fixed identically so rebuilds keep it).
+
+## T2b — Minimal ORT build (status: still blocked, 2026-11-27)
+
+Re-check 2026-11-27 (`git ls-remote https://github.com/microsoft/onnxruntime HEAD`):
+
+    remote: Repository not found.
+    fatal: repositorio 'https://github.com/microsoft/onnxruntime/' no encontrado
+
+`curl -I https://github.com/microsoft/onnxruntime` answers HTTP 404 and
+`api.github.com/repos/microsoft/onnxruntime` answers `{"message": "Not Found"}`;
+the `onnx/onnxruntime` spelling 404s identically, while a control repo
+(`torvalds/linux`) answers 200, so this is not a local network failure.
+The reduced build was NOT run; no `.so` sizes to report against the
+official AAR (36.3 MB installed on arm64, 13.7 MB compressed, per L5).
+
+Readiness if the upstream returns: `build_ort_minimal.sh <work> <models> [abi]`
+(JDK/NDK at `~/Android/Sdk`, python at `/tmp/entropia-ml/venv`) already stages
+EVERY catalog model the ops config needs — `pp-lcnet-doc-ori`,
+`pp-lcnet-textline-ori`, `pp-ocrv6-tiny-det`, `pp-ocrv6-tiny-rec`, `uvdoc`
+(Advanced mode), `silero-vad-v5`, plus the `docquadnet-256` operator merge —
+then runs `build.py --minimal_build extended --include_ops_by_config` for
+`arm64-v8a` and `armeabi-v7a`, printing each `lib*.so` size for the table.
+
+Gradle integration (NOT switched yet): the plugin currently takes
+`implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")`
+(switchable to `compileOnly` with `-Pentropia.neural=false`). A minimal build
+would land as versioned JNI libs beside the plugin (checksums enrolled in the
+model catalog like any other weight file), keeping the single-engine layout
+and the `consumer-rules.pro` keep rules unchanged. Compare at switch time:
+per-ABI installed `.so` bytes vs 36.3 MB (arm64 official), AAB delta, and the
+S22 bench (`bench_latency.py` + T8 numbers) before flipping the dependency.

@@ -48,6 +48,10 @@ def convex(q) -> bool:
 def fit_line(pts: np.ndarray):
     """Iterative reweighted least squares; returns (nx, ny, c) unit normal."""
     p = pts.astype(np.float64)
+    # Initialized before the loop: a first-iteration break (all weights
+    # tiny) must still return a defined line instead of NameError.
+    step_n = np.array([1.0, 0.0])
+    w = np.ones(len(p))
     for _ in range(8):
         m = p.mean(0)
         q = p - m
@@ -63,7 +67,7 @@ def fit_line(pts: np.ndarray):
         n = vt[-1] / (np.linalg.norm(vt[-1]) + 1e-12)
         p = p  # keep all points; weights handle outliers
         step_n = n
-    m = (p * w[:, None]).sum(0) / w.sum() if 'w' in dir() else p.mean(0)
+    m = (p * w[:, None]).sum(0) / w.sum()
     return step_n, float(step_n @ m)
 
 

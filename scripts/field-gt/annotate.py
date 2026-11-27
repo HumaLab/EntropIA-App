@@ -1012,6 +1012,9 @@ def cmd_verify(args) -> int:
         rec = recs[sid]
         if rec.get("gt_provenance", {}).get("corners") == "excluded":
             continue
+        if not rec.get("corners"):
+            print(f"  skip {sid}: no corners annotated")
+            continue
         img = png_of(rec)
         W, H = img.size
         s = VIEW_LONG / max(W, H)
