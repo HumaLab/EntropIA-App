@@ -362,6 +362,21 @@ const KNOWN: Record<string, Entry> = {
     es: "No soportado en esta plataforma.",
     en: "Unsupported on this platform.",
   },
+  // T12 B page-flatten rejections (R3-02): the native side tells the
+  // two gates apart (Advanced mode off vs the model missing) so the
+  // editor can name the recovery (switch mode vs install the model).
+  "El modelo de aplanado no está instalado": {
+    es: "El modelo de aplanado no está instalado. Instalalo desde Modelos para activar el aplanado.",
+    en: "The page-flatten model is not installed. Install it from Models to enable flattening.",
+  },
+  "El aplanado necesita el modo Avanzada": {
+    es: "El aplanado necesita el modo Avanzada. Cambialo en Ajustes > Procesamiento.",
+    en: "Flattening needs Advanced mode. Change it in Settings > Processing.",
+  },
+  "No se pudo aplanar la página": {
+    es: "No se pudo aplanar la página. Probá de nuevo.",
+    en: "Could not flatten the page. Try again.",
+  },
   // T6 S7 phase-1c model management (Spanish backend).
   "No se encontró el modelo": {
     es: "No se encontró el modelo.",

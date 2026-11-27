@@ -1159,8 +1159,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         // is re-encoded from the dewarped pixels, the original is only
         // read, and the EXIF location policy matches ImageEdit (strip
         // + copy when GPS is on). «Restablecer» drops it with the rest
-        // of the params. Missing model/runtime rejects (the toggle is
-        // only offered with uvdoc installed); a failed inference keeps
+        // of the params. A dewarp the native side cannot run rejects
+        // naming its gate (R3-02: Advanced mode off vs the model
+        // missing, see `dewarpUnavailableError`); a failed inference keeps
         // the geometric edit instead of writing a guess.
         var outWidth = result.width
         var outHeight = result.height
@@ -1169,13 +1170,15 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           val dewarper = neuralDewarpModel(editMlMode)
           if (dewarper == null) {
             try { dest.delete() } catch (_: Exception) { }
-            invoke.reject("El modelo de aplanado no está instalado")
+            // R3-02: name the blocking gate (Advanced mode off vs the
+            // model missing) so the editor offers the right recovery.
+            invoke.reject(dewarpUnavailableError(editMlMode))
             return@Thread
           }
           val flat = flattenDerived(dest, dewarper, quality)
           if (flat == null) {
             try { dest.delete() } catch (_: Exception) { }
-            invoke.reject("No se pudo aplanar la página")
+            invoke.reject(DEWARP_ERR_FAILED)
             return@Thread
           }
           outWidth = flat.first
@@ -2554,6 +2557,23 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     const val MODEL_ERR_READ_FILE = "No se pudo leer el archivo elegido"
     const val MODEL_ERR_NO_PICKER = "No hay selector de archivos disponible"
     const val MODEL_ERR_MULTI_FILE = "Este modelo necesita varios archivos"
+
+    const val DEWARP_ERR_MODEL_NOT_INSTALLED = "El modelo de aplanado no está instalado"
+    const val DEWARP_ERR_NEEDS_ADVANCED = "El aplanado necesita el modo Avanzada"
+    const val DEWARP_ERR_FAILED = "No se pudo aplanar la página"
+
+    /**
+     * T12 R3-02 picks the dewarp-unavailable reject: anything but
+     * Advanced mode reads as the mode gate (even with the model
+     * installed); Advanced without the model/runtime reads as the
+     * missing model. Pure (JVM-testable) so the editor and the tests
+     * share the gate order.
+     */
+    @JvmStatic
+    fun dewarpUnavailableError(modeRaw: String?): String {
+      return if (NeuralSettings.normalizeMode(modeRaw) != NeuralSettings.MODE_ADVANCED) DEWARP_ERR_NEEDS_ADVANCED
+      else DEWARP_ERR_MODEL_NOT_INSTALLED
+    }
 
     /**
      * R8 file names the share/save export commands accept: only our own

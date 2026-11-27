@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { classifySwipe, type SwipeDirection } from "./swipe-nav";
-  import { currentStrings, getLang } from "./i18n";
+  import { currentStrings, getLang, stringsFor } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import {
@@ -59,7 +59,18 @@
   import { loadGpsEnabled, loadMlSettings, type MlMode, type MlSettings } from "./settings";
   import { DEWARP_MODEL_ID, listModels, type ModelInfo } from "./models";
   import { isDewarpInstalled } from "./models-download";
-  import { editorCorrectionFromResult, serializeManualCorrection } from "./editor-correct";
+  import {
+    applyCorrectionKeepingDewarp,
+    clearDewarpStep,
+    dewarpUnavailableReason,
+    editOptionsForSave,
+    editorCorrectionFromResult,
+    formatDewarpUnavailable,
+    isDewarpStranded,
+    serializeManualCorrection,
+    shouldShowDewarpRow,
+    withoutDewarpProvenance,
+  } from "./editor-correct";
   import { withDewarpProvenance } from "./auto-correct";
 
   interface Props {
@@ -176,14 +187,34 @@
       run: async (snapshot) => {
         // No parent refresh here: the caller reloads on close, so the
         // overlay (and its in-progress gestures) survives every save.
-        const options = editParamsToOptions(snapshot, showFilter);
-        // T12 B: the effective mode travels with a dewarp request so
-        // the native side can gate the model (wire-only, never stored).
-        if (snapshot.dewarp != null) options.mlMode = mlMode;
+        // T12 R3-02/R3-04: the effective mode travels only with an
+        // available dewarp request (wire-only, never stored); a
+        // stranded marker strips out so the geometric edit still saves
+        // instead of rejecting the whole edit.
+        const stranded = snapshot.dewarp != null && !dewarpReady;
+        const options = editOptionsForSave(snapshot, showFilter, mlMode, dewarpReady);
+        if (stranded) {
+          const t = stringsFor(getLang());
+          dewarpError = formatDewarpUnavailable(
+            t.flattenUnavailable,
+            dewarpUnavailableReason(mlMode, dewarpModel) === "mode"
+              ? t.flattenNeedAdvanced
+              : t.flattenModelMissing,
+          );
+        }
         const gps = await loadGpsFn().catch(() => false);
         const result = await editFn(originalSrcPath, options, gps);
         await persistEdited(result.path, snapshot.filter);
-        await setEditState(targetId, serializeEditParams(snapshot));
+        // T12 R3-04: the confirmed provenance lands only after the
+        // save succeeded; a stranded skip drops the claim (the stored
+        // file is geometric) while the marker stays for the row.
+        let stored = serializeEditParams(snapshot);
+        if (snapshot.dewarp != null && !stranded) {
+          stored = withDewarpProvenance(stored, { ...snapshot.dewarp, gateScore });
+        } else if (stranded) {
+          stored = serializeEditParams(withoutDewarpProvenance(snapshot));
+        }
+        await setEditState(targetId, stored);
         lastCommitted = serializeEditParams(snapshot);
         // The first committed save replaces any pre-R7a edit (R7c R3-003).
         legacyReplaced = true;
@@ -238,6 +269,7 @@
       await removeEdited();
       params = emptyEditParams();
       candidateNotice = null;
+      dewarpError = null;
       if (dewarpReady) void refreshCurvature();
       fromSuggestion = false;
       userDragged = false;
@@ -295,6 +327,13 @@
   let dewarpBusy = $state(false);
   let dewarpError = $state<string | null>(null);
 
+  // T12 R3-02 stranded marker: the row stays (disabled with the reason
+  // and a way to turn the step off) when the params request dewarp but
+  // the model or Advanced mode is gone.
+  let showDewarpRow = $derived(shouldShowDewarpRow(dewarpReady, params));
+  let strandedDewarp = $derived(isDewarpStranded(params, dewarpReady));
+  let dewarpReason = $derived(dewarpUnavailableReason(mlMode, dewarpModel));
+
   $effect(() => {
     void (async () => {
       let mode: MlMode = "classic";
@@ -333,8 +372,12 @@
       const score = await curvatureFn(originalSrcPath, options);
       curvedHint = score.curved;
       gateScore = score.curved ? 1 : 0;
-    } catch {
+    } catch (failure) {
+      // Never throws: a failed gate just clears the hint (and the score
+      // behind the next dewarp provenance), loudly in the console.
+      console.warn("[PageEditor] curvature gate failed", failure);
       curvedHint = null;
+      gateScore = 0;
     } finally {
       checkingCurve = false;
     }
@@ -347,6 +390,7 @@
     correctError = null;
     candidateNotice = null;
     try {
+      const prev = snapshot();
       const ml = await loadMlFn().catch(() => null);
       const native = await autoCorrectFn(originalSrcPath, `${targetId}-editor`, {
         mode: ml?.mode ?? mlMode,
@@ -360,7 +404,13 @@
         candidateNotice = "none";
         return;
       }
-      params = parseEditParams(serializeManualCorrection(correction.params, native));
+      // T12 R3-03: the correction never carries the dewarp step, so an
+      // existing choice survives loading the result (the user disables
+      // it via its own row, never silently here).
+      params = applyCorrectionKeepingDewarp(
+        prev,
+        parseEditParams(serializeManualCorrection(correction.params, native)),
+      );
       fromSuggestion = false;
       userDragged = true;
       suggestTried = true;
@@ -377,19 +427,21 @@
 
   /** Reversible dewarp step: on/off, then the autosave re-encodes. */
   async function toggleDewarp(): Promise<void> {
-    if (dewarpBusy || resetting || !dewarpReady || dewarpModel == null) return;
+    if (dewarpBusy || resetting || correcting) return;
+    const turningOff = params.dewarp != null;
+    // T12 R3-02: turning a stranded step OFF always recovers (no model
+    // needed); turning ON still needs Advanced mode + the model.
+    if (!turningOff && (!dewarpReady || dewarpModel == null)) return;
     dewarpBusy = true;
     dewarpError = null;
     try {
-      if (params.dewarp != null) {
-        params.dewarp = undefined;
-      } else {
+      if (turningOff) {
+        // T12 R3-04: dropping the step drops its confirmed claim too.
+        params = clearDewarpStep(params);
+      } else if (dewarpModel != null) {
         params.dewarp = { ...dewarpModel };
-        const stamped = withDewarpProvenance(serializeEditParams(params), {
-          ...dewarpModel,
-          gateScore,
-        });
-        params = parseEditParams(stamped);
+        // T12 R3-04: confirmation lands on the save, not on the tap.
+        params = withoutDewarpProvenance(params);
       }
       markGesture();
       scheduleSave();
@@ -1015,20 +1067,29 @@
     </button>
   </div>
 
-  {#if dewarpReady}
+  {#if showDewarpRow}
     <div class="dewarp-row">
       <button
         type="button"
         class="rot-btn"
         class:on={params.dewarp != null}
-        disabled={resetting || dewarpBusy}
+        disabled={resetting || dewarpBusy || correcting}
         aria-pressed={params.dewarp != null}
         onclick={() => void toggleDewarp()}
         title={s.flattenPageHelp}
       >
         <span>{s.flattenPage}</span>
       </button>
-      {#if curvedHint === true}
+      {#if strandedDewarp}
+        <p class="curved-chip" role="status">
+          <Icon name="info" size={16} /><span
+            >{formatDewarpUnavailable(
+              s.flattenUnavailable,
+              dewarpReason === "mode" ? s.flattenNeedAdvanced : s.flattenModelMissing,
+            )}</span
+          >
+        </p>
+      {:else if curvedHint === true}
         <p class="curved-chip" role="status">
           <Icon name="info" size={16} /><span>{s.curvedPageDetected}</span>
         </p>

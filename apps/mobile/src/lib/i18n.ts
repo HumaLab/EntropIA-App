@@ -78,7 +78,10 @@ export const es = {
   noPageFound: "No se encontró la página: ajustá las esquinas a mano",
   flattenPage: "Aplanar página",
   flattenPageHelp:
-    "Endereza la página curva con el modelo instalado. Se puede deshacer con «Restablecer».",
+    "Endereza la página curva con el modelo instalado. El aplanado guarda la página a hasta 1600 px de lado. Se puede deshacer con «Restablecer».",
+  flattenUnavailable: "Aplanado no disponible: {reason}",
+  flattenNeedAdvanced: "necesita el modo Avanzada",
+  flattenModelMissing: "el modelo no está instalado",
   curvedPageDetected: "Página curva detectada",
   dewarpFailed: "No se pudo aplanar la página.",
   modelsHintAdvanced:
@@ -411,7 +414,10 @@ export const en: Strings = {
   noPageFound: "No page found: adjust the corners by hand",
   flattenPage: "Flatten page",
   flattenPageHelp:
-    "Straightens the curved page with the installed model. Undo with “Reset”.",
+    "Straightens the curved page with the installed model. Flattening saves the page at up to 1600 px on a side. Undo with “Reset”.",
+  flattenUnavailable: "Flatten unavailable: {reason}",
+  flattenNeedAdvanced: "needs Advanced mode",
+  flattenModelMissing: "the model is not installed",
   curvedPageDetected: "Curved page detected",
   dewarpFailed: "Could not flatten the page.",
   modelsHintAdvanced:

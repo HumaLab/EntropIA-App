@@ -127,3 +127,37 @@ describe("move errors", () => {
     );
   });
 });
+
+/**
+ * T12 R3-02 dewarp rejections: the native side distinguishes the two
+ * gates (Advanced mode off vs the model missing), so both literals
+ * need friendly es/en text. Mirrored by the `DEWARP_ERR_*` constants
+ * in `CapturePlugin.kt` — rename on both sides, keep them exact.
+ */
+const KOTLIN_DEWARP_ERRORS = [
+  "El modelo de aplanado no está instalado",
+  "El aplanado necesita el modo Avanzada",
+  "No se pudo aplanar la página",
+];
+
+describe("dewarp errors (T12 R3-02)", () => {
+  it("pins every Kotlin dewarp literal to a friendly message", () => {
+    for (const message of KOTLIN_DEWARP_ERRORS) {
+      expect(friendlyBackendError(message, "es")).not.toMatch(/^Error:/);
+      expect(friendlyBackendError(message, "en")).not.toMatch(/^Error:/);
+    }
+  });
+
+  it("distinguishes model-not-installed from needs-advanced in both languages", () => {
+    const missingEs = friendlyBackendError("El modelo de aplanado no está instalado", "es");
+    const modeEs = friendlyBackendError("El aplanado necesita el modo Avanzada", "es");
+    expect(missingEs).toContain("modelo");
+    expect(modeEs).toContain("Avanzada");
+    expect(missingEs).not.toBe(modeEs);
+    const missingEn = friendlyBackendError("El modelo de aplanado no está instalado", "en");
+    const modeEn = friendlyBackendError("El aplanado necesita el modo Avanzada", "en");
+    expect(missingEn).toContain("model");
+    expect(modeEn).toContain("Advanced");
+    expect(missingEn).not.toBe(modeEn);
+  });
+});

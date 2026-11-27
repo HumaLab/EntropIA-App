@@ -11,7 +11,10 @@
 #
 # HARD RULES: only the plugin's instrumentation test package is
 # installed/touched; com.entropia.app is never installed, uninstalled,
-# cleared or run-as'd. PNGs go only to the test package's dirs.
+# cleared or run-as'd. PNGs go only to the test package's dirs. Cleanup
+# removes only what this script staged (the $EXT/stage push dir and the
+# $INT models/capturas/field50 dirs plus the $INT/crop-check test output);
+# shared roots such as /data/local/tmp are never touched.
 set -euo pipefail
 
 ADB="${ADB:-$HOME/Android/Sdk/platform-tools/adb}"
@@ -29,9 +32,27 @@ INT="/data/data/$TESTPKG/files"
 adb() { "$ADB" -s "$SERIAL" "$@"; }
 ras() { adb shell "run-as $TESTPKG $1"; }
 
+# Cleanup runs on every exit (trap): an instrument failure still pulls
+# artifacts (below) and still cleans up here. Only what this script
+# staged is removed, all inside the test package dirs.
+cleanup() {
+  if [ "${SKIP_CLEANUP:-0}" = "1" ]; then
+    echo "== SKIP_CLEANUP=1: APK + staged files left on the phone"
+    return
+  fi
+  echo "== cleanup: remove staged dirs + test output, uninstall test package"
+  adb shell "rm -rf $EXT/stage" || true
+  ras "rm -rf $INT/models $INT/capturas $INT/field50 $INT/crop-check" || true
+  adb uninstall "$TESTPKG" || true
+  echo "-- cleanup done"
+}
+trap cleanup EXIT
+
 APK="plugins/tauri-plugin-capture/android/build/outputs/apk/androidTest/debug/tauri-plugin-capture-debug-androidTest.apk"
 [ -f "$APK" ] || { echo "test APK missing; build it first (assembleDebugAndroidTest)"; exit 1; }
 echo "== test APK: $APK"
+
+mkdir -p "$OUT_DIR"
 
 echo "== installing $TESTPKG (test package only)"
 adb install -r -t "$APK" | tail -1
@@ -49,39 +70,47 @@ ras "cp $EXT/stage/models/pp-lcnet-doc-ori_inference.onnx $INT/models/pp-lcnet-d
 ras "cp $EXT/stage/models/docquadnet-256_inference.ort $INT/models/docquadnet-256/docquadnet256_trained_opset17.ort"
 ras "cp $EXT/stage/capturas/*.png $INT/capturas/"
 ras "cp $EXT/stage/field50/*.png $INT/field50/"
-ras "ls $INT/capturas/ | wc -l; ls $INT/field50/ | wc -l"
+echo "== verifying staged counts (both ls run under run-as)"
+staged_cap=$(adb shell "run-as $TESTPKG ls $INT/capturas/" 2>/dev/null | tr -d '\r' | grep -c '\.png$' || true)
+staged_f50=$(adb shell "run-as $TESTPKG ls $INT/field50/" 2>/dev/null | tr -d '\r' | grep -c '\.png$' || true)
+echo "-- internal: $staged_cap capturas + $staged_f50 field50 (pushed $ncap + $nf50)"
+[ "$staged_cap" -eq "$ncap" ] || { echo "staged capturas mismatch: $staged_cap != $ncap"; exit 1; }
+[ "$staged_f50" -eq "$nf50" ] || { echo "staged field50 mismatch: $staged_f50 != $nf50"; exit 1; }
 
 echo "== clearing old logcat, running MlDeviceCropTest (several minutes)"
 adb logcat -c
+# The instrument step may fail: capture the status without tripping
+# `set -e` so artifacts are still pulled and the trap still cleans up.
+set +e
 adb shell am instrument -w -r \
   -e modelsDir "$INT/models" -e capturasDir "$INT/capturas" -e field50Dir "$INT/field50" \
   -e class "app.tauri.capture.MlDeviceCropTest" \
-  "$RUNNER" 2>&1 | tail -8
+  "$RUNNER" > "$OUT_DIR/instrument.log" 2>&1
+INSTR_STATUS=$?
+set -e
+tail -8 "$OUT_DIR/instrument.log" || true
+FAILED=0
+if [ "$INSTR_STATUS" -ne 0 ]; then
+  echo "!! instrument failed (status $INSTR_STATUS); still pulling artifacts"
+  FAILED=1
+fi
 
-mkdir -p "$OUT_DIR"
 echo "== pulling crop-check JSONs (internal via run-as)"
 adb shell "run-as $TESTPKG ls $INT/crop-check/" || true
 for d in capturas_eval_L1 capturas_eval_L3 capturas_eval_L5 field50_eval_L1 field50_eval_L3 field50_eval_L5; do
   mkdir -p "$OUT_DIR/$d"
-  for f in "$CAPTURAS_SRC"/*.png "$FIELD50_SRC"/*.png; do :; done
   adb shell "run-as $TESTPKG ls $INT/crop-check/$d/" 2>/dev/null | tr -d '\r' | while read -r j; do
     [ -n "$j" ] || continue
     adb shell "run-as $TESTPKG cat $INT/crop-check/$d/$j" > "$OUT_DIR/$d/$j" || true
   done
 done
 adb shell "run-as $TESTPKG cat $INT/crop-check/summary.json" > "$OUT_DIR/summary.json" || true
-adb logcat -d > "/tmp/entropia-ml/crop-check/logcat.txt" || true
+adb logcat -d > "$OUT_DIR/logcat.txt" || true
 ls -R "$OUT_DIR" | head -n 30
 find "$OUT_DIR" -name "*.json" | wc -l
 
-if [ "${SKIP_CLEANUP:-0}" = "1" ]; then
-  echo "== SKIP_CLEANUP=1: APK + staged files left on the phone"
-else
-  echo "== cleanup: remove staged + internal files, uninstall test package"
-  adb shell "rm -rf $EXT/stage $EXT/models $EXT/capturas $EXT/field50" || true
-  ras "rm -rf $INT/models $INT/capturas $INT/field50 $INT/crop-check" || true
-  adb shell "rm -rf /data/local/tmp/entropia-ml" || true
-  adb uninstall "$TESTPKG" || true
-  echo "-- cleanup done"
+if [ "$FAILED" -ne 0 ]; then
+  echo "!! device run failed (instrument status $INSTR_STATUS); artifacts pulled, cleaning up"
+  exit "$INSTR_STATUS"
 fi
 echo done
