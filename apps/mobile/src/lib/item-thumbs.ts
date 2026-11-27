@@ -95,3 +95,28 @@ export function resolvePhotoViewerUrl(
   if (!rel) return fallback;
   return thumbs[rel] ?? fallback;
 }
+
+/**
+ * Resolve the hero preview URL for the photo/document item screens.
+ * After an auto-correct the edited file has a new relPath whose
+ * `previewPhoto` has not landed yet; the naive `thumbs[preferred]` is
+ * then undefined and the hero box goes empty. Prefer the edited preview
+ * when ready, else keep the original preview on screen, else keep the
+ * previously shown URL so the box never empties during the reload gap
+ * or when the edited preview fails (rotated image, missing file).
+ * Only `null` when nothing showable exists yet (initial load).
+ */
+export function resolveHeroPreviewUrl(
+  files: readonly ThumbFileLike[],
+  thumbs: Record<string, string>,
+  fallback: string | null,
+): string | null {
+  const edited = files.find((file) => file.role === "edited");
+  if (edited && thumbs[edited.relPath]) return thumbs[edited.relPath];
+  const original = files.find((file) => file.role === "original");
+  if (original && thumbs[original.relPath]) return thumbs[original.relPath];
+  for (const file of files) {
+    if (thumbs[file.relPath]) return thumbs[file.relPath];
+  }
+  return fallback;
+}

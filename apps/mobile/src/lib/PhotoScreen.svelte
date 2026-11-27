@@ -28,7 +28,7 @@
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import { hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
-  import { photoSiblingIds, resolvePhotoViewerUrl } from "./item-thumbs";
+  import { photoSiblingIds, resolveHeroPreviewUrl } from "./item-thumbs";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
@@ -51,6 +51,12 @@
 
   let thumbs = $state<Record<string, string>>({});
   let thumbsLoading = $state(false);
+  let thumbsToken = 0;
+  /** Hero image URL that survives the auto-correct reload gap: when the
+   * edited file arrives with a new relPath, its preview has not landed
+   * yet, so the hero keeps the original (or previous) image instead of
+   * going empty. Only `null` on the very first load. */
+  let heroSrc = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
   let moveOpen = $state(false);
@@ -100,21 +106,37 @@
     return item.files.find((file) => file.role === "edited");
   }
 
-  /** Screen-size (~2048 px) native preview for the item view. */
+  /** Screen-size (~2048 px) native preview for the item view. Merges per
+   * file and never wipes the map: when the edited preview fails (rotated
+   * image, missing file) the original preview stays on screen and the
+   * failure is logged. Already cached relPaths are not re-requested, so
+   * an auto-correct only fetches the new edited file. */
   async function loadThumbs(): Promise<void> {
+    const token = ++thumbsToken;
+    const wanted = [...item.files];
     thumbsLoading = true;
     try {
-      const entries = await Promise.all(
-        item.files.map(async (file) => {
-          const preview = await previewPhoto(file.relPath);
-          return [file.relPath, convertFileSrc(preview.path)] as const;
+      const results = await Promise.all(
+        wanted.map(async (file) => {
+          const cached = thumbs[file.relPath];
+          if (cached) return null;
+          try {
+            const preview = await previewPhoto(file.relPath);
+            return [file.relPath, convertFileSrc(preview.path)] as const;
+          } catch (failure) {
+            console.warn(`[thumbs] preview failed for ${file.relPath}`, failure);
+            return null;
+          }
         }),
       );
-      thumbs = Object.fromEntries(entries);
-    } catch {
-      thumbs = {};
+      if (token !== thumbsToken) return;
+      const fresh: Record<string, string> = {};
+      for (const entry of results) {
+        if (entry) fresh[entry[0]] = entry[1];
+      }
+      if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
     } finally {
-      thumbsLoading = false;
+      if (token === thumbsToken) thumbsLoading = false;
     }
   }
 
@@ -142,19 +164,25 @@
 
   // Viewer source follows the freshest preview but never unmounts on
   // the navigation gap: while the next photo's preview loads, keep
-  // showing the previous one so the swipe stays inside the viewer.
+  // showing the previous one so the swipe stays inside the viewer. The
+  // hero helper also covers the auto-correct gap (edited file without a
+  // preview yet falls back to the original of the same photo first).
   $effect(() => {
     if (!viewerOpen) {
       viewerSrc = null;
       return;
     }
-    const shown = edited() ?? original();
-    const next = resolvePhotoViewerUrl(
-      shown ? [shown] : [],
-      thumbs,
-      viewerSrc,
-    );
+    const next = resolveHeroPreviewUrl(item.files, thumbs, viewerSrc);
     if (next && next !== viewerSrc) viewerSrc = next;
+  });
+
+  // Hero source follows the freshest preview but never empties on the
+  // auto-correct reload gap: while the edited preview loads, keep the
+  // original (or previous) image on screen.
+  $effect(() => {
+    const next = resolveHeroPreviewUrl(item.files, thumbs, heroSrc);
+    if (next && next !== heroSrc) heroSrc = next;
+    if (!next && item.files.length === 0 && heroSrc !== null) heroSrc = null;
   });
 
   // Editor params follow the open photo: navigating with the editor
@@ -328,9 +356,8 @@
       <Icon name="photo" size={20} />{s.takePhoto}
     </button>
   {:else}
-    {@const shown = edited() ?? original()}
     {@const badge = edited() ? s.editedBadge : s.originalBadge}
-    {#if thumbsLoading}
+    {#if thumbsLoading && !heroSrc}
       <p class="loading" role="status">{s.thumbnailLoading}</p>
     {/if}
     <ul class="list">
@@ -339,13 +366,13 @@
           type="button"
           class="row photo-main photo-hero"
           onclick={() => (viewerOpen = true)}
-          disabled={busy || !(shown && thumbs[shown.relPath])}
+          disabled={busy || !heroSrc}
           aria-label={`${title} · ${s.viewPhoto}`}
         >
           <span class="photo-hero-frame" aria-hidden="true">
-            {#if shown && thumbs[shown.relPath]}
+            {#if heroSrc}
               <img
-                src={thumbs[shown.relPath]}
+                src={heroSrc}
                 alt=""
               />
             {:else}

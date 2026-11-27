@@ -31,6 +31,7 @@
   import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
+  import { resolveHeroPreviewUrl } from "./item-thumbs";
   import {
     addEdited,
     addPage,
@@ -53,6 +54,7 @@
 
   let thumbs = $state<Record<string, string>>({});
   let thumbsLoading = $state(false);
+  let thumbsToken = 0;
   let busy = $state(false);
   let error = $state<string | null>(null);
   let moveOpen = $state(false);
@@ -81,21 +83,21 @@
   const viewerNeighbors = $derived(neighbors(pageIds(), viewer?.pageId ?? ""));
   const editingNeighbors = $derived(neighbors(pageIds(), editingPageId ?? ""));
 
-  /** Fresh viewer target for a page (edited preview when present). */
+  /** Fresh viewer target for a page (edited preview when ready, else
+   * the original so a swipe never lands on an empty viewer while the
+   * edited preview loads). */
   function viewerTarget(
     pageId: string,
   ): { src: string; alt: string; pageId: string } | null {
     const index = item.pages.findIndex((page) => page.pageId === pageId);
     if (index < 0) return null;
     const page = item.pages[index];
-    const shown =
-      page.files.find((file) => file.role === "edited") ??
-      page.files.find((file) => file.role === "original");
-    const url = shown ? thumbs[shown.relPath] : undefined;
-    if (!shown || !url) return null;
+    const edited = page.files.find((file) => file.role === "edited");
+    const url = resolveHeroPreviewUrl(page.files, thumbs, null);
+    if (!url) return null;
     return {
       src: url,
-      alt: `${pageLabel(index, item.pages.length, lang)} (${shown.role === "edited" ? s.editedBadge : s.originalBadge})`,
+      alt: `${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`,
       pageId,
     };
   }
@@ -141,23 +143,37 @@
     return page.files.find((file) => file.role === "original")?.relPath ?? null;
   }
 
-  /** Screen-size (~2048 px) native previews for the page view. */
+  /** Screen-size (~2048 px) native previews for the page view. Merges
+   * per file and never wipes the map: when an edited preview fails the
+   * original preview stays on screen and the failure is logged. Already
+   * cached relPaths are not re-requested, so an auto-correct only
+   * fetches the new edited file. */
   async function loadThumbs(): Promise<void> {
+    const token = ++thumbsToken;
+    const wanted = item.pages.flatMap((page) => page.files);
     thumbsLoading = true;
     try {
-      const entries = await Promise.all(
-        item.pages.flatMap((page) =>
-          page.files.map(async (file) => {
+      const results = await Promise.all(
+        wanted.map(async (file) => {
+          const cached = thumbs[file.relPath];
+          if (cached) return null;
+          try {
             const preview = await previewPhoto(file.relPath);
             return [file.relPath, convertFileSrc(preview.path)] as const;
-          }),
-        ),
+          } catch (failure) {
+            console.warn(`[thumbs] preview failed for ${file.relPath}`, failure);
+            return null;
+          }
+        }),
       );
-      thumbs = Object.fromEntries(entries);
-    } catch {
-      thumbs = {};
+      if (token !== thumbsToken) return;
+      const fresh: Record<string, string> = {};
+      for (const entry of results) {
+        if (entry) fresh[entry[0]] = entry[1];
+      }
+      if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
     } finally {
-      thumbsLoading = false;
+      if (token === thumbsToken) thumbsLoading = false;
     }
   }
 
@@ -195,15 +211,13 @@
 
   // An open viewer follows the freshest preview: after the silent reload
   // the edited file has a new relPath, so point the viewer at it instead
-  // of the stale original (the viewer stays open, no scroll loss).
+  // of the stale original (the viewer stays open, no scroll loss). The
+  // previous image stays until the edited preview arrives.
   $effect(() => {
     const currentViewer = viewer;
     if (!currentViewer) return;
     const page = item.pages.find((candidate) => candidate.pageId === currentViewer.pageId);
-    const edited = page?.files.find((file) => file.role === "edited");
-    const original = page?.files.find((file) => file.role === "original");
-    const shown = edited ?? original;
-    const url = shown ? thumbs[shown.relPath] : undefined;
+    const url = resolveHeroPreviewUrl(page?.files ?? [], thumbs, currentViewer.src);
     if (url && url !== currentViewer.src) {
       viewer = { ...currentViewer, src: url };
     }
@@ -454,8 +468,7 @@
   <ol class="list">
     {#each item.pages as page, index (page.pageId)}
       {@const edited = page.files.find((file) => file.role === "edited")}
-      {@const original = page.files.find((file) => file.role === "original")}
-      {@const shown = edited ?? original}
+      {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null)}
       {@const label = pageLabel(index, item.pages.length, lang)}
       {@const badge = edited ? s.editedBadge : s.originalBadge}
       <li>
@@ -463,20 +476,20 @@
           type="button"
           class="row page-main page-hero"
           onclick={() =>
-            shown && thumbs[shown.relPath]
+            heroUrl
               ? (viewer = {
-                  src: thumbs[shown.relPath],
+                  src: heroUrl,
                   alt: `${label} (${badge})`,
                   pageId: page.pageId,
                 })
               : null}
-          disabled={busy || !(shown && thumbs[shown.relPath])}
+          disabled={busy || !heroUrl}
           aria-label={`${label} · ${s.viewPhoto}`}
         >
           <span class="page-hero-frame" aria-hidden="true">
-            {#if shown && thumbs[shown.relPath]}
+            {#if heroUrl}
               <img
-                src={thumbs[shown.relPath]}
+                src={heroUrl}
                 alt=""
               />
             {:else}

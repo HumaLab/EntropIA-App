@@ -5,6 +5,7 @@ import {
   photoSiblingIds,
   photoThumbRelPath,
   preferredRelPath,
+  resolveHeroPreviewUrl,
   resolvePhotoViewerUrl,
 } from "./item-thumbs";
 
@@ -94,6 +95,49 @@ describe("photoSiblingIds", () => {
   it("falls back to the self id when the list misses it", () => {
     expect(photoSiblingIds(rows, "zzz")).toEqual(["a", "c", "d", "zzz"]);
     expect(photoSiblingIds([], "solo")).toEqual(["solo"]);
+  });
+});
+
+describe("resolveHeroPreviewUrl", () => {
+  const withEdit = [
+    { role: "original", relPath: "orig.jpg" },
+    { role: "edited", relPath: "edit.jpg" },
+  ];
+  const originalOnly = [{ role: "original", relPath: "orig.jpg" }];
+
+  it("keeps the original on screen while the edited preview loads", () => {
+    // RED: auto-correct adds an edited file with a new relPath. The
+    // naive `thumbs[preferred]` is undefined until its previewPhoto
+    // lands, which empties the hero box. The hero must keep the
+    // original preview until the edited one arrives.
+    const thumbs = { "orig.jpg": "blob:orig" };
+    expect(resolveHeroPreviewUrl(withEdit, thumbs, "blob:orig")).toBe(
+      "blob:orig",
+    );
+  });
+
+  it("prefers the edited preview once it arrives", () => {
+    const thumbs = {
+      "orig.jpg": "blob:orig",
+      "edit.jpg": "blob:edit",
+    };
+    expect(resolveHeroPreviewUrl(withEdit, thumbs, "blob:orig")).toBe(
+      "blob:edit",
+    );
+  });
+
+  it("falls back to the original preview when the edited load fails", () => {
+    // The edited preview failed (rotated image, missing file): the
+    // loader keeps the old map, so only the original URL is present.
+    const thumbs = { "orig.jpg": "blob:orig" };
+    expect(resolveHeroPreviewUrl(withEdit, thumbs, null)).toBe("blob:orig");
+  });
+
+  it("keeps the previous image instead of leaving the box empty", () => {
+    expect(resolveHeroPreviewUrl(withEdit, {}, "blob:prev")).toBe(
+      "blob:prev",
+    );
+    expect(resolveHeroPreviewUrl(originalOnly, {}, null)).toBeNull();
   });
 });
 
