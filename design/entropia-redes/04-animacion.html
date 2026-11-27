@@ -201,10 +201,18 @@ h1 em{font-style:normal;color:var(--accent-hover)}
 <script>
 (function(){
   "use strict";
-  var DUR = 10000;
+  // Single source of truth for the timeline length (ms).
+  // TIME_SCALE doubles the original 10 s cut: every scene window,
+  // fade and intra-scene animation time below is derived from it,
+  // so the whole timeline stays linked when DUR changes.
+  var BASE_DUR = 10000;
+  var DUR = 20000;
+  var S = DUR / BASE_DUR; // time-scale factor (2x)
+  window.ANIM_DUR_MS = DUR;
   var scenes = ["sc-cover","sc-cap","sc-fix","sc-card","sc-end"].map(function(id){return document.getElementById(id);});
-  // [start, fullIn, fullOut, end] per scene (ms)
-  var segs = [[0,450,1500,1950],[1800,2250,3350,3800],[3650,4100,5750,6200],[6050,6500,7550,8000],[7850,8300,10000,10000]];
+  // Base [start, fullIn, fullOut, end] per scene (ms) at 10 s; scaled to DUR.
+  var baseSegs = [[0,450,1500,1950],[1800,2250,3350,3800],[3650,4100,5750,6200],[6050,6500,7550,8000],[7850,8300,10000,10000]];
+  var segs = baseSegs.map(function(s){return s.map(function(v){return v*S;});});
   var paper = document.getElementById("paper");
   var guides = document.getElementById("guides");
   var origTag = document.getElementById("orig-tag");
@@ -227,23 +235,23 @@ h1 em{font-style:normal;color:var(--accent-hover)}
       scenes[i].style.visibility=o<=0?"hidden":"visible";
     }
     bar.style.width=(t/DUR*100).toFixed(2)+"%";
-    // Escena 2: pulso de la tarjeta Documento + filas que entran
-    var p2=clamp01((t-2000)/1400);
+    // Scene 2: Documento card pulse + rows sliding in (times scaled by S)
+    var p2=clamp01((t-2000*S)/(1400*S));
     capDoc.style.transform="scale("+(1+0.05*Math.sin(p2*Math.PI)).toFixed(3)+")";
     for(var r=0;r<capRows.length;r++){
-      var rp=clamp01((t-2300-r*220)/350);
+      var rp=clamp01((t-2300*S-r*220*S)/(350*S));
       capRows[r].style.opacity=rp.toFixed(2);
       capRows[r].style.transform="translateY("+((1-rp)*26).toFixed(1)+"px)";
     }
-    // Escena 3: la foto se endereza (-7° → 0°) y aparecen guías + sello
-    var p3=clamp01((t-4100)/1500);
+    // Scene 3: the photo straightens (-7deg -> 0deg), guides + stamp appear
+    var p3=clamp01((t-4100*S)/(1500*S));
     var e=p3<.5?2*p3*p3:1-Math.pow(-2*p3+2,2)/2; // easeInOutQuad
     paper.style.transform="rotate("+(-7*(1-e)).toFixed(2)+"deg) scale("+(0.94+0.06*e).toFixed(3)+")";
-    guides.style.opacity=clamp01((t-4400)/500).toFixed(2);
-    origTag.style.opacity=clamp01((t-5000)/400).toFixed(2);
-    // Escena 4: campos que se completan en cascada
+    guides.style.opacity=clamp01((t-4400*S)/(500*S)).toFixed(2);
+    origTag.style.opacity=clamp01((t-5000*S)/(400*S)).toFixed(2);
+    // Scene 4: fields filling in cascade
     for(var f=0;f<frows.length;f++){
-      var fp=clamp01((t-6400-f*240)/320);
+      var fp=clamp01((t-6400*S-f*240*S)/(320*S));
       frows[f].style.opacity=fp.toFixed(2);
       frows[f].style.transform="translateY("+((1-fp)*24).toFixed(1)+"px)";
     }
