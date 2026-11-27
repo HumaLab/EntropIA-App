@@ -235,6 +235,17 @@ export interface MlSettings {
 export const ML_CROP_LEVEL_DEFAULT = 3;
 
 /**
+ * Clamp any numeric value into the 1..5 slider range (rounds to an
+ * integer; non-finite input falls back to the default). Shared by the
+ * Settings slider and the persistence helpers so the UI and the store
+ * can never disagree on what a valid level is.
+ */
+export function clampMlCropLevel(level: number): number {
+  if (!Number.isFinite(level)) return ML_CROP_LEVEL_DEFAULT;
+  return Math.min(5, Math.max(1, Math.round(level)));
+}
+
+/**
  * Lenient crop-level parse: anything unparseable falls back to the
  * default, anything out of range clamps into 1..5 (a corrupt setting
  * can never crash the policy or silently disable the crop).
@@ -275,8 +286,18 @@ export async function saveMlPageCorners(on: boolean): Promise<void> {
 
 /** Persist the «Recorte automático» slider level (1..5, clamped). */
 export async function saveMlCropLevel(level: number): Promise<void> {
-  const safe = Number.isFinite(level) ? Math.min(5, Math.max(1, Math.round(level))) : ML_CROP_LEVEL_DEFAULT;
-  await setSetting("ml.cropLevel", String(safe));
+  await setSetting("ml.cropLevel", String(clampMlCropLevel(level)));
+}
+
+/**
+ * R3-002: reload just the persisted crop level (default 3, clamped
+ * through the same parser as the full settings load). The Settings
+ * slider calls this after a failed save so it never keeps showing a
+ * level that is not in effect.
+ */
+export async function loadMlCropLevel(): Promise<number> {
+  const raw = await getSetting("ml.cropLevel").catch(() => null);
+  return parseMlCropLevel(raw);
 }
 
 /**

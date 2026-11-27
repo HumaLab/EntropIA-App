@@ -266,6 +266,21 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
     });
   });
 
+  it("clamps out-of-range saves through the shared helper", async () => {
+    const { saveMlCropLevel } = await import("./settings");
+    invokeMock.mockResolvedValue(undefined);
+    await saveMlCropLevel(99);
+    await saveMlCropLevel(Number.NaN);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.cropLevel",
+      value: "5",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.cropLevel",
+      value: "3",
+    });
+  });
+
   it("saves the mode and toggle under their own keys", async () => {
     const { saveMlMode, saveMlDocOrientation, saveMlPageCorners } = await import("./settings");
     invokeMock.mockResolvedValue(undefined);
@@ -284,5 +299,55 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       key: "ml.pageCorners",
       value: "false",
     });
+  });
+});
+
+describe("crop level save coherence (R3-002 advisory)", () => {
+  it("clamps any number into 1..5, defaulting non-finite input to 3", async () => {
+    const { clampMlCropLevel } = await import("./settings");
+    expect(clampMlCropLevel(3)).toBe(3);
+    expect(clampMlCropLevel(2.4)).toBe(2);
+    expect(clampMlCropLevel(2.6)).toBe(3);
+    expect(clampMlCropLevel(0)).toBe(1);
+    expect(clampMlCropLevel(-4)).toBe(1);
+    expect(clampMlCropLevel(6)).toBe(5);
+    expect(clampMlCropLevel(Number.NaN)).toBe(3);
+    expect(clampMlCropLevel(Number.POSITIVE_INFINITY)).toBe(3);
+  });
+
+  it("reloads the persisted crop level so a failed save can revert", async () => {
+    const { loadMlCropLevel } = await import("./settings");
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "store_get_setting") return Promise.resolve("4");
+      return Promise.reject(new Error("unexpected"));
+    });
+    await expect(loadMlCropLevel()).resolves.toBe(4);
+  });
+
+  it("falls back to the default when the stored value is missing or corrupt", async () => {
+    const { loadMlCropLevel } = await import("./settings");
+    invokeMock.mockResolvedValue(null);
+    await expect(loadMlCropLevel()).resolves.toBe(3);
+    invokeMock.mockResolvedValue("no-nivel");
+    await expect(loadMlCropLevel()).resolves.toBe(3);
+  });
+
+  it("a save followed by a reload round-trips the clamped level", async () => {
+    const { loadMlCropLevel, saveMlCropLevel } = await import("./settings");
+    const stored = new Map<string, string>();
+    invokeMock.mockImplementation((command: string, args: { key: string; value: string }) => {
+      if (command === "store_set_setting") {
+        stored.set(args.key, args.value);
+        return Promise.resolve(undefined);
+      }
+      if (command === "store_get_setting") {
+        return Promise.resolve(stored.get(args.key) ?? null);
+      }
+      return Promise.reject(new Error("unexpected"));
+    });
+    // The slider tried 99: the store holds the clamped 5, so the
+    // reload after a failure shows the level that is in effect.
+    await saveMlCropLevel(99);
+    await expect(loadMlCropLevel()).resolves.toBe(5);
   });
 });

@@ -264,7 +264,7 @@ export const es = {
   autoCorrected: "Corregida automáticamente",
   processingTitle: "Procesamiento",
   processingHelp:
-    "Clásica corrige como siempre. Inteligente suma la orientación y los bordes de página neuronales cuando los modelos están instalados (solo rota o recorta de acuerdo con el método clásico; ante la duda conserva el original). Avanzada hoy equivale a Inteligente: aún no hay modelos avanzados. El interruptor de corrección automática de arriba es el que alterna entre automático y manual.",
+    "Clásica corrige como siempre. Inteligente suma la orientación y los bordes de página neuronales cuando los modelos están instalados, solo de acuerdo con el método clásico. Avanzada sumará más modelos. El interruptor de corrección automática de arriba alterna entre automático y manual.",
   mlModeClassic: "Clásica",
   mlModeClassicHelp: "Sin modelos: funciona como siempre.",
   mlModeSmart: "Inteligente",
@@ -588,7 +588,7 @@ export const en: Strings = {
   autoCorrected: "Auto-corrected",
   processingTitle: "Processing",
   processingHelp:
-    "Classic corrects as always. Smart adds neural page orientation and borders when the models are installed (it only rotates or crops in agreement with the classic method; when in doubt it keeps the original). Advanced currently matches Smart: no advanced models yet. The automatic-correction switch above is what toggles automatic versus manual.",
+    "Classic corrects as always. Smart adds neural page orientation and borders when the models are installed, only in agreement with the classic method. Advanced will add more models. The automatic-correction switch above toggles automatic versus manual.",
   mlModeClassic: "Classic",
   mlModeClassicHelp: "No models: works as always.",
   mlModeSmart: "Smart",

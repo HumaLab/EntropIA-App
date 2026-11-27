@@ -900,9 +900,14 @@ button.row:hover:not(:disabled) {
   text-transform: lowercase;
 }
 
-/* Segmented control (artboard: editor mode switch, language switch). */
+/* Segmented control (artboard: editor mode switch, language switch).
+   Narrow screens (320 dp) + large system fonts: every segment is an
+   equal flexible share (min-width 0) and labels wrap or break
+   gracefully — never clip, never spill outside the pill. */
 .seg {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   background: var(--ambient);
   border: 1px solid var(--hair);
   border-radius: var(--rfull);
@@ -911,15 +916,19 @@ button.row:hover:not(:disabled) {
 }
 
 .seg button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
   border: 0;
   border-radius: var(--rfull);
   background: transparent;
   color: var(--muted);
   min-height: var(--touch-min);
+  padding: var(--sp-2) var(--sp-1);
   font-size: var(--fs-base);
   font-weight: 600;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
 .seg button[aria-pressed="true"] {

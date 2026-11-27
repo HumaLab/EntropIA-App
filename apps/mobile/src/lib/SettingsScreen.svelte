@@ -6,6 +6,7 @@
   import Logo from "./ui/Logo.svelte";
   import {
     applyLanguage,
+    clampMlCropLevel,
     disableNativeGps,
     ensurePreciseLocation,
     loadAutoCorrectSettings,
@@ -13,6 +14,7 @@
     loadFichaDefaultsForm,
     loadGpsEnabled,
     loadLanguage,
+    loadMlCropLevel,
     loadMlSettings,
     nextFormulaVersion,
     parseLanguage,
@@ -83,6 +85,10 @@
   let mlPageCorners = $state(true);
   // D6 step 3: the «Recorte automático» slider level (1..5, default 3).
   let cropLevel = $state(3);
+  // R3-002: last level known to be persisted. A failed save reloads
+  // the stored value so the slider never shows a level not in effect;
+  // when the reload also fails this is the fallback to revert to.
+  let savedCropLevel = $state(3);
   let mlBusy = $state(false);
   let mlError = $state<string | null>(null);
   // Models sub-screen (in-settings view, like the editor sheets).
@@ -152,6 +158,7 @@
       mlDocOrientation = storedMl.docOrientation;
       mlPageCorners = storedMl.pageCorners;
       cropLevel = storedMl.cropLevel;
+      savedCropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
       appVersion = version;
     } catch (failure) {
@@ -319,14 +326,24 @@
 
   async function setMlCropLevel(next: number): Promise<void> {
     if (mlBusy) return;
+    const safe = clampMlCropLevel(next);
+    cropLevel = safe;
     mlBusy = true;
     mlError = null;
     try {
-      const safe = Math.min(5, Math.max(1, Math.round(next)));
       await saveMlCropLevel(safe);
-      cropLevel = safe;
+      savedCropLevel = safe;
     } catch (failure) {
       mlError = friendlyBackendError(failure, getLang());
+      // R3-002: a failed save must not leave the slider on a level
+      // that is not in effect — reload the persisted value, and only
+      // if that reload also fails revert to the last saved level.
+      try {
+        cropLevel = await loadMlCropLevel();
+        savedCropLevel = cropLevel;
+      } catch {
+        cropLevel = savedCropLevel;
+      }
     } finally {
       mlBusy = false;
     }
@@ -538,7 +555,7 @@
           onclick={() => void switchMlMode("classic")}
           disabled={mlBusy}
         >
-          {s.mlModeClassic}
+          <span class="seg-label">{s.mlModeClassic}</span>
         </button>
         <button
           type="button"
@@ -546,23 +563,22 @@
           onclick={() => void switchMlMode("smart")}
           disabled={mlBusy}
         >
-          {s.mlModeSmart}
+          <span class="seg-label">{s.mlModeSmart}</span>
         </button>
         <button
           type="button"
+          class="seg-soon"
           aria-pressed={false}
+          aria-disabled="true"
           disabled
           title={s.mlModeAdvancedHelp}
-          aria-describedby="ml-advanced-help"
         >
-          {s.mlModeAdvanced} · {s.mlModeSoon}
+          <span class="seg-label">{s.mlModeAdvanced}</span>
+          <span class="seg-badge">{s.mlModeSoon}</span>
         </button>
       </div>
       <p class="hint">
         {mlMode === "smart" ? s.mlModeSmartHelp : s.mlModeClassicHelp}
-      </p>
-      <p class="hint" id="ml-advanced-help">
-        {s.mlModeAdvanced}: {s.mlModeAdvancedHelp}
       </p>
       <label class="switch-row">
         <span class="switch-text">
@@ -755,18 +771,91 @@
   .crop-slider {
     display: flex;
     align-items: center;
+    min-width: 0;
     gap: var(--sp-2);
   }
 
   .crop-slider input[type="range"] {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     min-height: var(--touch-min);
   }
 
+  /* Slider end labels («Prudente»/«Decidido»): they shrink and wrap
+     instead of pushing the slider out at 320 dp + large fonts. */
   .crop-end {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 32%;
     font-size: var(--fs-sm);
     color: var(--muted);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  /* Segmented labels wrap inside their equal share of the pill; the
+     «Próximamente» marker is a small chip under the mode name so it
+     never overflows the segment. The coming-soon segment stays
+     visibly disabled (dashed outline + no pointer). */
+  .seg button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .seg-label {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    text-align: center;
+    line-height: var(--lh-tight);
+  }
+
+  .seg-badge {
+    min-width: 0;
+    max-width: 100%;
+    /* Never split a word mid-way (the global .seg allows it for labels). */
+    overflow-wrap: normal;
+    word-break: keep-all;
+    hyphens: none;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.6;
+    text-align: center;
+    color: var(--muted);
+    border: 1px solid var(--hair);
+    border-radius: var(--rfull);
+    padding: 0 6px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+
+  /* Phone widths (320-430 dp): three segments share ~90 px each, so
+     the labels drop one type step and tighten their side padding —
+     «Inteligente» and the «Próximamente» chip then hold one line
+     instead of breaking. */
+  @media (max-width: 26rem) {
+    .seg button {
+      font-size: var(--fs-sm);
+      padding-inline: 2px;
+    }
+
+    .seg-badge {
+      font-size: calc(var(--fs-xs) - 2px);
+      letter-spacing: -0.03em;
+      padding-inline: 2px;
+    }
+  }
+
+  .seg button.seg-soon {
+    border: 1px dashed var(--hair);
+    cursor: not-allowed;
   }
 
   .disclosure {
