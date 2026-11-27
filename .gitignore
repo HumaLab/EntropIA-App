@@ -15,3 +15,5 @@ local.properties
 
 # Gentle Shell skill registry (local, generated)
 .atl/
+__pycache__/
+*.pyc
