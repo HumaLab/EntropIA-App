@@ -633,9 +633,12 @@ class AutoCorrectCornerModelTest {
   }
 
   @Test
-  fun `hull outset failing the gate abstains`() {
-    // A huge outset pushes the hull past the area/full-frame gate: S6
-    // abstains instead of applying a near-frame crop.
+  fun `hull outset failing the gate falls back to the unexpanded hull`() {
+    // A huge outset pushes the hull past the area/full-frame gate: the
+    // unexpanded hull still applies (what 0.1.0 applied) with no outset
+    // recorded, instead of abstaining away a valid agreement crop.
+    // 0.1.3 regression: this abstained on every large page regardless
+    // of the slider level (rotation applied, crop never did).
     val (px, w, h) = pageWithQuad()
     val classic = AutoCorrect.correct(px, w, h)
     assertNotNull("fixture must yield a classic quad", classic.quad)
@@ -649,8 +652,9 @@ class AutoCorrectCornerModelTest {
       cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(classic.quad!!, 0.9) },
       cropPolicy = huge
     )
-    assertNull("outset past the gate must abstain", got.quad)
-    assertEquals("none", got.cornerSource)
+    assertNotNull("outset-only failure must keep the hull, not abstain", got.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_HULL, got.cornerSource)
+    assertEquals(0.0, got.cornerOutsetPct, 1e-9)
     assertTrue(got.cornerConsulted)
   }
 

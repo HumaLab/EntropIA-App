@@ -630,8 +630,12 @@ object AutoCorrect {
             // ([hullOutsetPct] % of the page diagonal, same helper as
             // the rescue outset, clamped to the frame) before the
             // geometric gate; otherwise tight text-block locks cut page
-            // margins. An outset that fails the gate abstains (S6),
-            // exactly like a fit failure below.
+            // margins. When only the outset breaks the gate (a page
+            // filling most of the frame: the outset clamps to the frame
+            // and exceeds the area cap), the unexpanded hull still
+            // applies — it is exactly what 0.1.0 applied, and the page
+            // is real (two detectors agree). Only a hull that fails the
+            // gate on its own abstains (S6), exactly like a fit failure.
             val hull = hullQuadFor(quad!!, validGuess.quad)
             val expanded = if (hull != null) {
               rescueQuadFor(
@@ -646,6 +650,14 @@ object AutoCorrect {
               quad = expanded
               cornerSource = CORNER_SOURCE_HULL
               cornerOutsetPct = cropPolicy.hullOutsetPct
+            } else if (hull != null &&
+              acceptQuad(CornerDetect.SuggestResult(hull, confidence))
+            ) {
+              // Outset-only failure: keep the unexpanded agreement hull
+              // with no outset recorded (0.0).
+              quad = hull
+              cornerSource = CORNER_SOURCE_HULL
+              cornerOutsetPct = 0.0
             } else {
               // The fit failed its own gate: abstain on corners, never
               // force — but the full-frame orientation fallback below
@@ -662,8 +674,11 @@ object AutoCorrect {
           ) {
             // T9 rescue: classic absent, confident model. The outset quad
             // applies as-is (no trim folding, like the hull) iff it
-            // passes the geometric gate; otherwise abstain to the
-            // full-frame fallback (S6).
+            // passes the geometric gate. When only the outset breaks the
+            // gate (a page filling most of the frame), the raw clamped
+            // model quad still applies with no outset recorded — same
+            // fallback contract as the hull path above. Otherwise abstain
+            // to the full-frame fallback (S6).
             val rescued = rescueQuadFor(
               validGuess.quad, w, h, cropPolicy.rescueOutsetPct
             )
@@ -675,6 +690,23 @@ object AutoCorrect {
               quad = rescued
               cornerSource = CORNER_SOURCE_RESCUE
               cornerOutsetPct = cropPolicy.rescueOutsetPct
+            } else if (cropPolicy.rescueOutsetPct != 0.0) {
+              val raw = rescueQuadFor(validGuess.quad, w, h, 0.0)
+              val rawFits = raw != null &&
+                acceptQuad(
+                  CornerDetect.SuggestResult(raw, validGuess.confidence)
+                )
+              if (rawFits) {
+                quad = raw
+                cornerSource = CORNER_SOURCE_RESCUE
+                cornerOutsetPct = 0.0
+              } else {
+                return fullFrameFallback(
+                  pixels, w, h, 0.0, orientationModel,
+                  cornerModelId, cornerModelVersion, cornerModelSha256,
+                  cornerModelConfidence, cornerAgreementIoU, true
+                )
+              }
             } else {
               return fullFrameFallback(
                 pixels, w, h, 0.0, orientationModel,
