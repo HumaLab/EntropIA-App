@@ -78,6 +78,15 @@ RESCUE_OUT = OUT.with_name("corner_policy_rescue.md")
 # separately with its eye-GT caveat): T=0.8, k=1%.
 RESCUE_T_CHOSEN = 0.8
 RESCUE_K_CHOSEN = 1
+# Field50 extension (new flag only; default output byte-identical).
+# Agreement family where the DQ confidence requirement depends on agreement:
+# hull when IoU >= A_hi regardless of DQ conf (low floor), else current P4.
+AGREE_HI_GRID = ((0.90, 0.0), (0.90, 0.1), (0.90, 0.2),
+                 (0.93, 0.0), (0.93, 0.1), (0.93, 0.2),
+                 (0.95, 0.0), (0.95, 0.1), (0.95, 0.2))
+FIELD50_RESCUE_TS = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+FIELD50_RESCUE_KS = (1, 2)
+FIELD50_OUT = OUT.with_name("corner_policy_field50.md")
 CLASSIC_GATE = 0.60
 DQ_APPLY = 0.5
 DQ_WITNESS = 0.3
@@ -312,6 +321,19 @@ def predict(policy, g: Img):
         return None if min(inset_margins(g.cq, g.w, g.h)) > p else "c"
     if name == "REF":
         return "c" if (g.cq is not None and g.cc >= p) else None
+    if name == "P6":
+        # Agreement-hi (field50 only): hull when IoU >= A_hi with low DQ floor,
+        # else current P4 (IoU >= 0.80 and DQ >= 0.5). p = (A_hi, floor).
+        a_hi, floor = p
+        if not cok:
+            return None
+        if g.dq is None or g.cd_iou is None or g.cd_iou != g.cd_iou:
+            return None
+        if g.cd_iou >= a_hi and g.dc >= floor:
+            return "u"
+        if g.cd_iou >= 0.80 and g.dc >= DQ_APPLY:
+            return "u"
+        return None
     raise AssertionError(policy)
 
 
@@ -707,6 +729,240 @@ def main_rescue() -> int:
     return 0
 
 
+def load_field50_sets():
+    """Field50 primary set: singles (corner GT) + nocrop (no single page edge).
+    Returns (singles_imgs, nocrop_infos, pooled_prev_imgs). nocrop_infos are
+    lightweight (id, classic quad/conf, DQ quad/conf, IoU) for wrong-crop
+    counting: any applied crop on a no-crop-expected photo is harmful (S6)."""
+    ev = Path("/tmp/entropia-ml/field50_eval")
+    gts = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "images").glob("*.json"))}
+    cla = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "classic").glob("*.json"))}
+    neu = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
+           for f in sorted((ev / "neural").glob("*.json"))}
+    ids = sorted(set(gts) & set(cla) & set(neu))
+    single_ids = [i for i in ids if "no_corner_gt" not in gts[i].get("flags", [])]
+    nocrop_ids = [i for i in ids if "no_crop_expected" in gts[i].get("flags", [])]
+    singles = [Img(ev, "field50_eval", i, gts, cla, neu) for i in single_ids]
+    # Nocrop wrong-crop infos: reuse Img for IoU math but never score loss vs
+    # full-frame placeholder; only decision (applied vs abstain) matters.
+    nocrop = [Img(ev, "field50_eval", i, gts, cla, neu) for i in nocrop_ids]
+    prev = []
+    for d in SETS:
+        ev2, g2, c2, n2, keep = load_set(d)
+        prev.extend([Img(ev2, d, i, g2, c2, n2) for i in keep])
+    return singles, nocrop, prev, single_ids, nocrop_ids
+
+
+def predict_field(kind, param, g: Img):
+    """Field50 policy decision returning ('hull'|'rescue'|None, quad-or-tag).
+    kind in ('P4', 'P6', 'rescue'): P4 = current hull; P6 = agree-hi hull;
+    rescue = P4 hull else DQ-alone rescue (classic absent, DQ>=T, outset k%)."""
+    cok = g.cq is not None and g.cc >= CLASSIC_GATE
+    if kind == "P4":
+        if cok and g.dq is not None and g.dc >= DQ_APPLY \
+                and g.cd_iou == g.cd_iou and g.cd_iou >= 0.80:
+            return ("hull", "u")
+        return (None, None)
+    if kind == "P6":
+        a_hi, floor = param
+        if not cok or g.dq is None or g.cd_iou is None or g.cd_iou != g.cd_iou:
+            return (None, None)
+        if (g.cd_iou >= a_hi and g.dc >= floor) or \
+                (g.cd_iou >= 0.80 and g.dc >= DQ_APPLY):
+            return ("hull", "u")
+        return (None, None)
+    if kind == "rescue":
+        thresh, k_pct = param
+        # P4 hull first (same as current production)
+        if cok and g.dq is not None and g.dc >= DQ_APPLY \
+                and g.cd_iou == g.cd_iou and g.cd_iou >= 0.80:
+            return ("hull", "u")
+        if (not cok) and g.dq is not None and g.dc >= thresh:
+            rq = rescue_outset_px(g.dq, g.w, g.h, k_pct)
+            if rq is not None and rescue_accept_quad(rq, g.w, g.h, g.dc):
+                return ("rescue", rq)
+        return (None, None)
+    raise AssertionError((kind, param))
+
+
+def score_field_singles(singles, kind, param):
+    """Standard S6 counters on singles (GT corners exist)."""
+    n = len(singles)
+    app = gt1 = gt3 = ok = 0
+    cl_all, el_all, el_n = [], [], 0
+    harm = []
+    for g in singles:
+        dec, val = predict_field(kind, param, g)
+        if dec is None:
+            cl_all.append(0.0)
+            if g.sides:
+                el_all.append(0.0)
+                el_n += 1
+            continue
+        if dec == "hull":
+            m = g.metric("u")
+        else:
+            m = (lambda qq: (poly_metrics(g.gt, qq, g.w, g.h)["iou"],
+                             poly_metrics(g.gt, qq, g.w, g.h)["content_loss"],
+                             edge_loss(g.gt, qq, g.sides, g.w, g.h)))(val)
+            # poly_metrics called twice for clarity; cheap for n=10
+        assert m is not None
+        iou, loss, e = m
+        app += 1
+        cl_all.append(loss)
+        if loss > 0.01:
+            gt1 += 1
+        if loss > 0.03:
+            gt3 += 1
+            harm.append((g.id, iou, loss, e))
+        if iou >= 0.90:
+            ok += 1
+        if g.sides:
+            el_all.append(e if e == e else 1.0)
+            el_n += 1
+    mean = lambda xs: statistics.mean(xs) if xs else 0.0
+    return {"n": n, "applied": app, "gt1": gt1, "gt3": gt3, "ok": ok,
+            "cov": ok / n if n else 0.0, "mean_loss": mean(cl_all),
+            "mean_edge": mean(el_all), "n_marked": el_n,
+            "harm": sorted(harm, key=lambda t: -t[2])}
+
+
+def count_wrong_crop(nocrop, kind, param):
+    """Any applied crop on a no-crop-expected photo is harmful (S6)."""
+    wrong = []
+    for g in nocrop:
+        dec, _ = predict_field(kind, param, g)
+        if dec is not None:
+            wrong.append(g.id)
+    return wrong
+
+
+def score_field_pooled(prev, singles, kind, param):
+    """Pooled previous sets (269) + field50 singles (10) with standard counters."""
+    # Reuse score_all with equivalent classic policies for pooled prev part is
+    # complex (P6/rescue differ); instead score prev+singles uniformly here.
+    all_imgs = prev + singles
+    n = len(all_imgs)
+    app = gt1 = gt3 = ok = 0
+    cl_all, el_all, el_n = [], [], 0
+    for g in all_imgs:
+        dec, val = predict_field(kind, param, g)
+        if dec is None:
+            cl_all.append(0.0)
+            if g.sides:
+                el_all.append(0.0)
+                el_n += 1
+            continue
+        if dec == "hull":
+            m = g.metric("u")
+        else:
+            qq = val
+            pm = poly_metrics(g.gt, qq, g.w, g.h)
+            e = edge_loss(g.gt, qq, g.sides, g.w, g.h)
+            m = (pm["iou"], pm["content_loss"], e)
+        assert m is not None
+        iou, loss, e = m
+        app += 1
+        cl_all.append(loss)
+        if loss > 0.01:
+            gt1 += 1
+        if loss > 0.03:
+            gt3 += 1
+        if iou >= 0.90:
+            ok += 1
+        if g.sides:
+            el_all.append(e if e == e else 1.0)
+            el_n += 1
+    mean = lambda xs: statistics.mean(xs) if xs else 0.0
+    return {"n": n, "applied": app, "gt1": gt1, "gt3": gt3, "ok": ok,
+            "cov": ok / n if n else 0.0, "mean_loss": mean(cl_all),
+            "mean_edge": mean(el_all), "n_marked": el_n}
+
+
+def main_field50() -> int:
+    singles, nocrop, prev, single_ids, nocrop_ids = load_field50_sets()
+    labels = []
+    specs = []  # (label, kind, param)
+    specs.append(("P4 hull (agree@0.80)", "P4", None))
+    for a_hi, floor in AGREE_HI_GRID:
+        labels.append(f"P6 agree-hi A={a_hi:.2f} floor={floor:.1f}")
+        specs.append((f"P6 agree-hi A={a_hi:.2f} floor={floor:.1f}", "P6", (a_hi, floor)))
+    for t in FIELD50_RESCUE_TS:
+        for k in FIELD50_RESCUE_KS:
+            specs.append((f"P4+rescue T={t} k={k}%", "rescue", (t, k)))
+    # Score
+    rows_f = {}
+    rows_p = {}
+    wrongs = {}
+    for label, kind, param in specs:
+        r = score_field_singles(singles, kind, param)
+        w = count_wrong_crop(nocrop, kind, param)
+        p = score_field_pooled(prev, singles, kind, param)
+        rows_f[label] = r
+        wrongs[label] = w
+        rows_p[label] = p
+    def harm_key(label):
+        r = rows_f[label]
+        # S6 harm first: wrong crops on no-crop-expected + loss>3% + loss>1%, then coverage
+        return (len(wrongs[label]), r["gt3"], r["gt1"], r["mean_edge"], -r["cov"])
+    ranked = sorted([lb for lb, _, _ in specs], key=harm_key)
+    L = []
+    L.append("# Field50 corner-policy comparison (S5/S6; 80%-question answered)")
+    L.append("")
+    L.append("Field50 (AGN 1912, Galaxy S22, PLAY 0.1.0 Smart): 10 single-page GT "
+             "(hand-verified DQ-eye <10px + 1 manual grid+zoom for 00014; orientation "
+             "by reading text, 49/50 neural correct, 00010 270->0) + 40 no-crop-expected "
+             "(spreads/stacks on black cradle or desk; any applied crop is harmful, S6). "
+             "Pooled = previous 4 sets (269) + field50 singles (10) = 279 with standard counters.")
+    L.append("")
+    L.append("Agreement family P6: hull when IoU >= A_hi with low DQ floor "
+             "(0.0/0.1/0.2), else current P4 (IoU >= 0.80 and DQ >= 0.5). Rescue: "
+             "P4 hull else DQ-alone when classic absent and DQ >= T with outset k% "
+             "(T=0.4/0.5/0.6/0.7/0.8/0.9, k=1/2). No-crop-expected: any applied counts as harmful.")
+    L.append("")
+    L.append(f"## field50 singles (n={len(singles)}) + wrong-crop on nocrop (n={len(nocrop)})")
+    L.append("")
+    L.append("| policy | applied (singles) | correct IoU>=.90 | harm>1% | harm>3% | wrong-crop on nocrop (40) | meanEdge |")
+    L.append("|---|---|---|---|---|---|---|")
+    for label, _, _ in specs:
+        r = rows_f[label]
+        L.append(f"| {label} | {r['applied']} | {r['ok']} | {r['gt1']} | {r['gt3']} | {len(wrongs[label])} | {r['mean_edge']:.4f} |")
+    L.append("")
+    L.append("## pooled prev+field50-singles (n=279)")
+    L.append("")
+    L.append("| policy | applied | correct | harm>1% | harm>3% | meanEdge | cov |")
+    L.append("|---|---|---|---|---|---|---|")
+    for label, _, _ in specs:
+        p = rows_p[label]
+        L.append(f"| {label} | {p['applied']} | {p['ok']} | {p['gt1']} | {p['gt3']} | {p['mean_edge']:.4f} | {p['cov']:.3f} |")
+    L.append("")
+    L.append("## field50 ranking (S6 harm first: wrong-crop, loss>3%, loss>1%, edge, coverage)")
+    L.append("")
+    L.append("| rank | policy | wrong | loss>3% | loss>1% | cov |")
+    L.append("|---|---|---|---|---|---|---|")
+    for k, label in enumerate(ranked, 1):
+        r = rows_f[label]
+        L.append(f"| {k} | {label} | {len(wrongs[label])} | {r['gt3']} | {r['gt1']} | {r['cov']:.3f} |")
+    L.append("")
+    best = ranked[0]
+    rb = rows_f[best]
+    L.append("## Recommendation (field50 primary, S6 harm first)")
+    L.append("")
+    L.append(f"Recommended: **{best}**. field50 singles (n={rb['n']}): applied {rb['applied']}, "
+             f"correct {rb['ok']}, harm>3% {rb['gt3']}, harm>1% {rb['gt1']}, "
+             f"wrong-crop on nocrop {len(wrongs[best])}/40. Pooled (n=279): applied "
+             f"{rows_p[best]['applied']}, correct {rows_p[best]['ok']}, harm>3% {rows_p[best]['gt3']}.")
+    L.append("")
+    FIELD50_OUT.write_text("\n".join(L) + "\n")
+    print(f"wrote {FIELD50_OUT} ({len(specs)} policies)")
+    for label in ranked[:6]:
+        r = rows_f[label]
+        print(f"{label}: applied={r['applied']} correct={r['ok']} harm3={r['gt3']} wrong={len(wrongs[label])} pooled_cov={rows_p[label]['cov']:.3f}")
+    return 0
+
+
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser()
@@ -715,7 +971,12 @@ def main() -> int:
     ap.add_argument("--rescue", action="store_true",
                     help="score the P4 + DocQuad-alone rescue family (T x k), "
                     "writes corner_policy_rescue.md; default output untouched")
+    ap.add_argument("--field50", action="store_true",
+                    help="score the field50 agreement-hi + rescue families, "
+                    "writes corner_policy_field50.md; default output untouched")
     args = ap.parse_args()
+    if args.field50:
+        return main_field50()
     if args.rescue:
         return main_rescue()
     prod = args.prod
