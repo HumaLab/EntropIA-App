@@ -106,3 +106,28 @@ describe("deletionSucceeded (R3-003 deleted flag)", () => {
     expect(deletionSucceeded({ deleted: false })).toBe(false);
   });
 });
+
+describe("isDewarpInstalled (T12 B single source)", () => {
+  it("is true only for a usable (installed) dewarp entry", async () => {
+    const { isDewarpInstalled } = await import("./models-download");
+    const { DEWARP_MODEL_ID } = await import("./models");
+    const dewarp = { id: DEWARP_MODEL_ID, status: "installed" } as Partial<ModelInfo>;
+    expect(isDewarpInstalled([model({ ...dewarp })])).toBe(true);
+    expect(isDewarpInstalled([model({ ...dewarp, status: "partial" })])).toBe(false);
+    expect(isDewarpInstalled([model({ ...dewarp, status: "corrupt" })])).toBe(false);
+    expect(isDewarpInstalled([model({ ...dewarp, status: "notInstalled" })])).toBe(false);
+  });
+
+  it("ignores other entries and an empty catalog", async () => {
+    const { isDewarpInstalled } = await import("./models-download");
+    const { DEWARP_MODEL_ID } = await import("./models");
+    expect(isDewarpInstalled([])).toBe(false);
+    expect(isDewarpInstalled([model({ status: "installed" })])).toBe(false);
+    expect(
+      isDewarpInstalled([
+        model({ status: "installed" }),
+        model({ id: DEWARP_MODEL_ID, status: "installed" }),
+      ]),
+    ).toBe(true);
+  });
+});

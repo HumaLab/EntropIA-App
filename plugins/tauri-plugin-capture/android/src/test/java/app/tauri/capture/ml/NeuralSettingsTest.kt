@@ -101,4 +101,23 @@ class NeuralSettingsTest {
     assertFalse(NeuralSettings.shouldUseCorners("advanced", true, false, true))
     assertFalse(NeuralSettings.shouldUseCorners("smart", true, true, false))
   }
+
+  @Test
+  fun `dewarp model id matches the catalog entry`() {
+    val spec = ModelCatalog.byId(NeuralSettings.DEWARP_MODEL_ID)
+    assertNotNull(spec)
+    assertEquals("page-dewarp", spec!!.task)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+  }
+
+  @Test
+  fun `dewarp runs only in advanced mode with runtime and file ready`() {
+    assertTrue(NeuralSettings.shouldUseDewarp("advanced", true, true))
+    assertFalse(NeuralSettings.shouldUseDewarp("smart", true, true))
+    assertFalse(NeuralSettings.shouldUseDewarp("classic", true, true))
+    assertFalse(NeuralSettings.shouldUseDewarp(null, true, true))
+    assertFalse(NeuralSettings.shouldUseDewarp("advanced", false, true))
+    assertFalse(NeuralSettings.shouldUseDewarp("advanced", true, false))
+  }
+
 }

@@ -81,6 +81,26 @@ object ModelCatalog {
           sha256 = "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
         )
       )
+    ),
+    ModelSpec(
+      id = "uvdoc",
+      version = "3bcf535",
+      task = "page-dewarp",
+      displayName = "Aplanar páginas curvas",
+      tier = ModelTier.ADVANCED,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      sourceUrl = "https://huggingface.co/PaddlePaddle/UVDoc_onnx",
+      files = listOf(
+        ModelFile(
+          name = "inference.onnx",
+          url = "https://huggingface.co/PaddlePaddle/UVDoc_onnx" +
+            "/resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx",
+          bytes = 31684150L,
+          sha256 = "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6"
+        )
+      )
     )
   )
 

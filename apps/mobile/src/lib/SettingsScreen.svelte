@@ -34,12 +34,13 @@
   import ModelsScreen from "./ModelsScreen.svelte";
   import {
     CORNER_MODEL_ID,
+    DEWARP_MODEL_ID,
     formatModelBytes,
     listModels,
     modelsUsage,
     ORIENTATION_MODEL_ID,
   } from "./models";
-  import { isCornerInstalled, isOrientationInstalled } from "./models-download";
+  import { isCornerInstalled, isDewarpInstalled, isOrientationInstalled } from "./models-download";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
@@ -99,6 +100,7 @@
   let modelsUsageBytes = $state<number | null>(null);
   let orientationInstalled = $state(true);
   let cornersInstalled = $state(true);
+  let dewarpInstalled = $state(true);
   // R2-008 the Settings hint never starts a download itself: the id
   // travels to the Models screen, which owns the job (progress +
   // Cancel + failure message), so nothing fires and forgets.
@@ -117,6 +119,7 @@
       modelsAvailable = true;
       orientationInstalled = isOrientationInstalled(entries);
       cornersInstalled = isCornerInstalled(entries);
+      dewarpInstalled = isDewarpInstalled(entries);
       try {
         modelsUsageBytes = (await modelsUsage()).bytes;
       } catch {
@@ -130,6 +133,7 @@
       modelsUsageBytes = null;
       orientationInstalled = false;
       cornersInstalled = false;
+      dewarpInstalled = false;
     }
   }
 
@@ -369,6 +373,15 @@
     modelsOpen = true;
   }
 
+  /**
+   * T12 B gentle hint action for the dewarp model: hands the
+   * download to the Models screen (which owns the job) and opens it.
+   */
+  function downloadDewarpModel(): void {
+    pendingModelDownload = DEWARP_MODEL_ID;
+    modelsOpen = true;
+  }
+
   /** R2-007 closing the Models screen re-derives the probe (a download
    * or delete there must refresh the hint and the used space). */
   function closeModels(): void {
@@ -567,18 +580,19 @@
         </button>
         <button
           type="button"
-          class="seg-soon"
-          aria-pressed={false}
-          aria-disabled="true"
-          disabled
-          title={s.mlModeAdvancedHelp}
+          aria-pressed={mlMode === "advanced"}
+          onclick={() => void switchMlMode("advanced")}
+          disabled={mlBusy}
         >
           <span class="seg-label">{s.mlModeAdvanced}</span>
-          <span class="seg-badge">{s.mlModeSoon}</span>
         </button>
       </div>
       <p class="hint">
-        {mlMode === "smart" ? s.mlModeSmartHelp : s.mlModeClassicHelp}
+        {mlMode === "advanced"
+          ? s.mlModeAdvancedHelp
+          : mlMode === "smart"
+            ? s.mlModeSmartHelp
+            : s.mlModeClassicHelp}
       </p>
       <label class="switch-row">
         <span class="switch-text">
@@ -670,6 +684,18 @@
             {s.modelDownload}
           </button>
         {/if}
+      {/if}
+      {#if mlMode === "advanced" && !dewarpInstalled && modelsAvailable}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{s.modelsHintAdvanced}</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => downloadDewarpModel()}
+        >
+          {s.modelDownload}
+        </button>
       {/if}
       {#if modelsAvailable}
         <button
@@ -793,10 +819,7 @@
     overflow-wrap: anywhere;
   }
 
-  /* Segmented labels wrap inside their equal share of the pill; the
-     «Próximamente» marker is a small chip under the mode name so it
-     never overflows the segment. The coming-soon segment stays
-     visibly disabled (dashed outline + no pointer). */
+  /* Segmented labels wrap inside their equal share of the pill. */
   .seg button {
     display: flex;
     flex-direction: column;
@@ -814,48 +837,13 @@
     line-height: var(--lh-tight);
   }
 
-  .seg-badge {
-    min-width: 0;
-    max-width: 100%;
-    /* Never split a word mid-way (the global .seg allows it for labels). */
-    overflow-wrap: normal;
-    word-break: keep-all;
-    hyphens: none;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: clip;
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    line-height: 1.6;
-    text-align: center;
-    color: var(--muted);
-    border: 1px solid var(--hair);
-    border-radius: var(--rfull);
-    padding: 0 6px;
-    overflow-wrap: anywhere;
-    hyphens: auto;
-  }
-
   /* Phone widths (320-430 dp): three segments share ~90 px each, so
-     the labels drop one type step and tighten their side padding —
-     «Inteligente» and the «Próximamente» chip then hold one line
-     instead of breaking. */
+     the labels drop one type step and tighten their side padding. */
   @media (max-width: 26rem) {
     .seg button {
       font-size: var(--fs-sm);
       padding-inline: 2px;
     }
-
-    .seg-badge {
-      font-size: calc(var(--fs-xs) - 2px);
-      letter-spacing: -0.03em;
-      padding-inline: 2px;
-    }
-  }
-
-  .seg button.seg-soon {
-    border: 1px dashed var(--hair);
-    cursor: not-allowed;
   }
 
   .disclosure {

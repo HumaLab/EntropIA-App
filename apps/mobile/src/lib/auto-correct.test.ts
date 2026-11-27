@@ -1295,3 +1295,77 @@ describe("full-frame rotation-only fallback (T5c/T9 A)", () => {
     expect(stored.processing.orientation).not.toHaveProperty("scope");
   });
 });
+
+/**
+ * T12 S5-S7 candidate quad + dewarp/trigger provenance (RED: the
+ * symbols do not exist yet).
+ */
+import {
+  withDewarpProvenance,
+  withTriggerProvenance,
+  type DewarpProvenanceInput,
+} from "./auto-correct";
+
+describe("T12 background job ignores the abstain candidate", () => {
+  it("a candidate-only result is not a correction and never applies", async () => {
+    const { hasAutoCorrection, enqueueAutoCorrect } = await import("./auto-correct");
+    const candidate = {
+      quad: null,
+      straightenDegrees: 0,
+      crop: null,
+      confidence: 0.2,
+      rotationDegrees: 0,
+      orientationConfidence: 0,
+      cornerCandidateQuad: {
+        topLeft: { x: 0.25, y: 0.2 },
+        topRight: { x: 0.8, y: 0.2 },
+        bottomRight: { x: 0.8, y: 0.9 },
+        bottomLeft: { x: 0.25, y: 0.9 },
+      },
+      cornerCandidateSource: "classic",
+      cornerCandidateConfidence: 0.65,
+    };
+    expect(hasAutoCorrection(candidate)).toBe(false);
+    const { deps, spies } = flowDeps({ correctFn: async () => candidate });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    expect(spies.editFn).not.toHaveBeenCalled();
+    expect(spies.saveParams).not.toHaveBeenCalled();
+  });
+});
+
+describe("withDewarpProvenance + withTriggerProvenance (T12 S6)", () => {
+  it("merges processing.dewarp beside orientation/corners, confirmed true", async () => {
+    const { serializeEditParams, emptyEditParams } = await import("./edit-params");
+    const base = serializeEditParams(emptyEditParams());
+    const info: DewarpProvenanceInput = {
+      model: "uvdoc",
+      version: "3bcf535",
+      sha256: "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6",
+      gateScore: 1,
+    };
+    const merged = JSON.parse(withDewarpProvenance(base, info));
+    expect(merged.processing.dewarp).toEqual({ ...info, confirmed: true });
+  });
+
+  it("stamps the manual/auto trigger without touching siblings", async () => {
+    const { serializeEditParams, emptyEditParams } = await import("./edit-params");
+    const base = serializeEditParams(emptyEditParams());
+    const manual = JSON.parse(withTriggerProvenance(base, "manual"));
+    expect(manual.processing.trigger).toBe("manual");
+    const auto = JSON.parse(withTriggerProvenance(base, "auto"));
+    expect(auto.processing.trigger).toBe("auto");
+    // Siblings survive: orientation stays when the trigger is stamped.
+    const { withOrientationProvenance } = await import("./auto-correct");
+    const withOri = withOrientationProvenance(base, {
+      quad: null,
+      straightenDegrees: 0,
+      confidence: 0,
+      rotationDegrees: 0,
+      orientationSource: "classic",
+      orientationProbability: 0.5,
+    });
+    const both = JSON.parse(withTriggerProvenance(withOri, "manual"));
+    expect(both.processing.orientation.source).toBe("classic");
+    expect(both.processing.trigger).toBe("manual");
+  });
+});

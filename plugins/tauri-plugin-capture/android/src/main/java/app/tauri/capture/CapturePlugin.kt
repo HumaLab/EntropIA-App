@@ -22,6 +22,8 @@ import app.tauri.capture.ml.ModelJobs
 import app.tauri.capture.ml.ModelStore
 import app.tauri.capture.ml.NeuralSettings
 import app.tauri.capture.ml.OnnxEngine
+import app.tauri.capture.ml.UvDocDewarper
+import app.tauri.capture.ml.UvDocGate
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -1109,6 +1111,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val requestedGps = try { args.getBoolean("gpsEnabled", false) } catch (_: Exception) { false }
     val gpsEnabled = GpsLocation.effectiveGps(requestedGps, nativeGpsEnabled(), fineLocationGranted())
     val filterArg = try { args.getString("filter", null) } catch (_: Exception) { null }
+    val dewarpRequested = try { args.optBoolean("dewarp", false) } catch (_: Exception) { false }
+    val editMlMode = try { args.getString("mlMode", null) } catch (_: Exception) { null }
     val crop = args.optJSONObject("crop")?.let { obj ->
       ImageEdit.CropRect(
         x = obj.optDouble("x", 0.0),
@@ -1150,11 +1154,52 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           preserveGpsFrom = if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) src else null,
           filter = filter
         )
+        // T12 B: page dewarp as a reversible edit step (after
+        // perspective/rotation, before the response): the derived file
+        // is re-encoded from the dewarped pixels, the original is only
+        // read, and the EXIF location policy matches ImageEdit (strip
+        // + copy when GPS is on). «Restablecer» drops it with the rest
+        // of the params. Missing model/runtime rejects (the toggle is
+        // only offered with uvdoc installed); a failed inference keeps
+        // the geometric edit instead of writing a guess.
+        var outWidth = result.width
+        var outHeight = result.height
+        var outBytes = result.bytes
+        if (dewarpRequested) {
+          val dewarper = neuralDewarpModel(editMlMode)
+          if (dewarper == null) {
+            try { dest.delete() } catch (_: Exception) { }
+            invoke.reject("El modelo de aplanado no está instalado")
+            return@Thread
+          }
+          val flat = flattenDerived(dest, dewarper, quality)
+          if (flat == null) {
+            try { dest.delete() } catch (_: Exception) { }
+            invoke.reject("No se pudo aplanar la página")
+            return@Thread
+          }
+          outWidth = flat.first
+          outHeight = flat.second
+          outBytes = dest.length()
+          try {
+            scheduleNeuralRelease()
+          } catch (_: Exception) {
+          }
+          // The fresh dewarp encode carries no EXIF: re-apply the
+          // same location policy as the geometric edit above.
+          ImageEdit.stripLocation(dest)
+          if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) {
+            try {
+              CameraCapture.copyLocation(src, dest)
+            } catch (_: Exception) {
+            }
+          }
+        }
         val ret = JSObject()
         ret.put("path", dest.absolutePath)
-        ret.put("width", result.width)
-        ret.put("height", result.height)
-        ret.put("bytes", result.bytes)
+        ret.put("width", outWidth)
+        ret.put("height", outHeight)
+        ret.put("bytes", outBytes)
         ret.put("location", if (CameraCapture.hasLocation(dest)) "written" else "none")
         invoke.resolve(ret)
       } catch (e: ImageEdit.EditFailure) {
@@ -1162,6 +1207,170 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (e: Exception) {
         Logger.error("editPhoto failed: ${e.message}")
         invoke.reject("No se pudo editar la foto")
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  /**
+   * T12 B: re-encodes a geometric derived file through UVDoc (never
+   * throws into the caller: null means keep/reject upstream). The
+   * derived bitmap is decoded capped at [UvDocDewarper.MAX_SIDE],
+   * dewarped, and re-encoded over the same file at [quality].
+   */
+  private fun flattenDerived(dest: File, dewarper: UvDocDewarper, quality: Int): Pair<Int, Int>? {
+    var bitmap: android.graphics.Bitmap? = null
+    var flat: android.graphics.Bitmap? = null
+    return try {
+      bitmap = decodeDownscaled(dest, UvDocDewarper.MAX_SIDE) ?: return null
+      val w = bitmap.width
+      val h = bitmap.height
+      if (w <= 0 || h <= 0) return null
+      val pixels = IntArray(w * h)
+      bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+      val dewarped = dewarper.dewarp(pixels, w, h) ?: return null
+      flat = android.graphics.Bitmap.createBitmap(
+        dewarped.pixels, dewarped.w, dewarped.h,
+        android.graphics.Bitmap.Config.ARGB_8888
+      ) ?: return null
+      dest.outputStream().use { stream ->
+        if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
+          return null
+        }
+      }
+      Pair(dewarped.w, dewarped.h)
+    } catch (_: Exception) {
+      null
+    } catch (_: OutOfMemoryError) {
+      null
+    } finally {
+      try {
+        if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+      } catch (_: Exception) {
+      }
+      try {
+        if (flat != null && !flat.isRecycled) flat.recycle()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // T12 B S5: curvature evaluation for the «Página curva detectada»
+  // suggestion chip (pure gate, no model, no writes). Replays the
+  // current geometric params into a temp derived file through the SAME
+  // ImageEdit path as the editor autosave, then measures the lite
+  // proxy ([UvDocGate.pageMetricsLite]). Advisory only: the user
+  // confirms before any dewarp. Never throws into the UI.
+  // ------------------------------------------------------------------
+
+  /** Reads the shared geometric args of `edit_photo` (quad wins over crop). */
+  private fun geometricArgs(args: org.json.JSONObject): GeometricEdit {
+    val rotation = args.optInt("rotationDegrees", 0)
+    val straighten = args.optDouble("straightenDegrees", 0.0)
+    val crop = args.optJSONObject("crop")?.let { obj ->
+      ImageEdit.CropRect(
+        x = obj.optDouble("x", 0.0),
+        y = obj.optDouble("y", 0.0),
+        width = obj.optDouble("width", 0.0),
+        height = obj.optDouble("height", 0.0)
+      )
+    }
+    val quad = args.optJSONObject("quad")?.let { obj ->
+      fun point(key: String): EditMath.NPoint? {
+        val nested = obj.optJSONObject(key) ?: return null
+        return EditMath.NPoint(nested.optDouble("x", -1.0), nested.optDouble("y", -1.0))
+      }
+      val points = listOfNotNull(point("topLeft"), point("topRight"), point("bottomRight"), point("bottomLeft"))
+      if (points.size != 4) null else points
+    }
+    return GeometricEdit(rotation, straighten, crop, quad)
+  }
+
+  private data class GeometricEdit(
+    val rotationDegrees: Int,
+    val straightenDegrees: Double,
+    val crop: ImageEdit.CropRect?,
+    val quad: List<EditMath.NPoint>?
+  )
+
+  @Command
+  fun evaluateCurvature(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val srcArg = try { args.getString("path", null) } catch (_: Exception) { null }
+    if (srcArg.isNullOrEmpty()) {
+      invoke.reject("Falta la ruta de la foto")
+      return
+    }
+    val geo = try {
+      geometricArgs(args)
+    } catch (_: Exception) {
+      invoke.reject("Parámetros no válidos")
+      return
+    }
+    Thread {
+      var tmp: File? = null
+      var bitmap: android.graphics.Bitmap? = null
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, srcArg)
+        if (src == null) {
+          invoke.reject("No se encontró la foto")
+          return@Thread
+        }
+        tmp = File.createTempFile("curvature-", ".jpg", activity.cacheDir)
+        try {
+          ImageEdit.apply(
+            src = src,
+            dest = tmp,
+            crop = geo.crop,
+            quad = geo.quad,
+            rotationDegrees = geo.rotationDegrees,
+            straightenDegrees = geo.straightenDegrees,
+            quality = 90,
+            preserveGpsFrom = null,
+            filter = EditFilter.ORIGINAL
+          )
+        } catch (e: ImageEdit.EditFailure) {
+          invoke.reject(e.message ?: "No se pudo evaluar la curvatura")
+          return@Thread
+        }
+        bitmap = decodeDownscaled(tmp, UvDocGate.MEASURE_LONG_EDGE * 2)
+        if (bitmap == null) {
+          invoke.reject("No se pudo leer la foto")
+          return@Thread
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) {
+          invoke.reject("No se pudo leer la foto")
+          return@Thread
+        }
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val metrics = UvDocGate.pageMetricsLite(pixels, w, h)
+        val ret = JSObject()
+        ret.put("nlines", metrics.nlines)
+        ret.put("bow", metrics.bow)
+        ret.put("angvar", metrics.angvar)
+        ret.put("tilt", metrics.tilt)
+        ret.put("kink", metrics.kink)
+        ret.put("coverage", metrics.coverage)
+        ret.put("curved", UvDocGate.isCurved(metrics))
+        invoke.resolve(ret)
+      } catch (e: Exception) {
+        Logger.error("evaluateCurvature failed: ${e.message}")
+        try {
+          invoke.reject("No se pudo evaluar la curvatura")
+        } catch (_: Exception) {
+        }
+      } finally {
+        try {
+          if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+        } catch (_: Exception) {
+        }
+        try {
+          tmp?.delete()
+        } catch (_: Exception) {
+        }
       }
     }.apply { isDaemon = true; start() }
   }
@@ -1715,6 +1924,27 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           if (result.cornerAgreementIoU != null) {
             ret.put("cornerAgreementIoU", result.cornerAgreementIoU)
           }
+          // T12 A: the abstain candidate (additive): the editor button
+          // reads it, the background job ignores it. Classic mode and
+          // old callers just miss the keys (all optional).
+          if (result.candidateQuad != null) {
+            fun cpoint(p: EditMath.NPoint): JSObject {
+              val o = JSObject()
+              o.put("x", p.x)
+              o.put("y", p.y)
+              return o
+            }
+            val cq = JSObject()
+            cq.put("topLeft", cpoint(result.candidateQuad[0]))
+            cq.put("topRight", cpoint(result.candidateQuad[1]))
+            cq.put("bottomRight", cpoint(result.candidateQuad[2]))
+            cq.put("bottomLeft", cpoint(result.candidateQuad[3]))
+            ret.put("cornerCandidateQuad", cq)
+            if (result.candidateSource != null) {
+              ret.put("cornerCandidateSource", result.candidateSource)
+            }
+            ret.put("cornerCandidateConfidence", result.candidateConfidence)
+          }
           ret.put("cornerOutsetPct", result.cornerOutsetPct)
           ret.put("cornerConsulted", result.cornerConsulted)
           // D6 step 3: the crop-policy level + measured gates for
@@ -1837,6 +2067,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             OnnxEngine.release(NeuralSettings.CORNER_MODEL_ID)
           } catch (_: Exception) {
           }
+          try {
+            OnnxEngine.release(NeuralSettings.DEWARP_MODEL_ID)
+          } catch (_: Exception) {
+          }
         },
         neuralIdleMs,
         java.util.concurrent.TimeUnit.MILLISECONDS
@@ -1938,6 +2172,39 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       val modelFile = file ?: return null
       val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
       DocQuadDetector(
+        modelFile = modelFile,
+        modelId = spec.id,
+        modelVersion = spec.version,
+        modelSha256 = sha
+      )
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * T12 B S5/S7: Advanced-mode gate for the page-dewarp model. The
+   * effective ml mode travels from Settings like `gpsEnabled` does
+   * (`mlMode` string, missing on old callers = classic = no dewarp).
+   * Returns the UVDoc dewarper when Advanced mode, the ORT runtime
+   * and the installed file all agree, null (= geometric edit only)
+   * otherwise. Never throws: any failure means no dewarp.
+   */
+  private fun neuralDewarpModel(mlMode: String?): UvDocDewarper? {
+    return try {
+      val runtimeAvailable = try {
+        OnnxEngine.isRuntimeAvailable()
+      } catch (_: Exception) {
+        false
+      }
+      val spec = ModelCatalog.byId(NeuralSettings.DEWARP_MODEL_ID) ?: return null
+      val file = modelStore.installedFile(spec.id)
+      if (!NeuralSettings.shouldUseDewarp(mlMode, runtimeAvailable, file != null)) {
+        return null
+      }
+      val modelFile = file ?: return null
+      val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
+      UvDocDewarper(
         modelFile = modelFile,
         modelId = spec.id,
         modelVersion = spec.version,

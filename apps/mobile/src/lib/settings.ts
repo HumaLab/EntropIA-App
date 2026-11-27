@@ -186,20 +186,21 @@ export async function saveAutoCorrectPhotos(on: boolean): Promise<void> {
  * T6 S7 phase-1c neural processing mode (stored like the GPS switch):
  * - `"classic"` (default) behaves exactly like today: no model runs.
  * - `"smart"` ("Inteligente") uses installed INTELLIGENT-tier models.
- * - `"advanced"` ("Avanzada") is a legacy stored value: the option is
- *   visible but disabled («Próximamente») and normalizes to `"smart"`
- *   on load (no advanced models exist yet, so it always behaved like
- *   `"smart"`; the native side keeps treating it like smart).
+ * - `"advanced"` ("Avanzada", T12) additionally uses ADVANCED-tier
+ *   models (UVDoc page dewarp) when installed; without them it behaves
+ *   like `"smart"`.
  */
 export type MlMode = "classic" | "smart" | "advanced";
 
 /**
- * Lenient mode parse: anything but smart is classic. A stored legacy
- * `"advanced"` normalizes to `"smart"` (same behavior and display,
- * never a crash on an unknown-to-the-UI value).
+ * Lenient mode parse: `"smart"` and `"advanced"` survive, anything
+ * else (including garbage and missing values) is classic. Unknown
+ * values must never enable the neural path.
  */
 export function parseMlMode(raw: string | null | undefined): MlMode {
-  if (raw === "smart" || raw === "advanced") return "smart";
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (normalized === "smart") return "smart";
+  if (normalized === "advanced") return "advanced";
   return "classic";
 }
 

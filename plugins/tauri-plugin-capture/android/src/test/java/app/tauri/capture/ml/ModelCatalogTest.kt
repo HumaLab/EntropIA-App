@@ -141,4 +141,32 @@ class ModelCatalogTest {
       assertTrue(spec.sourceUrl, spec.sourceUrl.startsWith("https://"))
     }
   }
+
+  @Test
+  fun `t12 ships uvdoc with measured values`() {
+    val spec = ModelCatalog.byId("uvdoc")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("3bcf535", spec.version)
+    assertEquals("page-dewarp", spec.task)
+    assertEquals("Aplanar p\u00e1ginas curvas", spec.displayName)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("Apache-2.0", spec.license)
+    assertEquals(1, spec.files.size)
+    val file = spec.files.single()
+    assertEquals("inference.onnx", file.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/UVDoc_onnx" +
+        "/resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx",
+      file.url
+    )
+    assertEquals(31684150L, file.bytes)
+    assertEquals(
+      "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6",
+      file.sha256
+    )
+    assertEquals(31684150L, spec.totalBytes)
+  }
+
 }

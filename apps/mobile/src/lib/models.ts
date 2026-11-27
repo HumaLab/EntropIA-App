@@ -13,6 +13,9 @@ export const ORIENTATION_MODEL_ID = "pp-lcnet-doc-ori";
 /** Catalog id of the page-corner model (mirrors NeuralSettings). */
 export const CORNER_MODEL_ID = "docquadnet-256";
 
+/** T12 B: catalog id of the page-dewarp model (mirrors NeuralSettings). */
+export const DEWARP_MODEL_ID = "uvdoc";
+
 /** Integrity state of one catalog model on disk (mirrors ModelStatus). */
 export type ModelStatus = "installed" | "partial" | "notInstalled" | "corrupt";
 

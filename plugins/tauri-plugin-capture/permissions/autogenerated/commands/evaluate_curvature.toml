@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-evaluate-curvature"
+description = "Enables the evaluate_curvature command without any pre-configured scope."
+commands.allow = ["evaluate_curvature"]
+
+[[permission]]
+identifier = "deny-evaluate-curvature"
+description = "Denies the evaluate_curvature command without any pre-configured scope."
+commands.deny = ["evaluate_curvature"]

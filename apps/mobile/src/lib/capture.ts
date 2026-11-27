@@ -117,6 +117,17 @@ export interface EditOptions {
   quad?: EditQuad;
   quality?: number;
   filter?: EditFilter;
+  /**
+   * T12 B: page-dewarp step (UVDoc, Advanced mode). True re-encodes
+   * the derived file through the dewarper after perspective/rotation;
+   * absent keeps the geometric edit exactly as before.
+   */
+  dewarp?: boolean | null;
+  /**
+   * T12 B: effective ml mode travelling with a dewarp request (the
+   * native side gates the model on it). Wire-only, never persisted.
+   */
+  mlMode?: MlMode | null;
 }
 
 /** T7 S5c one recordable input (`list_input_devices`, built-in first). */
@@ -389,7 +400,7 @@ export function editPhoto(
   options?: EditOptions,
   gpsEnabled = false,
 ): Promise<EditedPhoto> {
-  return invoke<EditedPhoto>("plugin:capture|edit_photo", {
+  const payload: Record<string, unknown> = {
     srcPath,
     rotationDegrees: options?.rotationDegrees ?? null,
     straightenDegrees: options?.straightenDegrees ?? null,
@@ -398,7 +409,12 @@ export function editPhoto(
     quality: options?.quality ?? null,
     filter: options?.filter ?? null,
     gpsEnabled,
-  });
+  };
+  // T12 B: the dewarp step and its mode gate travel only when set
+  // (absent keeps the pre-T12 wire exactly as before, like `filter`).
+  if (options?.dewarp != null) payload["dewarp"] = options.dewarp;
+  if (options?.mlMode != null) payload["mlMode"] = options.mlMode;
+  return invoke<EditedPhoto>("plugin:capture|edit_photo", payload);
 }
 
 /**
@@ -482,6 +498,16 @@ export interface AutoCorrectResult {
    * inference failed. Absent on old natives and in classic mode.
    */
   cornerConsulted?: boolean | null;
+  /**
+   * T12 A: best-candidate quad on policy abstain (additive). The
+   * preferred proposal (agreement hull, else classic quad, else a
+   * confident model quad) with its source and confidence. The editor
+   * button reads it; the background job never applies it. Absent on
+   * old natives and in classic mode.
+   */
+  cornerCandidateQuad?: EditQuad | null;
+  cornerCandidateSource?: string | null;
+  cornerCandidateConfidence?: number | null;
 }
 
 /**
@@ -532,6 +558,9 @@ export async function autoCorrectPhoto(
     cornerModelConfidence?: number | null;
     cornerAgreementIoU?: number | null;
     cornerConsulted?: boolean | null;
+    cornerCandidateQuad?: EditQuad | null;
+    cornerCandidateSource?: string | null;
+    cornerCandidateConfidence?: number | null;
     cornerPolicyLevel?: number | null;
     cornerPolicyAgreementIou?: number | null;
     cornerPolicyModelConfidence?: number | null;
@@ -569,6 +598,9 @@ export async function autoCorrectPhoto(
     cornerModelConfidence: raw?.cornerModelConfidence ?? null,
     cornerAgreementIoU: raw?.cornerAgreementIoU ?? null,
     cornerConsulted: raw?.cornerConsulted ?? null,
+    cornerCandidateQuad: raw?.cornerCandidateQuad ?? null,
+    cornerCandidateSource: raw?.cornerCandidateSource ?? null,
+    cornerCandidateConfidence: raw?.cornerCandidateConfidence ?? null,
     cornerPolicyLevel: raw?.cornerPolicyLevel ?? null,
     cornerPolicyAgreementIou: raw?.cornerPolicyAgreementIou ?? null,
     cornerPolicyModelConfidence: raw?.cornerPolicyModelConfidence ?? null,
@@ -602,6 +634,53 @@ export async function suggestCorners(path: string): Promise<SuggestCornersResult
   // The native side omits `quad` below the floor: normalize to null so
   // the UI falls back to the inset default (never auto-applies).
   return { quad: raw?.quad ?? null, confidence: raw?.confidence ?? 0 };
+}
+
+/**
+ * T12 B S5: curvature evaluation for the «Página curva detectada»
+ * suggestion chip. Replays the current geometric params (quad wins)
+ * and reports the gate metrics plus the advisory `curved` flag.
+ * `options` mirrors `edit_photo` geometry; `null`/missing means the
+ * unwarped frame. Never auto-applies: the user confirms any dewarp.
+ */
+export interface CurvatureScore {
+  nlines: number;
+  bow: number;
+  angvar: number;
+  tilt: number;
+  kink: number;
+  coverage: number;
+  curved: boolean;
+}
+
+export async function evaluateCurvature(
+  path: string,
+  options?: EditOptions,
+): Promise<CurvatureScore> {
+  const raw = await invoke<{
+    nlines?: number;
+    bow?: number;
+    angvar?: number;
+    tilt?: number;
+    kink?: number;
+    coverage?: number;
+    curved?: boolean;
+  }>(`plugin:capture|evaluate_curvature`, {
+    path,
+    rotationDegrees: options?.rotationDegrees ?? null,
+    straightenDegrees: options?.straightenDegrees ?? null,
+    crop: options?.crop ?? null,
+    quad: options?.quad ?? null,
+  });
+  return {
+    nlines: raw?.nlines ?? 0,
+    bow: raw?.bow ?? 0,
+    angvar: raw?.angvar ?? 0,
+    tilt: raw?.tilt ?? 0,
+    kink: raw?.kink ?? 0,
+    coverage: raw?.coverage ?? 0,
+    curved: raw?.curved ?? false,
+  };
 }
 
 export interface ExportSaveReport {

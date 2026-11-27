@@ -10,7 +10,7 @@
  * the Settings hint re-derives from the same entries on return.
  */
 
-import { CORNER_MODEL_ID, isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+import { CORNER_MODEL_ID, DEWARP_MODEL_ID, isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
 /**
  * R2-007 single source for the Settings hint: true only when the
@@ -29,6 +29,16 @@ export function isOrientationInstalled(entries: ModelInfo[]): boolean {
 export function isCornerInstalled(entries: ModelInfo[]): boolean {
   return entries.some(
     (entry) => entry.id === CORNER_MODEL_ID && isModelUsable(entry),
+  );
+}
+
+/**
+ * T12 B single source for the Advanced hint: true only when the
+ * page-dewarp entry is installed (usable for inference).
+ */
+export function isDewarpInstalled(entries: ModelInfo[]): boolean {
+  return entries.some(
+    (entry) => entry.id === DEWARP_MODEL_ID && isModelUsable(entry),
   );
 }
 

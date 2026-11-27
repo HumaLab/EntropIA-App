@@ -104,6 +104,29 @@ under `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/`
   `ml.pageCorners` toggle (Smart/Advanced P4 hull-agreement policy).
   The app keeps all its features without this model.
 
+### UVDoc (curved-page dewarp)
+
+- Upstream: https://huggingface.co/PaddlePaddle/UVDoc_onnx,
+  revision `3bcf535371727d11e783101f79a504c68848aae3` (full revision
+  resolved from the Hugging Face API on 2026-11-27; the pinned
+  download URL is
+  `.../resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx`).
+- File: `inference.onnx` (31 684 150 bytes, sha256
+  `54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6`,
+  verified by download to `/tmp` on 2026-11-27).
+- License: Apache-2.0 for the ported pipeline code (PaddleX, verified
+  in the paddlex 3.7.2 wheel: `image_unwarping/` modules carry
+  Apache-2.0 headers) and for the weights (model card `license:
+  apache-2.0`); license text at
+  https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE.
+  The upstream research code (https://github.com/tanguymagne/UVDoc) is
+  MIT-licensed (© 2023 Tanguy MAGNE); none of it is copied here, only
+  the trained weights descend from it.
+- Used by: the optional ADVANCED-mode page dewarp behind the PageEditor
+  «Aplanar página» toggle (manual confirm only, suggestion chip from
+  the classic curvature gate). The app keeps all its features without
+  this model.
+
 ## Dependencies
 
 Gradle, Cargo and npm dependencies are listed in their own manifests and lock files. None of them may be proprietary or copyleft; see `docs/research/2026-11-auditoria-reutilizacion.md` («Licencias») for the review.

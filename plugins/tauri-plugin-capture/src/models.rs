@@ -265,6 +265,19 @@ pub struct AutoCorrectResult {
     /// under `processing.orientation.scope`.
     #[serde(default)]
     pub orientation_scope: Option<String>,
+    /// T12 A S5-S6: best-candidate quad on policy abstain (additive).
+    /// The preferred proposal (agreement hull, else classic quad,
+    /// else a confident model quad) with its source
+    /// (`"agreement-hull" | "classic" | "model"`) and confidence.
+    /// The editor button reads it; the background job never applies
+    /// it (`quad` stays null). Missing (None) on older natives and in
+    /// classic mode, where the merge keeps byte-identical output.
+    #[serde(default)]
+    pub corner_candidate_quad: Option<EditQuad>,
+    #[serde(default)]
+    pub corner_candidate_source: Option<String>,
+    #[serde(default)]
+    pub corner_candidate_confidence: Option<f64>,
     /// T5/T6 S5-S6/D8 corner provenance: which engine decided the
     /// corners (`"classic+model-hull"` when the hull of the classic
     /// and model quads applied, else `"none"`), plus the corner
@@ -406,6 +419,25 @@ pub struct DeleteReport {
 #[serde(rename_all = "camelCase")]
 pub struct ModelsUsage {
     pub bytes: u64,
+}
+/// T12 B S5: curvature evaluation for the suggestion chip.
+/// The native side replays the current geometric params and measures
+/// the gate; `curved` is advisory only (manual confirm follows).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurvatureScore {
+    pub nlines: i32,
+    #[serde(default)]
+    pub bow: f64,
+    #[serde(default)]
+    pub angvar: f64,
+    #[serde(default)]
+    pub tilt: f64,
+    #[serde(default)]
+    pub kink: f64,
+    #[serde(default)]
+    pub coverage: f64,
+    pub curved: bool,
 }
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
@@ -1328,6 +1360,46 @@ mod tests {
                 .unwrap();
         assert!(legacy.crop.is_none());
         assert_eq!(legacy.straighten_degrees, 1.0);
+    }
+
+
+    #[test]
+    fn auto_correct_result_carries_the_abstain_candidate_quad() {
+        // T12 A: on policy abstain the native side returns the best
+        // candidate quad (agreement hull, classic, or confident
+        // DocQuad) flagged with its source — the editor button uses
+        // it, the background job never applies it.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.2,"cornerCandidateQuad":{"topLeft":{"x":0.25,"y":0.2},"topRight":{"x":0.8,"y":0.2},"bottomRight":{"x":0.8,"y":0.9},"bottomLeft":{"x":0.25,"y":0.9}},"cornerCandidateSource":"classic","cornerCandidateConfidence":0.65}"#,
+        )
+        .unwrap();
+        let quad = result.corner_candidate_quad.as_ref().unwrap();
+        assert_eq!(quad.top_left.x, 0.25);
+        assert_eq!(result.corner_candidate_source.as_deref(), Some("classic"));
+        assert_eq!(result.corner_candidate_confidence, Some(0.65));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["cornerCandidateSource"], "classic");
+        // Legacy natives omit every candidate key: None, never a guess.
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.2}"#)
+                .unwrap();
+        assert!(legacy.corner_candidate_quad.is_none());
+        assert!(legacy.corner_candidate_source.is_none());
+        assert!(legacy.corner_candidate_confidence.is_none());
+    }
+
+    #[test]
+    fn curvature_score_round_trips_with_gate_fields() {
+        // T12 B: `evaluate_curvature` reports the gate metrics plus the
+        // suggestion flag; old natives omit it entirely.
+        let score: CurvatureScore = serde_json::from_str(
+            r#"{"nlines":48,"bow":0.0004,"angvar":0.0005,"tilt":0.02,"kink":0.001,"coverage":1.0,"curved":false}"#,
+        )
+        .unwrap();
+        assert_eq!(score.nlines, 48);
+        assert!(!score.curved);
+        let value = serde_json::to_value(&score).unwrap();
+        assert_eq!(value["angvar"], 0.0005);
     }
 
 }

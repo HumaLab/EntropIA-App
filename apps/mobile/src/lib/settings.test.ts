@@ -138,12 +138,12 @@ describe("automatic correction settings (S9e)", () => {
 });
 
 describe("neural processing settings (T6 S7 phase-1c)", () => {
-  it("normalizes a stored legacy advanced mode to smart", async () => {
+  it("keeps a stored advanced mode as advanced (T12: real Advanced mode)", async () => {
     const { parseMlMode } = await import("./settings");
-    expect(parseMlMode("advanced")).toBe("smart");
+    expect(parseMlMode("advanced")).toBe("advanced");
   });
 
-  it("loads a stored legacy advanced mode as smart", async () => {
+  it("loads a stored advanced mode as advanced (T12)", async () => {
     const { loadMlSettings } = await import("./settings");
     invokeMock.mockImplementation((command: string, args: { key: string }) => {
       if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
@@ -151,7 +151,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       return Promise.resolve(null);
     });
     await expect(loadMlSettings()).resolves.toEqual({
-      mode: "smart",
+      mode: "advanced",
       docOrientation: true,
       pageCorners: true,
       cropLevel: 3,
@@ -349,5 +349,13 @@ describe("crop level save coherence (R3-002 advisory)", () => {
     // reload after a failure shows the level that is in effect.
     await saveMlCropLevel(99);
     await expect(loadMlCropLevel()).resolves.toBe(5);
+  });
+});
+
+describe("advanced mode storage (T12 S7)", () => {
+  it("stores advanced as advanced instead of normalizing to smart", async () => {
+    const { parseMlMode } = await import("./settings");
+    expect(parseMlMode("advanced")).toBe("advanced");
+    expect(parseMlMode(" Advanced ")).toBe("advanced");
   });
 });

@@ -182,6 +182,17 @@ object AutoCorrect {
   const val CORNER_SOURCE_RESCUE = "model-rescue"
 
   /**
+   * T12 A S5-S6: provenance sources for the additive best-candidate
+   * quad ([Result.candidateQuad], proposed on policy abstain for the
+   * editor button only — the background job never applies it). The
+   * hull of both quads is preferred (outer bound, S6-safe), else the
+   * classic quad, else a confident DocQuad guess alone.
+   */
+  const val CANDIDATE_SOURCE_HULL = "agreement-hull"
+  const val CANDIDATE_SOURCE_CLASSIC = "classic"
+  const val CANDIDATE_SOURCE_MODEL = "model"
+
+  /**
    * D6 step 3: the 5-position «Recorte automático» slider as data. The
    * five gates of the corner agreement policy travel together; the
    * defaults ARE the measured current gates (preset 3, the recommended
@@ -345,6 +356,7 @@ object AutoCorrect {
       "cornerAgreementIoU=${result.cornerAgreementIoU} " +
       "cornerOutsetPct=${result.cornerOutsetPct} " +
       "cornerConsulted=${result.cornerConsulted} " +
+      candidateSummary(result) +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
       "appliedTrim=left=${a.left},top=${a.top},right=${a.right},bottom=${a.bottom}"
@@ -487,6 +499,19 @@ object AutoCorrect {
      */
     val cornerConsulted: Boolean = false,
     /**
+     * T12 A S5-S6: best-candidate quad on policy abstain (additive).
+     * The preferred proposal (agreement hull, else classic quad, else
+     * confident model quad) with its source and confidence. The editor
+     * button («Corregir automáticamente») loads it in Perspectiva mode
+     * with a «poca seguridad» notice; the background auto-correct
+     * ignores it ([quad] stays null, so no trim/orientation applies
+     * either). Null without a corner model, so the classic path stays
+     * byte-identical.
+     */
+    val candidateQuad: List<EditMath.NPoint>? = null,
+    val candidateSource: String? = null,
+    val candidateConfidence: Double = 0.0,
+    /**
      * T5c/T9 S5-S6 (D5, D6, D8): scope of the orientation decision.
      * [ORIENTATION_SCOPE_FULL_FRAME] when the rotation was decided on
      * the whole unwarped frame (no quad applied); null on the page
@@ -601,6 +626,9 @@ object AutoCorrect {
       var cornerAgreementIoU: Double? = null
       var cornerOutsetPct = 0.0
       var cornerConsulted = false
+      var candidateQuad: List<EditMath.NPoint>? = null
+      var candidateSource: String? = null
+      var candidateConfidence = 0.0
       if (cornerModel != null) {
         cornerConsulted = true
         val guess = try {
@@ -618,6 +646,16 @@ object AutoCorrect {
           cornerModelConfidence = validGuess.confidence
           val iou = if (quad != null) quadIoU(quad, validGuess.quad) else null
           cornerAgreementIoU = iou
+          // T12 A: the abstain proposal (additive): preferred hull,
+          // else the classic quad, else a confident model quad. It
+          // travels only through the abstain fallbacks below (the
+          // applied hull/rescue returns ignore it), so the background
+          // correction never applies it.
+          bestCandidate(quad, confidence, validGuess, w, h)?.let {
+            candidateQuad = it.first
+            candidateSource = it.second
+            candidateConfidence = it.third
+          }
           val agreeHi = quad != null &&
             cropPolicy.highAgreementIou != null &&
             iou != null && iou >= cropPolicy.highAgreementIou
@@ -665,7 +703,8 @@ object AutoCorrect {
               return fullFrameFallback(
                 pixels, w, h, 0.0, orientationModel,
                 cornerModelId, cornerModelVersion, cornerModelSha256,
-                cornerModelConfidence, cornerAgreementIoU, true
+                cornerModelConfidence, cornerAgreementIoU, true,
+                candidateQuad, candidateSource, candidateConfidence
               )
             }
           } else if (quad == null &&
@@ -704,14 +743,16 @@ object AutoCorrect {
                 return fullFrameFallback(
                   pixels, w, h, 0.0, orientationModel,
                   cornerModelId, cornerModelVersion, cornerModelSha256,
-                  cornerModelConfidence, cornerAgreementIoU, true
+                  cornerModelConfidence, cornerAgreementIoU, true,
+                  candidateQuad, candidateSource, candidateConfidence
                 )
               }
             } else {
               return fullFrameFallback(
                 pixels, w, h, 0.0, orientationModel,
                 cornerModelId, cornerModelVersion, cornerModelSha256,
-                cornerModelConfidence, cornerAgreementIoU, true
+                cornerModelConfidence, cornerAgreementIoU, true,
+                candidateQuad, candidateSource, candidateConfidence
               )
             }
           } else {
@@ -721,7 +762,8 @@ object AutoCorrect {
             return fullFrameFallback(
               pixels, w, h, 0.0, orientationModel,
               cornerModelId, cornerModelVersion, cornerModelSha256,
-              cornerModelConfidence, cornerAgreementIoU, true
+              cornerModelConfidence, cornerAgreementIoU, true,
+              candidateQuad, candidateSource, candidateConfidence
             )
           }
         }
@@ -988,7 +1030,8 @@ object AutoCorrect {
       return fullFrameFallback(
         pixels, w, h, confidence, orientationModel,
         cornerModelId, cornerModelVersion, cornerModelSha256,
-        cornerModelConfidence, cornerAgreementIoU, cornerConsulted
+        cornerModelConfidence, cornerAgreementIoU, cornerConsulted,
+        candidateQuad, candidateSource, candidateConfidence
       )
     } catch (_: Exception) {
       return Result(null, 0.0, CropFractions.ZERO, 0.0)
@@ -1027,7 +1070,10 @@ object AutoCorrect {
     cornerModelSha256: String?,
     cornerModelConfidence: Double,
     cornerAgreementIoU: Double?,
-    cornerConsulted: Boolean
+    cornerConsulted: Boolean,
+    candidateQuad: List<EditMath.NPoint>? = null,
+    candidateSource: String? = null,
+    candidateConfidence: Double = 0.0
   ): Result {
     val legacy = Result(
       null, 0.0, CropFractions.ZERO, confidence,
@@ -1037,7 +1083,10 @@ object AutoCorrect {
       cornerModelSha256 = cornerModelSha256,
       cornerModelConfidence = cornerModelConfidence,
       cornerAgreementIoU = cornerAgreementIoU,
-      cornerConsulted = cornerConsulted
+      cornerConsulted = cornerConsulted,
+      candidateQuad = candidateQuad,
+      candidateSource = candidateSource,
+      candidateConfidence = candidateConfidence
     )
     if (orientationModel == null) return legacy
     return try {
@@ -1083,7 +1132,10 @@ object AutoCorrect {
         cornerModelConfidence = cornerModelConfidence,
         cornerAgreementIoU = cornerAgreementIoU,
         cornerConsulted = cornerConsulted,
-        orientationScope = ORIENTATION_SCOPE_FULL_FRAME
+        orientationScope = ORIENTATION_SCOPE_FULL_FRAME,
+        candidateQuad = candidateQuad,
+        candidateSource = candidateSource,
+        candidateConfidence = candidateConfidence
       )
     } catch (_: Exception) {
       legacy
@@ -1475,6 +1527,60 @@ object AutoCorrect {
       )
     }
     return if (EditMath.isValidQuad(norm)) norm else null
+  }
+
+  /**
+   * T12 A: candidate tail for [describe]. Empty when no candidate
+   * travels, so model-less/classic logs stay byte-identical.
+   */
+  private fun candidateSummary(result: Result): String {
+    if (result.candidateQuad == null) return ""
+    return "candidateSource=${result.candidateSource} " +
+      "candidateConfidence=${result.candidateConfidence} "
+  }
+
+  /**
+   * T12 A S5-S6: best-candidate quad on policy abstain (additive,
+   * pure). Preferred order: the agreement hull of both quads (outer
+   * bound, S6-safe), else the classic quad, else a confident model
+   * quad (same [CORNER_RESCUE_THRESHOLD] gate as the rescue) with the
+   * rescue outset applied. Returns the quad, its source and the
+   * confidence to record, or null when there is nothing worth
+   * proposing. Never throws. The caller attaches it only to abstain
+   * results; the applied hull/rescue returns ignore it, so the
+   * background correction never applies the candidate.
+   */
+  internal fun bestCandidate(
+    classicQuad: List<EditMath.NPoint>?,
+    classicConfidence: Double,
+    guess: CornerGuess?,
+    w: Int,
+    h: Int
+  ): Triple<List<EditMath.NPoint>, String, Double>? {
+    return try {
+      if (classicQuad != null && guess != null) {
+        val hull = hullQuadFor(classicQuad, guess.quad)
+        if (hull != null && EditMath.isValidQuad(hull)) {
+          return Triple(hull, CANDIDATE_SOURCE_HULL, guess.confidence)
+        }
+        if (EditMath.isValidQuad(classicQuad)) {
+          return Triple(classicQuad, CANDIDATE_SOURCE_CLASSIC, classicConfidence)
+        }
+        return null
+      }
+      if (classicQuad != null) {
+        if (!EditMath.isValidQuad(classicQuad)) return null
+        return Triple(classicQuad, CANDIDATE_SOURCE_CLASSIC, classicConfidence)
+      }
+      if (guess != null && guess.confidence >= CORNER_RESCUE_THRESHOLD) {
+        val rescued = rescueQuadFor(guess.quad, w, h, CORNER_RESCUE_OUTSET_PCT)
+          ?: rescueQuadFor(guess.quad, w, h, 0.0)
+        if (rescued != null) return Triple(rescued, CANDIDATE_SOURCE_MODEL, guess.confidence)
+      }
+      null
+    } catch (_: Exception) {
+      null
+    }
   }
 
   /**

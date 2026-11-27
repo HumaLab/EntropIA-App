@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    AutoCorrectResult, CaptureExt, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
+    AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
     EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList, LocationPermission,
     ModelEntry, ModelsUsage, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
@@ -190,6 +190,7 @@ impl<R: Runtime> Capture<R> {
     /// Native page editor: crop, straighten and rotate into a new JPEG.
     /// T8 S6a: `filter` (None = `original`) transforms only the edited output.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_photo(
         &self,
         src_path: &str,
@@ -200,6 +201,8 @@ impl<R: Runtime> Capture<R> {
         quality: Option<u8>,
         gps_enabled: bool,
         filter: Option<EditFilter>,
+        dewarp: Option<bool>,
+        ml_mode: Option<String>,
     ) -> Result<EditedPhoto> {
         let mut payload = serde_json::json!({
             "srcPath": src_path,
@@ -215,7 +218,31 @@ impl<R: Runtime> Capture<R> {
         if let Some(filter) = filter {
             payload["filter"] = serde_json::to_value(filter)?;
         }
+        // T12 B: the dewarp step travels like `filter` (absent = off,
+        // exactly the pre-T12 pipeline); `mlMode` gates it natively.
+        if let Some(dewarp) = dewarp {
+            payload["dewarp"] = serde_json::to_value(dewarp)?;
+        }
+        if let Some(ml_mode) = ml_mode {
+            payload["mlMode"] = serde_json::to_value(ml_mode)?;
+        }
         self.invoke("editPhoto", payload).await
+    }
+
+    /// T12 B S5: curvature evaluation for the suggestion chip.
+    pub async fn evaluate_curvature(
+        &self,
+        path: &str,
+        rotation_degrees: Option<i32>,
+        straighten_degrees: Option<f64>,
+        crop: Option<EditCrop>,
+        quad: Option<EditQuad>,
+    ) -> Result<CurvatureScore> {
+        self.invoke(
+            "evaluateCurvature",
+            serde_json::json!({ "path": path, "rotationDegrees": rotation_degrees, "straightenDegrees": straighten_degrees, "crop": crop, "quad": quad }),
+        )
+        .await
     }
 
     /// Shares a T6 export package from `cache/export/` (FileProvider).

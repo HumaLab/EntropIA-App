@@ -74,6 +74,15 @@ export const es = {
   editModePersp: "Perspectiva",
   quadHint: "Arrastrá las 4 esquinas sobre la vista previa",
   quadInvalid: "Las esquinas no forman un recorte válido: revisalas",
+  lowConfidenceCorners: "Propuesta con poca seguridad: revisá las esquinas",
+  noPageFound: "No se encontró la página: ajustá las esquinas a mano",
+  flattenPage: "Aplanar página",
+  flattenPageHelp:
+    "Endereza la página curva con el modelo instalado. Se puede deshacer con «Restablecer».",
+  curvedPageDetected: "Página curva detectada",
+  dewarpFailed: "No se pudo aplanar la página.",
+  modelsHintAdvanced:
+    "En modo Avanzada el aplanado usa el modelo «Aplanar páginas curvas». Descargalo para activar la mejora; sin él, la app corrige como siempre.",
   legacyEditBanner:
     "Esta página tiene una edición anterior. Al editar se reemplaza.",
   cornersSuggested: "Esquinas sugeridas: revisalas",
@@ -264,14 +273,14 @@ export const es = {
   autoCorrected: "Corregida automáticamente",
   processingTitle: "Procesamiento",
   processingHelp:
-    "Clásica corrige como siempre. Inteligente suma la orientación y los bordes de página neuronales cuando los modelos están instalados, solo de acuerdo con el método clásico. Avanzada sumará más modelos. El interruptor de corrección automática de arriba alterna entre automático y manual.",
+    "Clásica corrige como siempre. Inteligente suma la orientación y los bordes de página neuronales cuando los modelos están instalados, solo de acuerdo con el método clásico. Avanzada suma el aplanado de páginas curvas cuando el modelo está instalado. El interruptor de corrección automática de arriba alterna entre automático y manual.",
   mlModeClassic: "Clásica",
   mlModeClassicHelp: "Sin modelos: funciona como siempre.",
   mlModeSmart: "Inteligente",
   mlModeSmartHelp: "Usa los modelos inteligentes instalados.",
   mlModeAdvanced: "Avanzada",
   mlModeAdvancedHelp:
-    "Próximamente: modelos adicionales para páginas curvas, transcripción y separación de hablantes.",
+    "Modelos adicionales: aplanado de páginas curvas (UVDoc) cuando está instalado.",
   mlModeSoon: "Próximamente",
   mlOrientationLabel: "Orientación neuronal",
   mlOrientationHelp: "Solo vale en modo Inteligente o Avanzada: endereza la página solo de acuerdo con el método clásico.",
@@ -398,6 +407,15 @@ export const en: Strings = {
   editModePersp: "Perspective",
   quadHint: "Drag the 4 corners over the preview",
   quadInvalid: "The corners don't form a valid crop: please check them",
+  lowConfidenceCorners: "Low-confidence proposal: check the corners",
+  noPageFound: "No page found: adjust the corners by hand",
+  flattenPage: "Flatten page",
+  flattenPageHelp:
+    "Straightens the curved page with the installed model. Undo with “Reset”.",
+  curvedPageDetected: "Curved page detected",
+  dewarpFailed: "Could not flatten the page.",
+  modelsHintAdvanced:
+    "In Advanced mode flattening uses the “Flatten page” model. Download it to enable the improvement; without it, the app corrects as always.",
   legacyEditBanner:
     "This page has a previous edit. Editing replaces it.",
   cornersSuggested: "Suggested corners: please check",
@@ -588,14 +606,14 @@ export const en: Strings = {
   autoCorrected: "Auto-corrected",
   processingTitle: "Processing",
   processingHelp:
-    "Classic corrects as always. Smart adds neural page orientation and borders when the models are installed, only in agreement with the classic method. Advanced will add more models. The automatic-correction switch above toggles automatic versus manual.",
+    "Classic corrects as always. Smart adds neural page orientation and borders when the models are installed, only in agreement with the classic method. Advanced adds curved-page flattening when the model is installed. The automatic-correction switch above toggles automatic versus manual.",
   mlModeClassic: "Classic",
   mlModeClassicHelp: "No models: works as always.",
   mlModeSmart: "Smart",
   mlModeSmartHelp: "Uses the installed smart models.",
   mlModeAdvanced: "Advanced",
   mlModeAdvancedHelp:
-    "Coming soon: extra models for curved pages, transcription and speaker separation.",
+    "Extra models: curved-page flattening (UVDoc) when installed.",
   mlModeSoon: "Coming soon",
   mlOrientationLabel: "Neural orientation",
   mlOrientationHelp: "Only applies in Smart or Advanced mode: straightens the page only in agreement with the classic method.",

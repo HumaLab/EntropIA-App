@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
-    AutoCorrectResult, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
+    AutoCorrectResult, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
     EditFilter, EditQuad, EditedPhoto, LocationPermission, ModelEntry, ModelsUsage, RecoveryEntry,
     RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
     SuggestCornersResult, TestSaveReport, ThumbnailInfo,
@@ -116,6 +116,7 @@ impl<R: Runtime> Capture<R> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_photo(
         &self,
         _src_path: &str,
@@ -126,7 +127,21 @@ impl<R: Runtime> Capture<R> {
         _quality: Option<u8>,
         _gps_enabled: bool,
         _filter: Option<EditFilter>,
+        _dewarp: Option<bool>,
+        _ml_mode: Option<String>,
     ) -> Result<EditedPhoto> {
+        Self::unsupported().await
+    }
+
+    /// T12 B S5: curvature evaluation for the suggestion chip.
+    pub async fn evaluate_curvature(
+        &self,
+        _path: &str,
+        _rotation_degrees: Option<i32>,
+        _straighten_degrees: Option<f64>,
+        _crop: Option<EditCrop>,
+        _quad: Option<EditQuad>,
+    ) -> Result<CurvatureScore> {
         Self::unsupported().await
     }
 

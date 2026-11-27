@@ -149,6 +149,14 @@ export interface NativeAutoCorrect {
    * inference failed. Absent on old natives and in classic mode.
    */
   cornerConsulted?: boolean | null;
+  /**
+   * T12 A: best-candidate quad on policy abstain (additive). The
+   * editor button reads it; the background job never applies it.
+   * Absent on old natives and in classic mode.
+   */
+  cornerCandidateQuad?: EditQuad | null;
+  cornerCandidateSource?: string | null;
+  cornerCandidateConfidence?: number | null;
 }
 
 export type AutoCorrectTarget =
@@ -778,7 +786,10 @@ export async function enqueueAutoCorrect(
     }
     await (deps.saveParams ?? setEditState)(
       targetId,
-      withCornerProvenance(withOrientationProvenance(serializeEditParams(params), native), native),
+      withTriggerProvenance(
+        withCornerProvenance(withOrientationProvenance(serializeEditParams(params), native), native),
+        "auto",
+      ),
     );
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
@@ -1007,4 +1018,132 @@ async function repairOne(
 
 function defaultReenqueue(originalPath: string, target: AutoCorrectTarget): void {
   void enqueueAutoCorrect(originalPath, target);
+}
+
+/**
+ * T12 S6: which surface produced the stored correction params. The
+ * background job stamps `"auto"`; the PageEditor «Corregir
+ * automáticamente» button stamps `"manual"`. Recorded in
+ * `edit_state.edit_json` under `processing.trigger` (phone-local,
+ * never exported), beside orientation/corners/dewarp.
+ */
+export type CorrectionTrigger = "manual" | "auto";
+
+/**
+ * T12 S6 dewarp provenance stored in `edit_state` under
+ * `processing.dewarp` (phone-local, never exported), e.g.
+ * `{"processing":{"dewarp":{"model":"uvdoc","version":"3bcf535",
+ * "sha256":"…","gateScore":1,"confirmed":true}}}`.
+ * `gateScore` is the curvature score (0/1) at apply time;
+ * `confirmed` is always true: the gate only suggests, the user taps.
+ */
+export interface DewarpProvenance {
+  model: string;
+  version: string;
+  sha256: string;
+  gateScore: number;
+  confirmed: boolean;
+}
+
+/** Input for {@link withDewarpProvenance} (confirmed stamps itself). */
+export interface DewarpProvenanceInput {
+  model: string;
+  version: string;
+  sha256: string;
+  gateScore: number;
+}
+
+/**
+ * T12 S5/S7 UVDoc version for provenance (mirrors the catalog:
+ * revision `3bcf535`, ADVANCED tier, id `uvdoc`). The sha256 travels
+ * from the installed `list_models` entry at apply time, never from a
+ * second copy here.
+ */
+export const DEWARP_MODEL_VERSION = "3bcf535";
+
+/**
+ * T12 S5/S7 mirrors of the native suggestion gate: `angleFan` reads
+ * Kotlin `UvDocGate.T_ANG`, `mirrorTilt` reads `UvDocGate.T_TILT`
+ * (the recommended operating point, `results.md` §4.1, recall-leaning).
+ * The gate is advisory only (manual confirm); the TS side stores the
+ * same numbers beside the provenance so the record is self-describing.
+ */
+export const UVDOC_GATE_THRESHOLDS = {
+  angleFan: 0.005,
+  mirrorTilt: 0.1,
+};
+
+/**
+ * T12 S5/S7 mirror of Kotlin `UvDocDewarper.MAX_SIDE`: the dewarp
+ * input long-side cap (px). The native side owns the cap; TS only
+ * documents it for the Models screen size note.
+ */
+export const UVDOC_MAX_SIDE = 1600;
+
+/**
+ * Merges the dewarp provenance into stored edit params under
+ * `processing.dewarp`. The merge keeps every existing `processing`
+ * sibling (and every edit param) untouched; the lenient
+ * `parseEditParams` keeps ignoring the extra key, and `edit_state`
+ * never travels in the export package (phone-local, like every other
+ * edit param).
+ */
+export function withDewarpProvenance(
+  paramsJson: string,
+  info: DewarpProvenanceInput,
+): string {
+  let params: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(paramsJson);
+    params =
+      typeof parsed === "object" && parsed !== null
+        ? { ...(parsed as Record<string, unknown>) }
+        : {};
+  } catch {
+    params = {};
+  }
+  const dewarp: DewarpProvenance = {
+    model: info.model,
+    version: info.version,
+    sha256: info.sha256,
+    gateScore: info.gateScore,
+    confirmed: true,
+  };
+  const existing = params.processing;
+  const processing: Record<string, unknown> =
+    typeof existing === "object" && existing !== null
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  processing.dewarp = dewarp;
+  params.processing = processing;
+  return JSON.stringify(params);
+}
+
+/**
+ * Stamps the `processing.trigger` (`"manual"` from the editor button,
+ * `"auto"` from the background job), keeping every existing
+ * `processing` sibling untouched.
+ */
+export function withTriggerProvenance(
+  paramsJson: string,
+  trigger: CorrectionTrigger,
+): string {
+  let params: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(paramsJson);
+    params =
+      typeof parsed === "object" && parsed !== null
+        ? { ...(parsed as Record<string, unknown>) }
+        : {};
+  } catch {
+    params = {};
+  }
+  const existing = params.processing;
+  const processing: Record<string, unknown> =
+    typeof existing === "object" && existing !== null
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  processing.trigger = trigger;
+  params.processing = processing;
+  return JSON.stringify(params);
 }

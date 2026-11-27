@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "request_location_permission",
     "thumbnail_photo",
     "edit_photo",
+    "evaluate_curvature",
     "suggest_corners",
     "auto_correct",
     "cancel_auto_correct",

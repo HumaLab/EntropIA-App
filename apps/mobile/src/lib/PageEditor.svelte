@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { classifySwipe, type SwipeDirection } from "./swipe-nav";
-  import { currentStrings } from "./i18n";
+  import { currentStrings, getLang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import {
     clampQuadPoint,
@@ -37,19 +38,29 @@
     editParamsToOptions,
     emptyEditParams,
     hasEdits,
+    parseEditParams,
     resolveInitialEdit,
     serializeEditParams,
     type EditParams,
   } from "./edit-params";
   import {
+    autoCorrectPhoto,
     editPhoto,
+    evaluateCurvature,
     suggestCorners,
+    type AutoCorrectResult,
+    type CurvatureScore,
     type EditedPhoto,
     type EditOptions,
+    type MlOrientationRequest,
     type SuggestCornersResult,
   } from "./capture";
   import { setEditState } from "./store";
-  import { loadGpsEnabled } from "./settings";
+  import { loadGpsEnabled, loadMlSettings, type MlMode, type MlSettings } from "./settings";
+  import { DEWARP_MODEL_ID, listModels, type ModelInfo } from "./models";
+  import { isDewarpInstalled } from "./models-download";
+  import { editorCorrectionFromResult, serializeManualCorrection } from "./editor-correct";
+  import { withDewarpProvenance } from "./auto-correct";
 
   interface Props {
     /** Page id (documents) or item id (photos): the edit-state key. */
@@ -101,6 +112,19 @@
     loadGpsFn?: () => Promise<boolean>;
     /** Injectable for tests; defaults to the native `suggestCorners`. */
     suggestFn?: (path: string) => Promise<SuggestCornersResult>;
+    /**
+     * T12 A injectables for tests. Defaults hit the native bridge:
+     * the full auto-correct, the curvature gate, the ml settings and
+     * the model catalog.
+     */
+    autoCorrectFn?: (
+      path: string,
+      jobKey: string,
+      ml?: MlOrientationRequest,
+    ) => Promise<AutoCorrectResult>;
+    curvatureFn?: (path: string, options?: EditOptions) => Promise<CurvatureScore>;
+    loadMlFn?: () => Promise<MlSettings>;
+    modelsFn?: () => Promise<ModelInfo[]>;
   }
 
   let {
@@ -122,6 +146,10 @@
     editFn = editPhoto,
     loadGpsFn = () => loadGpsEnabled().catch(() => false),
     suggestFn = suggestCorners,
+    autoCorrectFn = autoCorrectPhoto,
+    curvatureFn = evaluateCurvature,
+    loadMlFn = loadMlSettings,
+    modelsFn = listModels,
   }: Props = $props();
   const s = currentStrings();
 
@@ -149,6 +177,9 @@
         // No parent refresh here: the caller reloads on close, so the
         // overlay (and its in-progress gestures) survives every save.
         const options = editParamsToOptions(snapshot, showFilter);
+        // T12 B: the effective mode travels with a dewarp request so
+        // the native side can gate the model (wire-only, never stored).
+        if (snapshot.dewarp != null) options.mlMode = mlMode;
         const gps = await loadGpsFn().catch(() => false);
         const result = await editFn(originalSrcPath, options, gps);
         await persistEdited(result.path, snapshot.filter);
@@ -206,6 +237,8 @@
       rulerDrag = null;
       await removeEdited();
       params = emptyEditParams();
+      candidateNotice = null;
+      if (dewarpReady) void refreshCurvature();
       fromSuggestion = false;
       userDragged = false;
       lastCommitted = serializeEditParams(params);
@@ -236,6 +269,134 @@
       onClose();
     } finally {
       closing = false;
+    }
+  }
+
+  // ---- T12 A manual «Corregir automáticamente» + B dewarp ---------
+  // The button runs the full native auto-correct on the ORIGINAL with
+  // the user's current settings and loads the result into the editor
+  // params (the user still adjusts before «Listo»). Unlike the
+  // background job it also accepts the abstain candidate quad (a
+  // low-confidence Perspectiva proposal); nothing is saved without
+  // this tap and the original is never touched.
+  let correcting = $state(false);
+  let correctError = $state<string | null>(null);
+  let candidateNotice = $state<"low" | "none" | null>(null);
+
+  // T12 B: Advanced-only dewarp state. The toggle + the suggestion
+  // chip show only with the UVDoc model installed; the gate is
+  // advisory (manual confirm) and «Restablecer» drops the step.
+  let mlMode = $state<MlMode>("classic");
+  let dewarpModel = $state<{ model: string; version: string; sha256: string } | null>(null);
+  let dewarpReady = $state(false);
+  let curvedHint = $state<boolean | null>(null);
+  let gateScore = $state(0);
+  let checkingCurve = $state(false);
+  let dewarpBusy = $state(false);
+  let dewarpError = $state<string | null>(null);
+
+  $effect(() => {
+    void (async () => {
+      let mode: MlMode = "classic";
+      try {
+        mode = (await loadMlFn().catch(() => ({ mode: "classic" as MlMode }))).mode;
+      } catch {
+        mode = "classic";
+      }
+      mlMode = mode;
+      try {
+        const entries = await modelsFn();
+        const usable = isDewarpInstalled(entries);
+        const entry = entries.find((candidate) => candidate.id === DEWARP_MODEL_ID) ?? null;
+        const sha = entry?.files?.[0]?.sha256 ?? "";
+        if (usable && entry != null && sha.length > 0) {
+          dewarpModel = { model: entry.id, version: entry.version, sha256: sha };
+          dewarpReady = mode === "advanced";
+        } else {
+          dewarpModel = null;
+          dewarpReady = false;
+        }
+      } catch {
+        dewarpModel = null;
+        dewarpReady = false;
+      }
+      if (dewarpReady && originalPreviewSrc) void refreshCurvature();
+    })();
+  });
+
+  /** Advisory gate read on the current derived warp (never throws). */
+  async function refreshCurvature(): Promise<void> {
+    if (checkingCurve || !dewarpReady || !originalSrcPath) return;
+    checkingCurve = true;
+    try {
+      const options = editParamsToOptions(snapshot(), showFilter);
+      const score = await curvatureFn(originalSrcPath, options);
+      curvedHint = score.curved;
+      gateScore = score.curved ? 1 : 0;
+    } catch {
+      curvedHint = null;
+    } finally {
+      checkingCurve = false;
+    }
+  }
+
+  /** Full auto-correct on the ORIGINAL → editor params (manual tap). */
+  async function runCorrection(): Promise<void> {
+    if (correcting || resetting || closing) return;
+    correcting = true;
+    correctError = null;
+    candidateNotice = null;
+    try {
+      const ml = await loadMlFn().catch(() => null);
+      const native = await autoCorrectFn(originalSrcPath, `${targetId}-editor`, {
+        mode: ml?.mode ?? mlMode,
+        docOrientation: ml?.docOrientation ?? true,
+        pageCorners: ml?.pageCorners ?? true,
+        cropLevel: ml?.cropLevel ?? 3,
+      });
+      const correction = editorCorrectionFromResult(native);
+      if (!correction.found || correction.params == null) {
+        // No page and no candidate: manual corners, nothing applied.
+        candidateNotice = "none";
+        return;
+      }
+      params = parseEditParams(serializeManualCorrection(correction.params, native));
+      fromSuggestion = false;
+      userDragged = true;
+      suggestTried = true;
+      candidateNotice = correction.lowConfidence ? "low" : null;
+      markGesture();
+      scheduleSave();
+      if (dewarpReady) void refreshCurvature();
+    } catch (failure) {
+      correctError = friendlyBackendError(failure, getLang());
+    } finally {
+      correcting = false;
+    }
+  }
+
+  /** Reversible dewarp step: on/off, then the autosave re-encodes. */
+  async function toggleDewarp(): Promise<void> {
+    if (dewarpBusy || resetting || !dewarpReady || dewarpModel == null) return;
+    dewarpBusy = true;
+    dewarpError = null;
+    try {
+      if (params.dewarp != null) {
+        params.dewarp = undefined;
+      } else {
+        params.dewarp = { ...dewarpModel };
+        const stamped = withDewarpProvenance(serializeEditParams(params), {
+          ...dewarpModel,
+          gateScore,
+        });
+        params = parseEditParams(stamped);
+      }
+      markGesture();
+      scheduleSave();
+    } catch (failure) {
+      dewarpError = friendlyBackendError(failure, getLang());
+    } finally {
+      dewarpBusy = false;
     }
   }
 
@@ -771,6 +932,23 @@
     <p class="form-error" role="alert">{s.quadInvalid}</p>
   {/if}
 
+  {#if candidateNotice === "low"}
+    <div class="banner banner-warning" role="status">
+      <Icon name="warning" size={18} /><span>{s.lowConfidenceCorners}</span>
+    </div>
+  {:else if candidateNotice === "none"}
+    <div class="banner banner-warning" role="status">
+      <Icon name="info" size={18} /><span>{s.noPageFound}</span>
+    </div>
+  {/if}
+
+  {#if correctError}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{correctError}</span>
+      <button type="button" class="retry-btn" onclick={() => void runCorrection()}>{s.retry}</button>
+    </div>
+  {/if}
+
   <div class="ruler-block">
     <div class="ruler-head">
       <span id="ruler-label">{s.straighten}</span>
@@ -837,6 +1015,32 @@
     </button>
   </div>
 
+  {#if dewarpReady}
+    <div class="dewarp-row">
+      <button
+        type="button"
+        class="rot-btn"
+        class:on={params.dewarp != null}
+        disabled={resetting || dewarpBusy}
+        aria-pressed={params.dewarp != null}
+        onclick={() => void toggleDewarp()}
+        title={s.flattenPageHelp}
+      >
+        <span>{s.flattenPage}</span>
+      </button>
+      {#if curvedHint === true}
+        <p class="curved-chip" role="status">
+          <Icon name="info" size={16} /><span>{s.curvedPageDetected}</span>
+        </p>
+      {/if}
+    </div>
+    {#if dewarpError}
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{dewarpError}</span>
+      </div>
+    {/if}
+  {/if}
+
   {#if showFilter}
     <div class="chips" role="group" aria-label={s.filterLabel}>
       <button
@@ -872,7 +1076,15 @@
   {/if}
 
   <div class="edit-foot">
-    <button type="button" class="btn btn-ghost reset-btn" disabled={resetting} onclick={() => void resetAll()}>
+    <button
+      type="button"
+      class="btn btn-secondary correct-btn"
+      disabled={resetting || correcting || closing}
+      onclick={() => void runCorrection()}
+    >
+      {correcting ? s.autoCorrecting : s.recorrect}
+    </button>
+    <button type="button" class="btn btn-ghost reset-btn" disabled={resetting || correcting} onclick={() => void resetAll()}>
       {s.resetEdit}
     </button>
   </div>
@@ -1418,5 +1630,47 @@
   .reset-btn {
     flex: 1;
     min-height: 52px;
+  }
+
+  /* ---- T12 A manual correction + B dewarp: the correct button
+     fills the empty space above «Restablecer»; the dewarp row shows
+     the toggle with the advisory curved-page chip. ---- */
+  .edit-foot {
+    flex-direction: column;
+  }
+
+  .correct-btn {
+    flex: none;
+    width: 100%;
+    min-height: var(--touch-min);
+  }
+
+  .dewarp-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dewarp-row .rot-btn {
+    flex: 1 1 auto;
+  }
+
+  .dewarp-row .rot-btn[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .curved-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    margin: 0;
+    flex: none;
+    font-size: var(--fs-xs);
+    color: #f0e7d2;
+    background: rgba(7, 8, 12, 0.72);
+    padding: 6px 10px;
+    border-radius: var(--rfull);
+    border: 1px solid rgba(216, 173, 106, 0.5);
   }
 </style>

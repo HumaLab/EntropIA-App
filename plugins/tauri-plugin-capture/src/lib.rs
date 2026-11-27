@@ -22,7 +22,7 @@ mod models;
 
 pub use error::{Error, Result};
 pub use models::{
-    AutoCorrectResult, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, DownloadStatus,
+    AutoCorrectResult, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, DownloadStatus,
     EditCrop, EditFilter, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef, InputDeviceType,
     LocationPermission, ModelEntry, ModelFileEntry, ModelStatus, ModelTier, ModelsUsage, RecoveryEntry,
     RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus,
@@ -152,6 +152,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::request_location_permission,
             commands::thumbnail_photo,
             commands::edit_photo,
+            commands::evaluate_curvature,
             commands::suggest_corners,
             commands::auto_correct,
             commands::cancel_auto_correct,

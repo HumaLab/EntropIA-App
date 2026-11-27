@@ -147,6 +147,8 @@ export interface EditBuilderArgs {
   quad: Point[];
   filter: "original" | "enhanced" | "bw";
   showFilter: boolean;
+  /** T12 B: when true the derived file is dewarped after geometry. */
+  dewarp?: boolean;
 }
 
 function clampPercent(value: number): number {
@@ -168,6 +170,9 @@ export function buildEditOptions(args: EditBuilderArgs): EditOptions {
     quality: 90,
   };
   if (args.showFilter) options.filter = args.filter;
+  // T12 B: the dewarp step travels after perspective/rotation;
+  // absent keeps the geometric edit exactly as before.
+  if (args.dewarp === true) options.dewarp = true;
   if (args.mode === "perspective") {
     const clamped = clampQuad(args.quad).slice(0, 4);
     if (clamped.length === 4) {

@@ -27,6 +27,9 @@ object NeuralSettings {
   /** Catalog id of the page-corner model (INTELLIGENT tier, S4/S6). */
   const val CORNER_MODEL_ID = "docquadnet-256"
 
+  /** T12 S5/S7 catalog id of the page-dewarp model (ADVANCED tier). */
+  const val DEWARP_MODEL_ID = "uvdoc"
+
   /**
    * D6 step 3: the «Recorte automático» slider level (1..5, default 3).
    * Lenient: anything unparseable or out of range clamps into 1..5 with
@@ -77,6 +80,23 @@ object NeuralSettings {
   ): Boolean {
     if (!featureOn) return false
     if (normalizeMode(modeRaw) == MODE_CLASSIC) return false
+    if (!runtimeAvailable) return false
+    return modelInstalled
+  }
+
+  /**
+   * T12 S5/S7 gate for the page-dewarp model: Advanced mode, the ORT
+   * runtime packaged, and the uvdoc file installed and verified. No
+   * per-feature toggle (the PageEditor toggle + the curvature
+   * suggestion own the UX); Smart/Classic never dewarp. Missing model
+   * or runtime behaves exactly like today (geometric edit only).
+   */
+  fun shouldUseDewarp(
+    modeRaw: String?,
+    runtimeAvailable: Boolean,
+    modelInstalled: Boolean
+  ): Boolean {
+    if (normalizeMode(modeRaw) != MODE_ADVANCED) return false
     if (!runtimeAvailable) return false
     return modelInstalled
   }

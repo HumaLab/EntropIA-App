@@ -1,7 +1,8 @@
 use tauri::{AppHandle, Runtime, command};
 
 use crate::{
-    AutoCorrectResult, CaptureExt, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
+    AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
+    EditCrop,
     EditFilter, EditQuad, EditedPhoto, InputDevice, LocationPermission, ModelEntry, ModelsUsage,
     RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
     SuggestCornersResult, TestSaveReport, ThumbnailInfo,
@@ -160,6 +161,8 @@ pub(crate) async fn edit_photo<R: Runtime>(
     quality: Option<u8>,
     gps_enabled: Option<bool>,
     filter: Option<EditFilter>,
+    dewarp: Option<bool>,
+    ml_mode: Option<String>,
 ) -> Result<EditedPhoto> {
     app.capture()
         .edit_photo(
@@ -171,7 +174,27 @@ pub(crate) async fn edit_photo<R: Runtime>(
             quality,
             gps_enabled.unwrap_or(false),
             filter,
+            dewarp,
+            ml_mode,
         )
+        .await
+}
+
+/// T12 B S5: curvature evaluation for the suggestion chip. Replays the
+/// current geometric params (same shapes as `edit_photo`; quad wins)
+/// and reports the gate metrics plus the advisory `curved` flag.
+#[allow(clippy::too_many_arguments)]
+#[command]
+pub(crate) async fn evaluate_curvature<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    rotation_degrees: Option<i32>,
+    straighten_degrees: Option<f64>,
+    crop: Option<EditCrop>,
+    quad: Option<EditQuad>,
+) -> Result<CurvatureScore> {
+    app.capture()
+        .evaluate_curvature(&path, rotation_degrees, straighten_degrees, crop, quad)
         .await
 }
 

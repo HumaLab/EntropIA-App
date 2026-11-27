@@ -219,3 +219,33 @@ describe("processing provenance (T6 S6)", () => {
     expect(parseEditParams(JSON.stringify({ processing: [1] })).processing).toBeUndefined();
   });
 });
+
+describe("dewarp edit step (T12 S6)", () => {
+  it("round-trips the dewarp marker and flags it as an edit", async () => {
+    const { emptyEditParams, hasEdits, parseEditParams, serializeEditParams } = await import("./edit-params");
+    const params = {
+      ...emptyEditParams(),
+      dewarp: { model: "uvdoc", version: "3bcf535", sha256: "abc123" },
+    };
+    expect(hasEdits(params)).toBe(true);
+    const back = parseEditParams(serializeEditParams(params));
+    expect(back).toEqual(params);
+  });
+
+  it("drops a malformed dewarp marker back to the identity edit", async () => {
+    const { emptyEditParams, hasEdits, parseEditParams } = await import("./edit-params");
+    const back = parseEditParams(JSON.stringify({ dewarp: { model: "uvdoc" } }));
+    expect(back.dewarp).toBeUndefined();
+    expect(hasEdits(back)).toBe(false);
+  });
+
+  it("passes the dewarp flag to edit_photo after perspective/rotation", async () => {
+    const { editParamsToOptions, emptyEditParams } = await import("./edit-params");
+    const options = editParamsToOptions(
+      { ...emptyEditParams(), dewarp: { model: "uvdoc", version: "3bcf535", sha256: "abc123" } },
+      false,
+    );
+    expect(options.dewarp).toBe(true);
+    expect(editParamsToOptions(emptyEditParams(), false).dewarp ?? null).toBeNull();
+  });
+});

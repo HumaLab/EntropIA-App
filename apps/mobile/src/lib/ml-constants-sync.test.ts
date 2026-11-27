@@ -22,8 +22,11 @@ import {
   CORNER_POLICY_RESCUE,
   CORNER_POLICY_THRESHOLDS,
   CORNER_RESCUE_THRESHOLDS,
+  DEWARP_MODEL_VERSION,
   ORIENTATION_POLICY_AGREEMENT,
   ORIENTATION_POLICY_THRESHOLD,
+  UVDOC_GATE_THRESHOLDS,
+  UVDOC_MAX_SIDE,
 } from "./auto-correct";
 
 const KOTLIN_SOURCE = readFileSync(
@@ -33,6 +36,29 @@ const KOTLIN_SOURCE = readFileSync(
   ),
   "utf8",
 );
+
+/** Read another Kotlin source AS TEXT (same read-only contract). */
+function readKotlin(relative: string): string {
+  return readFileSync(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      `../../../../plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/${relative}`,
+    ),
+    "utf8",
+  );
+}
+
+const UVDOC_GATE_SOURCE = readKotlin("ml/UvDocGate.kt");
+const UVDOC_DEWARPER_SOURCE = readKotlin("ml/UvDocDewarper.kt");
+
+/** Extract `const val NAME = <number>` from a given Kotlin source text. */
+function kotlinNumberIn(source: string, name: string): number {
+  const match = source.match(
+    new RegExp(`const val ${name}\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)`),
+  );
+  if (!match) throw new Error(`Kotlin constant ${name} not found`);
+  return Number(match[1]);
+}
 
 /** Extract `const val NAME = <number>[f]` from the Kotlin source text. */
 function kotlinNumber(name: string): number {
@@ -94,6 +120,24 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     expect(kotlinString("CORNER_SOURCE_HULL")).toBe("classic+model-hull");
     expect(kotlinString("CORNER_SOURCE_RESCUE")).toBe("model-rescue");
     expect(kotlinString("ORIENTATION_SCOPE_FULL_FRAME")).toBe("full-frame");
+  });
+
+  it("T12 dewarp provenance mirrors the catalog and the gate", () => {
+    expect(DEWARP_MODEL_VERSION).toBe("3bcf535");
+    expect(UVDOC_GATE_THRESHOLDS.angleFan).toBeCloseTo(
+      kotlinNumberIn(UVDOC_GATE_SOURCE, "T_ANG"),
+      6,
+    );
+    expect(UVDOC_GATE_THRESHOLDS.mirrorTilt).toBeCloseTo(
+      kotlinNumberIn(UVDOC_GATE_SOURCE, "T_TILT"),
+      6,
+    );
+    expect(UVDOC_MAX_SIDE).toBe(
+      kotlinNumberIn(UVDOC_DEWARPER_SOURCE, "MAX_SIDE"),
+    );
+    expect(kotlinString("CANDIDATE_SOURCE_HULL")).toBe("agreement-hull");
+    expect(kotlinString("CANDIDATE_SOURCE_CLASSIC")).toBe("classic");
+    expect(kotlinString("CANDIDATE_SOURCE_MODEL")).toBe("model");
   });
 
   it("documents gates the native side owns but TS does not mirror", () => {

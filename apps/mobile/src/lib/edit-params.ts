@@ -26,6 +26,18 @@ export interface EditCropState {
   height: number;
 }
 
+/**
+ * T12 B: reversible page-dewarp step (UVDoc, Advanced mode). Present
+ * means `edit_photo` re-encodes the derived file through the dewarper
+ * after perspective/rotation; absent keeps the geometric edit exactly
+ * as before. Phone-local like every other edit param (never exported).
+ */
+export interface DewarpEditState {
+  model: string;
+  version: string;
+  sha256: string;
+}
+
 export interface EditParams {
   quarterTurns: 0 | 1 | 2 | 3;
   straighten: number;
@@ -48,6 +60,12 @@ export interface EditParams {
    * proposed the derived version is never lost. Absent on old rows.
    */
   processing?: Record<string, unknown>;
+  /**
+   * T12 B: reversible page-dewarp step (`edit_photo` applies UVDoc
+   * after perspective/rotation when present). «Restablecer» drops it
+   * with the rest of the params.
+   */
+  dewarp?: DewarpEditState;
 }
 
 /** Identity edit: reopening shows the original untouched. */
@@ -139,6 +157,7 @@ export function parseEditParams(raw: unknown): EditParams {
     mode: source.mode === "perspective" ? "perspective" : "rectangle",
     quad: parseQuad(source.quad),
     filter: parseEditFilter(source.filter),
+    dewarp: parseDewarp(source.dewarp),
     // R9b: only an explicit `auto: true` marks an auto edit. Old rows
     // (and manual crops) read `false`, so the repair never confuses a
     // user crop with a bogus auto trim.
@@ -149,6 +168,28 @@ export function parseEditParams(raw: unknown): EditParams {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Lenient dewarp marker: all three strings non-empty, else absent.
+ * Anything malformed reads as no dewarp step (the geometric edit).
+ */
+function parseDewarp(value: unknown): DewarpEditState | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const model = value.model;
+  const version = value.version;
+  const sha256 = value.sha256;
+  if (
+    typeof model !== "string" ||
+    model.length === 0 ||
+    typeof version !== "string" ||
+    version.length === 0 ||
+    typeof sha256 !== "string" ||
+    sha256.length === 0
+  ) {
+    return undefined;
+  }
+  return { model, version, sha256 };
 }
 
 /**
@@ -212,6 +253,9 @@ export function serializeEditParams(params: EditParams): string {
     auto: params.auto === true,
     // Only when present, so rows without provenance serialize as before.
     ...(params.processing ? { processing: params.processing } : {}),
+    // T12 B: only when the dewarp step is on, so rows without it
+    // serialize exactly as before.
+    ...(params.dewarp ? { dewarp: params.dewarp } : {}),
   });
 }
 
@@ -229,6 +273,9 @@ export function editParamsToOptions(
     quad: params.quad,
     filter: params.filter,
     showFilter,
+    // T12 B: the dewarp step travels after perspective/rotation;
+    // absent keeps the geometric edit exactly as before.
+    ...(params.dewarp != null ? { dewarp: true as const } : {}),
   });
 }
 
@@ -239,6 +286,7 @@ export function hasEdits(params: EditParams): boolean {
     params.straighten !== 0 ||
     params.useCrop ||
     params.mode === "perspective" ||
-    params.filter !== "original"
+    params.filter !== "original" ||
+    params.dewarp != null
   );
 }

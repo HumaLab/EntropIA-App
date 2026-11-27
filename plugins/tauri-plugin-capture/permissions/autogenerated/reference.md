@@ -21,6 +21,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-request-location-permission`
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
+- `allow-evaluate-curvature`
 - `allow-suggest-corners`
 - `allow-auto-correct`
 - `allow-cancel-auto-correct`
@@ -298,6 +299,32 @@ Enables the edit_photo command without any pre-configured scope.
 <td>
 
 Denies the edit_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-evaluate-curvature`
+
+</td>
+<td>
+
+Enables the evaluate_curvature command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-evaluate-curvature`
+
+</td>
+<td>
+
+Denies the evaluate_curvature command without any pre-configured scope.
 
 </td>
 </tr>

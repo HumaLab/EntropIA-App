@@ -20,6 +20,7 @@ permissions = [
     "allow-request-location-permission",
     "allow-thumbnail-photo",
     "allow-edit-photo",
+    "allow-evaluate-curvature",
     "allow-suggest-corners",
     "allow-auto-correct",
     "allow-cancel-auto-correct",
