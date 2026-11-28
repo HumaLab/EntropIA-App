@@ -180,6 +180,33 @@ object AutoCorrect {
   const val CORNER_HULL_OUTSET_L5_PCT = 0.5
   /** Provenance source recorded when the outset model quad applies alone. */
   const val CORNER_SOURCE_RESCUE = "model-rescue"
+  /**
+   * T13b S5-S6: containment-rescue model gate (C1). The rule fires when
+   * the classic quad cleared its production gate but disagrees with the
+   * model quad, the classic sits inside the model quad (the text-lock
+   * signature) and the model confidence reaches this threshold. 0.70 is
+   * the measured gate: over field50 + capturas + agn1912 (162 images) it
+   * is the only candidate that passes the harm rule at every level L1-L5
+   * on every set while adding spread crops (C2 vetoes too much, C3/C4b
+   * add harm, C4 never fires). One measured fire (field50 00004,
+   * foto_00004 = agn1912 a2bed533, DQ 0.76): correct at L4/L5, harmless
+   * applied below, zero harm regression anywhere.
+   */
+  const val CORNER_CONTAINMENT_DQ_MIN = 0.70
+  /**
+   * T13b S5-S6: containment coverage floor — inter(classic, model) /
+   * area(classic). The classic must sit (almost) fully inside the model
+   * quad; partial overlaps stay ambiguous and abstain (S6).
+   */
+  const val CORNER_CONTAINMENT_COVERAGE = 0.95
+  /**
+   * T13b S5-S6: containment size rail — area(classic) / area(model).
+   * The classic must be notably smaller (a text block inside the page);
+   * same-size disagreements are ambiguity, not containment.
+   */
+  const val CORNER_CONTAINMENT_RATIO = 0.85
+  /** Provenance source recorded when the containment DQ quad applies. */
+  const val CORNER_SOURCE_CONTAINMENT = "model-containment"
 
   /**
    * T12 A S5-S6: provenance sources for the additive best-candidate
@@ -199,10 +226,11 @@ object AutoCorrect {
    * middle), so existing callers without a policy behave identically.
    * A null [highAgreementIou] switches the P6 high-agreement path off
    * (L1 «Prudente»: P4 only); a null [rescueThreshold] switches the
-   * rescue off. [fromLevel] clamps 1..5 (anything else is classic-side
-   * input and must never crash the policy). [hullOutsetPct] is the D6
-   * step 4 safety outset applied to the hull/agreement quad (percent of
-   * the page diagonal, same helper as the rescue outset).
+   * rescue off. A null [containmentThreshold] switches the T13b
+   * containment-rescue off. [fromLevel] clamps 1..5 (anything else is
+   * classic-side input and must never crash the policy). [hullOutsetPct]
+   * is the D6 step 4 safety outset applied to the hull/agreement quad
+   * (percent of the page diagonal, same helper as the rescue outset).
    */
   data class CropPolicy(
     val agreementIou: Double = CORNER_AGREEMENT_IOU,
@@ -210,7 +238,8 @@ object AutoCorrect {
     val highAgreementIou: Double? = CORNER_AGREEMENT_IOU_HI,
     val rescueThreshold: Double? = CORNER_RESCUE_THRESHOLD,
     val rescueOutsetPct: Double = CORNER_RESCUE_OUTSET_PCT,
-    val hullOutsetPct: Double = CORNER_HULL_OUTSET_PCT
+    val hullOutsetPct: Double = CORNER_HULL_OUTSET_PCT,
+    val containmentThreshold: Double? = CORNER_CONTAINMENT_DQ_MIN
   ) {
     companion object {
       /** Slider middle: the recommended default (preset 3). */
@@ -755,6 +784,54 @@ object AutoCorrect {
                 candidateQuad, candidateSource, candidateConfidence
               )
             }
+          } else if (quad != null &&
+            cropPolicy.containmentThreshold != null &&
+            validGuess.confidence >= cropPolicy.containmentThreshold &&
+            containedQuad(quad, validGuess.quad)
+          ) {
+            // T13b containment-rescue (C1): the classic cleared its gate
+            // but disagrees, and sits inside the confident model quad
+            // (the text-lock signature). The outset model quad applies
+            // alone — same accept-gate + outset-only fallback contract
+            // as the hull/rescue paths, no trim folding (S6 prefers the
+            // excess background). Anything else abstains (S6).
+            val contained = rescueQuadFor(
+              validGuess.quad, w, h, cropPolicy.hullOutsetPct
+            )
+            val fits = contained != null &&
+              acceptQuad(
+                CornerDetect.SuggestResult(contained, validGuess.confidence)
+              )
+            if (fits) {
+              quad = contained
+              cornerSource = CORNER_SOURCE_CONTAINMENT
+              cornerOutsetPct = cropPolicy.hullOutsetPct
+            } else if (cropPolicy.hullOutsetPct != 0.0) {
+              val raw = rescueQuadFor(validGuess.quad, w, h, 0.0)
+              val rawFits = raw != null &&
+                acceptQuad(
+                  CornerDetect.SuggestResult(raw, validGuess.confidence)
+                )
+              if (rawFits) {
+                quad = raw
+                cornerSource = CORNER_SOURCE_CONTAINMENT
+                cornerOutsetPct = 0.0
+              } else {
+                return fullFrameFallback(
+                  pixels, w, h, 0.0, orientationModel,
+                  cornerModelId, cornerModelVersion, cornerModelSha256,
+                  cornerModelConfidence, cornerAgreementIoU, true,
+                  candidateQuad, candidateSource, candidateConfidence
+                )
+              }
+            } else {
+              return fullFrameFallback(
+                pixels, w, h, 0.0, orientationModel,
+                cornerModelId, cornerModelVersion, cornerModelSha256,
+                cornerModelConfidence, cornerAgreementIoU, true,
+                candidateQuad, candidateSource, candidateConfidence
+              )
+            }
           } else {
             // Disagreement (or no classic quad to agree with): abstain
             // on corners (S6), but still evaluate the full-frame
@@ -943,7 +1020,11 @@ object AutoCorrect {
       // smaller than the model quad).
       val hullApplied = cornerSource == CORNER_SOURCE_HULL
       val rescueApplied = cornerSource == CORNER_SOURCE_RESCUE
-      val modelApplied = hullApplied || rescueApplied
+      // T13b C1: the containment DQ quad applies as-is, like the hull
+      // and the rescue (outset model quad, never smaller than the model
+      // quad) — no trim folding, S6 prefers the excess background.
+      val containmentApplied = cornerSource == CORNER_SOURCE_CONTAINMENT
+      val modelApplied = hullApplied || rescueApplied || containmentApplied
       var darkTrim = if (quad != null && warped != null && !modelApplied) estimateTrim(mp, mw, mh) else CropFractions.ZERO
       // R9b: a trim pinned at the cap on 3+ sides is a measurement
       // failure (dark desk on every side), never a correction.
@@ -1250,6 +1331,55 @@ object AutoCorrect {
     }
     if (union == 0) return Double.NaN
     return inter.toDouble() / union.toDouble()
+  }
+
+  /**
+   * T13b S5-S6 (C1): containment of the classic quad inside the model
+   * quad, by the same 256-grid rasterization as [quadIoU]. Returns
+   * (coverage, area ratio): inter(classic, model) / area(classic) and
+   * area(classic) / area(model); null when the classic raster is empty
+   * (degenerate input, never a containment). Pure and total: out of
+   * range quads simply rasterize empty, never throw.
+   */
+  /**
+   * T13b S5-S6 (C1) containment predicate: the classic quad sits inside
+   * the model quad (coverage >= [CORNER_CONTAINMENT_COVERAGE]) while
+   * being notably smaller (area ratio < [CORNER_CONTAINMENT_RATIO]).
+   */
+  internal fun containedQuad(
+    classicQuad: List<EditMath.NPoint>,
+    modelQuad: List<EditMath.NPoint>
+  ): Boolean {
+    val (coverage, ratio) = classicInsideModel(classicQuad, modelQuad) ?: return false
+    return coverage >= CORNER_CONTAINMENT_COVERAGE && ratio < CORNER_CONTAINMENT_RATIO
+  }
+
+  internal fun classicInsideModel(
+    classicQuad: List<EditMath.NPoint>,
+    modelQuad: List<EditMath.NPoint>,
+    grid: Int = 256
+  ): Pair<Double, Double>? {
+    if (classicQuad.size != 4 || modelQuad.size != 4 || grid <= 0) return null
+    var inter = 0
+    var classicArea = 0
+    var modelArea = 0
+    for (gy in 0 until grid) {
+      val py = (gy + 0.5) / grid
+      for (gx in 0 until grid) {
+        val px = (gx + 0.5) / grid
+        val p = EditMath.NPoint(px, py)
+        val ina = quadContains(classicQuad, p)
+        val inb = quadContains(modelQuad, p)
+        if (ina) classicArea++
+        if (inb) modelArea++
+        if (ina && inb) inter++
+      }
+    }
+    if (classicArea == 0 || modelArea == 0) return null
+    return Pair(
+      inter.toDouble() / classicArea.toDouble(),
+      classicArea.toDouble() / modelArea.toDouble()
+    )
   }
 
   /**
