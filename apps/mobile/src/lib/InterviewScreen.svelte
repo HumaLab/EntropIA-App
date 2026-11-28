@@ -19,7 +19,7 @@
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
-  import { currentStrings, getLang, lang } from "./i18n";
+  import { currentStrings, getLang, lang, stringsFor } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
     DEFAULT_CONSENT_FORMULA,
@@ -45,6 +45,7 @@
     inputFallbackMessage,
     interruptedLabel,
     interruptionBanner,
+    interruptionMarkerText,
     isResumeBlockedByCall,
     lowSpaceWarningText,
     waveformBars,
@@ -252,7 +253,7 @@
     const lang = getLang();
     const extra = addedInterruptionMs.map((ms) => ({
       ms,
-      text: lang === "en" ? "interruption" : "interrupción",
+      text: interruptionMarkerText(lang),
     }));
     return [...item.markers, ...extra];
   }
@@ -277,7 +278,7 @@
         error =
           registerFailure ??
           stopReasonMessage(next.stopReason, getLang()) ??
-          "Se detuvo la grabación por falta de espacio";
+          stringsFor(getLang()).lowSpaceStopped;
         await refresh().catch(() => {});
         return;
       }
@@ -424,7 +425,7 @@
     }
     if (joiningMs !== null) {
       try {
-        await addMarker(item.id, joiningMs, "corte");
+        await addMarker(item.id, joiningMs, stringsFor(getLang()).joinMark);
       } catch (failure) {
         error = failureMessage(failure);
       }
@@ -760,7 +761,7 @@
             if (adoptable.stopReason === STOP_REASON_LOW_SPACE) {
               error =
                 stopReasonMessage(adoptable.stopReason, getLang()) ??
-                "Se detuvo la grabación por falta de espacio";
+                stringsFor(getLang()).lowSpaceStopped;
             }
           } catch (failure) {
             if (!isCancelled(failure)) error = failureMessage(failure);

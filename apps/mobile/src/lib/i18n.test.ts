@@ -63,3 +63,51 @@ describe("i18n key parity", () => {
     expect(en.mlCropLevelReset).toBe("Reset");
   });
 });
+
+/** T15 P2: former recording-ui/photo-burst literals live in i18n. */
+describe("T15 P2 recording and burst strings", () => {
+  it("routes the burst save failure through i18n in both languages", () => {
+    expect(es.burstSaveError).toBe("No se pudo guardar la ráfaga");
+    expect(en.burstSaveError).toBe("Could not save the burst");
+  });
+
+  it("routes the slow-start note through i18n in both languages", () => {
+    expect(es.slowStartNote.trim().length).toBeGreaterThan(0);
+    expect(en.slowStartNote.trim().length).toBeGreaterThan(0);
+    expect(en.slowStartNote).not.toBe(es.slowStartNote);
+  });
+
+  it("routes the low-space stop and warning through i18n in both languages", () => {
+    expect(es.lowSpaceStopped).toBe("Se detuvo la grabación por falta de espacio");
+    expect(en.lowSpaceStopped).toBe("Recording stopped: storage is almost full");
+    expect(es.lowSpaceWarning).toContain("{minutes}");
+    expect(en.lowSpaceWarning).toContain("{minutes}");
+  });
+
+  it("keeps the join mark a stable «corte» label in both languages", () => {
+    expect(es.joinMark).toBe("corte");
+    expect(en.joinMark).toBe("corte");
+  });
+
+  it("labels every recorder state in both languages", () => {
+    expect([es.stateIdle, es.stateRecording, es.statePaused, es.stateError]).toEqual([
+      "Detenida",
+      "Grabando",
+      "En pausa",
+      "Error",
+    ]);
+    expect([en.stateIdle, en.stateRecording, en.statePaused, en.stateError]).toEqual([
+      "Stopped",
+      "Recording",
+      "Paused",
+      "Error",
+    ]);
+    expect(es.stateStarting.trim().length).toBeGreaterThan(0);
+    expect(en.stateStarting.trim().length).toBeGreaterThan(0);
+  });
+
+  it("templates the recovered-interruption label in both languages", () => {
+    expect(es.interruptedRecovered).toContain("{time}");
+    expect(en.interruptedRecovered).toContain("{time}");
+  });
+});

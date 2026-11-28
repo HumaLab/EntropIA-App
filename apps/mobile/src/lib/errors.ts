@@ -420,6 +420,16 @@ const KNOWN: Record<string, Entry> = {
     en: "This model cannot be installed from a file yet.",
   },
   "Captura cancelada": { es: "Captura cancelada.", en: "Capture cancelled." },
+  // T15 P2 photo-burst total failure: thrown from `createPhotoBurstItems`
+  // in the app language, mapped here so neither language shows raw `Error:`.
+  "No se pudo guardar la ráfaga": {
+    es: "No se pudo guardar la ráfaga",
+    en: "Could not save the burst",
+  },
+  "Could not save the burst": {
+    es: "No se pudo guardar la ráfaga",
+    en: "Could not save the burst",
+  },
   "Permiso de micrófono denegado": {
     es: "Permiso de micrófono denegado.",
     en: "Microphone permission denied.",

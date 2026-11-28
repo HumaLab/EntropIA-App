@@ -53,8 +53,17 @@ export const START_TERMINAL_TIMEOUT_MS = 30_000;
 
 import { stringsFor, type Lang } from "./i18n";
 
-/** Error shown when a resolved start never leaves idle past the deadline. */
-export const START_LATCH_ERROR = "No se pudo iniciar la grabación; intentá de nuevo";
+/**
+ * T15 P2 i18n: the start-latch error lives in `i18n.ts`
+ * (`startLatchError`). This alias keeps the previous export resolving to the
+ * Spanish text; `startLatchErrorText(lang)` is the language-aware read.
+ */
+export const START_LATCH_ERROR: string = stringsFor("es").startLatchError;
+
+/** Language-aware read of the start-latch error. */
+export function startLatchErrorText(lang: Lang = "es"): string {
+  return stringsFor(lang).startLatchError;
+}
 
 /** S5a stop reason reported when free space stops a recording. */
 export const STOP_REASON_LOW_SPACE = "low_space";
@@ -62,22 +71,32 @@ export const STOP_REASON_LOW_SPACE = "low_space";
 /** S5a UI warning threshold (mirrors `StorageGuard.LOW_SPACE_WARNING_MINUTES`). */
 export const LOW_SPACE_WARNING_MINUTES = 30;
 
-/** Non-blocking note shown while a resolved start is still idle past the timeout. */
-export const SLOW_START_NOTE = "El servicio está tardando en iniciar…";
+/**
+ * T15 P2 i18n: the slow-start note lives in `i18n.ts` (`slowStartNote`).
+ * This alias keeps the previous export resolving to the Spanish text; use
+ * `slowStartNoteText(lang)` for the language-aware read.
+ */
+export const SLOW_START_NOTE: string = stringsFor("es").slowStartNote;
 
-/** State labels per language; Spanish keeps every existing caller working. */
+/** Language-aware read of the slow-start note. */
+export function slowStartNoteText(lang: Lang = "es"): string {
+  return stringsFor(lang).slowStartNote;
+}
+
+/** State labels in Spanish; kept for callers, sourced from `i18n.ts`. */
 export const STATE_LABEL: Record<RecordingState, string> = {
-  idle: "Detenida",
-  recording: "Grabando",
-  paused: "En pausa",
-  error: "Error",
+  idle: stringsFor("es").stateIdle,
+  recording: stringsFor("es").stateRecording,
+  paused: stringsFor("es").statePaused,
+  error: stringsFor("es").stateError,
 };
 
-const STATE_LABEL_EN: Record<RecordingState, string> = {
-  idle: "Stopped",
-  recording: "Recording",
-  paused: "Paused",
-  error: "Error",
+/** State labels in English; kept for callers, sourced from `i18n.ts`. */
+export const STATE_LABEL_EN: Record<RecordingState, string> = {
+  idle: stringsFor("en").stateIdle,
+  recording: stringsFor("en").stateRecording,
+  paused: stringsFor("en").statePaused,
+  error: stringsFor("en").stateError,
 };
 
 /** Start-lifecycle snapshot owned by `App.svelte`. */
@@ -144,21 +163,29 @@ export function formatClock(totalMs: number): string {
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
 
-/** Label for an interrupted recording recovered up to `durationMs`. */
+/** Label for an interrupted recording recovered up to `durationMs` (T15 P2 i18n template). */
 export function interruptedLabel(durationMs: number, lang: Lang = "es"): string {
-  if (lang === "en") return `Interrupted · recovered up to ${formatClock(durationMs)}`;
-  return `Interrumpida · recuperada hasta ${formatClock(durationMs)}`;
+  return stringsFor(lang).interruptedRecovered.replace("{time}", formatClock(durationMs));
 }
 
-/** Label for the state line. Never labels an active state as stopped. */
+/** Label for the state line. Never labels an active state as stopped (T15 P2 i18n). */
 export function stateLabel(
   state: RecordingState,
   starting: boolean,
   lang: Lang = "es",
 ): string {
-  if (starting && state === "idle") return lang === "en" ? "Starting…" : "Iniciando…";
-  const table = lang === "en" ? STATE_LABEL_EN : STATE_LABEL;
-  return table[state];
+  const strings = stringsFor(lang);
+  if (starting && state === "idle") return strings.stateStarting;
+  switch (state) {
+    case "recording":
+      return strings.stateRecording;
+    case "paused":
+      return strings.statePaused;
+    case "error":
+      return strings.stateError;
+    default:
+      return strings.stateIdle;
+  }
 }
 
 /** Keep polling while a recording is active, failed, or being started. */
@@ -183,14 +210,13 @@ export function canStop(state: RecordingState, busy: boolean): boolean {
   return !busy && (state === "recording" || state === "paused");
 }
 
-/** S5a message for a sticky stop reason; null means a normal stop. */
+/** S5a message for a sticky stop reason; null means a normal stop (T15 P2 i18n). */
 export function stopReasonMessage(
   reason: string | null | undefined,
   lang: Lang = "es",
 ): string | null {
   if (reason !== STOP_REASON_LOW_SPACE) return null;
-  if (lang === "en") return "Recording stopped: storage is almost full";
-  return "Se detuvo la grabación por falta de espacio";
+  return stringsFor(lang).lowSpaceStopped;
 }
 
 /**
@@ -284,11 +310,10 @@ export function hasLowSpaceWarning(
   return typeof minutesLeft === "number" && minutesLeft < threshold;
 }
 
-/** S5a remaining-time warning text in both languages. */
+/** S5a remaining-time warning text in both languages (T15 P2 i18n template). */
 export function lowSpaceWarningText(minutesLeft: number, lang: Lang = "es"): string {
   const minutes = Math.max(0, Math.floor(minutesLeft));
-  if (lang === "en") return `Low storage: about ${minutes} min of recording left`;
-  return `Queda poco espacio: unos ${minutes} min de grabación`;
+  return stringsFor(lang).lowSpaceWarning.replace("{minutes}", String(minutes));
 }
 
 /** T6 S5b sticky pause reason for a call-driven auto-pause. */

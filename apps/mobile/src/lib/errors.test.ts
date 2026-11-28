@@ -161,3 +161,21 @@ describe("dewarp errors (T12 R3-02)", () => {
     expect(missingEn).not.toBe(modeEn);
   });
 });
+
+/** T15 P2: the photo-burst total failure is a known backend-style message. */
+describe("burst save failure (T15 P2)", () => {
+  it("maps the burst failure in both languages with no raw Error: prefix", () => {
+    expect(friendlyBackendError("No se pudo guardar la ráfaga", "es")).toBe(
+      "No se pudo guardar la ráfaga",
+    );
+    expect(friendlyBackendError("No se pudo guardar la ráfaga", "en")).toBe(
+      "Could not save the burst",
+    );
+    expect(friendlyBackendError("Could not save the burst", "es")).toBe(
+      "No se pudo guardar la ráfaga",
+    );
+    expect(friendlyBackendError("Could not save the burst", "en")).toBe(
+      "Could not save the burst",
+    );
+  });
+});

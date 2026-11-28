@@ -727,3 +727,50 @@ describe("recording waveform bars (R3 display-only)", () => {
     expect(waveformBars(NaN)).toEqual(waveformBars(0));
   });
 });
+
+/** T15 P2: former hard-coded Spanish routes through i18n. */
+describe("i18n-routed recorder strings (T15 P2)", () => {
+  it("reads the start-latch error from i18n in both languages", async () => {
+    const { startLatchErrorText } = await import("./recording-ui");
+    expect(startLatchErrorText("es")).toBe(es.startLatchError);
+    expect(startLatchErrorText("en")).toBe(en.startLatchError);
+  });
+
+  it("reads the slow-start note from i18n in both languages", async () => {
+    const { slowStartNoteText } = await import("./recording-ui");
+    expect(slowStartNoteText("es")).toBe(es.slowStartNote);
+    expect(slowStartNoteText("en")).toBe(en.slowStartNote);
+  });
+
+  it("labels every state from the i18n tables", async () => {
+    const { stateLabel: label } = await import("./recording-ui");
+    expect(label("idle", false, "es")).toBe(es.stateIdle);
+    expect(label("recording", false, "es")).toBe(es.stateRecording);
+    expect(label("paused", false, "es")).toBe(es.statePaused);
+    expect(label("error", false, "es")).toBe(es.stateError);
+    expect(label("idle", true, "es")).toBe(es.stateStarting);
+    expect(label("idle", false, "en")).toBe(en.stateIdle);
+    expect(label("recording", false, "en")).toBe(en.stateRecording);
+    expect(label("paused", false, "en")).toBe(en.statePaused);
+    expect(label("error", false, "en")).toBe(en.stateError);
+    expect(label("idle", true, "en")).toBe(en.stateStarting);
+  });
+
+  it("builds the interrupted label from the i18n template", async () => {
+    const { interruptedLabel: label } = await import("./recording-ui");
+    expect(label(56_235, "es")).toBe(es.interruptedRecovered.replace("{time}", "00:00:56"));
+    expect(label(56_235, "en")).toBe(en.interruptedRecovered.replace("{time}", "00:00:56"));
+  });
+
+  it("builds the low-space warning from the i18n template", async () => {
+    const { lowSpaceWarningText: text } = await import("./recording-ui");
+    expect(text(12, "es")).toBe(es.lowSpaceWarning.replace("{minutes}", "12"));
+    expect(text(12, "en")).toBe(en.lowSpaceWarning.replace("{minutes}", "12"));
+  });
+
+  it("reports the low-space stop from the i18n table", async () => {
+    const { stopReasonMessage: message } = await import("./recording-ui");
+    expect(message("low_space", "es")).toBe(es.lowSpaceStopped);
+    expect(message("low_space", "en")).toBe(en.lowSpaceStopped);
+  });
+});

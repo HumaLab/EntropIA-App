@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // saves one photo; on return ONE photo item per shot is created.
 // RED: `photo-burst` and the burst entry points do not exist yet.
 import { burstReturnRoute, burstShotsFromSession, createPhotoBurstItems } from "./photo-burst";
+import { friendlyBackendError } from "./errors";
 import { captureFirstPhotos } from "./first-capture";
 import { sessionCoordsList } from "./gps";
 import { formatLocalDateTime } from "./defaults";
@@ -282,5 +283,54 @@ describe("per-shot capture times (takenAt)", () => {
     expect(metas[0].date).toBe(formatLocalDateTime(new Date(1700000000000)));
     expect(metas[2].date).toBe(formatLocalDateTime(new Date(1700000060000)));
     expect(metas[0].date).not.toBe(metas[2].date);
+  });
+});
+
+/** T15 P2: the total-failure throw is i18n-routed (no literal Spanish). */
+describe("burst total failure message (T15 P2 i18n)", () => {
+  function failingDeps(appLang: "es" | "en") {
+    return {
+      now: () => new Date("2026-11-24T17:05:00"),
+      appLang,
+      loadDefaultsForm: async () => ({
+        name: "",
+        coverage: "",
+        language: "",
+        source: "",
+        rights: "",
+      }),
+      createItem: async (): Promise<{ id: string }> => {
+        throw new Error("db full");
+      },
+      registerFile: async () => undefined,
+      enqueueAutoCorrect: () => undefined,
+    };
+  }
+
+  it("rejects in Spanish when the app language is es", async () => {
+    await expect(
+      createPhotoBurstItems("batch-1", { paths: ["/a.jpg"] }, false, failingDeps("es")),
+    ).rejects.toThrow("No se pudo guardar la ráfaga");
+  });
+
+  it("rejects in English when the app language is en", async () => {
+    await expect(
+      createPhotoBurstItems("batch-1", { paths: ["/a.jpg"] }, false, failingDeps("en")),
+    ).rejects.toThrow("Could not save the burst");
+  });
+
+  it("both messages map through friendlyBackendError with no raw Error: prefix", async () => {
+    for (const appLang of ["es", "en"] as const) {
+      const failure = await createPhotoBurstItems(
+        "batch-1",
+        { paths: ["/a.jpg"] },
+        false,
+        failingDeps(appLang),
+      ).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      for (const lang of ["es", "en"] as const) {
+        expect(friendlyBackendError(failure, lang)).not.toMatch(/^Error:/);
+      }
+    }
   });
 });

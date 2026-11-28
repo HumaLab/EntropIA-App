@@ -11,6 +11,7 @@
  */
 
 import type { DocumentSession } from "./capture";
+import { stringsFor } from "./i18n";
 import {
   approxMeters,
   gpsNoticeForShot,
@@ -165,7 +166,9 @@ export async function createPhotoBurstItems(
     }
   }
   if (itemIds.length === 0 && shots.length > 0) {
-    throw new Error("No se pudo guardar la ráfaga");
+    // T15 P2 i18n: the failure message comes from the app language and is
+    // a known `errors.ts` message, so neither language shows raw `Error:`.
+    throw new Error(stringsFor(appLang).burstSaveError);
   }
   return { itemIds, failed, noFix, approxAccuracyM };
 }
