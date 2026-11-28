@@ -98,8 +98,11 @@ internal data class PendingResume(
  *
  * Lives in the app process, so both [RecordingService] (foreground state,
  * notification actions) and [CapturePlugin] (synchronous command results)
- * delegate to it. Every entry point is synchronized: the service runs on the
- * main thread while plugin commands arrive on background threads.
+ * delegate to it. Fast state transitions run under the monitor; every slow
+ * storage/file call (StatFs reads, ADTS truncation, session writes on the
+ * tick path) runs on the single recordingIo worker, with notification
+ * updates posted back to the main looper. The service runs on the main
+ * thread while plugin commands arrive on background threads.
  */
 internal object RecordingController {
   const val STATE_IDLE = "idle"
@@ -174,7 +177,7 @@ internal object RecordingController {
 
   private var recorder: MediaRecorder? = null
   private var wakeLock: PowerManager.WakeLock? = null
-  private var appContext: Context? = null
+  @Volatile private var appContext: Context? = null
   private var startRealtimeMs: Long = 0L
   private var pausedAccumMs: Long = 0L
   private var pauseStartMs: Long = 0L
@@ -182,27 +185,99 @@ internal object RecordingController {
   private var sessionStartedAt: Long = 0L
   private var lastCheckpointMs: Long = 0L
 
-  private const val CHECKPOINT_INTERVAL_MS = 10_000L
   /** T6 S5b B2 grace after a user resume: focus/silenced don't re-pause. */
   private const val RESUME_GRACE_MS = 4_000L
+
+  /**
+   * T15 S6 single background worker for the tick's storage/file IO
+   * (StatFs reads, low-space finalize, truncations, sidecar writes).
+   * The cadence stays on the main looper; every slow call runs here and
+   * notification updates post back to [tickHandler]. Single-threaded so
+   * checkpoints, truncations and session writes stay ordered.
+   */
+  private val recordingIo = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "RecordingIO").apply { isDaemon = true }
+  }
+  private val tickScheduler =
+    RecordingTickScheduler(recordingIo) { SystemClock.elapsedRealtime() }
 
   private val tickHandler = Handler(Looper.getMainLooper())
   private val tick = object : Runnable {
     override fun run() {
-      val ctx = appContext
-      if (ctx != null && (state == STATE_RECORDING || state == STATE_PAUSED)) {
-        // S5a L3: one StatFs read per tick, shared by the guard and the text.
-        val free = StorageStat.freeBytes(ctx.filesDir)
-        // S5a: low space stops here, through the clean user-stop path.
-        // It runs first so a low-space stop still fires while paused.
-        if (checkStorageAndStopIfLow(ctx, free)) return
-        // T6 S5b: a call auto-pauses; an ended call flips the banner text.
-        checkInterruption(ctx)
-        if (state != STATE_RECORDING && state != STATE_PAUSED) return
-        notify(ctx, buildNotification(ctx, free))
-        checkpointSession()
-        tickHandler.postDelayed(this, 1000)
+      val ctx = appContext ?: return
+      // Fast volatile reads only: the main thread never blocks here and
+      // never touches storage; the worker re-checks under the monitor.
+      if (state != STATE_RECORDING && state != STATE_PAUSED) return
+      if (tickScheduler.isStopping()) return
+      tickScheduler.requestTick(Runnable { doTickIo(ctx) })
+      // Cadence stays on the main looper; an in-flight worker tick drops
+      // the overlap instead of queueing behind a large truncation.
+      tickHandler.postDelayed(this, RecordingTick.INTERVAL_MS)
+    }
+  }
+
+  /**
+   * T15 S6 worker side of the tick (never the main thread): one StatFs
+   * read shared by the guard and the text, then either the ordered
+   * low-space stop or the interruption guard plus the notification and
+   * sidecar refresh. UI updates post back to the main looper.
+   */
+  private fun doTickIo(ctx: Context) {
+    val free = try {
+      StorageStat.freeBytes(ctx.filesDir)
+    } catch (_: Exception) {
+      Long.MAX_VALUE
+    }
+    val decision = synchronized(this) {
+      RecordingTick.decide(state, free, tickScheduler.isStopping())
+    }
+    if (decision == RecordingTick.Decision.STOP_LOW_SPACE) {
+      checkStorageAndStopIfLow(ctx, free)
+      return
+    }
+    if (decision != RecordingTick.Decision.REFRESH) return
+    synchronized(this) {
+      if (tickScheduler.isStopping()) return
+      if (state != STATE_RECORDING && state != STATE_PAUSED) return
+      checkInterruption(ctx)
+      if (state != STATE_RECORDING && state != STATE_PAUSED) return
+      val notification = try {
+        buildNotification(ctx, free)
+      } catch (_: Exception) {
+        return
       }
+      postNotify(ctx, notification, NOTIFICATION_ID)
+      checkpointSession()
+    }
+  }
+
+  /** Posts a notification update back to the main looper. */
+  private fun postNotify(context: Context, notification: Notification, id: Int = NOTIFICATION_ID) {
+    try {
+      tickHandler.post {
+        try {
+          notify(context, notification, id)
+        } catch (_: Exception) {
+        }
+      }
+    } catch (_: Exception) {
+      try {
+        notify(context, notification, id)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  /** Posts the sticky low-space note back to the main looper. */
+  private fun postNotifyLowSpace(context: Context) {
+    try {
+      tickHandler.post {
+        try {
+          notifyLowSpaceStopped(context)
+        } catch (_: Exception) {
+        }
+      }
+    } catch (_: Exception) {
     }
   }
 
@@ -351,22 +426,22 @@ internal object RecordingController {
    * S5a tick guard: when free space drops below [StorageGuard.STOP_MARGIN_BYTES],
    * stop cleanly through the user-stop path (valid ADTS file, finished session
    * with a `low_space` marker) and keep the reason sticky for status polls.
-   * Returns true when it stopped.
+   * Returns true when a stop was claimed.
    *
-   * L2: the scan/truncate runs on the main looper here, exactly like the
-   * existing user stop from the notification action (ACTION_STOP arrives on
-   * the main thread too); there is no worker/executor pattern for stops to
-   * reuse, so this keeps the same thread as a user stop.
+   * T15 S6: claims the ordered async stop and returns; the single worker
+   * finalizes (truncation included) off the caller's thread, so this never
+   * runs storage IO inline anymore.
    */
-  @Synchronized
   fun checkStorageAndStopIfLow(
     context: Context,
     freeBytes: Long = StorageStat.freeBytes(context.filesDir)
   ): Boolean {
-    if (state != STATE_RECORDING && state != STATE_PAUSED) return false
-    if (!StorageGuard.shouldStop(freeBytes)) return false
-    stop(context, null, StorageGuard.STOP_REASON_LOW_SPACE)
-    notifyLowSpaceStopped(context)
+    synchronized(this) {
+      if (!RecordingTickStopMachine.canClaimStop(state, tickScheduler.isStopping())) return false
+      if (!StorageGuard.shouldStop(freeBytes)) return false
+    }
+    if (!requestStopAsync(context, null, StorageGuard.STOP_REASON_LOW_SPACE)) return false
+    postNotifyLowSpace(context)
     return true
   }
 
@@ -376,7 +451,7 @@ internal object RecordingController {
     val current = path ?: return
     if (state != STATE_RECORDING && state != STATE_PAUSED) return
     val now = SystemClock.elapsedRealtime()
-    if (now - lastCheckpointMs < CHECKPOINT_INTERVAL_MS) return
+    if (!RecordingTick.shouldCheckpoint(now, lastCheckpointMs)) return
     lastCheckpointMs = now
     val sidecarState = if (state == STATE_PAUSED) {
       SessionStore.STATE_PAUSED
@@ -443,6 +518,12 @@ internal object RecordingController {
     resumeJoinMs: Long = 0L,
     inputDeviceId: String? = null
   ): String? {
+    // T15 S6: a claimed stop owns the finalize; starting now would race
+    // the truncation of the previous file, so refuse fast instead of
+    // interleaving.
+    if (tickScheduler.isStopping()) {
+      return "Se está cerrando la grabación; probá de nuevo en unos segundos"
+    }
     if (state == STATE_RECORDING || state == STATE_PAUSED || btStarting) {
       // T13 S5c: a resume ignored during the BT wait must never look like
       // success (null). Report the mic-connecting message so the service
@@ -714,6 +795,13 @@ internal object RecordingController {
    */
   @Synchronized
   fun pause(reason: String? = null): String? {
+    // T15 S6: while a stop owns the finalize the clock is already frozen;
+    // a new pause would race it, so refuse (an already-paused call stays
+    // idempotent).
+    if (tickScheduler.isStopping()) {
+      if (state == STATE_PAUSED) return null
+      return "No hay grabación activa"
+    }
     if (state == STATE_PAUSED) return null
     if (state != STATE_RECORDING) return "No hay grabación activa"
     return try {
@@ -732,7 +820,7 @@ internal object RecordingController {
         }
       }
       updateSessionState(SessionStore.STATE_PAUSED)
-      appContext?.let { notify(it, buildNotification(it)) }
+      appContext?.let { ctx -> postNotify(ctx, buildNotification(ctx)) }
       null
     } catch (e: Exception) {
       Logger.error("Recording pause failed: ${e.message}")
@@ -746,6 +834,13 @@ internal object RecordingController {
    */
   @Synchronized
   fun resume(): String? {
+    // T15 S6: a claimed stop owns the finalize; resuming now would race
+    // it, so refuse instead of interleaving (a recording call stays
+    // idempotent).
+    if (tickScheduler.isStopping()) {
+      if (state == STATE_RECORDING) return null
+      return "No hay grabación en pausa"
+    }
     if (state == STATE_RECORDING) return null
     if (state != STATE_PAUSED) return "No hay grabación en pausa"
     val ctx = appContext
@@ -779,7 +874,7 @@ internal object RecordingController {
       }
       resumeGraceUntilMs = SystemClock.elapsedRealtime() + RESUME_GRACE_MS
       updateSessionState(SessionStore.STATE_RECORDING)
-      appContext?.let { notify(it, buildNotification(it)) }
+      appContext?.let { ctx -> postNotify(ctx, buildNotification(ctx)) }
       tickHandler.removeCallbacks(tick)
       tickHandler.postDelayed(tick, 1000)
       null
@@ -801,83 +896,173 @@ internal object RecordingController {
    * and its complete frames are appended to the original file; the join
    * point ([PendingResume.joinMs]) is recorded in the sidecar as a «corte»
    * marker, and the temporary segment is deleted.
+   *
+   * T15 S6: claims the single stop gate, then finalizes in fast-monitored
+   * phases with the slow ADTS truncation/append outside the monitor, so a
+   * hundreds-of-MB finalize never blocks the main thread behind the lock.
+   * Service/tick callers prefer [requestStopAsync] to stay off the main
+   * looper; the plugin path calls this synchronously from its background
+   * thread. S6: the original is never re-encoded, only cut at the last
+   * complete ADTS frame (plus the pre-existing whole-frame resume join).
    */
-  @Synchronized
   fun stop(context: Context, service: Service?, stopReason: String? = null): StopOutcome {
-    // B2: cancel a BT SCO wait in flight (state is still idle, path is
-    // set). The background completion stands down via the generation
-    // check and records nothing.
-    if (btStarting) {
-      startGen++
-      btStarting = false
-      try {
-        clearBluetoothRoute(context)
-      } catch (_: Exception) {
-      }
-      activeInputId = null
-      ownScoActive = false
-      // R2: the foreground state was already claimed: tear the service
-      // down like the normal stop path when no instance travels along.
-      if (service == null) {
+    synchronized(this) {
+      // B2: cancel a BT SCO wait in flight (state is still idle, path is
+      // set). The background completion stands down via the generation
+      // check and records nothing.
+      if (btStarting) {
+        startGen++
+        btStarting = false
         try {
-          appContext?.let { ctx ->
-            ctx.stopService(Intent(ctx, RecordingService::class.java))
-          }
+          clearBluetoothRoute(context)
         } catch (_: Exception) {
         }
+        activeInputId = null
+        ownScoActive = false
+        // R2: the foreground state was already claimed: tear the service
+        // down like the normal stop path when no instance travels along.
+        if (service == null) {
+          try {
+            appContext?.let { ctx ->
+              ctx.stopService(Intent(ctx, RecordingService::class.java))
+            }
+          } catch (_: Exception) {
+          }
+        }
+        return StopOutcome(null, "No hay grabación activa")
       }
-      return StopOutcome(null, "No hay grabación activa")
+      // T15 S6 ordered gate: a stop already in flight dedupes here without
+      // replaying the previous file; anything else must be recording.
+      if (!RecordingTickStopMachine.canClaimStop(state, tickScheduler.isStopping())) {
+        // A repeated stop never replays the previous file.
+        return StopOutcome(null, "No hay grabación activa")
+      }
+      if (!tickScheduler.tryClaimStop()) {
+        return StopOutcome(null, "No hay grabación activa")
+      }
     }
-    if (state != STATE_RECORDING && state != STATE_PAUSED) {
-      // A repeated stop never replays the previous file.
-      return StopOutcome(null, "No hay grabación activa")
-    }
-    // Elapsed before tearing down: stop() freezes the clock.
-    val elapsed = elapsedMs()
-    val currentPath = path
-    val resume = pendingResume
-    var stopFailed = false
     try {
-      recorder?.stop()
-    } catch (e: RuntimeException) {
-      Logger.error("MediaRecorder.stop failed: ${e.message}")
-      stopFailed = true
-    } catch (e: Exception) {
-      Logger.error("Recording stop failed: ${e.message}")
-      stopFailed = true
+      return stopPhases(context, service, stopReason)
+    } finally {
+      tickScheduler.finishStop()
     }
-    stopLocked(context, service)
-    val resumeJoinMs = resume?.joinMs ?: 0L
-    // T6 S5b M1: marks reach the joined timeline before the reason clears
-    // (a low-space stop while interrupted-paused keeps working here).
-    val joinedMarks = sessionInterruptionMarks.map { it + resumeJoinMs }
-    pendingResume = null
-    // A normal stop clears a previous sticky reason; a space stop sets it.
-    lastStopReason = stopReason
-    // T6 S5b: stopping clears the interruption.
-    pauseReason = null
-    interruptionAtMs = null
-    interruptionActive = null
-    sessionInterruptionMarks.clear()
-    if (service == null) {
-      // Called without a service instance (e.g. from the plugin command):
-      // the recorder is already stopped above, so tear down the service
-      // instead of only cancelling the notification.
-      try {
-        context.stopService(Intent(context, RecordingService::class.java))
-      } catch (e: Exception) {
-        Logger.error("stopService failed: ${e.message}")
+  }
+
+  /**
+   * T15 S6 async stop for main-thread callers (tick, notification action,
+   * system destroy): claims the single stop gate synchronously (fast, never
+   * storage IO) and finalizes on the background worker. Returns true when
+   * the stop was claimed; the sticky low-space note (if any) is posted by
+   * the caller back on the main looper.
+   */
+  fun requestStopAsync(context: Context, service: Service?, stopReason: String? = null): Boolean {
+    synchronized(this) {
+      if (!RecordingTickStopMachine.canClaimStop(state, tickScheduler.isStopping())) {
+        return false
       }
+      if (!tickScheduler.tryClaimStop()) return false
     }
+    try {
+      recordingIo.execute {
+        try {
+          stopPhases(context, service, stopReason)
+        } catch (_: Exception) {
+        } finally {
+          tickScheduler.finishStop()
+        }
+      }
+    } catch (_: Exception) {
+      tickScheduler.finishStop()
+      return false
+    }
+    return true
+  }
+
+  /**
+   * T15 S6 stop finalize: fast snapshot under the monitor, slow ADTS
+   * truncation/append outside it, fast teardown plus session write under
+   * it again. The caller holds the stop gate. S6: files keep every
+   * complete frame; nothing is re-encoded.
+   */
+  private fun stopPhases(context: Context, service: Service?, stopReason: String?): StopOutcome {
+    // Phase A (monitor, fast, no storage IO): freeze the clock, stop and
+    // release the recorder, snapshot every path the finalize needs.
+    val elapsed: Long
+    val currentPath: String?
+    val resume: PendingResume?
+    val resumeJoinMs: Long
+    val joinedMarks: List<Long>
+    val startedAt: Long
+    val stopFailed: Boolean
+    synchronized(this) {
+      if (state != STATE_RECORDING && state != STATE_PAUSED) {
+        return StopOutcome(null, "No hay grabación activa")
+      }
+      // Elapsed before tearing down: stop() freezes the clock.
+      elapsed = elapsedMs()
+      currentPath = path
+      resume = pendingResume
+      var failed = false
+      try {
+        recorder?.stop()
+      } catch (e: RuntimeException) {
+        Logger.error("MediaRecorder.stop failed: ${e.message}")
+        failed = true
+      } catch (e: Exception) {
+        Logger.error("Recording stop failed: ${e.message}")
+        failed = true
+      }
+      releaseRecorderLocked()
+      resumeJoinMs = resume?.joinMs ?: 0L
+      // T6 S5b M1: marks reach the joined timeline before the reason clears
+      // (a low-space stop while interrupted-paused keeps working here).
+      joinedMarks = sessionInterruptionMarks.map { it + resumeJoinMs }
+      startedAt = sessionStartedAt
+      stopFailed = failed
+    }
+    // Phase B (no monitor): truncation/append may scan hundreds of MB on
+    // long interviews; it touches only the snapshotted paths while the
+    // gate refuses concurrent pause/resume/start/stop.
     if (currentPath == null) {
+      synchronized(this) {
+        finishStopTeardown(context, service, stopReason)
+      }
+      if (service == null) {
+        try {
+          context.stopService(Intent(context, RecordingService::class.java))
+        } catch (e: Exception) {
+          Logger.error("stopService failed: ${e.message}")
+        }
+      }
       return StopOutcome(null, stopErrorMessage(stopFailed, null, 0L))
     }
     if (resume != null && currentPath == resume.segmentPath) {
-      return finishResumeStop(currentPath, resume, elapsed, stopFailed, stopReason, joinedMarks)
+      val outcome = finishResumeStop(currentPath, resume, elapsed, stopFailed, stopReason, joinedMarks)
+      synchronized(this) {
+        finishStopTeardown(context, service, stopReason)
+      }
+      if (service == null) {
+        try {
+          context.stopService(Intent(context, RecordingService::class.java))
+        } catch (e: Exception) {
+          Logger.error("stopService failed: ${e.message}")
+        }
+      }
+      return outcome
     }
     val scan = AdtsRecovery.truncateFile(File(currentPath))
     if (scan.frames == 0) {
       deleteOutputAndSession(currentPath)
+      synchronized(this) {
+        finishStopTeardown(context, service, stopReason)
+      }
+      if (service == null) {
+        try {
+          context.stopService(Intent(context, RecordingService::class.java))
+        } catch (e: Exception) {
+          Logger.error("stopService failed: ${e.message}")
+        }
+      }
       val error = stopErrorMessage(stopFailed, null, 0L)
         ?: "No se pudo guardar la grabación: no quedó audio válido"
       return StopOutcome(null, error)
@@ -895,20 +1080,52 @@ internal object RecordingController {
     } else {
       emptyList()
     }
-    SessionStore.write(
-      RecordingSession(
-        path = currentPath,
-        startedAt = sessionStartedAt,
-        state = SessionStore.STATE_FINISHED,
-        elapsedMs = elapsed,
-        durationMs = scan.durationMs,
-        discardedBytes = scan.discardedBytes,
-        frames = scan.frames,
-        markers = stopMarkers,
-        interruptions = joinedMarks
+    // Phase C (monitor, fast): tear the service down and publish the
+    // finished session; no frame data changes here.
+    synchronized(this) {
+      finishStopTeardown(context, service, stopReason)
+      SessionStore.write(
+        RecordingSession(
+          path = currentPath,
+          startedAt = startedAt,
+          state = SessionStore.STATE_FINISHED,
+          elapsedMs = elapsed,
+          durationMs = scan.durationMs,
+          discardedBytes = scan.discardedBytes,
+          frames = scan.frames,
+          markers = stopMarkers,
+          interruptions = joinedMarks
+        )
       )
-    )
+    }
+    if (service == null) {
+      // Called without a service instance (e.g. from the plugin command):
+      // the recorder is already stopped above, so tear down the service
+      // instead of only cancelling the notification.
+      try {
+        context.stopService(Intent(context, RecordingService::class.java))
+      } catch (e: Exception) {
+        Logger.error("stopService failed: ${e.message}")
+      }
+    }
     return StopOutcome(finished, stopErrorMessage(stopFailed, currentPath, scan.durationMs))
+  }
+
+  /**
+   * Phase C shared teardown (callers hold the monitor): service state,
+   * pending resume and sticky reasons. The finished/interrupted session
+   * write itself stays with the caller so resume joins keep their marks.
+   */
+  private fun finishStopTeardown(context: Context, service: Service?, stopReason: String?) {
+    stopLocked(context, service)
+    pendingResume = null
+    // A normal stop clears a previous sticky reason; a space stop sets it.
+    lastStopReason = stopReason
+    // T6 S5b: stopping clears the interruption.
+    pauseReason = null
+    interruptionAtMs = null
+    interruptionActive = null
+    sessionInterruptionMarks.clear()
   }
 
   /** Joins a resumed segment into its original file after stopping. */
@@ -1046,11 +1263,22 @@ internal object RecordingController {
    * stop the recorder but keep the file for recovery, release the wake
    * lock, report the error in Spanish, update the notification and stop
    * the service. The next start clears the error.
+   *
+   * T15 S6: fast snapshot under the monitor, slow ADTS truncation outside
+   * it, fast session publish under it again, so a failing hundreds-of-MB
+   * file never freezes the main looper behind the lock. S6: only the
+   * ADTS truncation contract, never a re-encode.
    */
   private fun failAsync(service: Service, message: String) {
     val context = appContext ?: service.applicationContext
+    // Phase A (monitor, fast): freeze the failure, snapshot the file.
+    val failedPath: String?
+    val failedMarks: List<Long>
+    val failedStartedAt: Long
     synchronized(this) {
       if (state != STATE_RECORDING && state != STATE_PAUSED) return
+      // A claimed stop owns the finalize; the error listener stands down.
+      if (tickScheduler.isStopping()) return
       try {
         recorder?.stop()
       } catch (_: Exception) {
@@ -1081,31 +1309,54 @@ internal object RecordingController {
       // F1: capture the marks before clearing (a resumed segment shifts
       // onto the joined timeline, like stop()); the write below keeps
       // them for the «Continuar» flow.
-      val failedMarks = InterruptionDetector.snapshotInterruptionMarks(
+      failedMarks = InterruptionDetector.snapshotInterruptionMarks(
         sessionInterruptionMarks,
         pendingResume?.joinMs ?: 0L
       )
       sessionInterruptionMarks.clear()
       resumeGraceUntilMs = 0L
-      // The file is kept, truncated at the last complete frame right away,
-      // and the session is marked interrupted so the UI can offer «Continuar».
-      // `path` stays set for the status line.
-      val failedPath = path
+      // The file is kept for recovery; `path` stays set for the status.
+      failedPath = path
+      failedStartedAt = sessionStartedAt
+    }
+    // Phase B (no monitor): truncation may scan hundreds of MB; the state
+    // is already ERROR so concurrent stops dedupe and starts take a new
+    // path while this file finalizes.
+    var keptDurationMs = 0L
+    var keptFrames = 0
+    var keptDiscarded = 0L
+    var failedEmpty = false
+    if (failedPath != null) {
+      val scan = try {
+        AdtsRecovery.truncateFile(File(failedPath))
+      } catch (_: Exception) {
+        null
+      }
+      if (scan == null || scan.frames == 0) {
+        failedEmpty = true
+      } else {
+        keptDurationMs = scan.durationMs
+        keptFrames = scan.frames
+        keptDiscarded = scan.discardedBytes
+      }
+    }
+    // Phase C (monitor, fast): mark interrupted or clear the empty file.
+    var note: Notification? = null
+    synchronized(this) {
       if (failedPath != null) {
-        val scan = AdtsRecovery.truncateFile(File(failedPath))
-        if (scan.frames == 0) {
+        if (failedEmpty) {
           deleteOutputAndSession(failedPath)
           path = null
-        } else {
+        } else if (keptFrames > 0) {
           SessionStore.write(
             RecordingSession(
               path = failedPath,
-              startedAt = sessionStartedAt,
+              startedAt = failedStartedAt,
               state = SessionStore.STATE_INTERRUPTED,
               elapsedMs = elapsedMs(),
-              durationMs = scan.durationMs,
-              discardedBytes = scan.discardedBytes,
-              frames = scan.frames,
+              durationMs = keptDurationMs,
+              discardedBytes = keptDiscarded,
+              frames = keptFrames,
               interruptions = failedMarks
             )
           )
@@ -1113,10 +1364,14 @@ internal object RecordingController {
       }
       tickHandler.removeCallbacks(tick)
       try {
-        notify(context, buildNotification(context))
+        note = buildNotification(context)
       } catch (_: Exception) {
+        note = null
       }
     }
+    // Notification back on the main looper; service teardown off the
+    // monitor (binder calls, never storage IO).
+    note?.let { postNotify(context, it, NOTIFICATION_ID) }
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
@@ -1180,11 +1435,17 @@ internal object RecordingController {
     pausedAccumMs = 0L
     pauseStartMs = 0L
     if (service != null) {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
-      } else {
-        @Suppress("DEPRECATION")
-        service.stopForeground(true)
+      // T15 S6: the async stop may finalize after the service died; a dead
+      // service has no foreground to remove, so never let it break the
+      // teardown that already cleared the state above.
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+          service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } else {
+          @Suppress("DEPRECATION")
+          service.stopForeground(true)
+        }
+      } catch (_: Exception) {
       }
     } else {
       notificationManager(context).cancel(NOTIFICATION_ID)
@@ -1968,7 +2229,9 @@ class RecordingService : Service() {
         }
       }
       ACTION_STOP -> {
-        RecordingController.stop(this, this)
+        // T15 S6: the truncation of a long interview (hundreds of MB) runs
+        // on the worker; the main thread only claims the ordered stop here.
+        RecordingController.requestStopAsync(this, this)
         stopSelf()
       }
       else -> {
@@ -1980,11 +2243,12 @@ class RecordingService : Service() {
   }
 
   override fun onDestroy() {
-    // The system kills the service (task removed, resources): stop the
-    // recorder cleanly and keep the file, so a later recovery pass can
-    // truncate it at the last complete frame.
+    // The system kills the service (task removed, resources): claim the
+    // ordered stop and keep the file. T15 S6: the worker finalizes (and a
+    // later recovery pass truncates at the last complete frame) even as the
+    // service tears down, so no final flush is lost.
     try {
-      RecordingController.stop(this, this)
+      RecordingController.requestStopAsync(this, this)
     } finally {
       super.onDestroy()
     }
