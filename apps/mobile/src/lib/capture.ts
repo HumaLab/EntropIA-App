@@ -461,6 +461,12 @@ export interface AutoCorrectResult {
   /** B/D8 raw neural vote: max-class probability of that vote. */
   orientationNeuralProbability?: number | null;
   /**
+   * T5c/T9 A: scope of the orientation decision (`"full-frame"`
+   * when the rotation was decided on the whole unwarped frame with
+   * no quad; absent on the page path and on old natives.
+   */
+  orientationScope?: string | null;
+  /**
    * T5/T6 S5-S6/D8 corner provenance: `"classic+model-hull"` when
    * the hull of the classic and model quads applied, else `"none"`.
    */
@@ -473,6 +479,12 @@ export interface AutoCorrectResult {
   cornerModelConfidence?: number | null;
   /** T5/T6 S5-S6/D8 quad IoU(classic, model) the agreement gate read. */
   cornerAgreementIoU?: number | null;
+  /**
+   * T9 rescue/hull safety outset (% of the page diagonal) the native
+   * side applied (0 when no outset quad applied). Present exactly
+   * when the corner policy keys are; absent on old natives.
+   */
+  cornerOutsetPct?: number | null;
   /**
    * D6 step 3: the «Recorte automático» slider level (1..5) the native
    * side applied, plus the measured gates of that preset. Present only
@@ -551,12 +563,14 @@ export async function autoCorrectPhoto(
     orientationNeuralConsulted?: boolean | null;
     orientationNeuralRotation?: number | null;
     orientationNeuralProbability?: number | null;
+    orientationScope?: string | null;
     cornerSource?: string | null;
     cornerModelId?: string | null;
     cornerModelVersion?: string | null;
     cornerModelSha256?: string | null;
     cornerModelConfidence?: number | null;
     cornerAgreementIoU?: number | null;
+    cornerOutsetPct?: number | null;
     cornerConsulted?: boolean | null;
     cornerCandidateQuad?: EditQuad | null;
     cornerCandidateSource?: string | null;
@@ -591,12 +605,14 @@ export async function autoCorrectPhoto(
     orientationNeuralConsulted: raw?.orientationNeuralConsulted ?? null,
     orientationNeuralRotation: raw?.orientationNeuralRotation ?? null,
     orientationNeuralProbability: raw?.orientationNeuralProbability ?? null,
+    orientationScope: raw?.orientationScope ?? null,
     cornerSource: raw?.cornerSource ?? null,
     cornerModelId: raw?.cornerModelId ?? null,
     cornerModelVersion: raw?.cornerModelVersion ?? null,
     cornerModelSha256: raw?.cornerModelSha256 ?? null,
     cornerModelConfidence: raw?.cornerModelConfidence ?? null,
     cornerAgreementIoU: raw?.cornerAgreementIoU ?? null,
+    cornerOutsetPct: raw?.cornerOutsetPct ?? null,
     cornerConsulted: raw?.cornerConsulted ?? null,
     cornerCandidateQuad: raw?.cornerCandidateQuad ?? null,
     cornerCandidateSource: raw?.cornerCandidateSource ?? null,

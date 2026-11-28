@@ -46,6 +46,25 @@ sealed interface DownloadResult {
 }
 
 /**
+ * T15 P2: which outcome a finished `download_model` task reports.
+ * A finished install always wins: `cancel_model_download` only
+ * interrupts an in-flight download, so a cancel flag that landed
+ * after the last byte verified must not rewrite `installed` as
+ * `cancelled`. Any other outcome keeps the cancel flag's vote (a
+ * genuinely cancelled or failed download still reads that way).
+ * Pure (JVM-tested in `DownloadSettleTest`).
+ */
+fun settleDownloadOutcome(
+  outcome: DownloadResult,
+  cancelled: Boolean,
+  bytesDone: Long
+): DownloadResult {
+  if (outcome is DownloadResult.Installed) return outcome
+  if (cancelled) return DownloadResult.Cancelled(bytesDone)
+  return outcome
+}
+
+/**
  * T4 S4/S6 central model manager (pure JVM, no Android imports).
  *
  * Layout under [root] is `<id>/<version>/<name>`, with downloads staged
@@ -447,6 +466,15 @@ class ModelStore(
     // Only catalog ids: an id from the UI must never reach outside the root.
     if (catalog.none { it.id == id }) return false
     if (synchronized(inFlight) { id in inFlight }) return false
+    // T15 P2: drop the loaded ORT session first. `release` takes the
+    // engine lock, so an in-flight inference finishes before the files
+    // go away (instead of failing mid-load on deleted weights or
+    // keeping a stale session alive until the 60 s idle release). The
+    // Models screen then reports the real `{deleted}` outcome.
+    try {
+      OnnxEngine.release(id)
+    } catch (_: Throwable) {
+    }
     val dir = File(root, id)
     if (!dir.exists()) return false
     return dir.deleteRecursively()

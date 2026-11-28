@@ -420,6 +420,147 @@ const KNOWN: Record<string, Entry> = {
     en: "This model cannot be installed from a file yet.",
   },
   "Captura cancelada": { es: "Captura cancelada.", en: "Capture cancelled." },
+  // T15 P2 camera/photo native rejections (CapturePlugin `thumbnailPhoto`,
+  // `editPhoto`, `capturePhoto*`, `autoCorrect*` + `CameraXCaptureActivity`
+  // `fail` literals): each one used to surface as `Error: …`.
+  "No se pudo tomar la foto": {
+    es: "No se pudo tomar la foto.",
+    en: "Could not take the photo.",
+  },
+  "Cámara no lista": {
+    es: "Cámara no lista.",
+    en: "Camera not ready.",
+  },
+  "No se pudo iniciar la cámara": {
+    es: "No se pudo iniciar la cámara.",
+    en: "Could not start the camera.",
+  },
+  "No se pudo crear la carpeta de salida": {
+    es: "No se pudo crear la carpeta de salida.",
+    en: "Could not create the output folder.",
+  },
+  "Falta la carpeta de salida": {
+    es: "Falta la carpeta de salida.",
+    en: "Output folder is missing.",
+  },
+  "Falta la ruta de salida": {
+    es: "Falta la ruta de salida.",
+    en: "Output path is missing.",
+  },
+  "Permiso de cámara denegado": {
+    es: "Permiso de cámara denegado.",
+    en: "Camera permission denied.",
+  },
+  "No se capturó ninguna foto": {
+    es: "No se capturó ninguna foto.",
+    en: "No photo was captured.",
+  },
+  "No se capturó ninguna página": {
+    es: "No se capturó ninguna página.",
+    en: "No page was captured.",
+  },
+  "Falta la ruta de la foto": {
+    es: "Falta la ruta de la foto.",
+    en: "Photo path is missing.",
+  },
+  "No se encontró la foto": {
+    es: "No se encontró la foto.",
+    en: "Photo not found.",
+  },
+  "No se pudo leer la foto": {
+    es: "No se pudo leer la foto.",
+    en: "Could not read the photo.",
+  },
+  "No se pudo generar la miniatura": {
+    es: "No se pudo generar la miniatura.",
+    en: "Could not generate the thumbnail.",
+  },
+  "No se pudo editar la foto": {
+    es: "No se pudo editar la foto.",
+    en: "Could not edit the photo.",
+  },
+  "No se pudo guardar la edición": {
+    es: "No se pudo guardar la edición.",
+    en: "Could not save the edit.",
+  },
+  "El recorte no es válido": {
+    es: "El recorte no es válido.",
+    en: "The crop is not valid.",
+  },
+  "Parámetros no válidos": {
+    es: "Parámetros no válidos.",
+    en: "Invalid parameters.",
+  },
+  "No se pudo evaluar la curvatura": {
+    es: "No se pudo evaluar la curvatura.",
+    en: "Could not evaluate the curvature.",
+  },
+  "No se pudo sugerir las esquinas": {
+    es: "No se pudo sugerir las esquinas.",
+    en: "Could not suggest the corners.",
+  },
+  "No se pudo corregir automáticamente": {
+    es: "No se pudo corregir automáticamente.",
+    en: "Could not correct automatically.",
+  },
+  "No se pudo cancelar la corrección": {
+    es: "No se pudo cancelar la corrección.",
+    en: "Could not cancel the correction.",
+  },
+  // T15 P2 export share/save native rejections (SAF + FileProvider).
+  "No se encontró el paquete para compartir": {
+    es: "No se encontró el paquete para compartir.",
+    en: "Package not found for sharing.",
+  },
+  "No se pudo compartir el paquete": {
+    es: "No se pudo compartir el paquete.",
+    en: "Could not share the package.",
+  },
+  "No se encontró el paquete para guardar": {
+    es: "No se encontró el paquete para guardar.",
+    en: "Package not found for saving.",
+  },
+  "No se pudo guardar el paquete": {
+    es: "No se pudo guardar el paquete.",
+    en: "Could not save the package.",
+  },
+  "Guardado cancelado": {
+    es: "Guardado cancelado.",
+    en: "Save cancelled.",
+  },
+  "No se pudo abrir el destino elegido": {
+    es: "No se pudo abrir el destino elegido.",
+    en: "Could not open the chosen destination.",
+  },
+  // T15 P2 recording/location/plugin rejections.
+  "No se pudo leer el nivel de audio": {
+    es: "No se pudo leer el nivel de audio.",
+    en: "Could not read the audio level.",
+  },
+  "Permiso de Bluetooth denegado": {
+    es: "Permiso de Bluetooth denegado.",
+    en: "Bluetooth permission denied.",
+  },
+  "No se pudo listar los micrófonos": {
+    es: "No se pudo listar los micrófonos.",
+    en: "Could not list the microphones.",
+  },
+  "No se pudo listar las grabaciones": {
+    es: "No se pudo listar las grabaciones.",
+    en: "Could not list the recordings.",
+  },
+  "Falta la ruta de la grabación": {
+    es: "Falta la ruta de la grabación.",
+    en: "Recording path is missing.",
+  },
+  "No se pudo leer la ubicación": {
+    es: "No se pudo leer la ubicación.",
+    en: "Could not read the location.",
+  },
+  "No se pudo pedir el permiso de ubicación": {
+    es: "No se pudo pedir el permiso de ubicación.",
+    en: "Could not request the location permission.",
+  },
   // T15 P2 photo-burst total failure: thrown from `createPhotoBurstItems`
   // in the app language, mapped here so neither language shows raw `Error:`.
   "No se pudo guardar la ráfaga": {

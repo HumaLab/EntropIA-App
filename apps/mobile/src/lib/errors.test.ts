@@ -179,3 +179,82 @@ describe("burst save failure (T15 P2)", () => {
     );
   });
 });
+
+/**
+ * T15 P2: every native reject/error literal must map to friendly es/en
+ * text, or the UI shows `Error: …`. This fixture extracts the literals
+ * straight from the Kotlin sources (`invoke.reject`, `fail`,
+ * `EditFailure`, `error =` assignments, the `MODEL_ERR_*`/`DEWARP_ERR_*`
+ * constants and `emptyMessage` fallbacks) and fails on any unmapped
+ * one — when a native adds a literal, add its es/en entry in
+ * `./errors` beside it.
+ */
+const KOTLIN_LITERAL_PATTERNS = [
+  /invoke\.reject\(\s*(?:[A-Za-z0-9_.]+\s*\?:\s*)?"([^"$]+)"/g,
+  /\bfail\("([^"$]+)"/g,
+  /EditFailure\("([^"]+)"/g,
+  /error\s*=\s*"([^"]+)"/g,
+  /const val (?:MODEL_ERR_\w+|DEWARP_ERR_\w+|RESUME_BT_CONNECTING_ES)\s*=\s*"([^"]+)"/g,
+  /emptyMessage\s*=\s*"([^"]+)"/g,
+];
+
+function extractKotlinLiterals(source: string): string[] {
+  const found = new Set<string>();
+  for (const pattern of KOTLIN_LITERAL_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of source.matchAll(pattern)) {
+      let literal = match[1];
+      // Interpolated templates (`"Filtro no válido: $value"`): the
+      // static prefix is what `friendlyBackendError` maps (colon head).
+      if (literal.includes("$")) {
+        literal = literal.slice(0, literal.indexOf("$")).trim().replace(/:\s*$/, "");
+      }
+      // User-facing Spanish starts uppercase; technical constants
+      // (`"error"`, `"idle"`, …) never reach the UI as rejects.
+      if (/^[A-Z\u00C0-\u00D1\u00D3\u00D6\u00D9\u00DD\u00C1\u00C9\u00CD\u00D3\u00DA\u00D1]/.test(literal)) {
+        found.add(literal);
+      }
+    }
+  }
+  return [...found];
+}
+
+describe("native literal extraction (T15 P2)", () => {
+  it("maps every Kotlin reject/error literal in es+en", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const here = dirname(fileURLToPath(import.meta.url));
+    const kotlinRoot = join(
+      here,
+      "../../../../plugins/tauri-plugin-capture/android/src/main/java",
+    );
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".kt")) files.push(full);
+      }
+    };
+    walk(kotlinRoot);
+    expect(files.length).toBeGreaterThan(0);
+    const literals = new Set<string>();
+    for (const file of files) {
+      for (const literal of extractKotlinLiterals(readFileSync(file, "utf8"))) {
+        literals.add(literal);
+      }
+    }
+    expect(literals.size).toBeGreaterThan(0);
+    const unmapped: string[] = [];
+    for (const literal of [...literals].sort()) {
+      if (
+        friendlyBackendError(literal, "es").startsWith("Error:") ||
+        friendlyBackendError(literal, "en").startsWith("Error:")
+      ) {
+        unmapped.push(literal);
+      }
+    }
+    expect(unmapped).toEqual([]);
+  });
+});

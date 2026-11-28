@@ -841,8 +841,10 @@ object Thumbnails {
   fun make(src: File, cacheDir: File, maxDimension: Int = DEFAULT_MAX_DIMENSION): Thumb {
     if (!src.isFile || src.length() == 0L) throw ImageEdit.EditFailure("No se encontró la foto")
     val maxDim = maxDimension.coerceIn(64, 2048)
-    val dir = File(cacheDir, "thumbs").apply { mkdirs() }
-    val dest = File(dir, "${src.nameWithoutExtension}-$maxDim.jpg")
+    // T15 P2: one naming source with the invalidation helper, so a
+    // delete always finds what a write created.
+    val dir = ThumbCache.thumbsDir(cacheDir).apply { mkdirs() }
+    val dest = File(dir, ThumbCache.thumbNameFor(src.name, maxDim))
     if (dest.isFile && dest.lastModified() >= src.lastModified() && dest.length() > 0) {
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       BitmapFactory.decodeFile(dest.absolutePath, bounds)
@@ -872,6 +874,14 @@ object Thumbnails {
           if (!scaled.compress(Bitmap.CompressFormat.JPEG, 80, stream)) {
             throw ImageEdit.EditFailure("No se pudo generar la miniatura")
           }
+        }
+        // T15 P2: bound the cache at ~150 MB (mtime-LRU, orphans age
+        // out first). Already off the main thread: every caller runs
+        // `make` on a daemon thread; the pass is one listing + lengths
+        // with an early-out under the cap.
+        try {
+          ThumbCache.evictIfNeeded(cacheDir)
+        } catch (_: Exception) {
         }
         return Thumb(dest, scaled.width, scaled.height)
       } finally {

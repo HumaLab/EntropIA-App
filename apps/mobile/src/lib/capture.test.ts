@@ -1,0 +1,110 @@
+/**
+ * T15 P2: `autoCorrectPhoto` must thread every provenance field the
+ * native side sends — Kotlin puts both `orientationScope` and
+ * `cornerOutsetPct`, Rust carries both, but the TS mapper used to
+ * drop them, so `edit_state` provenance lost them.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+import { autoCorrectPhoto } from "./capture";
+import { withCornerProvenance, withOrientationProvenance } from "./auto-correct";
+import { emptyEditParams, serializeEditParams } from "./edit-params";
+
+beforeEach(() => {
+  invokeMock.mockReset();
+});
+
+function nativeResult() {
+  return {
+    quad: null,
+    straightenDegrees: 0,
+    crop: null,
+    confidence: 0.85,
+    rotationDegrees: 180,
+    orientationConfidence: 0.28,
+    orientationSource: "neural",
+    orientationModelId: "pp-lcnet-doc-ori",
+    orientationModelVersion: "7330ab7",
+    orientationModelSha256: "af9a",
+    orientationProbability: 0.93,
+    orientationNeuralConsulted: true,
+    orientationNeuralRotation: 180,
+    orientationNeuralProbability: 0.93,
+    // T15 P2: the two fields the mapper dropped.
+    orientationScope: "full-frame",
+    cornerSource: "model-rescue",
+    cornerModelId: "docquadnet-256",
+    cornerModelVersion: "a72a7cf",
+    cornerModelSha256: "f0f2",
+    cornerModelConfidence: 0.85,
+    cornerAgreementIoU: null,
+    cornerConsulted: true,
+    cornerOutsetPct: 1,
+    cornerPolicyLevel: 3,
+    cornerPolicyAgreementIou: 0.8,
+    cornerPolicyModelConfidence: 0.5,
+    cornerPolicyHighAgreementIou: null,
+    cornerPolicyRescueConfidence: 0.8,
+    cornerPolicyRescueOutsetPct: 1,
+    cornerPolicyHullOutsetPct: 2.4,
+    cornerCandidateQuad: null,
+    cornerCandidateSource: null,
+    cornerCandidateConfidence: null,
+  };
+}
+
+describe("autoCorrectPhoto provenance threading (T15 P2)", () => {
+  it("preserves orientationScope and cornerOutsetPct from the native result", async () => {
+    invokeMock.mockResolvedValue(nativeResult());
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    expect(result.orientationScope).toBe("full-frame");
+    expect(result.cornerOutsetPct).toBe(1);
+  });
+
+  it("defaults both to null on older natives that omit them", async () => {
+    const legacy = nativeResult();
+    delete (legacy as Record<string, unknown>).orientationScope;
+    delete (legacy as Record<string, unknown>).cornerOutsetPct;
+    invokeMock.mockResolvedValue(legacy);
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    expect(result.orientationScope).toBeNull();
+    expect(result.cornerOutsetPct).toBeNull();
+  });
+
+  it("feeds both into the edit_state processing provenance end to end", async () => {
+    invokeMock.mockResolvedValue(nativeResult());
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    const paramsJson = serializeEditParams(emptyEditParams());
+    const stored = JSON.parse(
+      withCornerProvenance(withOrientationProvenance(paramsJson, result), result),
+    ) as {
+      processing: {
+        orientation: { scope?: string };
+        corners: { outset?: number };
+      };
+    };
+    expect(stored.processing.orientation.scope).toBe("full-frame");
+    expect(stored.processing.corners.outset).toBe(1);
+  });
+
+  it("keeps mapping every other provenance field (no regressions)", async () => {
+    invokeMock.mockResolvedValue(nativeResult());
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    expect(result.orientationSource).toBe("neural");
+    expect(result.orientationModelId).toBe("pp-lcnet-doc-ori");
+    expect(result.orientationProbability).toBe(0.93);
+    expect(result.orientationNeuralConsulted).toBe(true);
+    expect(result.cornerSource).toBe("model-rescue");
+    expect(result.cornerModelConfidence).toBe(0.85);
+    expect(result.cornerConsulted).toBe(true);
+    expect(result.cornerPolicyLevel).toBe(3);
+    expect(result.rotationDegrees).toBe(180);
+  });
+});

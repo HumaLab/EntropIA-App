@@ -17,6 +17,12 @@ pub struct RecordingStatus {
     pub state: RecordingState,
     #[serde(default)]
     pub path: Option<String>,
+    /// T15 P2: path of the original file being resumed (`None` when
+    /// this session is not a resume or on older natives). Kotlin
+    /// `getStatus` puts it and `capture.ts` declares it; the Rust
+    /// bridge carries it so the UI can show the resume source.
+    #[serde(default)]
+    pub resume_original_path: Option<String>,
     pub elapsed_ms: u64,
     pub size_bytes: u64,
     /// Human-readable failure reason, present only when `state` is `Error`.
@@ -558,10 +564,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_carries_resume_original_path_from_kotlin() {
+        // T15 P2: Kotlin `getStatus` puts `resumeOriginalPath` and
+        // `capture.ts` declares it; the Rust bridge used to drop it.
+        let status: RecordingStatus = serde_json::from_str(
+            r#"{"state":"paused","elapsedMs":1000,"sizeBytes":16000,"resumeOriginalPath":"/data/data/com.entropia.app/files/recordings/orig.aac"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            status.resume_original_path.as_deref(),
+            Some("/data/data/com.entropia.app/files/recordings/orig.aac")
+        );
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            value["resumeOriginalPath"],
+            "/data/data/com.entropia.app/files/recordings/orig.aac"
+        );
+        // Older natives omit it: None, never a fabricated path.
+        let legacy: RecordingStatus =
+            serde_json::from_str(r#"{"state":"recording","elapsedMs":1000,"sizeBytes":16000}"#)
+                .unwrap();
+        assert_eq!(legacy.resume_original_path, None);
+    }
+
+    #[test]
     fn status_round_trips_through_camel_case_json() {
         let status = RecordingStatus {
             state: RecordingState::Paused,
             path: Some("/data/data/com.entropia.app/files/recordings/x.aac".to_string()),
+            resume_original_path: None,
             elapsed_ms: 3_661_000,
             size_bytes: 58_720,
             error: None,

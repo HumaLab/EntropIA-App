@@ -1013,7 +1013,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     pendingPhotoFile = null
     try {
       if (result.resultCode != Activity.RESULT_OK || path == null) {
-        if (path != null) try { File(path).delete() } catch (_: Exception) {}
+        if (path != null) {
+          try { File(path).delete() } catch (_: Exception) {}
+          // T15 P2: a discarded capture keeps no preview behind.
+          try { ThumbCache.invalidate(activity.cacheDir, File(path).name) } catch (_: Exception) {}
+        }
         val err = result.data?.getStringExtra(CameraXCaptureActivity.EXTRA_ERROR)
         invoke.reject(err ?: "Captura cancelada")
         return
@@ -1021,6 +1025,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       val file = File(path)
       if (!file.exists() || file.length() == 0L) {
         try { file.delete() } catch (_: Exception) {}
+        // T15 P2: a discarded capture keeps no preview behind.
+        try { ThumbCache.invalidate(activity.cacheDir, file.name) } catch (_: Exception) {}
         invoke.reject("No se pudo tomar la foto")
         return
       }
@@ -1170,6 +1176,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           val dewarper = neuralDewarpModel(editMlMode)
           if (dewarper == null) {
             try { dest.delete() } catch (_: Exception) { }
+            // T15 P2: a discarded derived file keeps no preview behind.
+            try { ThumbCache.invalidate(activity.cacheDir, dest.name) } catch (_: Exception) { }
             // R3-02: name the blocking gate (Advanced mode off vs the
             // model missing) so the editor offers the right recovery.
             invoke.reject(dewarpUnavailableError(editMlMode))
@@ -1178,6 +1186,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           val flat = flattenDerived(dest, dewarper, quality)
           if (flat == null) {
             try { dest.delete() } catch (_: Exception) { }
+            // T15 P2: a discarded derived file keeps no preview behind.
+            try { ThumbCache.invalidate(activity.cacheDir, dest.name) } catch (_: Exception) { }
             invoke.reject(DEWARP_ERR_FAILED)
             return@Thread
           }
@@ -2352,21 +2362,30 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           },
           job.cancel
         )
-        if (Thread.currentThread().isInterrupted || job.cancel.get()) {
+        // T15 P2: settle through the finished outcome first — a
+        // finished install wins over a late cancel (the flag may land
+        // after the last byte verified; cancelling an
+        // already-installed model must not report `cancelled`).
+        val settled = app.tauri.capture.ml.settleDownloadOutcome(
+          outcome,
+          Thread.currentThread().isInterrupted || job.cancel.get(),
+          job.bytesDone
+        )
+        if (settled is app.tauri.capture.ml.DownloadResult.Cancelled) {
           val ret = JSObject()
           ret.put("status", "cancelled")
-          ret.put("bytesDone", job.bytesDone)
+          ret.put("bytesDone", settled.bytesDone)
           invoke.resolve(ret)
           return@Runnable
         }
-        val resolved = when (outcome) {
+        val resolved = when (settled) {
           is app.tauri.capture.ml.DownloadResult.Failed -> {
             val ret = JSObject()
             ret.put("status", "failed")
-            ret.put("reason", readableDownloadFailure(outcome.reason))
+            ret.put("reason", readableDownloadFailure(settled.reason))
             ret
           }
-          else -> downloadOutcomeJson(outcome)
+          else -> downloadOutcomeJson(settled)
         }
         invoke.resolve(resolved)
       } catch (e: Exception) {
