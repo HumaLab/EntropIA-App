@@ -47,11 +47,15 @@
   } from "./lib/auto-correct";
   import { isCancelled } from "./lib/items";
   import { LIST_THUMB_MAX_DIMENSION } from "./lib/photo-viewer-math";
+  import { isPreviewableType } from "./lib/item-thumbs";
   import {
-    documentCoverRelPath,
-    isPreviewableType,
-    photoThumbRelPath,
-  } from "./lib/item-thumbs";
+    BATCH_DETAIL_CONCURRENCY,
+    buildPageCounts,
+    fetchBatchDetails,
+    mapSettledWithConcurrency,
+    selectBatchThumbRelPath,
+    type BatchDetailLike,
+  } from "./lib/batch-load";
   import {
     addPage,
     registerFile,
@@ -191,17 +195,19 @@
       if (token !== loadToken) return;
       batchDetail = selectBatchSummary(summaries, batchId);
       items = rows;
-      void loadBatchThumbs(rows);
       bulkNotice = parseBulkNotice(noticeRaw);
-      const documents = rows.filter((item) => item.itemType === "document");
-      const counts = await Promise.all(
-        documents.map(async (item) => {
-          const detail = await getItem(item.id);
-          return [item.id, detail.pages.length] as const;
-        }),
-      );
+      // T15 P2 single pass: one getItem per previewable row, reused for
+      // the document page counts and the row thumbnails. Per-row
+      // failures settle to null (placeholder kept) with bounded
+      // concurrency instead of failing the whole batch.
+      const needed = rows.filter((row) => isPreviewableType(row.itemType));
+      const details = await fetchBatchDetails(needed, getItem);
       if (token !== loadToken) return;
-      pageCounts = Object.fromEntries(counts);
+      pageCounts = buildPageCounts(rows, details);
+      if (token !== loadToken) return;
+      thumbsToken += 1;
+      const thumbsMine = thumbsToken;
+      void fillBatchThumbs(rows, details, thumbsMine);
     } catch (error) {
       if (token !== loadToken) return;
       batchError = message(error);
@@ -211,40 +217,46 @@
   }
 
   /**
-   * Batch-row thumbnails: for every photo/document row, resolve which
-   * stored file feeds the cached 512 px thumbnail (edited when present,
-   * else the original; documents use the first page with files) and
-   * convert it to an object URL. Lazy and best-effort per row: rows keep
-   * the type icon until their image arrives, and keep it on any error
-   * (no bridge in `vite dev`, missing file). Interviews keep the icon.
+   * Batch-row thumbnails from the SAME shared details the page counts
+   * use (no second getItem per row). Best-effort per row with bounded
+   * concurrency: rows keep the type icon until their image arrives, and
+   * keep it on any error (no bridge in `vite dev`, missing file).
+   * Interviews keep the icon. `token` drops fills from a stale batch.
    */
-  async function loadBatchThumbs(rows: ItemSummary[]): Promise<void> {
-    const token = ++thumbsToken;
-    await Promise.all(
-      rows.map(async (row) => {
-        if (token !== thumbsToken) return;
-        if (!isPreviewableType(row.itemType)) return;
-        if (batchThumbs[row.id] || batchThumbFailed[row.id]) return;
+  async function fillBatchThumbs(
+    rows: ItemSummary[],
+    details: ReadonlyMap<string, BatchDetailLike | null>,
+    token: number,
+  ): Promise<void> {
+    const pending = rows.filter((row) => {
+      if (!isPreviewableType(row.itemType)) return false;
+      if (batchThumbs[row.id] || batchThumbFailed[row.id]) return false;
+      return selectBatchThumbRelPath(row, details.get(row.id) ?? null) !== null;
+    });
+    const settled = await mapSettledWithConcurrency(
+      pending,
+      BATCH_DETAIL_CONCURRENCY,
+      async (row) => {
         try {
-          const detail = await getItem(row.id);
-          if (token !== thumbsToken) return;
-          const relPath =
-            row.itemType === "photo"
-              ? photoThumbRelPath(detail.files)
-              : documentCoverRelPath(detail.pages);
-          if (!relPath) {
-            batchThumbFailed = { ...batchThumbFailed, [row.id]: true };
-            return;
-          }
+          const relPath = selectBatchThumbRelPath(row, details.get(row.id) ?? null);
+          if (!relPath) return { id: row.id, path: null as string | null };
           const info = await thumbnailPhoto(relPath, LIST_THUMB_MAX_DIMENSION);
-          if (token !== thumbsToken) return;
-          batchThumbs = { ...batchThumbs, [row.id]: convertFileSrc(info.path) };
+          return { id: row.id, path: convertFileSrc(info.path) as string | null };
         } catch {
-          if (token !== thumbsToken) return;
-          batchThumbFailed = { ...batchThumbFailed, [row.id]: true };
+          return { id: row.id, path: null as string | null };
         }
-      }),
+      },
     );
+    for (const entry of settled) {
+      if (token !== thumbsToken) return;
+      if (entry.status !== "fulfilled" || !entry.value.path) {
+        if (entry.status === "fulfilled") {
+          batchThumbFailed = { ...batchThumbFailed, [entry.value.id]: true };
+        }
+        continue;
+      }
+      batchThumbs = { ...batchThumbs, [entry.value.id]: entry.value.path };
+    }
   }
 
   async function dismissBulkNotice(batchId: string): Promise<void> {
@@ -317,21 +329,15 @@
       if (route.screen !== "batch" || route.batchId !== batchId) return;
       batchDetail = selectBatchSummary(summaries, batchId);
       items = rows;
-      void loadBatchThumbs(rows);
-      const documents = rows.filter((item) => item.itemType === "document");
-      const counts = await Promise.all(
-        documents.map(async (item) => {
-          try {
-            const detail = await getItem(item.id);
-            return [item.id, detail.pages.length] as const;
-          } catch {
-            return [item.id, pageCounts[item.id] ?? 0] as const;
-          }
-        }),
-      );
+      // T15 P2: the same single pass as loadBatch — one getItem per
+      // previewable row, per-row failures keep the old count/placeholder.
+      const needed = rows.filter((row) => isPreviewableType(row.itemType));
+      const details = await fetchBatchDetails(needed, getItem);
       if (token !== silentToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
-      pageCounts = Object.fromEntries(counts);
+      pageCounts = buildPageCounts(rows, details, pageCounts);
+      thumbsToken += 1;
+      void fillBatchThumbs(rows, details, thumbsToken);
     } catch {
       // Background refresh keeps the old list.
     }

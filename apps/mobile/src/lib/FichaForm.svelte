@@ -12,6 +12,12 @@
     type FichaInput,
     type ItemType,
   } from "./ficha";
+  import {
+    areParticipantsDirty,
+    isDraftDirty,
+    mergeTouchedIntoStored,
+    shouldResetDraft,
+  } from "./ficha-draft";
   import { validateParticipants, type ParticipantRow } from "./interview";
   import { getSetting, updateFicha, type ItemDetail } from "./store";
 
@@ -73,6 +79,15 @@
 
   let values = $state<Record<string, string>>(initialValues());
   let participants = $state<ParticipantRow[]>(initialParticipants());
+  // T15 P1 baseline: what the draft opened with. A revision-only
+  // refresh (auto-correct files bump the revision) must not wipe a
+  // dirty draft; the save later overlays only touched fields onto the
+  // fresh stored metadata. Plain snapshots (never shared refs:
+  // `bind:value` mutates `values` in place); the refresh effect below
+  // takes the first snapshot, so no reactive state is read here.
+  let baselineValues: Record<string, string> | null = null;
+  let baselineParticipants: ParticipantRow[] | null = null;
+  let baselineId: string | null = null;
   let saving = $state(false);
   let error = $state<string | null>(null);
   let saved = $state(false);
@@ -81,11 +96,33 @@
   const marked: string[] = $derived(parseProvisionalFields(item.provisionalFields));
   let confirmed = $state<string[]>([]);
 
-  // Refresh when another screen saves the same item.
+  // Refresh when the item changes: always on an item switch, otherwise
+  // only when the form is clean. A dirty draft survives a revision-only
+  // refresh (auto-correct files) so typing is never discarded; the save
+  // merges only touched fields onto the fresh stored metadata.
   $effect(() => {
+    const nextId = item.id;
     void item.revision;
-    values = initialValues();
-    participants = initialParticipants();
+    const snapValues = baselineValues;
+    const snapParts = baselineParticipants;
+    const snapId = baselineId;
+    if (snapValues !== null && snapParts !== null && snapId !== null) {
+      const dirty = isDraftDirty(
+        snapValues,
+        values,
+        snapParts,
+        participants,
+        confirmed,
+      );
+      if (!shouldResetDraft(snapId, nextId, dirty)) return;
+    }
+    const freshValues = initialValues();
+    const freshParticipants = initialParticipants();
+    values = freshValues;
+    participants = freshParticipants;
+    baselineValues = { ...freshValues };
+    baselineParticipants = freshParticipants.map((row) => ({ ...row }));
+    baselineId = nextId;
     confirmed = [];
   });
 
@@ -123,7 +160,18 @@
       } catch {
         defaults = {};
       }
-      const merged = applyFichaDefaults({ ...values }, defaults, itemType);
+      // Overlay only touched fields onto the FRESH stored metadata:
+      // a newer stored field the user never touched survives the save.
+      const storedMetadata =
+        typeof item.metadata === "object" && item.metadata !== null
+          ? (item.metadata as Record<string, unknown>)
+          : {};
+      const overlay = mergeTouchedIntoStored(
+        storedMetadata,
+        baselineValues ?? {},
+        { ...values },
+      );
+      const merged = applyFichaDefaults(overlay, defaults, itemType);
       const problems = validateFicha(merged as FichaInput, itemType);
       if (problems.length > 0) {
         error = errorMessage(problems);
@@ -131,16 +179,20 @@
       }
       let participantsJson: string | undefined;
       if (itemType === "interview") {
-        const rows = participants.map((row) => ({
-          name: row.name.trim(),
-          role: row.role,
-        }));
-        const participantProblems = validateParticipants(rows);
-        if (participantProblems.length > 0) {
-          error = participantErrorMessage(participantProblems) ?? s.fichaTooLong;
-          return;
+        // Untouched participants are omitted so a newer stored list
+        // survives; only a touched list is sent (whole-list replace).
+        if (areParticipantsDirty(baselineParticipants ?? [], participants)) {
+          const rows = participants.map((row) => ({
+            name: row.name.trim(),
+            role: row.role,
+          }));
+          const participantProblems = validateParticipants(rows);
+          if (participantProblems.length > 0) {
+            error = participantErrorMessage(participantProblems) ?? s.fichaTooLong;
+            return;
+          }
+          participantsJson = JSON.stringify(rows);
         }
-        participantsJson = JSON.stringify(rows);
       }
       const { metadata } = normalizeFicha(merged, itemType);
       // Editing a marked field clears its mark; «Confirmar» without
@@ -154,6 +206,11 @@
         participantsJson,
         clearList,
       );
+      // The draft now matches what is stored: re-baseline so the next
+      // revision-only refresh still resets cleanly and the next save
+      // diffs only newer touches.
+      baselineValues = { ...values };
+      baselineParticipants = participants.map((row) => ({ ...row }));
       confirmed = [];
       saved = true;
       onSaved(detail);
