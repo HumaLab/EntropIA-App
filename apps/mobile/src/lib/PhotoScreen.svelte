@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { capturePhoto, previewPhoto } from "./capture";
   import type { EditFilter } from "./image-edit";
@@ -26,14 +27,18 @@
   } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
-  import { hashFor, itemRoute } from "./router";
+  import { batchHash, hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
   import { photoSiblingIds } from "./item-thumbs";
   import {
     missingPreviewRelPaths,
     neighborPreloadIds,
+    nextThumbsLoad,
+    pendingNeighborPreloads,
     resolveHeroSrc,
     resolveViewerSrc,
+    shouldEndThumbsLoading,
+    type ThumbsLoad,
   } from "./photo-viewer-nav";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
@@ -58,6 +63,13 @@
 
   let thumbs = $state<Record<string, string>>({});
   let thumbsLoading = $state(false);
+  /** Latest started thumbnail load: only it may settle the spinner.
+   * A stale item load (or an earlier same-item overlap) never clears
+   * — or sticks — `thumbsLoading`. */
+  let thumbsLatest: ThumbsLoad | null = null;
+  /** Known neighbor file lists so a thumbs merge never refetches them
+   * via `getItem` (plain map: never reactive, never tracked). */
+  let neighborFilesKnown: Record<string, readonly string[]> = {};
   /** Hero image URL, owned by the item it was resolved for: the SAME
    * item's original survives the auto-correct reload gap (edited file
    * with a new relPath whose preview has not landed yet), but
@@ -124,7 +136,10 @@
    * re-requested, so an auto-correct only fetches the new edited file.
    * Screen-size (~2048 px) native previews, same as before. */
   async function fetchPreviewsFor(relPaths: readonly string[]): Promise<void> {
-    const missing = relPaths.filter((relPath) => !thumbs[relPath]);
+    // Read outside tracking: callers run inside a `$effect` whose
+    // synchronous reads would otherwise resubscribe on every merge.
+    const known = untrack(() => thumbs);
+    const missing = relPaths.filter((relPath) => !known[relPath]);
     if (missing.length === 0) return;
     const results = await Promise.all(
       missing.map(async (relPath) => {
@@ -144,30 +159,45 @@
     if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
   }
 
-  /** Screen-size (~2048 px) native previews for the open photo. Only
-   * the loading flag is scoped to the current item: a stale response
-   * never clears the new item's spinner. */
+  /** Screen-size (~2048 px) native previews for the open photo. The
+   * per-load token scopes the spinner: rapid navigation to a fully
+   * cached item settles via its own empty load, and two overlapping
+   * same-item loads settle only when the latest lands. */
   async function loadThumbs(): Promise<void> {
-    const targetId = item.id;
-    const wanted = missingPreviewRelPaths([...item.files], thumbs);
-    if (wanted.length === 0) return;
+    const completing = nextThumbsLoad(thumbsLatest, item.id);
+    thumbsLatest = completing;
+    const snapshot = untrack(() => thumbs);
+    const wanted = missingPreviewRelPaths([...item.files], snapshot);
+    if (wanted.length === 0) {
+      if (shouldEndThumbsLoading(thumbsLatest, completing, item.id)) {
+        thumbsLoading = false;
+      }
+      return;
+    }
     thumbsLoading = true;
     try {
       await fetchPreviewsFor(wanted);
     } finally {
-      if (item.id === targetId) thumbsLoading = false;
+      if (shouldEndThumbsLoading(thumbsLatest, completing, item.id)) {
+        thumbsLoading = false;
+      }
     }
   }
 
   /** Preload the immediate neighbors' previews (at most prev+next) so
    * sibling navigation is instant. Best-effort and light: only items
    * adjacent in batch order, same ~2048 px previews, merged into the
-   * shared map, failures logged and ignored. */
+   * shared map, failures logged and ignored. Missing relPaths are
+   * decided BEFORE `getItem` from the known file lists, so a thumbs
+   * merge never refetches an already-cached neighbor. */
   async function preloadNeighbors(): Promise<void> {
     const ids = neighborPreloadIds(siblingPhotoIds, item.id);
-    for (const id of ids) {
+    const snapshot = untrack(() => thumbs);
+    const pending = pendingNeighborPreloads(ids, neighborFilesKnown, snapshot);
+    for (const id of pending) {
       try {
         const detail = await getItem(id);
+        neighborFilesKnown[id] = detail.files.map((file) => file.relPath);
         await fetchPreviewsFor(
           missingPreviewRelPaths([...detail.files], thumbs),
         );
@@ -554,9 +584,12 @@
       <MoveItemSheet
         itemId={item.id}
         currentBatchId={item.batchId}
-        onMoved={() => {
+        onMoved={(targetBatchId) => {
           moveOpen = false;
-          void refresh();
+          // Point back at the NEW batch immediately instead of
+          // waiting for the silent item refresh (the old back link
+          // kept the previous batch until the reload landed).
+          window.location.hash = batchHash(targetBatchId);
         }}
         onClosed={() => (moveOpen = false)}
       />

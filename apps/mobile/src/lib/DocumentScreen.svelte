@@ -4,6 +4,12 @@
   import type { EditFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import { neighborId, neighbors } from "./swipe-nav";
+  import {
+    closedPageMenuAfterRetake,
+    dropPageParams,
+    resolveDocViewerSrc,
+  } from "./doc-viewer-nav";
+  import { batchHash } from "./router";
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
@@ -69,7 +75,9 @@
   /** R9b: one open per-page «Más» menu at a time (mirrors the batch
    * row overflow): the row itself stays clean, every action is labeled. */
   let openMenuPageId = $state<string | null>(null);
-  let viewer = $state<{ src: string; alt: string; pageId: string } | null>(null);
+  let viewer = $state<{ src: string | null; alt: string; pageId: string } | null>(
+    null,
+  );
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -83,32 +91,62 @@
   const viewerNeighbors = $derived(neighbors(pageIds(), viewer?.pageId ?? ""));
   const editingNeighbors = $derived(neighbors(pageIds(), editingPageId ?? ""));
 
-  /** Fresh viewer target for a page (edited preview when ready, else
-   * the original so a swipe never lands on an empty viewer while the
-   * edited preview loads). */
-  function viewerTarget(
-    pageId: string,
-  ): { src: string; alt: string; pageId: string } | null {
+  /** Viewer label for a page (badges come from the file roles, so the
+   * alt text is available even while its preview still loads). */
+  function viewerAlt(pageId: string): string {
     const index = item.pages.findIndex((page) => page.pageId === pageId);
-    if (index < 0) return null;
-    const page = item.pages[index];
-    const edited = page.files.find((file) => file.role === "edited");
-    const url = resolveHeroPreviewUrl(page.files, thumbs, null);
-    if (!url) return null;
-    return {
-      src: url,
-      alt: `${pageLabel(index, item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`,
-      pageId,
-    };
+    const page = index >= 0 ? item.pages[index] : undefined;
+    const edited = page?.files.some((file) => file.role === "edited") ?? false;
+    return `${pageLabel(Math.max(0, index), item.pages.length, lang)} (${edited ? s.editedBadge : s.originalBadge})`;
   }
 
-  /** Viewer swipe: hop to the previous/next page, staying open. */
+  /** Fetch the cached-missing previews for one page and merge them.
+   * Best-effort: failures stay on the loading state and are logged. */
+  async function fetchPagePreviews(pageId: string): Promise<void> {
+    const page = item.pages.find((candidate) => candidate.pageId === pageId);
+    if (!page) return;
+    const missing = page.files
+      .map((file) => file.relPath)
+      .filter((relPath) => !thumbs[relPath]);
+    if (missing.length === 0) return;
+    const results = await Promise.all(
+      missing.map(async (relPath) => {
+        try {
+          const preview = await previewPhoto(relPath);
+          return [relPath, convertFileSrc(preview.path)] as const;
+        } catch (failure) {
+          console.warn(`[thumbs] preview failed for ${relPath}`, failure);
+          return null;
+        }
+      }),
+    );
+    const fresh: Record<string, string> = {};
+    for (const entry of results) {
+      if (entry) fresh[entry[0]] = entry[1];
+    }
+    if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+  }
+
+  /** Viewer swipe: hop to the previous/next page, staying open. The
+   * target resolves like the photo viewer: navigate even when its
+   * preview is not cached (loading state), fetch it on demand, and
+   * swap it in when it lands — never silently stay put. */
   function goViewerSibling(direction: -1 | 1): void {
     if (!viewer) return;
     const target = neighborId(pageIds(), viewer.pageId, direction);
     if (!target) return;
-    const next = viewerTarget(target);
-    if (next) viewer = next;
+    const page = item.pages.find((candidate) => candidate.pageId === target);
+    if (!page) return;
+    const next = resolveDocViewerSrc(
+      target,
+      page.files,
+      thumbs,
+      viewer.src !== undefined
+        ? { pageId: viewer.pageId, src: viewer.src }
+        : null,
+    );
+    viewer = { src: next.src, alt: viewerAlt(target), pageId: target };
+    if (next.loading) void fetchPagePreviews(target);
   }
 
   /**
@@ -276,6 +314,9 @@
     busy = true;
     error = null;
     gpsNotice = null;
+    // The retake runs from the open per-page menu: close it so the
+    // new page (appended at the end) does not inherit a stale menu.
+    openMenuPageId = closedPageMenuAfterRetake(openMenuPageId);
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const photo = await capturePhoto(gpsEnabled, getLang());
@@ -329,6 +370,9 @@
       armedDeletePageId = null;
       armedRecorrectPageId = null;
       if (openMenuPageId === pageId) openMenuPageId = null;
+      // Drop its cached edit params so a reopened editor for another
+      // page never reads the gone page's stored state.
+      pageParams = dropPageParams(pageParams, pageId);
       await refresh();
     } catch (failure) {
       error = message(failure);
@@ -675,9 +719,11 @@
     <MoveItemSheet
       itemId={item.id}
       currentBatchId={item.batchId}
-      onMoved={() => {
+      onMoved={(targetBatchId) => {
         moveOpen = false;
-        void refresh();
+        // Point back at the NEW batch immediately instead of waiting
+        // for the silent item refresh.
+        window.location.hash = batchHash(targetBatchId);
       }}
       onClosed={() => (moveOpen = false)}
     />
@@ -698,6 +744,7 @@
       src={viewer.src}
       alt={viewer.alt}
       closeLabel={s.closeViewer}
+      loadingLabel={s.loading}
       onClose={() => (viewer = null)}
       editLabel={s.editPage}
       onEdit={() => {

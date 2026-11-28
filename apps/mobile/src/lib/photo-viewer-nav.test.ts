@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   missingPreviewRelPaths,
   neighborPreloadIds,
+  nextThumbsLoad,
+  pendingNeighborPreloads,
   resolveHeroSrc,
   resolveViewerSrc,
+  shouldEndThumbsLoading,
   targetPreviewUrl,
+  viewerGesturesEnabled,
 } from "./photo-viewer-nav";
 
 const filesA = [
@@ -138,6 +142,77 @@ describe("neighborPreloadIds", () => {
     expect(neighborPreloadIds(ids, "zzz")).toEqual([]);
     expect(neighborPreloadIds(["solo"], "solo")).toEqual([]);
     expect(neighborPreloadIds([], "a")).toEqual([]);
+  });
+});
+
+describe("zero-file items clear instead of keeping the old image", () => {
+  it("viewer resolves to loading when the open item has no files", () => {
+    expect(
+      resolveViewerSrc("b", [], {}, { itemId: "b", src: "blob:b" }),
+    ).toEqual({ src: null, loading: true });
+  });
+
+  it("hero resolves to null when the open item has no files", () => {
+    expect(
+      resolveHeroSrc("b", [], {}, { itemId: "b", src: "blob:b" }),
+    ).toBeNull();
+  });
+});
+
+describe("thumbs loading tokens (one load at a time per item)", () => {
+  it("a second same-item load keeps the spinner up when the first lands", () => {
+    let latest = nextThumbsLoad(null, "b");
+    const first = latest;
+    latest = nextThumbsLoad(latest, "b");
+    const second = latest;
+    expect(shouldEndThumbsLoading(latest, first, "b")).toBe(false);
+    expect(shouldEndThumbsLoading(latest, second, "b")).toBe(true);
+  });
+
+  it("a stale item load never clears the new item spinner", () => {
+    let latest = nextThumbsLoad(null, "a");
+    const staleA = latest;
+    latest = nextThumbsLoad(latest, "b");
+    const freshB = latest;
+    // A lands after navigating to the fully cached B: B stays settled.
+    expect(shouldEndThumbsLoading(latest, staleA, "b")).toBe(false);
+    expect(shouldEndThumbsLoading(latest, freshB, "b")).toBe(true);
+    // A late arrival for a departed item clears nothing either.
+    expect(shouldEndThumbsLoading(latest, staleA, "a")).toBe(false);
+  });
+});
+
+describe("pendingNeighborPreloads", () => {
+  it("requests unknown neighbors and skips fully cached ones", () => {
+    const known: Record<string, readonly string[]> = {
+      a: ["a-orig.jpg", "a-edit.jpg"],
+      b: ["b-orig.jpg", "b-edit.jpg"],
+    };
+    const thumbs = {
+      "a-orig.jpg": "blob:a",
+      "b-orig.jpg": "blob:b",
+      "b-edit.jpg": "blob:b-edit",
+    };
+    // b is fully cached: only a (edited preview missing) and c
+    // (unknown files) stay pending.
+    expect(
+      pendingNeighborPreloads(["a", "b", "c"], known, thumbs),
+    ).toEqual(["a", "c"]);
+  });
+
+  it("returns [] when every known neighbor is cached", () => {
+    expect(
+      pendingNeighborPreloads(["b"], { b: ["b-orig.jpg"] }, {
+        "b-orig.jpg": "blob:b",
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("viewerGesturesEnabled", () => {
+  it("disables zoom/pan while the viewer source loads", () => {
+    expect(viewerGesturesEnabled(null)).toBe(false);
+    expect(viewerGesturesEnabled("blob:b")).toBe(true);
   });
 });
 

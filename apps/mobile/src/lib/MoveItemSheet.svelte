@@ -2,7 +2,6 @@
   except the one the item already sits in. The parent stays on the item
   screen and refreshes once the move lands. -->
 <script lang="ts">
-  import { onMount } from "svelte";
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -30,13 +29,29 @@
 
   const targets = $derived(otherBatches(batches, currentBatchId));
 
-  onMount(() => {
+  /** Re-list on every open: the sheet mounts fresh per open and this
+   * effect also refires when `itemId`/`currentBatchId` change while it
+   * stays mounted, so a batch created elsewhere is never stale. The
+   * sequence token drops a superseded listing. */
+  let loadSeq = 0;
+  $effect(() => {
+    const watchedItemId = itemId;
+    const watchedBatchId = currentBatchId;
+    const seq = ++loadSeq;
+    loading = true;
+    error = null;
     void (async () => {
       try {
-        batches = await listBatches();
+        const rows = await listBatches();
+        if (seq !== loadSeq) return;
+        void watchedItemId;
+        void watchedBatchId;
+        batches = rows;
       } catch (failure) {
+        if (seq !== loadSeq) return;
         error = friendlyBackendError(failure, getLang());
       } finally {
+        if (seq !== loadSeq) return;
         loading = false;
       }
     })();

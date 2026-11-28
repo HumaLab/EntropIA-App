@@ -43,6 +43,20 @@ export function parseHash(hash: string): Route {
   }
 }
 
+/**
+ * Build the batch route for a move target: after «Mover a otro lote»
+ * the item screen navigates here immediately so the back link points
+ * at the NEW batch without waiting for the silent item refresh.
+ */
+export function batchRoute(batchId: string): Route {
+  return { screen: "batch", batchId };
+}
+
+/** Hash for the move-target batch (inverse of the batch branch). */
+export function batchHash(batchId: string): string {
+  return hashFor(batchRoute(batchId));
+}
+
 /** Build the item route for an item type (inverse of the item branches). */
 export function itemRoute(itemType: string, itemId: string): Route {
   if (itemType === "document") return { screen: "document", itemId };

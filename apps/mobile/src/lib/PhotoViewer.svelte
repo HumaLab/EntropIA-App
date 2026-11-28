@@ -1,6 +1,7 @@
 <script lang="ts">
   import { classifySwipe } from "./swipe-nav";
   import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
+  import { viewerGesturesEnabled } from "./photo-viewer-nav";
   import Icon from "./ui/Icon.svelte";
 
   interface Props {
@@ -91,6 +92,10 @@
 
   function ontouchmove(event: TouchEvent): void {
     if (!tracking) return;
+    // Loading gap (`src` null): no frame exists, so pan/pinch must
+    // no-op instead of settling a transform over a missing image.
+    // Swipe navigation still runs on touchend below.
+    if (!viewerGesturesEnabled(src)) return;
     // Keep the page from scrolling while zooming or panning the photo.
     if (event.cancelable) event.preventDefault();
     const touches = event.touches;
@@ -138,6 +143,7 @@
   }
 
   function onwheel(event: WheelEvent): void {
+    if (!viewerGesturesEnabled(src)) return;
     const next = clampScale(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
     if (next !== scale) {
       event.preventDefault();
@@ -146,6 +152,7 @@
   }
 
   function ondoubleclick(): void {
+    if (!viewerGesturesEnabled(src)) return;
     settle(scale > 1 ? 1 : 2, pan);
   }
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hashFor, itemRoute, parseHash, selectBatchSummary } from "./router";
+import {
+  batchHash,
+  batchRoute,
+  hashFor,
+  itemRoute,
+  parseHash,
+  selectBatchSummary,
+} from "./router";
 
 describe("parseHash", () => {
   it("defaults to the cover on empty or unknown hashes", () => {
@@ -61,6 +68,20 @@ describe("selectBatchSummary", () => {
   it("returns null when the batch is gone", () => {
     expect(selectBatchSummary(summaries, "b-9")).toBeNull();
     expect(selectBatchSummary([], "b-1")).toBeNull();
+  });
+});
+
+describe("batchRoute/batchHash (move target)", () => {
+  it("points at the target batch screen", () => {
+    expect(batchRoute("b-9")).toEqual({ screen: "batch", batchId: "b-9" });
+  });
+
+  it("builds a hash that parses back to the target batch", () => {
+    expect(parseHash(batchHash("b-9"))).toEqual({
+      screen: "batch",
+      batchId: "b-9",
+    });
+    expect(batchHash("b-9")).toBe(hashFor({ screen: "batch", batchId: "b-9" }));
   });
 });
 

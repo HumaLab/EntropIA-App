@@ -58,6 +58,10 @@ export function resolveViewerSrc(
   thumbs: Record<string, string>,
   current: OwnedSrc | null,
 ): ViewerSrc {
+  // An item with zero files shows loading (placeholder), never the
+  // previous item's image: the SAME-item fallback below must not
+  // survive the files going away.
+  if (files.length === 0) return { src: null, loading: true };
   const target = targetPreviewUrl(files, thumbs);
   if (target) return { src: target, loading: false };
   if (current && current.itemId === itemId && current.src) {
@@ -79,6 +83,9 @@ export function resolveHeroSrc(
   thumbs: Record<string, string>,
   current: OwnedSrc | null,
 ): string | null {
+  // Zero files clear the hero to the placeholder instead of keeping
+  // the SAME item's previous image on screen.
+  if (files.length === 0) return null;
   const target = targetPreviewUrl(files, thumbs);
   if (target) return target;
   if (current && current.itemId === itemId && current.src) return current.src;
@@ -100,6 +107,70 @@ export function neighborPreloadIds(
   if (index > 0) out.push(ids[index - 1]);
   if (index + 1 < ids.length) out.push(ids[index + 1]);
   return out;
+}
+
+/**
+ * One in-flight thumbnail load. The token orders overlapping loads
+ * for the spinner: only the latest load for the CURRENT item may
+ * settle `thumbsLoading`. A stale response (previous item, or an
+ * earlier same-item load) never clears — or sticks — the spinner.
+ */
+export interface ThumbsLoad {
+  token: number;
+  itemId: string;
+}
+
+/** Start a load for `itemId`, ordering it after `latest`. */
+export function nextThumbsLoad(
+  latest: ThumbsLoad | null,
+  itemId: string,
+): ThumbsLoad {
+  return { token: (latest?.token ?? 0) + 1, itemId };
+}
+
+/**
+ * Whether a finishing load may settle the spinner for the live item:
+ * only when it is still the latest started load AND it belongs to
+ * the item on screen. Rapid navigation to a fully cached item clears
+ * via its own (empty) load; two overlapping same-item loads settle
+ * only when the second lands.
+ */
+export function shouldEndThumbsLoading(
+  latest: ThumbsLoad,
+  completing: ThumbsLoad,
+  currentItemId: string,
+): boolean {
+  return (
+    completing.token === latest.token && completing.itemId === currentItemId
+  );
+}
+
+/**
+ * Which neighbor ids still need a `getItem` + preview fetch. Ids with
+ * already-known file lists (`knownRelPaths`) whose every relPath is
+ * cached are skipped WITHOUT calling `getItem` — so a thumbs merge
+ * never refetches neighbors. Unknown ids always stay pending (their
+ * missing relPaths can only be computed after the fetch lands).
+ */
+export function pendingNeighborPreloads(
+  neighborIds: readonly string[],
+  knownRelPaths: Readonly<Record<string, readonly string[]>>,
+  thumbs: Record<string, string>,
+): string[] {
+  return neighborIds.filter((id) => {
+    const known = knownRelPaths[id];
+    if (!known) return true;
+    return known.some((relPath) => !thumbs[relPath]);
+  });
+}
+
+/**
+ * Zoom/pan gestures need a rendered frame. While `src` is `null`
+ * (navigation/loading gap) wheel, double-click and pan handlers must
+ * no-op instead of dereferencing the missing frame.
+ */
+export function viewerGesturesEnabled(src: string | null): boolean {
+  return src !== null;
 }
 
 /** RelPaths of `files` with no cached preview yet (what to fetch). */
