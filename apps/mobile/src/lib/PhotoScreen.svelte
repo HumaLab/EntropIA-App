@@ -38,6 +38,7 @@
     resolveHeroSrc,
     resolveViewerSrc,
     shouldEndThumbsLoading,
+    siblingNavBase,
     type ThumbsLoad,
   } from "./photo-viewer-nav";
   import PageEditor from "./PageEditor.svelte";
@@ -114,9 +115,15 @@
 
   const photoNeighbors = $derived(neighbors(siblingPhotoIds, item.id));
 
+  /** Target of the last arrow tap until the route swaps it in, so rapid
+   * taps keep advancing instead of repeating the same neighbour. */
+  let pendingSiblingId: string | null = null;
+
   function goSibling(direction: -1 | 1): void {
-    const target = neighborId(siblingPhotoIds, item.id, direction);
+    const base = siblingNavBase(pendingSiblingId, item.id, siblingPhotoIds);
+    const target = neighborId(siblingPhotoIds, base, direction);
     if (!target) return;
+    pendingSiblingId = target;
     const hash = hashFor(itemRoute("photo", target));
     // In-overlay swipe (viewer or editor open): replace the URL in
     // place so the overlay keeps exactly one history entry across

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { classifySwipe } from "./swipe-nav";
   import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
-  import { viewerGesturesEnabled } from "./photo-viewer-nav";
+  import { isViewerControlTarget, viewerGesturesEnabled } from "./photo-viewer-nav";
   import { OverlayController, isViewerState } from "./overlay-history";
   import Icon from "./ui/Icon.svelte";
 
@@ -72,6 +72,12 @@
   }
 
   function ontouchstart(event: TouchEvent): void {
+    // Taps on the arrows/close/edit are button presses, not gestures.
+    if (isViewerControlTarget(event.target)) {
+      tracking = false;
+      swipeStart = null;
+      return;
+    }
     tracking = true;
     const touches = event.touches;
     if (touches.length === 1) {
@@ -151,7 +157,9 @@
     }
   }
 
-  function ondoubleclick(): void {
+  function ondoubleclick(event: MouseEvent): void {
+    // Two quick arrow taps must page twice, never toggle zoom.
+    if (isViewerControlTarget(event.target)) return;
     if (!viewerGesturesEnabled(src)) return;
     settle(scale > 1 ? 1 : 2, pan);
   }

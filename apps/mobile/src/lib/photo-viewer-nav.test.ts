@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  isViewerControlTarget,
+  siblingNavBase,
   missingPreviewRelPaths,
   neighborPreloadIds,
   nextThumbsLoad,
@@ -225,5 +227,24 @@ describe("missingPreviewRelPaths", () => {
     expect(
       missingPreviewRelPaths(filesB, { "b-orig.jpg": "blob:b" }),
     ).toEqual([]);
+  });
+});
+
+describe("viewer arrow buttons (rapid taps)", () => {
+  const ids = ["a", "b", "c", "d"];
+  it("bases the next tap on the pending target while the route catches up", () => {
+    expect(siblingNavBase("b", "a", ids)).toBe("b");
+  });
+  it("falls back to the open photo once the route arrived or the pending id is gone", () => {
+    expect(siblingNavBase("b", "b", ids)).toBe("b");
+    expect(siblingNavBase(null, "c", ids)).toBe("c");
+    expect(siblingNavBase("zz", "c", ids)).toBe("c");
+  });
+  it("treats touches that start on a button as controls, never as gestures", () => {
+    const onButton = { closest: (sel: string) => (sel === "button" ? {} : null) };
+    const onImage = { closest: () => null };
+    expect(isViewerControlTarget(onButton as unknown as EventTarget)).toBe(true);
+    expect(isViewerControlTarget(onImage as unknown as EventTarget)).toBe(false);
+    expect(isViewerControlTarget(null)).toBe(false);
   });
 });

@@ -182,3 +182,27 @@ export function missingPreviewRelPaths(
     .map((file) => file.relPath)
     .filter((relPath) => !thumbs[relPath]);
 }
+
+/**
+ * Anchor for the next arrow tap. Rapid taps arrive before the routed
+ * photo swaps in, so basing the neighbour on the open photo would repeat
+ * the same target; base it on the still-pending target instead, as long
+ * as that photo still belongs to the batch and the route has not caught up.
+ */
+export function siblingNavBase(
+  pendingId: string | null,
+  currentId: string,
+  ids: readonly string[],
+): string {
+  return pendingId !== null && pendingId !== currentId && ids.includes(pendingId)
+    ? pendingId
+    : currentId;
+}
+
+/** True when a touch/click starts on a viewer control (arrows, close,
+ * edit): those must behave as plain buttons, never as swipe, pan, pinch
+ * or double-tap zoom gestures, or finger jitter cancels their click. */
+export function isViewerControlTarget(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  return typeof el?.closest === "function" && el.closest("button") !== null;
+}
