@@ -30,6 +30,32 @@ export interface AutosaveOptions {
   debounceMs?: number;
 }
 
+/** Minimal visibility source for {@link bindDrainOnHide} (`document`). */
+export interface VisibilitySource {
+  readonly visibilityState?: string;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+/**
+ * T15 S6: drain the pending debounced save when the app is paused
+ * (`visibilitychange` → hidden), so a backgrounded app never loses
+ * the last gestures. Fire-and-forget: the overlay stays open and a
+ * failed save keeps the error banner with its retry button.
+ * Returns an unbind function for the overlay cleanup.
+ */
+export function bindDrainOnHide(
+  source: VisibilitySource,
+  saver: { drain(): Promise<unknown> },
+): () => void {
+  const onChange = (): void => {
+    if ((source.visibilityState ?? "visible") !== "hidden") return;
+    void saver.drain();
+  };
+  source.addEventListener("visibilitychange", onChange);
+  return () => source.removeEventListener("visibilitychange", onChange);
+}
+
 /** Default debounce between the last gesture and the committed save. */
 export const AUTOSAVE_DEBOUNCE_MS = 500;
 

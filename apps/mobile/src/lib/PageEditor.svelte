@@ -31,9 +31,11 @@
   } from "./rotation-fit";
   import {
     AUTOSAVE_DEBOUNCE_MS,
+    bindDrainOnHide,
     EditAutosaver,
     type AutosaveStatus,
   } from "./edit-autosave";
+  import { OverlayController } from "./overlay-history";
   import {
     editParamsToOptions,
     emptyEditParams,
@@ -290,13 +292,64 @@
 
   let closing = $state(false);
 
+  // T15 S6-S7: the editor owns a history entry like the viewer, so the
+  // Android system back closes the editor (draining the autosave first)
+  // instead of popping the underlying route and dropping the pending
+  // save. «Listo» drains then pops that entry without a double close;
+  // a failed drain keeps the editor open with its error in both paths.
+  // An app pause (hidden) drains the pending save without closing.
+  let overlay: OverlayController | null = null;
+
+  $effect(() => {
+    return untrack(() => {
+      const history = window.history;
+      const controller = new OverlayController(
+        {
+          pushState: (state: unknown, title: string): void => {
+            history.pushState(state, title);
+          },
+          back: (): void => {
+            history.back();
+          },
+          peekState: (): unknown => history.state,
+        },
+        {
+          marker: { editor: true },
+          isOwnState: (state: unknown): boolean =>
+            typeof state === "object" &&
+            state !== null &&
+            (state as { editor?: unknown }).editor === true,
+          onClose: () => onClose(),
+          drain: () => saver.drain(),
+        },
+      );
+      overlay = controller;
+      controller.mount();
+      const onPopstate = (): void => {
+        void controller.handlePopstate();
+      };
+      window.addEventListener("popstate", onPopstate);
+      const unbindHide = bindDrainOnHide(document, saver);
+      return () => {
+        window.removeEventListener("popstate", onPopstate);
+        unbindHide();
+        if (overlay === controller) overlay = null;
+      };
+    });
+  });
+
   async function close(): Promise<void> {
     if (resetting || closing) return;
     closing = true;
     try {
       // R7c R3-002: flush the pending debounced save («Guardando…» shows
       // until done) instead of cancelling it. On error the editor stays
-      // open with the banner and the retry button.
+      // open with the banner and the retry button. The controller pops
+      // the editor history entry without a double close.
+      if (overlay !== null) {
+        await overlay.requestClose();
+        return;
+      }
       if (!(await saver.drain())) return;
       onClose();
     } finally {

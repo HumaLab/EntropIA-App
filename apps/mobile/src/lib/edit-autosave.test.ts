@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { EditAutosaver, type AutosaveStatus } from "./edit-autosave";
+import {
+  EditAutosaver,
+  bindDrainOnHide,
+  type AutosaveStatus,
+} from "./edit-autosave";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -199,5 +203,70 @@ describe("EditAutosaver", () => {
     expect(saver.status).toBe("saved");
     await sleep(60);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("bindDrainOnHide", () => {
+  function fakeSource(): {
+    source: {
+      visibilityState: string;
+      addEventListener: (type: string, listener: () => void) => void;
+      removeEventListener: (type: string, listener: () => void) => void;
+    };
+    emit: () => void;
+  } {
+    const listeners = new Map<string, Set<() => void>>();
+    return {
+      source: {
+        visibilityState: "visible",
+        addEventListener: (type: string, listener: () => void): void => {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(listener);
+        },
+        removeEventListener: (type: string, listener: () => void): void => {
+          listeners.get(type)?.delete(listener);
+        },
+      },
+      emit: (): void => {
+        for (const listener of listeners.get("visibilitychange") ?? []) listener();
+      },
+    };
+  }
+
+  it("drains the pending autosave when the app is paused (hidden)", async () => {
+    const { source, emit } = fakeSource();
+    const drain = vi.fn(async () => true);
+    const unbind = bindDrainOnHide(source, { drain });
+    source.visibilityState = "hidden";
+    emit();
+    await sleep(10);
+    expect(drain).toHaveBeenCalledTimes(1);
+    unbind();
+  });
+
+  it("ignores visibility changes while visible", async () => {
+    const { source, emit } = fakeSource();
+    const drain = vi.fn(async () => true);
+    const unbind = bindDrainOnHide(source, { drain });
+    source.visibilityState = "visible";
+    emit();
+    await sleep(10);
+    expect(drain).not.toHaveBeenCalled();
+    unbind();
+  });
+
+  it("stops draining after unbind", async () => {
+    const { source, emit } = fakeSource();
+    const drain = vi.fn(async () => true);
+    const unbind = bindDrainOnHide(source, { drain });
+    unbind();
+    source.visibilityState = "hidden";
+    emit();
+    await sleep(10);
+    expect(drain).not.toHaveBeenCalled();
   });
 });
