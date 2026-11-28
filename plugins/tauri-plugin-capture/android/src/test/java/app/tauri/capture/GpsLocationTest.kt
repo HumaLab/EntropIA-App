@@ -35,8 +35,114 @@ class GpsLocationTest {
   }
 
   @Test
-  fun `future fix is not fresh`() {
-    assertFalse(GpsLocation.isFresh(1_000_000L, 1_000_000L + 1_000L))
+  fun `future fix within tolerance is fresh`() {
+    // Samsung S22 GPS stack runs ahead of the wall clock (logcat-1128
+    // wallAgeMs=-174/-136 rejected as `none`): moderate future skew is
+    // clock skew, tolerated like the session cache already does. Beyond
+    // FUTURE_TOLERANCE_MS stays rejected (pinned below).
+    assertTrue(GpsLocation.isFresh(1_000_000L, 1_000_000L + 1_000L))
+    assertTrue(GpsLocation.isFresh(1_000_000L, 1_000_000L + 60_000L))
+    assertFalse(GpsLocation.isFresh(1_000_000L, 1_000_000L + 61_000L))
+  }
+
+  // ----------------------------------------------------------------
+  // Samsung S22 GPS ahead of wall clock (logcat-1128): wallAgeMs=-174
+  // and -136 were rejected as `none`. Same 60 s future tolerance as
+  // the session cache, consistently in every pure-logic path.
+  // ----------------------------------------------------------------
+
+  @Test
+  fun `gps fix milliseconds ahead of wall clock stays fresh and precise`() {
+    val now = 9_000_000L
+    val minus174 = fix(now + 174L, "gps")
+    val minus136 = fix(now + 136L, "gps")
+    assertTrue(GpsLocation.isFresh(now, minus174.timestampMs))
+    assertTrue(GpsLocation.isFresh(now, minus136.timestampMs))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(minus174, now))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(minus136, now))
+    assertTrue(GpsLocation.isUsableFix(minus174, now))
+    assertTrue(GpsLocation.shouldWriteLocation(true, minus174, now))
+    assertEquals("written", GpsLocation.locationStatus(true, minus174, now))
+    assertEquals(minus174, GpsLocation.chooseUsableFix(now, listOf(minus174, minus136)))
+    assertEquals(minus174, GpsLocation.chooseBestFix(now, listOf(minus174, minus136)))
+  }
+
+  @Test
+  fun `future tolerance boundary is sixty seconds`() {
+    val now = 9_000_000L
+    val edge = fix(now + 60_000L, "gps")
+    assertTrue(GpsLocation.isFresh(now, edge.timestampMs))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(edge, now))
+    val beyond = fix(now + 61_000L, "gps")
+    assertFalse(GpsLocation.isFresh(now, beyond.timestampMs))
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(beyond, now))
+    assertFalse(GpsLocation.isUsableFix(beyond, now))
+    assertFalse(GpsLocation.shouldWriteLocation(true, beyond, now))
+    assertEquals("none", GpsLocation.locationStatus(true, beyond, now))
+    assertEquals(null, GpsLocation.chooseUsableFix(now, listOf(beyond)))
+    assertEquals(null, GpsLocation.chooseBestFix(now, listOf(beyond)))
+  }
+
+  @Test
+  fun `stale rejection unchanged beyond two minutes`() {
+    val now = 9_000_000L
+    val stale = fix(now - 120_001L, "gps")
+    assertFalse(GpsLocation.isFresh(now, stale.timestampMs))
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(stale, now))
+    assertEquals(null, GpsLocation.chooseFix(now, listOf(stale)))
+    assertEquals(null, GpsLocation.chooseUsableFix(now, listOf(stale)))
+  }
+
+  @Test
+  fun `future tolerance keeps accuracy rules unchanged`() {
+    val now = 9_000_000L
+    val poor = GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = now + 174L,
+      provider = "network",
+      accuracyM = 800f
+    )
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(poor, now))
+    assertEquals("none", GpsLocation.locationStatus(true, poor, now))
+    val coarse = GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = now + 174L,
+      provider = "network",
+      accuracyM = 200f
+    )
+    assertEquals(GpsLocation.FixTier.COARSE, GpsLocation.fixTier(coarse, now))
+    assertEquals("approximate", GpsLocation.locationStatus(true, coarse, now))
+  }
+
+  @Test
+  fun `elapsed realtime age is preferred when available`() {
+    val now = 9_000_000L
+    val nowElapsed = 500_000_000_000L
+    // Wall stamp 90 s in the future (beyond tolerance) but the
+    // skew-free elapsed age says 5 s old: fresh and precise.
+    val skewed = GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = now + 90_000L,
+      provider = "gps",
+      elapsedRealtimeNanos = nowElapsed - 5_000_000_000L
+    )
+    assertTrue(GpsLocation.isFresh(now, skewed, nowElapsed))
+    assertEquals(GpsLocation.FixTier.PRECISE, GpsLocation.fixTier(skewed, now, nowElapsed))
+    assertEquals("written", GpsLocation.locationStatus(true, skewed, now, nowElapsed))
+    // Wall stamp fresh but elapsed age older than two minutes: stale.
+    val old = GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = now - 1_000L,
+      provider = "gps",
+      elapsedRealtimeNanos = nowElapsed - 130_000_000_000L
+    )
+    assertFalse(GpsLocation.isFresh(now, old, nowElapsed))
+    assertEquals(GpsLocation.FixTier.UNUSABLE, GpsLocation.fixTier(old, now, nowElapsed))
+    assertEquals("none", GpsLocation.locationStatus(true, old, now, nowElapsed))
   }
 
   @Test

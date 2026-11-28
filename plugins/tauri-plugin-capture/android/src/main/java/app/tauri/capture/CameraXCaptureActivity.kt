@@ -514,7 +514,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
             altitude = if (loc.hasAltitude()) loc.altitude else null,
             timestampMs = loc.time,
             provider = loc.provider ?: GpsLocation.GPS_PROVIDER,
-            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
+            // Skew-free age source: the GPS stack runs ahead of the
+            // wall clock on Samsung hardware (negative wallAgeMs in
+            // logcat), while this stamp shares the monotonic base
+            // with SystemClock.elapsedRealtimeNanos().
+            elapsedRealtimeNanos = locationElapsedNanos(loc)
           )
           // Stamped on the monotonic arrival clock: GPS-stack clock
           // skew never voids the fix, and a coarse delivery never
@@ -579,7 +584,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
           altitude = if (last.hasAltitude()) last.altitude else null,
           timestampMs = last.time,
           provider = last.provider ?: provider,
-          accuracyM = if (last.hasAccuracy()) last.accuracy else null
+          accuracyM = if (last.hasAccuracy()) last.accuracy else null,
+          elapsedRealtimeNanos = locationElapsedNanos(last)
         )
         synchronized(fixCache) {
           fixCache.seed(
@@ -591,6 +597,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
         }
       } catch (_: Exception) {
       }
+    }
+  }
+
+  /**
+   * Skew-free stamp for [GpsLocation.Fix] (same monotonic base as
+   * `SystemClock.elapsedRealtimeNanos()`), null when unreadable.
+   */
+  private fun locationElapsedNanos(loc: android.location.Location): Long? {
+    return try {
+      loc.elapsedRealtimeNanos
+    } catch (_: Exception) {
+      null
     }
   }
 
@@ -623,9 +641,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
    * accuracy, wall age and the write decision. Never logs coordinates
    * (privacy): lat/lon stay out of logcat.
    */
-  private fun logShotDecision(fix: GpsLocation.Fix?, nowMs: Long) {
+  private fun logShotDecision(fix: GpsLocation.Fix?, nowMs: Long, nowElapsedNanos: Long? = null) {
     try {
-      val decision = GpsLocation.locationStatus(gpsEnabled, fix, nowMs)
+      val decision = GpsLocation.locationStatus(gpsEnabled, fix, nowMs, nowElapsedNanos)
       if (fix == null) {
         Log.i(GPS_LOG_TAG, "shot decision=" + decision + " provider=none")
         return
@@ -709,8 +727,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
       object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
           val now = System.currentTimeMillis()
+          val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
           val fix = if (gpsEnabled) currentFix() else null
-          logShotDecision(fix, now)
+          logShotDecision(fix, now, nowElapsedNanos)
           if (!CameraCapture.postProcessCapture(file, gpsEnabled, fix, now)) {
             try { file.delete() } catch (_: Exception) {}
             Logger.error("CameraX session page failed post-processing")
@@ -718,7 +737,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
             return
           }
           sessionPaths?.add(file.absolutePath)
-          sessionLocations?.add(GpsLocation.locationStatus(gpsEnabled, fix, now))
+          sessionLocations?.add(GpsLocation.locationStatus(gpsEnabled, fix, now, nowElapsedNanos))
           // R6 S6: the fix behind the EXIF write (NaN = no fix).
           sessionLatitudes?.add(GpsLocation.coordOrNaN(fix?.latitude))
           sessionLongitudes?.add(GpsLocation.coordOrNaN(fix?.longitude))
@@ -792,13 +811,14 @@ class CameraXCaptureActivity : AppCompatActivity() {
       object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(results: ImageCapture.OutputFileResults) {
           val now = System.currentTimeMillis()
+          val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
           val fix = if (gpsEnabled) currentFix() else null
-          logShotDecision(fix, now)
+          logShotDecision(fix, now, nowElapsedNanos)
           if (!CameraCapture.postProcessCapture(File(outputPath), gpsEnabled, fix, now)) {
             fail("No se pudo tomar la foto")
             return
           }
-          intent.putExtra(EXTRA_LOCATION, GpsLocation.locationStatus(gpsEnabled, fix, now))
+          intent.putExtra(EXTRA_LOCATION, GpsLocation.locationStatus(gpsEnabled, fix, now, nowElapsedNanos))
           // R6 S6: the fix behind the EXIF write (absent = no fix).
           if (fix != null) {
             intent.putExtra(EXTRA_LATITUDE, fix.latitude)

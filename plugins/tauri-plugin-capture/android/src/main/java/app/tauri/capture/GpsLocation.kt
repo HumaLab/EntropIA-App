@@ -69,13 +69,55 @@ object GpsLocation {
     val timestampMs: Long,
     val provider: String = GPS_PROVIDER,
     /** Horizontal accuracy in meters, null when unknown. */
-    val accuracyM: Float? = null
+    val accuracyM: Float? = null,
+    /**
+     * Skew-free stamp from `Location.getElapsedRealtimeNanos()` (same
+     * monotonic base as `SystemClock.elapsedRealtimeNanos()`), null when
+     * unknown (e.g. older callers that only carry `getTime()`). When
+     * present and the caller supplies the matching `nowElapsedNanos`,
+     * age is measured on this clock instead of the wall clock, so a GPS
+     * stack running ahead of UTC never voids the fix.
+     */
+    val elapsedRealtimeNanos: Long? = null
   )
 
-  /** True when [fixTimeMs] is in the past and at most 2 minutes old. */
+  /**
+   * Wall age of [fix] (`nowMs - timestampMs`); negative when the GPS
+   * stack runs ahead of the wall clock (Samsung S22 field evidence:
+   * `wallAgeMs=-174`/`-136` rejected as `none`).
+   */
+  fun fixWallAgeMs(nowMs: Long, fix: Fix): Long = nowMs - fix.timestampMs
+
+  /**
+   * Age of [fix] in milliseconds, preferring the skew-free elapsed
+   * clock when both stamps are available, else the wall clock. The
+   * elapsed base is shared between `Location` and `SystemClock`, so it
+   * never drifts with GPS-vs-UTC skew.
+   */
+  fun fixAgeMs(nowMs: Long, fix: Fix, nowElapsedNanos: Long? = null): Long {
+    val fixElapsed = fix.elapsedRealtimeNanos
+    if (fixElapsed != null && nowElapsedNanos != null) {
+      return (nowElapsedNanos - fixElapsed) / 1_000_000L
+    }
+    return nowMs - fix.timestampMs
+  }
+
+  /**
+   * True when [fixTimeMs] is at most [MAX_FIX_AGE_MS] old, tolerating a
+   * future skew up to [FUTURE_TOLERANCE_MS] (same bound the session
+   * cache already applies): the GPS stack runs ahead of the wall clock
+   * on Samsung hardware, and such fixes are skew, not stale. More than
+   * 60 s in the future stays rejected.
+   */
   fun isFresh(nowMs: Long, fixTimeMs: Long): Boolean {
     val age = nowMs - fixTimeMs
-    return age >= 0 && age <= MAX_FIX_AGE_MS
+    return age >= -FUTURE_TOLERANCE_MS && age <= MAX_FIX_AGE_MS
+  }
+
+  /** Elapsed-preferring freshness of [fix] (same bounds as above). */
+  fun isFresh(nowMs: Long, fix: Fix, nowElapsedNanos: Long? = null): Boolean {
+    val age = fixAgeMs(nowMs, fix, nowElapsedNanos)
+    return age >= -FUTURE_TOLERANCE_MS && age <= MAX_FIX_AGE_MS
   }
 
   /**
@@ -85,13 +127,16 @@ object GpsLocation {
    * provider (NETWORK, FUSED, ...) needs known accuracy: precise at
    * <= [MAX_NON_GPS_ACCURACY_M], approximate up to
    * [MAX_COARSE_ACCURACY_M]. Unknown, non-finite, negative, stale or
-   * future-beyond-tolerance stamps are unusable.
+   * beyond-tolerance future stamps are unusable. A moderate future
+   * skew (within [FUTURE_TOLERANCE_MS]) is clock skew, not staleness;
+   * when both elapsed stamps are known the skew-free elapsed age wins
+   * over the wall clock. Accuracy rules are unchanged.
    */
   enum class FixTier { PRECISE, COARSE, UNUSABLE }
 
   /** Tier of [fix] against the wall clock [nowMs]. */
-  fun fixTier(fix: Fix, nowMs: Long): FixTier {
-    if (!isFresh(nowMs, fix.timestampMs)) return FixTier.UNUSABLE
+  fun fixTier(fix: Fix, nowMs: Long, nowElapsedNanos: Long? = null): FixTier {
+    if (!isFresh(nowMs, fix, nowElapsedNanos)) return FixTier.UNUSABLE
     if (fix.provider == GPS_PROVIDER) return FixTier.PRECISE
     val accuracy = fix.accuracyM ?: return FixTier.UNUSABLE
     if (!accuracy.isFinite() || accuracy < 0f) return FixTier.UNUSABLE
@@ -107,26 +152,26 @@ object GpsLocation {
    * other provider with accuracy ≤ [MAX_NON_GPS_ACCURACY_M]). Unknown
    * accuracy on a non-GPS provider is rejected.
    */
-  fun isUsableFix(fix: Fix, nowMs: Long): Boolean {
-    if (!isFresh(nowMs, fix.timestampMs)) return false
+  fun isUsableFix(fix: Fix, nowMs: Long, nowElapsedNanos: Long? = null): Boolean {
+    if (!isFresh(nowMs, fix, nowElapsedNanos)) return false
     if (fix.provider == GPS_PROVIDER) return true
     val accuracy = fix.accuracyM ?: return false
     return accuracy.isFinite() && accuracy >= 0f && accuracy <= MAX_NON_GPS_ACCURACY_M
   }
 
   /** Freshest fresh fix, or null when none is usable. */
-  fun chooseFix(nowMs: Long, fixes: List<Fix?>): Fix? {
+  fun chooseFix(nowMs: Long, fixes: List<Fix?>, nowElapsedNanos: Long? = null): Fix? {
     return fixes
       .filterNotNull()
-      .filter { isFresh(nowMs, it.timestampMs) }
+      .filter { isFresh(nowMs, it, nowElapsedNanos) }
       .maxByOrNull { it.timestampMs }
   }
 
   /** Freshest *usable* (precise) fix, or null when none qualifies. */
-  fun chooseUsableFix(nowMs: Long, fixes: List<Fix?>): Fix? {
+  fun chooseUsableFix(nowMs: Long, fixes: List<Fix?>, nowElapsedNanos: Long? = null): Fix? {
     return fixes
       .filterNotNull()
-      .filter { isUsableFix(it, nowMs) }
+      .filter { isUsableFix(it, nowMs, nowElapsedNanos) }
       .maxByOrNull { it.timestampMs }
   }
 
@@ -136,10 +181,10 @@ object GpsLocation {
    * [MAX_COARSE_ACCURACY_M], else null. Never invents: null means the
    * shot honestly travels without location.
    */
-  fun chooseBestFix(nowMs: Long, fixes: List<Fix?>): Fix? {
-    val fresh = fixes.filterNotNull().filter { isFresh(nowMs, it.timestampMs) }
-    return fresh.filter { fixTier(it, nowMs) == FixTier.PRECISE }.maxByOrNull { it.timestampMs }
-      ?: fresh.filter { fixTier(it, nowMs) == FixTier.COARSE }.maxByOrNull { it.timestampMs }
+  fun chooseBestFix(nowMs: Long, fixes: List<Fix?>, nowElapsedNanos: Long? = null): Fix? {
+    val fresh = fixes.filterNotNull().filter { isFresh(nowMs, it, nowElapsedNanos) }
+    return fresh.filter { fixTier(it, nowMs, nowElapsedNanos) == FixTier.PRECISE }.maxByOrNull { it.timestampMs }
+      ?: fresh.filter { fixTier(it, nowMs, nowElapsedNanos) == FixTier.COARSE }.maxByOrNull { it.timestampMs }
   }
 
   /** Native gate (R1-GPS-BACKEND-BYPASS): collect only when the frontend
@@ -154,10 +199,10 @@ object GpsLocation {
    * accuracy). GPS off (default) never writes, and any location present
    * is stripped.
    */
-  fun shouldWriteLocation(gpsEnabled: Boolean, fix: Fix?, nowMs: Long): Boolean {
+  fun shouldWriteLocation(gpsEnabled: Boolean, fix: Fix?, nowMs: Long, nowElapsedNanos: Long? = null): Boolean {
     if (!gpsEnabled) return false
     if (fix == null) return false
-    return fixTier(fix, nowMs) != FixTier.UNUSABLE
+    return fixTier(fix, nowMs, nowElapsedNanos) != FixTier.UNUSABLE
   }
 
   /**
@@ -167,9 +212,9 @@ object GpsLocation {
    * banner as today) until they learn the third state: never a precise
    * claim, never a fabricated fix.
    */
-  fun locationStatus(gpsEnabled: Boolean, fix: Fix?, nowMs: Long): String {
+  fun locationStatus(gpsEnabled: Boolean, fix: Fix?, nowMs: Long, nowElapsedNanos: Long? = null): String {
     if (!gpsEnabled || fix == null) return LOCATION_NONE
-    return when (fixTier(fix, nowMs)) {
+    return when (fixTier(fix, nowMs, nowElapsedNanos)) {
       FixTier.PRECISE -> LOCATION_WRITTEN
       FixTier.COARSE -> LOCATION_APPROXIMATE
       FixTier.UNUSABLE -> LOCATION_NONE
