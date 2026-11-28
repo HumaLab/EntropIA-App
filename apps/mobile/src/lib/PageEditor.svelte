@@ -35,7 +35,11 @@
     EditAutosaver,
     type AutosaveStatus,
   } from "./edit-autosave";
-  import { OverlayController } from "./overlay-history";
+  import {
+    OverlayController,
+    isEditorState,
+    isViewerState,
+  } from "./overlay-history";
   import {
     editParamsToOptions,
     emptyEditParams,
@@ -305,8 +309,11 @@
       const history = window.history;
       const controller = new OverlayController(
         {
-          pushState: (state: unknown, title: string): void => {
-            history.pushState(state, title);
+          pushState: (state: unknown, title: string, url?: string): void => {
+            history.pushState(state, title, url);
+          },
+          replaceState: (state: unknown, title: string, url?: string): void => {
+            history.replaceState(state, title, url);
           },
           back: (): void => {
             history.back();
@@ -315,10 +322,10 @@
         },
         {
           marker: { editor: true },
-          isOwnState: (state: unknown): boolean =>
-            typeof state === "object" &&
-            state !== null &&
-            (state as { editor?: unknown }).editor === true,
+          isOwnState: isEditorState,
+          // Viewer→editor handoff: replace the viewer entry so one
+          // back closes the editor to the item (no dead press).
+          replaceWhen: isViewerState,
           onClose: () => onClose(),
           drain: () => saver.drain(),
         },

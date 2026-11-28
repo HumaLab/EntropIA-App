@@ -7,33 +7,56 @@
  * overlay unmounts (never lose the edit, never alter the originals:
  * every save re-encodes from the ORIGINAL file).
  *
- * The viewer (`PhotoViewer.svelte`) already pushes a history entry and
- * closes on `popstate`; the editor never did, so a back while editing
- * exited/changed the route and dropped the pending debounced save.
- * This module extracts that push/close discipline into a DOM-free state
- * machine the editor drives with a thin adapter over `window.history`:
+ * Both overlays share one entry discipline through this DOM-free state
+ * machine, driven with a thin adapter over `window.history`:
  *
- * - `mount()` pushes a marker entry (adopting it when a remount lands
- *   on an entry we already own, e.g. a swipe that kept the same
- *   history entry, so swipes do not stack entries).
+ * - `mount()` pushes a marker entry, adopts it when a remount lands
+ *   on an entry we already own, or replaces a different overlay entry
+ *   when `replaceWhen` matches (viewer→editor handoff), so the stack
+ *   never holds a stale entry with no visible effect.
+ * - `siblingNavigate(url)` replaces the URL in place for in-overlay
+ *   sibling navigation (photo swipe), so the overlay keeps exactly one
+ *   entry across swipes instead of stacking one per photo.
  * - `handlePopstate()` runs on the browser back: it drains the
- *   autosave first. On success the editor closes; on failure the
+ *   autosave first. On success the overlay closes; on failure the
  *   popped entry is restored so the editor stays open with its error
  *   and the next back retries instead of losing the edit.
- * - `requestClose()` («Listo») drains first, then pops our own entry
- *   with `history.back()` and closes exactly once: the `popstate`
- *   that `back()` produces is consumed, never a double close.
+ * - `requestClose()` («Listo» / viewer close) drains first, then pops
+ *   our own entry with `history.back()` and closes exactly once: the
+ *   `popstate` that `back()` produces is consumed, never a double close.
  *
- * Nesting discipline: overlays stack entries (viewer `{viewer:true}`
- * underneath, editor `{editor:true}` on top) and only the topmost
- * overlay handles a given back — the editor first, then the viewer.
- * Callers keep the previous overlay unmounted while a new one owns the
- * top entry (the current viewer→editor handoff), so at most one
- * controller is listening at a time.
+ * Back contract: one Android back is always one visible step
+ * (editor → item/batch → home, viewer → item/batch → home), never a
+ * dead press on a stale entry. The viewer→editor handoff replaces the
+ * viewer entry, and swipes replace the URL in place.
  */
 
+/** Shared markers so the viewer, the editor and the photo screen agree
+ * on which entry is which without duplicating shape checks. */
+export const EDITOR_MARKER = { editor: true } as const;
+export const VIEWER_MARKER = { viewer: true } as const;
+
+/** True for `{ editor: true }` states (the page editor owns the entry). */
+export function isEditorState(state: unknown): boolean {
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    (state as { editor?: unknown }).editor === true
+  );
+}
+
+/** True for `{ viewer: true }` states (the photo viewer owns the entry). */
+export function isViewerState(state: unknown): boolean {
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    (state as { viewer?: unknown }).viewer === true
+  );
+}
+
 export interface OverlayHistoryAdapter {
-  pushState(state: unknown, title: string): void;
+  pushState(state: unknown, title: string, url?: string): void;
+  replaceState(state: unknown, title: string, url?: string): void;
   back(): void;
   /** Current entry state (`history.state`); absent in minimal fakes. */
   peekState?: () => unknown;
@@ -47,6 +70,12 @@ export interface OverlayControllerOptions {
    * its own entry). When `mount()` lands on one, no entry is pushed.
    */
   isOwnState?: (state: unknown) => boolean;
+  /**
+   * Matches a different overlay entry this controller takes over.
+   * When `mount()` lands on one (viewer→editor handoff), the top
+   * entry is replaced instead of stacking a stale entry underneath.
+   */
+  replaceWhen?: (state: unknown) => boolean;
   /** Deliver the close (unmount the overlay). Called at most once. */
   onClose: () => void;
   /**
@@ -54,6 +83,24 @@ export interface OverlayControllerOptions {
    * is saved; on `false` the overlay stays open with its error.
    */
   drain: () => Promise<boolean>;
+}
+
+/**
+ * In-overlay sibling navigation (photo swipe): replace the top entry's
+ * URL in place so the overlay keeps exactly one entry. Returns `false`
+ * when the overlay is not active and nothing was replaced.
+ */
+export function replaceSiblingUrl(
+  history: OverlayHistoryAdapter,
+  marker: unknown,
+  url: string,
+): boolean {
+  try {
+    history.replaceState(marker, "", url);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class OverlayController {
@@ -72,13 +119,23 @@ export class OverlayController {
     return this.pushed && !this.dismissed;
   }
 
-  /** Push our entry; adopt it when a remount already sits on it. */
+  /**
+   * Push our entry; adopt it when a remount already sits on it, or
+   * replace a different overlay entry on handoff (viewer→editor) so
+   * no stale entry stays underneath waiting for a dead back press.
+   */
   mount(): void {
     if (this.pushed || this.dismissed) return;
     const peek = this.history.peekState;
-    if (this.options.isOwnState !== undefined && peek !== undefined) {
+    if (peek !== undefined) {
       try {
-        if (this.options.isOwnState(peek())) {
+        const top = peek();
+        if (this.options.isOwnState?.(top) === true) {
+          this.pushed = true;
+          return;
+        }
+        if (this.options.replaceWhen?.(top) === true) {
+          this.history.replaceState(this.options.marker, "");
           this.pushed = true;
           return;
         }
@@ -88,6 +145,21 @@ export class OverlayController {
     }
     this.history.pushState(this.options.marker, "");
     this.pushed = true;
+  }
+
+  /**
+   * Sibling navigation while open (photo swipe): replace the URL in
+   * place so swipes never stack entries. The keyed editor remount
+   * adopts the replaced entry; the viewer never remounts at all.
+   */
+  siblingNavigate(url: string): boolean {
+    if (!this.pushed || this.dismissed) return false;
+    try {
+      this.history.replaceState(this.options.marker, "", url);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**

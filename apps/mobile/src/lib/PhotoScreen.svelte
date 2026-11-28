@@ -43,6 +43,12 @@
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
+    EDITOR_MARKER,
+    VIEWER_MARKER,
+    replaceSiblingUrl,
+    type OverlayHistoryAdapter,
+  } from "./overlay-history";
+  import {
     getEditState,
     getItem,
     listItems,
@@ -110,7 +116,21 @@
 
   function goSibling(direction: -1 | 1): void {
     const target = neighborId(siblingPhotoIds, item.id, direction);
-    if (target) window.location.hash = hashFor(itemRoute("photo", target));
+    if (!target) return;
+    const hash = hashFor(itemRoute("photo", target));
+    // In-overlay swipe (viewer or editor open): replace the URL in
+    // place so the overlay keeps exactly one history entry across
+    // swipes. `replaceState` fires no `hashchange`, so notify the
+    // router manually; without an overlay a plain hash sets the route.
+    if (editing || viewerOpen) {
+      const marker = editing ? EDITOR_MARKER : VIEWER_MARKER;
+      const adapter = window.history as unknown as OverlayHistoryAdapter;
+      if (replaceSiblingUrl(adapter, marker, hash)) {
+        window.dispatchEvent(new Event("hashchange"));
+        return;
+      }
+    }
+    window.location.hash = hash;
   }
 
   function message(failure: unknown): string {

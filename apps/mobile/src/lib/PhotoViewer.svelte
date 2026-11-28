@@ -2,6 +2,7 @@
   import { classifySwipe } from "./swipe-nav";
   import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
   import { viewerGesturesEnabled } from "./photo-viewer-nav";
+  import { OverlayController, isViewerState } from "./overlay-history";
   import Icon from "./ui/Icon.svelte";
 
   interface Props {
@@ -43,8 +44,7 @@
   let lastSingle: { x: number; y: number } | null = null;
   let pinchStart: { dist: number; scale: number } | null = null;
   let lastMid: { x: number; y: number } | null = null;
-  let pushed = false;
-  let dismissed = false;
+  let overlay: OverlayController | null = null;
   /** Swipe start of the current single-finger gesture (null for pinches). */
   let swipeStart: { x: number; y: number } | null = null;
 
@@ -157,15 +157,15 @@
   }
 
   function requestClose(): void {
-    if (dismissed) return;
-    dismissed = true;
-    // When the viewer pushed a history entry, going back fires popstate,
-    // which closes the viewer (Android back gesture). Otherwise close now.
-    if (pushed) {
-      history.back();
-    } else {
-      onClose();
+    // The shared overlay controller pops our entry (Android back and
+    // the close button behave alike) and closes exactly once; the
+    // handoff to the editor unmounts without popping so the editor
+    // can replace our entry instead of stacking a stale one.
+    if (overlay !== null) {
+      void overlay.requestClose();
+      return;
     }
+    onClose();
   }
 
   $effect(() => {
@@ -182,18 +182,39 @@
       else if (event.key === "ArrowLeft" && hasPrev) onPrev?.();
       else if (event.key === "ArrowRight" && hasNext) onNext?.();
     };
+    const history = window.history;
+    const controller = new OverlayController(
+      {
+        pushState: (state: unknown, title: string, url?: string): void => {
+          history.pushState(state, title, url);
+        },
+        replaceState: (state: unknown, title: string, url?: string): void => {
+          history.replaceState(state, title, url);
+        },
+        back: (): void => {
+          history.back();
+        },
+        peekState: (): unknown => history.state,
+      },
+      {
+        marker: { viewer: true },
+        isOwnState: isViewerState,
+        onClose: () => onClose(),
+        // The viewer holds no pending work: back closes immediately.
+        drain: () => Promise.resolve(true),
+      },
+    );
+    overlay = controller;
+    controller.mount();
     const onPop = (): void => {
-      dismissed = true;
-      onClose();
+      void controller.handlePopstate();
     };
     window.addEventListener("keydown", onKey);
-    // A history entry so the Android back gesture dismisses the viewer.
-    history.pushState({ viewer: true }, "");
-    pushed = true;
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("popstate", onPop);
+      if (overlay === controller) overlay = null;
     };
   });
 </script>
