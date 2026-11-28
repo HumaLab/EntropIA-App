@@ -162,7 +162,15 @@
    * item's fetch on navigation. Already cached relPaths are not
    * re-requested, so an auto-correct only fetches the new edited file.
    * Screen-size (~2048 px) native previews, same as before. */
-  async function fetchPreviewsFor(relPaths: readonly string[]): Promise<void> {
+  /** relPaths whose preview failed: only then may the unprocessed
+   * original stand in for the last processing layer. */
+  let previewFailed = $state<ReadonlySet<string>>(new Set());
+
+  async function fetchPreviewsFor(
+    relPaths: readonly string[],
+    files?: readonly { role: string; relPath: string }[],
+  ): Promise<void> {
+    const failedNow: string[] = [];
     // Read outside tracking: callers run inside a `$effect` whose
     // synchronous reads would otherwise resubscribe on every merge.
     const known = untrack(() => thumbs);
@@ -175,6 +183,7 @@
           return [relPath, convertFileSrc(preview.path)] as const;
         } catch (failure) {
           console.warn(`[thumbs] preview failed for ${relPath}`, failure);
+          failedNow.push(relPath);
           return null;
         }
       }),
@@ -184,6 +193,14 @@
       if (entry) fresh[entry[0]] = entry[1];
     }
     if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+    if (failedNow.length > 0) {
+      previewFailed = new Set([...untrack(() => previewFailed), ...failedNow]);
+      // The final layer failed: fetch the original as its stand-in.
+      const fallback = untrack(() =>
+        files ? missingPreviewRelPaths(files, thumbs, previewFailed) : [],
+      );
+      if (fallback.length > 0) await fetchPreviewsFor(fallback);
+    }
   }
 
   /** Screen-size (~2048 px) native previews for the open photo. The
@@ -194,7 +211,8 @@
     const completing = nextThumbsLoad(thumbsLatest, item.id);
     thumbsLatest = completing;
     const snapshot = untrack(() => thumbs);
-    const wanted = missingPreviewRelPaths([...item.files], snapshot);
+    const files = [...item.files];
+    const wanted = missingPreviewRelPaths(files, snapshot, untrack(() => previewFailed));
     if (wanted.length === 0) {
       if (shouldEndThumbsLoading(thumbsLatest, completing, item.id)) {
         thumbsLoading = false;
@@ -203,7 +221,7 @@
     }
     thumbsLoading = true;
     try {
-      await fetchPreviewsFor(wanted);
+      await fetchPreviewsFor(wanted, files);
     } finally {
       if (shouldEndThumbsLoading(thumbsLatest, completing, item.id)) {
         thumbsLoading = false;
@@ -224,9 +242,11 @@
     for (const id of pending) {
       try {
         const detail = await getItem(id);
-        neighborFilesKnown[id] = detail.files.map((file) => file.relPath);
+        const finalLayer = missingPreviewRelPaths([...detail.files], {}, new Set());
+        neighborFilesKnown[id] = finalLayer;
         await fetchPreviewsFor(
-          missingPreviewRelPaths([...detail.files], thumbs),
+          missingPreviewRelPaths([...detail.files], untrack(() => thumbs), untrack(() => previewFailed)),
+          [...detail.files],
         );
       } catch (failure) {
         console.warn(`[thumbs] neighbor preload failed for ${id}`, failure);
@@ -275,6 +295,7 @@
       item.files,
       thumbs,
       viewerItemId ? { itemId: viewerItemId, src: viewerSrc } : null,
+      previewFailed,
     );
     viewerSrc = next.src;
     viewerItemId = item.id;
@@ -291,6 +312,7 @@
       item.files,
       thumbs,
       heroItemId ? { itemId: heroItemId, src: heroSrc } : null,
+      previewFailed,
     );
     heroSrc = next;
     heroItemId = item.id;

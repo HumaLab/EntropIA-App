@@ -26,16 +26,27 @@ export interface OwnedSrc {
  * ready, else the original, else any cached file. `null` when the
  * target has no cached preview yet (loading) — never a cross-item URL.
  */
+const NO_FAILURES: ReadonlySet<string> = new Set();
+
+/**
+ * Preview URL of the photo's LAST processing layer (the edited file when
+ * one exists). The unprocessed original never stands in while the final
+ * version is still loading — showing both versions one after the other
+ * confused users (binarized vs not). The original is shown only when the
+ * final preview failed to load, or when the photo has no edited file.
+ */
 export function targetPreviewUrl(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
+  failed: ReadonlySet<string> = NO_FAILURES,
 ): string | null {
   const rel = preferredRelPath(files);
-  if (rel && thumbs[rel]) return thumbs[rel];
+  if (!rel) return null;
+  if (thumbs[rel]) return thumbs[rel];
+  if (!failed.has(rel)) return null;
   const original = files.find((file) => file.role === "original");
-  if (original && thumbs[original.relPath]) return thumbs[original.relPath];
-  for (const file of files) {
-    if (thumbs[file.relPath]) return thumbs[file.relPath];
+  if (original && original.relPath !== rel && thumbs[original.relPath]) {
+    return thumbs[original.relPath];
   }
   return null;
 }
@@ -57,12 +68,13 @@ export function resolveViewerSrc(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
   current: OwnedSrc | null,
+  failed: ReadonlySet<string> = NO_FAILURES,
 ): ViewerSrc {
   // An item with zero files shows loading (placeholder), never the
   // previous item's image: the SAME-item fallback below must not
   // survive the files going away.
   if (files.length === 0) return { src: null, loading: true };
-  const target = targetPreviewUrl(files, thumbs);
+  const target = targetPreviewUrl(files, thumbs, failed);
   if (target) return { src: target, loading: false };
   if (current && current.itemId === itemId && current.src) {
     return { src: current.src, loading: false };
@@ -82,11 +94,12 @@ export function resolveHeroSrc(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
   current: OwnedSrc | null,
+  failed: ReadonlySet<string> = NO_FAILURES,
 ): string | null {
   // Zero files clear the hero to the placeholder instead of keeping
   // the SAME item's previous image on screen.
   if (files.length === 0) return null;
-  const target = targetPreviewUrl(files, thumbs);
+  const target = targetPreviewUrl(files, thumbs, failed);
   if (target) return target;
   if (current && current.itemId === itemId && current.src) return current.src;
   return null;
@@ -177,10 +190,18 @@ export function viewerGesturesEnabled(src: string | null): boolean {
 export function missingPreviewRelPaths(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
+  failed: ReadonlySet<string> = NO_FAILURES,
 ): string[] {
-  return files
-    .map((file) => file.relPath)
-    .filter((relPath) => !thumbs[relPath]);
+  // Only the last processing layer is ever displayed, so only it is
+  // fetched; the original is fetched only as the fallback of a failed
+  // final preview (lighter and faster than loading every version).
+  const rel = preferredRelPath(files);
+  if (!rel) return [];
+  if (!failed.has(rel)) return thumbs[rel] ? [] : [rel];
+  const original = files.find((file) => file.role === "original");
+  if (!original || original.relPath === rel) return [];
+  if (thumbs[original.relPath] || failed.has(original.relPath)) return [];
+  return [original.relPath];
 }
 
 /**

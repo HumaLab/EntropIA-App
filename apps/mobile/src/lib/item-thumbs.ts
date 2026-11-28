@@ -110,13 +110,16 @@ export function resolveHeroPreviewUrl(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
   fallback: string | null,
+  failed: ReadonlySet<string> = new Set(),
 ): string | null {
+  // Only the last processing layer is shown: while the edited preview
+  // loads, keep what is already on screen (never flash the unprocessed
+  // original); the original stands in only when the edited load failed
+  // or the item has no edited file.
   const edited = files.find((file) => file.role === "edited");
   if (edited && thumbs[edited.relPath]) return thumbs[edited.relPath];
+  if (edited && !failed.has(edited.relPath)) return fallback;
   const original = files.find((file) => file.role === "original");
   if (original && thumbs[original.relPath]) return thumbs[original.relPath];
-  for (const file of files) {
-    if (thumbs[file.relPath]) return thumbs[file.relPath];
-  }
   return fallback;
 }

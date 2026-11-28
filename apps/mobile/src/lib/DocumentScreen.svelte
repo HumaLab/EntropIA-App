@@ -1,5 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
+  import { missingPreviewRelPaths } from "./photo-viewer-nav";
   import { captureDocumentSession, capturePhoto, previewPhoto } from "./capture";
   import type { EditFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
@@ -59,6 +61,48 @@
   const s = currentStrings();
 
   let thumbs = $state<Record<string, string>>({});
+  /** relPaths whose preview failed: only then may a page show its
+   * unprocessed original instead of the last processing layer. */
+  let previewFailed = $state<ReadonlySet<string>>(new Set());
+
+  /** Fetch previews for `relPaths`, merging successes and recording
+   * failures. Returns whether any failed (so a fallback pass can fetch
+   * the originals). `keep` drops the results of a superseded load. */
+  async function fetchRelPaths(
+    relPaths: readonly string[],
+    keep: () => boolean = () => true,
+  ): Promise<boolean> {
+    if (relPaths.length === 0) return false;
+    const results = await Promise.all(
+      relPaths.map(async (relPath) => {
+        try {
+          const preview = await previewPhoto(relPath);
+          return { relPath, url: convertFileSrc(preview.path) };
+        } catch (failure) {
+          console.warn(`[thumbs] preview failed for ${relPath}`, failure);
+          return { relPath, url: null };
+        }
+      }),
+    );
+    if (!keep()) return false;
+    const fresh: Record<string, string> = {};
+    const failedNow: string[] = [];
+    for (const entry of results) {
+      if (entry.url) fresh[entry.relPath] = entry.url;
+      else failedNow.push(entry.relPath);
+    }
+    if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+    if (failedNow.length > 0) previewFailed = new Set([...previewFailed, ...failedNow]);
+    return failedNow.length > 0;
+  }
+
+  /** Missing final-layer previews (or original fallbacks after a failure)
+   * for the given pages, read outside reactive tracking. */
+  function missingFor(pages: readonly { files: readonly { role: string; relPath: string }[] }[]): string[] {
+    return untrack(() => [
+      ...new Set(pages.flatMap((page) => missingPreviewRelPaths(page.files, thumbs, previewFailed))),
+    ]);
+  }
   let thumbsLoading = $state(false);
   let thumbsToken = 0;
   let busy = $state(false);
@@ -105,26 +149,8 @@
   async function fetchPagePreviews(pageId: string): Promise<void> {
     const page = item.pages.find((candidate) => candidate.pageId === pageId);
     if (!page) return;
-    const missing = page.files
-      .map((file) => file.relPath)
-      .filter((relPath) => !thumbs[relPath]);
-    if (missing.length === 0) return;
-    const results = await Promise.all(
-      missing.map(async (relPath) => {
-        try {
-          const preview = await previewPhoto(relPath);
-          return [relPath, convertFileSrc(preview.path)] as const;
-        } catch (failure) {
-          console.warn(`[thumbs] preview failed for ${relPath}`, failure);
-          return null;
-        }
-      }),
-    );
-    const fresh: Record<string, string> = {};
-    for (const entry of results) {
-      if (entry) fresh[entry[0]] = entry[1];
-    }
-    if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+    // Final layer first; the original only as the fallback of a failure.
+    if (await fetchRelPaths(missingFor([page]))) await fetchRelPaths(missingFor([page]));
   }
 
   /** Viewer swipe: hop to the previous/next page, staying open. The
@@ -144,6 +170,7 @@
       viewer.src !== undefined
         ? { pageId: viewer.pageId, src: viewer.src }
         : null,
+      previewFailed,
     );
     viewer = { src: next.src, alt: viewerAlt(target), pageId: target };
     if (next.loading) void fetchPagePreviews(target);
@@ -188,28 +215,14 @@
    * fetches the new edited file. */
   async function loadThumbs(): Promise<void> {
     const token = ++thumbsToken;
-    const wanted = item.pages.flatMap((page) => page.files);
+    const keep = () => token === thumbsToken;
     thumbsLoading = true;
     try {
-      const results = await Promise.all(
-        wanted.map(async (file) => {
-          const cached = thumbs[file.relPath];
-          if (cached) return null;
-          try {
-            const preview = await previewPhoto(file.relPath);
-            return [file.relPath, convertFileSrc(preview.path)] as const;
-          } catch (failure) {
-            console.warn(`[thumbs] preview failed for ${file.relPath}`, failure);
-            return null;
-          }
-        }),
-      );
-      if (token !== thumbsToken) return;
-      const fresh: Record<string, string> = {};
-      for (const entry of results) {
-        if (entry) fresh[entry[0]] = entry[1];
+      // Only each page's last processing layer is shown, so only it is
+      // fetched; a second pass fetches originals for failed finals.
+      if (await fetchRelPaths(missingFor(item.pages), keep)) {
+        if (keep()) await fetchRelPaths(missingFor(item.pages), keep);
       }
-      if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
     } finally {
       if (token === thumbsToken) thumbsLoading = false;
     }
@@ -255,7 +268,7 @@
     const currentViewer = viewer;
     if (!currentViewer) return;
     const page = item.pages.find((candidate) => candidate.pageId === currentViewer.pageId);
-    const url = resolveHeroPreviewUrl(page?.files ?? [], thumbs, currentViewer.src);
+    const url = resolveHeroPreviewUrl(page?.files ?? [], thumbs, currentViewer.src, previewFailed);
     if (url && url !== currentViewer.src) {
       viewer = { ...currentViewer, src: url };
     }
@@ -512,7 +525,7 @@
   <ol class="list">
     {#each item.pages as page, index (page.pageId)}
       {@const edited = page.files.find((file) => file.role === "edited")}
-      {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null)}
+      {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null, previewFailed)}
       {@const label = pageLabel(index, item.pages.length, lang)}
       {@const badge = edited ? s.editedBadge : s.originalBadge}
       <li>

@@ -126,11 +126,21 @@ describe("resolveHeroPreviewUrl", () => {
     );
   });
 
-  it("falls back to the original preview when the edited load fails", () => {
-    // The edited preview failed (rotated image, missing file): the
-    // loader keeps the old map, so only the original URL is present.
+  it("falls back to the original preview only when the edited load failed", () => {
+    // The edited preview failed (rotated image, missing file): only then
+    // may the original stand in for the processed version.
     const thumbs = { "orig.jpg": "blob:orig" };
-    expect(resolveHeroPreviewUrl(withEdit, thumbs, null)).toBe("blob:orig");
+    expect(resolveHeroPreviewUrl(withEdit, thumbs, null, new Set(["edit.jpg"]))).toBe(
+      "blob:orig",
+    );
+  });
+
+  it("never shows the unprocessed original while the final version is pending", () => {
+    // User report: browsing showed the binarized and the unprocessed
+    // version of the same photo one after the other. Only the last
+    // processing layer may be shown.
+    const thumbs = { "orig.jpg": "blob:orig" };
+    expect(resolveHeroPreviewUrl(withEdit, thumbs, null)).toBeNull();
   });
 
   it("keeps the previous image instead of leaving the box empty", () => {

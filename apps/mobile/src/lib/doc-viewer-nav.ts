@@ -1,3 +1,4 @@
+import { targetPreviewUrl } from "./photo-viewer-nav";
 /**
  * Pure viewer/source decisions for the document item screen.
  *
@@ -15,7 +16,7 @@
  * dropping a deleted page's cached edit params.
  */
 
-import { preferredRelPath, type ThumbFileLike } from "./item-thumbs";
+import type { ThumbFileLike } from "./item-thumbs";
 
 /** Previously shown preview, owned by the page it was resolved for. */
 export interface OwnedDocSrc {
@@ -24,22 +25,16 @@ export interface OwnedDocSrc {
 }
 
 /**
- * Best cached preview for one page: edited when ready, else the
- * original, else any cached file. `null` when the page has no cached
- * preview yet (loading) — never a cross-page URL.
+ * Preview of one page's LAST processing layer (edited when it exists);
+ * the unprocessed original only when that final preview failed or the
+ * page has no edited file. `null` while loading — never a cross-page URL.
  */
 export function targetPagePreviewUrl(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
+  failed?: ReadonlySet<string>,
 ): string | null {
-  const rel = preferredRelPath(files);
-  if (rel && thumbs[rel]) return thumbs[rel];
-  const original = files.find((file) => file.role === "original");
-  if (original && thumbs[original.relPath]) return thumbs[original.relPath];
-  for (const file of files) {
-    if (thumbs[file.relPath]) return thumbs[file.relPath];
-  }
-  return null;
+  return targetPreviewUrl(files, thumbs, failed);
 }
 
 export interface DocViewerSrc {
@@ -60,9 +55,10 @@ export function resolveDocViewerSrc(
   files: readonly ThumbFileLike[],
   thumbs: Record<string, string>,
   current: OwnedDocSrc | null,
+  failed?: ReadonlySet<string>,
 ): DocViewerSrc {
   if (files.length === 0) return { src: null, loading: true };
-  const target = targetPagePreviewUrl(files, thumbs);
+  const target = targetPagePreviewUrl(files, thumbs, failed);
   if (target) return { src: target, loading: false };
   if (current && current.pageId === pageId && current.src) {
     return { src: current.src, loading: false };

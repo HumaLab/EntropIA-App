@@ -331,17 +331,26 @@
   .viewer-prev,
   .viewer-next {
     position: absolute;
+    /* Centred with a margin, never with `transform`: the shared :active
+       press feedback sets `transform: scale(...)`, which replaced a
+       `translateY(-50%)` centring so the arrows jumped half their height
+       under the finger on every press (and lost the tap when the finger
+       ended up off the button). A margin works on every WebView. */
     top: 50%;
-    transform: translateY(-50%);
+    margin-top: calc(var(--touch-min) / -2);
     background: rgba(13, 16, 23, 0.8);
     border: 1px solid var(--hair);
     color: var(--text);
   }
 
-  .viewer-prev:hover:not(:disabled),
-  .viewer-next:hover:not(:disabled) {
-    background: var(--elevated);
-    color: var(--text);
+  /* Hover only where a real pointer hovers: on touch screens a tapped
+     arrow kept the hover colour ("stuck") after every press. */
+  @media (hover: hover) {
+    .viewer-prev:hover:not(:disabled),
+    .viewer-next:hover:not(:disabled) {
+      background: var(--elevated);
+      color: var(--text);
+    }
   }
 
   .viewer-prev {

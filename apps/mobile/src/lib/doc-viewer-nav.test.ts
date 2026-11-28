@@ -22,9 +22,16 @@ describe("targetPagePreviewUrl", () => {
     ).toBe("blob:edit");
   });
 
-  it("falls back to the original while the edited preview loads", () => {
+  it("never shows the unprocessed original while the edited preview loads", () => {
     expect(
       targetPagePreviewUrl(pageFilesEdited, { "p1-orig.jpg": "blob:orig" }),
+    ).toBeNull();
+  });
+
+  it("falls back to the original only after the edited preview failed", () => {
+    const failed = new Set(pageFilesEdited.filter((f) => f.role === "edited").map((f) => f.relPath));
+    expect(
+      targetPagePreviewUrl(pageFilesEdited, { "p1-orig.jpg": "blob:orig" }, failed),
     ).toBe("blob:orig");
   });
 

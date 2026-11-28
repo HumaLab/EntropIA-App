@@ -38,8 +38,13 @@ describe("targetPreviewUrl", () => {
     ).toBe("blob:b-edit");
   });
 
-  it("falls back to the original of the SAME item (auto-correct gap)", () => {
-    expect(targetPreviewUrl(filesBEdited, { "b-orig.jpg": "blob:b-orig" })).toBe(
+  it("never falls back to the unprocessed original while the edited preview loads", () => {
+    expect(targetPreviewUrl(filesBEdited, { "b-orig.jpg": "blob:b-orig" })).toBeNull();
+  });
+
+  it("falls back to the original of the SAME item only after the edited preview failed", () => {
+    const failed = new Set(filesBEdited.filter((f) => f.role === "edited").map((f) => f.relPath));
+    expect(targetPreviewUrl(filesBEdited, { "b-orig.jpg": "blob:b-orig" }, failed)).toBe(
       "blob:b-orig",
     );
   });
@@ -89,15 +94,23 @@ describe("resolveViewerSrc navigation A -> B", () => {
     expect(next).toEqual({ src: "blob:b-orig", loading: false });
   });
 
-  it("failure path: missing edited preview keeps the SAME original, never the previous item", () => {
+  it("failure path: a failed edited preview shows the SAME original, never the previous item", () => {
     const current = { itemId: "a", src: "blob:a-edit" };
+    const failed = new Set(filesBEdited.filter((f) => f.role === "edited").map((f) => f.relPath));
     const next = resolveViewerSrc(
       "b",
       filesBEdited,
       { "b-orig.jpg": "blob:b-orig" },
       current,
+      failed,
     );
     expect(next).toEqual({ src: "blob:b-orig", loading: false });
+  });
+
+  it("pending edited preview shows loading, not the unprocessed original", () => {
+    const current = { itemId: "a", src: "blob:a-edit" };
+    const next = resolveViewerSrc("b", filesBEdited, { "b-orig.jpg": "blob:b-orig" }, current);
+    expect(next).toEqual({ src: null, loading: true });
   });
 });
 
@@ -246,5 +259,33 @@ describe("viewer arrow buttons (rapid taps)", () => {
     expect(isViewerControlTarget(onButton as unknown as EventTarget)).toBe(true);
     expect(isViewerControlTarget(onImage as unknown as EventTarget)).toBe(false);
     expect(isViewerControlTarget(null)).toBe(false);
+  });
+});
+
+describe("only the last processing layer is shown or fetched", () => {
+  const files = [
+    { role: "original", relPath: "o.jpg" },
+    { role: "edited", relPath: "e.jpg" },
+  ];
+  it("does not show the original while the edited preview is pending", () => {
+    expect(targetPreviewUrl(files, { "o.jpg": "blob:o" })).toBeNull();
+    expect(resolveViewerSrc("x", files, { "o.jpg": "blob:o" }, null)).toEqual({
+      src: null,
+      loading: true,
+    });
+    expect(resolveHeroSrc("x", files, { "o.jpg": "blob:o" }, null)).toBeNull();
+  });
+  it("shows the edited preview as soon as it is ready", () => {
+    expect(targetPreviewUrl(files, { "o.jpg": "blob:o", "e.jpg": "blob:e" })).toBe("blob:e");
+  });
+  it("falls back to the original only after the edited preview failed", () => {
+    const failed = new Set(["e.jpg"]);
+    expect(targetPreviewUrl(files, { "o.jpg": "blob:o" }, failed)).toBe("blob:o");
+  });
+  it("fetches only the final version, and the original only after a failure", () => {
+    expect(missingPreviewRelPaths(files, {})).toEqual(["e.jpg"]);
+    expect(missingPreviewRelPaths(files, { "e.jpg": "blob:e" })).toEqual([]);
+    expect(missingPreviewRelPaths(files, {}, new Set(["e.jpg"]))).toEqual(["o.jpg"]);
+    expect(missingPreviewRelPaths([{ role: "original", relPath: "o.jpg" }], {})).toEqual(["o.jpg"]);
   });
 });
