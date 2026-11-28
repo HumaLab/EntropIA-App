@@ -318,6 +318,19 @@ export function registerFile(
   });
 }
 
+/**
+ * T15 S6 read-only absolute path of a file registered to one item.
+ * The backend reuses its `resolve_inside` confinement, so the result
+ * can never escape the app files dir; unknown files and rows owned by
+ * another item are rejected. Never modifies the original.
+ */
+export function resolveFilePath(itemId: string, relPath: string): Promise<string> {
+  return invoke<string>("store_resolve_file", {
+    item_id: itemId,
+    rel_path: relPath,
+  });
+}
+
 export function setConsent(itemId: string, update: ConsentUpdate): Promise<ConsentState> {
   return invoke<ConsentState>("store_set_consent", {
     item_id: itemId,

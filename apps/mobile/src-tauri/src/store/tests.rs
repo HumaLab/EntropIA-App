@@ -1754,6 +1754,64 @@ fn move_item_failures_leave_everything_untouched() {
 }
 
 #[test]
+fn resolve_file_returns_absolute_path_inside_files_dir() {
+    // T15 S6: the registered audio survives a lost recPath setting.
+    // The resolver returns the absolute path of the registered row.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("recordings/iv.aac", &[6; 32]);
+    let row = f
+        .store
+        .register_file(&iv, None, "audio", &audio, Some(60_000))
+        .unwrap();
+    let resolved = f.store.resolve_file(&iv, &row.rel_path).unwrap();
+    assert_eq!(resolved, audio);
+    assert!(std::path::Path::new(&resolved).is_file());
+    // Read-only: the row and the bytes are untouched.
+    let detail = f.store.get_item(&iv).unwrap();
+    assert_eq!(detail.files.len(), 1);
+    assert_eq!(detail.files[0].rel_path, row.rel_path);
+}
+
+#[test]
+fn resolve_file_rejects_unknown_and_foreign_files() {
+    // Unknown rel paths and rows registered to another item never resolve.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let other = f.interview(&batch);
+    let audio = f.capture("recordings/iv.aac", &[6; 32]);
+    let row = f
+        .store
+        .register_file(&iv, None, "audio", &audio, Some(60_000))
+        .unwrap();
+    assert!(f.store.resolve_file(&iv, "recordings/missing.aac").is_err());
+    let err = f.store.resolve_file(&other, &row.rel_path).unwrap_err();
+    assert!(
+        err.contains("not registered"),
+        "unexpected error: {err}"
+    );
+    assert!(f.store.resolve_file("missing-item", &row.rel_path).is_err());
+}
+
+#[test]
+fn resolve_file_rejects_traversal_and_escape() {
+    // Confinement reuses resolve_inside: nothing escapes the files dir.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let audio = f.capture("recordings/iv.aac", &[6; 32]);
+    f.store
+        .register_file(&iv, None, "audio", &audio, Some(60_000))
+        .unwrap();
+    assert!(f.store.resolve_file(&iv, "../outside.aac").is_err());
+    assert!(f.store.resolve_file(&iv, "recordings/../../etc/passwd").is_err());
+    assert!(f.store.resolve_file(&iv, "/etc/passwd").is_err());
+    assert!(f.store.resolve_file(&iv, "..\\windows").is_err());
+}
+
+#[test]
 fn burst_items_keep_their_own_captured_at() {
     // S6 provenance (P33): a photo burst creates one item per shot and
     // each item keeps ITS shot's capture time. The store preserves

@@ -57,6 +57,7 @@ pub fn run() {
             store::commands::store_remove_page_edited,
             store::commands::store_remove_photo_edited,
             store::commands::store_register_file,
+            store::commands::store_resolve_file,
             store::commands::store_set_consent,
             store::commands::store_add_marker,
             store::commands::store_list_markers,

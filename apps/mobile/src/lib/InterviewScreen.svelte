@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { resolveInterviewAudioSrc } from "./interview-audio";
   import {
     listInputDevices,
     listRecordings,
@@ -22,7 +22,7 @@
   import { currentStrings, getLang, lang, stringsFor } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
-    DEFAULT_CONSENT_FORMULA,
+    defaultConsentFormula,
     LEVEL_POLL_MS,
     defaultInterviewerName,
     fillConsentFormula,
@@ -195,11 +195,15 @@
   });
 
   const filledFormula = $derived(
-    fillConsentFormula(formulaFromSettings && formulaTemplate ? formulaTemplate : DEFAULT_CONSENT_FORMULA, {
-      interviewee: intervieweeName,
-      project: batchName,
-      date: todayLabel,
-    }),
+    fillConsentFormula(
+      formulaFromSettings && formulaTemplate ? formulaTemplate : defaultConsentFormula(getLang()),
+      {
+        interviewee: intervieweeName,
+        project: batchName,
+        date: todayLabel,
+      },
+      getLang(),
+    ),
   );
 
   const markGate = $derived(
@@ -719,13 +723,7 @@
       }
       if (audioFile) {
         recordedRef = true;
-        if (recPath) {
-          try {
-            audioSrc = convertFileSrc(recPath);
-          } catch {
-            audioSrc = null;
-          }
-        }
+        audioSrc = await resolveInterviewAudioSrc(item.id, recPath, audioFile);
       }
       if (consent && consent.status !== "pending") recordedRef = true;
       // Crash recovery (PLAN «Consentimiento oral» 5): a granted interview

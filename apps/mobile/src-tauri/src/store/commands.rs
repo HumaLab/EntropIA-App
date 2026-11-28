@@ -203,6 +203,15 @@ pub fn store_register_file(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn store_resolve_file(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+    rel_path: String,
+) -> Result<String, String> {
+    store(&app).map_err(err)?.resolve_file(&item_id, &rel_path)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)]
 pub fn store_set_consent(
     app: AppHandle<tauri::Wry>,

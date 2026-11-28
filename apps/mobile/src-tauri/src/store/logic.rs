@@ -1373,6 +1373,27 @@ impl Store {
         Ok(row)
     }
 
+    /// T15 S6 read-only absolute path of a file registered to one item.
+    /// Reuses `resolve_inside` confinement so the result can never escape
+    /// the app files dir; rejects unknown files and rows owned by another
+    /// item. Never touches stored rows, bytes or revisions (S6).
+    pub fn resolve_file(&self, item_id: &str, rel_path: &str) -> StoreResult<String> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let known: Option<String> = conn
+            .query_row(
+                "SELECT rel_path FROM files WHERE item_id = ?1 AND rel_path = ?2",
+                rusqlite::params![item_id, rel_path],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if known.is_none() {
+            return Err("file is not registered to this item".to_string());
+        }
+        let (abs, _) = resolve_inside(&self.files_dir, rel_path)?;
+        Ok(abs.to_string_lossy().to_string())
+    }
+
     // -- consent --------------------------------------------------------
 
     pub fn set_consent(&self, item_id: &str, upd: ConsentUpdate) -> StoreResult<ConsentState> {
