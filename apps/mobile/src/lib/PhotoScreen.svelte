@@ -28,11 +28,18 @@
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import { hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
-  import { photoSiblingIds, resolveHeroPreviewUrl } from "./item-thumbs";
+  import { photoSiblingIds } from "./item-thumbs";
+  import {
+    missingPreviewRelPaths,
+    neighborPreloadIds,
+    resolveHeroSrc,
+    resolveViewerSrc,
+  } from "./photo-viewer-nav";
   import PageEditor from "./PageEditor.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
     getEditState,
+    getItem,
     listItems,
     registerFile,
     removePhotoEdited,
@@ -51,12 +58,13 @@
 
   let thumbs = $state<Record<string, string>>({});
   let thumbsLoading = $state(false);
-  let thumbsToken = 0;
-  /** Hero image URL that survives the auto-correct reload gap: when the
-   * edited file arrives with a new relPath, its preview has not landed
-   * yet, so the hero keeps the original (or previous) image instead of
-   * going empty. Only `null` on the very first load. */
+  /** Hero image URL, owned by the item it was resolved for: the SAME
+   * item's original survives the auto-correct reload gap (edited file
+   * with a new relPath whose preview has not landed yet), but
+   * navigation to another item never reuses the previous image.
+   * Only `null` on the very first load. */
   let heroSrc = $state<string | null>(null);
+  let heroItemId = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
   let moveOpen = $state(false);
@@ -74,15 +82,17 @@
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
   let siblingPhotoIds = $state<string[]>([]);
   /**
-   * Viewer image URL that survives hash navigation: the next photo's
-   * `previewPhoto` has not landed yet when its `getItem` swaps in, so
-   * deriving `src` directly from `thumbs` unmounts `PhotoViewer`
-   * (and its history entry) — the swipe then lands on the ficha with
-   * the viewer closed. Keep the previous URL until the target preview
-   * arrives (documents already do this: all page previews load up
-   * front and the viewer swaps synchronously).
+   * Viewer image URL, owned by the item it was resolved for. Sibling
+   * navigation swaps `item` while the viewer stays open: the target
+   * photo's `previewPhoto` has not landed yet, so the viewer shows a
+   * loading state for the target item instead of unmounting (which
+   * would drop its history entry) and instead of keeping the previous
+   * photo on screen (which froze the carousel on photo A). The only
+   * allowed reuse is the SAME item's image across the auto-correct
+   * reload gap.
    */
   let viewerSrc = $state<string | null>(null);
+  let viewerItemId = $state<string | null>(null);
 
   const photoNeighbors = $derived(neighbors(siblingPhotoIds, item.id));
 
@@ -106,43 +116,72 @@
     return item.files.find((file) => file.role === "edited");
   }
 
-  /** Screen-size (~2048 px) native preview for the item view. Merges per
-   * file and never wipes the map: when the edited preview fails (rotated
-   * image, missing file) the original preview stays on screen and the
-   * failure is logged. Already cached relPaths are not re-requested, so
-   * an auto-correct only fetches the new edited file. */
+  /** Fetch cached-missing previews and merge them by relPath. Merges
+   * always apply: the map is keyed by stored relPath (never wiped), so
+   * a late response for another item cannot corrupt the current one —
+   * it only fills that item's own keys. No global token drops the new
+   * item's fetch on navigation. Already cached relPaths are not
+   * re-requested, so an auto-correct only fetches the new edited file.
+   * Screen-size (~2048 px) native previews, same as before. */
+  async function fetchPreviewsFor(relPaths: readonly string[]): Promise<void> {
+    const missing = relPaths.filter((relPath) => !thumbs[relPath]);
+    if (missing.length === 0) return;
+    const results = await Promise.all(
+      missing.map(async (relPath) => {
+        try {
+          const preview = await previewPhoto(relPath);
+          return [relPath, convertFileSrc(preview.path)] as const;
+        } catch (failure) {
+          console.warn(`[thumbs] preview failed for ${relPath}`, failure);
+          return null;
+        }
+      }),
+    );
+    const fresh: Record<string, string> = {};
+    for (const entry of results) {
+      if (entry) fresh[entry[0]] = entry[1];
+    }
+    if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+  }
+
+  /** Screen-size (~2048 px) native previews for the open photo. Only
+   * the loading flag is scoped to the current item: a stale response
+   * never clears the new item's spinner. */
   async function loadThumbs(): Promise<void> {
-    const token = ++thumbsToken;
-    const wanted = [...item.files];
+    const targetId = item.id;
+    const wanted = missingPreviewRelPaths([...item.files], thumbs);
+    if (wanted.length === 0) return;
     thumbsLoading = true;
     try {
-      const results = await Promise.all(
-        wanted.map(async (file) => {
-          const cached = thumbs[file.relPath];
-          if (cached) return null;
-          try {
-            const preview = await previewPhoto(file.relPath);
-            return [file.relPath, convertFileSrc(preview.path)] as const;
-          } catch (failure) {
-            console.warn(`[thumbs] preview failed for ${file.relPath}`, failure);
-            return null;
-          }
-        }),
-      );
-      if (token !== thumbsToken) return;
-      const fresh: Record<string, string> = {};
-      for (const entry of results) {
-        if (entry) fresh[entry[0]] = entry[1];
-      }
-      if (Object.keys(fresh).length > 0) thumbs = { ...thumbs, ...fresh };
+      await fetchPreviewsFor(wanted);
     } finally {
-      if (token === thumbsToken) thumbsLoading = false;
+      if (item.id === targetId) thumbsLoading = false;
+    }
+  }
+
+  /** Preload the immediate neighbors' previews (at most prev+next) so
+   * sibling navigation is instant. Best-effort and light: only items
+   * adjacent in batch order, same ~2048 px previews, merged into the
+   * shared map, failures logged and ignored. */
+  async function preloadNeighbors(): Promise<void> {
+    const ids = neighborPreloadIds(siblingPhotoIds, item.id);
+    for (const id of ids) {
+      try {
+        const detail = await getItem(id);
+        await fetchPreviewsFor(
+          missingPreviewRelPaths([...detail.files], thumbs),
+        );
+      } catch (failure) {
+        console.warn(`[thumbs] neighbor preload failed for ${id}`, failure);
+      }
     }
   }
 
   $effect(() => {
+    void item.id;
     void item.revision;
     void loadThumbs();
+    void preloadNeighbors();
   });
 
   // Sibling photo ids (batch order) for swipe navigation: reloaded
@@ -162,27 +201,42 @@
     })();
   });
 
-  // Viewer source follows the freshest preview but never unmounts on
-  // the navigation gap: while the next photo's preview loads, keep
-  // showing the previous one so the swipe stays inside the viewer. The
-  // hero helper also covers the auto-correct gap (edited file without a
-  // preview yet falls back to the original of the same photo first).
+  // Viewer source follows the freshest preview of the OPEN item but
+  // never shows another item's image: while the target photo's preview
+  // loads, the viewer shows its loading state (staying mounted, history
+  // entry kept). The previous image survives only the SAME item's
+  // auto-correct reload gap (edited file without a preview yet falls
+  // back to that item's original).
   $effect(() => {
     if (!viewerOpen) {
       viewerSrc = null;
+      viewerItemId = null;
       return;
     }
-    const next = resolveHeroPreviewUrl(item.files, thumbs, viewerSrc);
-    if (next && next !== viewerSrc) viewerSrc = next;
+    const next = resolveViewerSrc(
+      item.id,
+      item.files,
+      thumbs,
+      viewerItemId ? { itemId: viewerItemId, src: viewerSrc } : null,
+    );
+    viewerSrc = next.src;
+    viewerItemId = item.id;
   });
 
-  // Hero source follows the freshest preview but never empties on the
-  // auto-correct reload gap: while the edited preview loads, keep the
-  // original (or previous) image on screen.
+  // Hero source follows the freshest preview of the OPEN item but never
+  // shows another item's image: navigation to a photo without a cached
+  // preview empties the hero (placeholder/loading) instead of keeping
+  // the previous photo on screen. The SAME item's image survives the
+  // auto-correct reload gap.
   $effect(() => {
-    const next = resolveHeroPreviewUrl(item.files, thumbs, heroSrc);
-    if (next && next !== heroSrc) heroSrc = next;
-    if (!next && item.files.length === 0 && heroSrc !== null) heroSrc = null;
+    const next = resolveHeroSrc(
+      item.id,
+      item.files,
+      thumbs,
+      heroItemId ? { itemId: heroItemId, src: heroSrc } : null,
+    );
+    heroSrc = next;
+    heroItemId = item.id;
   });
 
   // Editor params follow the open photo: navigating with the editor
@@ -521,11 +575,12 @@
       }}
     />
   {/if}
-  {#if viewerOpen && viewerSrc}
+  {#if viewerOpen}
     <PhotoViewer
       src={viewerSrc}
       alt={`${title} (${edited() ? s.editedBadge : s.originalBadge})`}
       closeLabel={s.closeViewer}
+      loadingLabel={s.loading}
       onClose={() => (viewerOpen = false)}
       editLabel={s.editPage}
       onEdit={() => {

@@ -4,9 +4,14 @@
   import Icon from "./ui/Icon.svelte";
 
   interface Props {
-    src: string;
+    /** Target photo preview; `null` while it loads (viewer shows the
+        loading state, never the previous photo). */
+    src: string | null;
     alt: string;
     closeLabel: string;
+    /** Loading text for the navigation gap; falls back to a bare
+        status region when omitted (older callers). */
+    loadingLabel?: string | null;
     onClose: () => void;
     /** When set, the viewer offers an «Editar» action opening the full
         editor (the thumbnail rows carry no edit icon of their own). */
@@ -26,7 +31,7 @@
     nextLabel?: string | null;
   }
 
-  let { src, alt, closeLabel, onClose, editLabel = null, onEdit = null, onPrev = null, onNext = null, hasPrev = false, hasNext = false, prevLabel = null, nextLabel = null }: Props = $props();
+  let { src, alt, closeLabel, loadingLabel = null, onClose, editLabel = null, onEdit = null, onPrev = null, onNext = null, hasPrev = false, hasNext = false, prevLabel = null, nextLabel = null }: Props = $props();
 
   // CSS zoom/pan state; the image file is the ~2048 px native preview.
   let scale = $state(1);
@@ -200,13 +205,17 @@
   onwheel={onwheel}
   ondblclick={ondoubleclick}
 >
-  <img
-    bind:this={frame}
-    src={src}
-    alt={alt}
-    draggable="false"
-    style={`transform: translate(${pan.x}px, ${pan.y}px) scale(${scale});`}
-  />
+  {#if src}
+    <img
+      bind:this={frame}
+      src={src}
+      alt={alt}
+      draggable="false"
+      style={`transform: translate(${pan.x}px, ${pan.y}px) scale(${scale});`}
+    />
+  {:else}
+    <p class="viewer-loading" role="status">{loadingLabel ?? ""}</p>
+  {/if}
   <button type="button" class="icon-btn viewer-close" onclick={requestClose} aria-label={closeLabel}>
     <Icon name="close" />
   </button>
@@ -259,6 +268,11 @@
     transform-origin: center;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  .viewer-loading {
+    color: var(--text);
+    padding: var(--sp-3);
   }
 
   .viewer-close {
