@@ -2,8 +2,8 @@
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
-  import { needsTravelWarning } from "./export";
-  import { deleteItem, listExports } from "./store";
+  import { resolveDeleteWarning } from "./item-delete";
+  import { deleteItem, getItem, listExports } from "./store";
 
   interface Props {
     itemId: string;
@@ -25,13 +25,12 @@
     armed = true;
     error = null;
     warning = null;
-    try {
-      const packages = await listExports(batchId);
-      warning = needsTravelWarning(itemId, revision, packages);
-    } catch {
-      // When the packages cannot be listed, warn: deleting may lose data.
-      warning = true;
-    }
+    // Read the revision live: silent refreshes bump it while mounted,
+    // so the prop taken at mount may already be stale (S6).
+    warning = await resolveDeleteWarning(itemId, revision, batchId, {
+      getRevision: async (id) => (await getItem(id)).revision,
+      listPackages: (id) => listExports(id),
+    });
   }
 
   function disarm(): void {

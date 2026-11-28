@@ -28,6 +28,7 @@
     type ExportPlan,
     type PcExportDone,
   } from "./export";
+  import { exportContentKey, isPcCardStale, runCardAction } from "./export-cards";
   import { formatItemDate, itemTypeLabel } from "./items";
   import {
     bulkDelete,
@@ -53,7 +54,9 @@
   let done = $state<ExportDone | null>(null);
   let pcDone = $state<PcExportDone | null>(null);
   let progress = $state({ current: 0, total: 1 });
-  let shareBusy = $state(false);
+  let pkgBusy = $state(false);
+  let pcBusy = $state(false);
+  let pcPlanKey = $state<string | null>(null);
   let shareError = $state<string | null>(null);
   let pcShareError = $state<string | null>(null);
   let savedNote = $state<string | null>(null);
@@ -107,6 +110,15 @@
         done = null;
         savedNote = null;
         shareError = null;
+      }
+      if (pcDone && isPcCardStale(pcPlanKey, freshPlan)) {
+        // The batch moved on since the «para la PC» zip was built
+        // (items added, removed or bumped): hide the card instead of
+        // sharing a zip that no longer matches the batch.
+        pcDone = null;
+        pcSavedNote = null;
+        pcShareError = null;
+        pcPlanKey = null;
       }
       packages = freshPackages.map((pkg) => ({
         pkg,
@@ -312,9 +324,11 @@
     building = "pc";
     pcError = null;
     pcDone = null;
+    pcPlanKey = null;
     progress = { current: 0, total: 1 };
     try {
       pcDone = await buildPcPackage(batchId, getLang());
+      pcPlanKey = plan ? exportContentKey(plan) : null;
     } catch (error) {
       pcError = failureMessage(error);
     } finally {
@@ -323,68 +337,92 @@
   }
 
   async function share(): Promise<void> {
-    if (!done || shareBusy) return;
-    shareBusy = true;
-    shareError = null;
-    savedNote = null;
+    const target = done;
+    if (!target) return;
     try {
-      const name = exportFileName(done.zipRelPath);
-      if (!isExportShareName(name)) throw new Error("bad file name");
-      await shareExport(name);
+      await runCardAction(
+        () => pkgBusy,
+        (busy) => {
+          pkgBusy = busy;
+        },
+        async () => {
+          shareError = null;
+          savedNote = null;
+          const name = exportFileName(target.zipRelPath);
+          if (!isExportShareName(name)) throw new Error("bad file name");
+          await shareExport(name);
+        },
+      );
     } catch (error) {
       shareError = failureMessage(error);
-    } finally {
-      shareBusy = false;
     }
   }
 
   async function save(): Promise<void> {
-    if (!done || shareBusy) return;
-    shareBusy = true;
-    shareError = null;
-    savedNote = null;
+    const target = done;
+    if (!target) return;
     try {
-      const name = exportFileName(done.zipRelPath);
-      if (!isExportShareName(name)) throw new Error("bad file name");
-      await saveExport(name);
-      savedNote = s.exportSaved;
+      await runCardAction(
+        () => pkgBusy,
+        (busy) => {
+          pkgBusy = busy;
+        },
+        async () => {
+          shareError = null;
+          savedNote = null;
+          const name = exportFileName(target.zipRelPath);
+          if (!isExportShareName(name)) throw new Error("bad file name");
+          await saveExport(name);
+          savedNote = s.exportSaved;
+        },
+      );
     } catch (error) {
       shareError = failureMessage(error);
-    } finally {
-      shareBusy = false;
     }
   }
 
   async function sharePc(): Promise<void> {
-    if (!pcDone || shareBusy) return;
-    shareBusy = true;
-    pcShareError = null;
-    pcSavedNote = null;
+    const target = pcDone;
+    if (!target) return;
     try {
-      const name = exportFileName(pcDone.zipRelPath);
-      if (!isExportShareName(name)) throw new Error("bad file name");
-      await shareExport(name);
+      await runCardAction(
+        () => pcBusy,
+        (busy) => {
+          pcBusy = busy;
+        },
+        async () => {
+          pcShareError = null;
+          pcSavedNote = null;
+          const name = exportFileName(target.zipRelPath);
+          if (!isExportShareName(name)) throw new Error("bad file name");
+          await shareExport(name);
+        },
+      );
     } catch (error) {
       pcShareError = failureMessage(error);
-    } finally {
-      shareBusy = false;
     }
   }
 
   async function savePc(): Promise<void> {
-    if (!pcDone || shareBusy) return;
-    shareBusy = true;
-    pcShareError = null;
-    pcSavedNote = null;
+    const target = pcDone;
+    if (!target) return;
     try {
-      const name = exportFileName(pcDone.zipRelPath);
-      if (!isExportShareName(name)) throw new Error("bad file name");
-      await saveExport(name);
-      pcSavedNote = s.exportPcSaved;
+      await runCardAction(
+        () => pcBusy,
+        (busy) => {
+          pcBusy = busy;
+        },
+        async () => {
+          pcShareError = null;
+          pcSavedNote = null;
+          const name = exportFileName(target.zipRelPath);
+          if (!isExportShareName(name)) throw new Error("bad file name");
+          await saveExport(name);
+          pcSavedNote = s.exportPcSaved;
+        },
+      );
     } catch (error) {
       pcShareError = failureMessage(error);
-    } finally {
-      shareBusy = false;
     }
   }
 
@@ -523,7 +561,7 @@
               type="button"
               class="btn btn-secondary"
               onclick={() => void sharePc()}
-              disabled={shareBusy}
+              disabled={pcBusy}
             >
               <Icon name="export" size={20} />{s.exportShare}
             </button>
@@ -531,7 +569,7 @@
               type="button"
               class="btn btn-ghost"
               onclick={() => void savePc()}
-              disabled={shareBusy}
+              disabled={pcBusy}
             >
               {s.exportSave}
             </button>
@@ -604,7 +642,7 @@
             type="button"
             class="btn btn-secondary"
             onclick={() => void share()}
-            disabled={shareBusy}
+            disabled={pkgBusy}
           >
             <Icon name="export" size={20} />{s.exportShare}
           </button>
@@ -612,7 +650,7 @@
             type="button"
             class="btn btn-ghost"
             onclick={() => void save()}
-            disabled={shareBusy}
+            disabled={pkgBusy}
           >
             {s.exportSave}
           </button>
