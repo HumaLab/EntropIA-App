@@ -2,6 +2,7 @@ package app.tauri.capture
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -113,6 +114,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
     /** Close (X) disc diameter. */
     const val CLOSE_DP = 48
+
+    /** `onSaveInstanceState` mode flag: true while a session is active. */
+    const val KEY_STATE_SESSION = "capture_state_session"
+
+    /** `onSaveInstanceState` fallback for the single-shot output path. */
+    const val KEY_STATE_SINGLE_PATH = "capture_state_single_path"
+
+    /** `onSaveInstanceState` carry-over of the last capture failure. */
+    const val KEY_STATE_LAST_ERROR = "capture_state_last_error"
+
+    /** User-facing capture failure (`EXTRA_ERROR`, never a new contract). */
+    const val CAPTURE_FAILED_MESSAGE = "No se pudo tomar la foto"
   }
 
   private var imageCapture: ImageCapture? = null
@@ -148,6 +161,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var bottomBar: View? = null
   private var closeButton: Button? = null
   private var busy = false
+  private var cameraProvider: ProcessCameraProvider? = null
+  private var singleOutputPath: String? = null
+  // Last capture failure carried to an empty session finish (P2): a
+  // failed shot with no prior shots fails the activity at once, so
+  // this only fires on the unreachable empty-finish path below.
+  private var lastCaptureError: String? = null
 
   /** Base offsets (px) before the system-bar / cutout insets are added. */
   private var buttonBottomMargin = 64
@@ -164,7 +183,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
     filePrefix = BurstCapture.normalizePrefix(intent.getStringExtra(EXTRA_FILE_PREFIX))
     appLang = intent.getStringExtra(EXTRA_LANG)?.takeIf { it == "es" || it == "en" }
     gpsEnabled = intent.getBooleanExtra(EXTRA_GPS_ENABLED, false)
-    if (gpsEnabled) startLocationUpdates()
+    // Location updates start inside each branch below, after a saved
+    // session snapshot (process death) can still correct gpsEnabled.
     if (session) {
       if (outputDir.isNullOrEmpty()) {
         fail("Falta la carpeta de salida")
@@ -182,9 +202,24 @@ class CameraXCaptureActivity : AppCompatActivity() {
       sessionLongitudes = arrayListOf()
       sessionTakenAt = arrayListOf()
       sessionAccuracies = arrayListOf()
+      // Process-death recreation: the framework keeps the starting
+      // intent, but the taken shots only survive in the saved bundle.
+      // Adopt them (files untouched) before anything starts listening.
+      restoreSessionState(savedInstanceState, dir)
+      if (gpsEnabled) startLocationUpdates()
     } else if (outputPath.isNullOrEmpty()) {
-      fail("Falta la ruta de salida")
-      return
+      // The starting intent survives process death; the saved path is
+      // only a fallback before failing like before.
+      val restoredSingle = savedInstanceState?.getString(KEY_STATE_SINGLE_PATH)
+      if (restoredSingle.isNullOrEmpty()) {
+        fail("Falta la ruta de salida")
+        return
+      }
+      singleOutputPath = restoredSingle
+      if (gpsEnabled) startLocationUpdates()
+    } else {
+      singleOutputPath = outputPath
+      if (gpsEnabled) startLocationUpdates()
     }
 
     val root = FrameLayout(this).apply {
@@ -279,7 +314,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
       bottomBar = bar
       doneButton?.setOnClickListener { finishSession() }
     } else {
-      val shutter = makeShutter { captureSingle(outputPath!!) }
+      val shutter = makeShutter {
+        val path = singleOutputPath
+        if (path.isNullOrEmpty()) fail("Falta la ruta de salida") else captureSingle(path)
+      }
       val params = FrameLayout.LayoutParams(dp(SHUTTER_DP), dp(SHUTTER_DP))
       params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
       params.bottomMargin = buttonBottomMargin
@@ -311,10 +349,24 @@ class CameraXCaptureActivity : AppCompatActivity() {
       insets
     }
 
+    // Restored mid-burst session (process death): the thumbnail and
+    // «Listo» reflect the adopted shots right away. A fresh session has
+    // no shots yet, so this is a no-op for it.
+    val restoredShots = sessionPaths?.size ?: 0
+    if (restoredShots > 0) {
+      refreshSessionControls()
+      val lastRestored = sessionPaths?.lastOrNull()
+      if (lastRestored != null) updateThumb(lastRestored, restoredShots)
+    }
+
     val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
     cameraProviderFuture.addListener({
       try {
         val provider = cameraProviderFuture.get()
+        if (isFinishing || isDestroyed) {
+          try { provider.unbindAll() } catch (_: Exception) {}
+          return@addListener
+        }
         // WYSIWYG 4:3: the same aspect ratio on Preview and ImageCapture
         // keeps the full-resolution 4:3 sensor frame in the saved file.
         val preview = Preview.Builder()
@@ -328,6 +380,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
           .setJpegQuality(JPEG_QUALITY)
           .build()
         imageCapture = capture
+        // Point new captures at the current display rotation so the
+        // EXIF orientation stays correct in both orientations.
+        syncCaptureRotation()
+        cameraProvider = provider
         provider.unbindAll()
         provider.bindToLifecycle(
           this,
@@ -659,6 +715,112 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }
   }
 
+  /**
+   * Rotation no longer recreates the activity (`configChanges` in the
+   * manifest): the gravity-based UI adapts on its own and only new
+   * captures need the current display rotation for a correct EXIF
+   * orientation. The session lists stay in memory untouched.
+   */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    syncCaptureRotation()
+  }
+
+  /** Current display rotation into the capture use case (EXIF stays true). */
+  private fun syncCaptureRotation() {
+    try {
+      val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        display?.rotation ?: return
+      } else {
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.rotation
+      }
+      imageCapture?.targetRotation = rotation
+    } catch (_: Exception) {
+    }
+  }
+
+  /**
+   * P2 teardown (S6-S7): unbind use cases before `finish()`. Tearing
+   * the activity down while CameraX still streams into the Preview
+   * surface is what logged `BufferQueue has been abandoned` and
+   * CameraDeviceClient notifyError 4/5 on every session finish
+   * (logcat-1128 lines 113881-114108). Idempotent, main-thread only,
+   * like every caller.
+   */
+  private fun teardownCamera() {
+    try {
+      cameraProvider?.unbindAll()
+    } catch (_: Exception) {
+    } finally {
+      cameraProvider = null
+      imageCapture = null
+    }
+  }
+
+  /**
+   * P1 rotation defect (S6-S7): persist the session (directory, prefix,
+   * taken shots and their per-shot reports) for process death. The
+   * payload is the pure [CaptureSessionState] snapshot; already-written
+   * files are never touched here.
+   */
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    try {
+      val paths = sessionPaths
+      if (paths != null) {
+        outState.putBoolean(KEY_STATE_SESSION, true)
+        outState.putString(CaptureSessionState.KEY_DIR, sessionDir?.absolutePath.orEmpty())
+        outState.putString(CaptureSessionState.KEY_PREFIX, filePrefix)
+        outState.putStringArrayList(CaptureSessionState.KEY_PATHS, ArrayList(paths))
+        outState.putStringArrayList(CaptureSessionState.KEY_LOCATIONS, ArrayList(sessionLocations.orEmpty()))
+        outState.putDoubleArray(CaptureSessionState.KEY_LATITUDES, sessionLatitudes.orEmpty().toDoubleArray())
+        outState.putDoubleArray(CaptureSessionState.KEY_LONGITUDES, sessionLongitudes.orEmpty().toDoubleArray())
+        outState.putLongArray(CaptureSessionState.KEY_TAKEN_AT, sessionTakenAt.orEmpty().toLongArray())
+        outState.putDoubleArray(CaptureSessionState.KEY_ACCURACIES, sessionAccuracies.orEmpty().toDoubleArray())
+        outState.putBoolean(CaptureSessionState.KEY_GPS, gpsEnabled)
+        if (appLang != null) outState.putString(CaptureSessionState.KEY_LANG, appLang)
+        if (lastCaptureError != null) outState.putString(KEY_STATE_LAST_ERROR, lastCaptureError)
+      } else {
+        outState.putBoolean(KEY_STATE_SESSION, false)
+        if (singleOutputPath != null) outState.putString(KEY_STATE_SINGLE_PATH, singleOutputPath)
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  /**
+   * Adopts a [CaptureSessionState] snapshot saved by
+   * [onSaveInstanceState] (same directory only). Corrupt or foreign
+   * snapshots restart the session fresh; already-captured files are
+   * never deleted on recreation — an orphaned file simply stays out of
+   * the new report.
+   */
+  private fun restoreSessionState(saved: Bundle?, dir: File) {
+    if (saved == null) return
+    if (!saved.getBoolean(KEY_STATE_SESSION, false)) return
+    val map = HashMap<String, Any?>(CaptureSessionState.BUNDLE_KEYS.size)
+    for (key in CaptureSessionState.BUNDLE_KEYS) {
+      if (saved.containsKey(key)) map[key] = saved.get(key)
+    }
+    val snapshot = try {
+      CaptureSessionState.fromMap(map)
+    } catch (_: Exception) {
+      null
+    }
+    if (snapshot == null || snapshot.sessionDirPath != dir.absolutePath) return
+    filePrefix = snapshot.filePrefix
+    gpsEnabled = snapshot.gpsEnabled
+    appLang = snapshot.appLang?.takeIf { it == "es" || it == "en" }
+    sessionPaths = ArrayList(snapshot.paths)
+    sessionLocations = ArrayList(snapshot.locations)
+    sessionLatitudes = ArrayList(snapshot.latitudes)
+    sessionLongitudes = ArrayList(snapshot.longitudes)
+    sessionTakenAt = ArrayList(snapshot.takenAt)
+    sessionAccuracies = ArrayList(snapshot.accuracies)
+    lastCaptureError = saved.getString(KEY_STATE_LAST_ERROR)
+  }
+
   override fun onStart() {
     super.onStart()
     // Re-register while still capturing with GPS on; the listener never
@@ -754,7 +916,16 @@ class CameraXCaptureActivity : AppCompatActivity() {
         override fun onError(exception: ImageCaptureException) {
           Logger.error("CameraX capture failed: ${exception.message}")
           try { file.delete() } catch (_: Exception) {}
-          setBusy(false)
+          // Nothing captured yet: surface the real failure to the
+          // caller (EXTRA_ERROR) instead of leaving an idle camera
+          // open. With prior shots the session keeps them and stays
+          // open; the error is remembered for an empty finish below.
+          if ((sessionPaths?.size ?: 0) == 0) {
+            fail(CAPTURE_FAILED_MESSAGE)
+          } else {
+            lastCaptureError = CAPTURE_FAILED_MESSAGE
+            setBusy(false)
+          }
         }
       }
     )
@@ -762,6 +933,17 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
   private fun finishSession() {
     val paths = sessionPaths ?: arrayListOf()
+    // Unreachable through the UI («Listo» needs a shot), but an empty
+    // success would only resolve to a downstream rejection: report the
+    // recorded capture failure when there is one.
+    if (paths.isEmpty()) {
+      val error = lastCaptureError
+      if (error != null) {
+        fail(error)
+        return
+      }
+    }
+    teardownCamera()
     val locations = sessionLocations ?: arrayListOf()
     val latitudes = sessionLatitudes ?: arrayListOf()
     val longitudes = sessionLongitudes ?: arrayListOf()
@@ -790,6 +972,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
       fail("Captura cancelada")
       return
     }
+    teardownCamera()
     stopLocationUpdates()
     intent.putExtra(EXTRA_ERROR, "Captura cancelada")
     setResult(RESULT_CANCELED, intent)
@@ -815,7 +998,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
           val fix = if (gpsEnabled) currentFix() else null
           logShotDecision(fix, now, nowElapsedNanos)
           if (!CameraCapture.postProcessCapture(File(outputPath), gpsEnabled, fix, now)) {
-            fail("No se pudo tomar la foto")
+            fail(CAPTURE_FAILED_MESSAGE)
             return
           }
           intent.putExtra(EXTRA_LOCATION, GpsLocation.locationStatus(gpsEnabled, fix, now, nowElapsedNanos))
@@ -825,20 +1008,25 @@ class CameraXCaptureActivity : AppCompatActivity() {
             intent.putExtra(EXTRA_LONGITUDE, fix.longitude)
             fix.accuracyM?.let { intent.putExtra(BurstCapture.ACCURACY_EXTRA, it.toDouble()) }
           }
+          teardownCamera()
           stopLocationUpdates()
           setResult(RESULT_OK, intent)
           finish()
         }
 
         override fun onError(exception: ImageCaptureException) {
+          // Real capture failure reaches the caller (EXTRA_ERROR)
+          // instead of only the logcat.
           Logger.error("CameraX capture failed: ${exception.message}")
-          fail("No se pudo tomar la foto")
+          fail(CAPTURE_FAILED_MESSAGE)
         }
       }
     )
   }
 
   private fun fail(message: String) {
+    // Same teardown as a clean finish: unbind before the result.
+    teardownCamera()
     try {
       sessionPaths?.forEach { path ->
         try { File(path).delete() } catch (_: Exception) {}
@@ -861,6 +1049,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     // A session only survives through «Listo» or a single capture: both
     // null the pending list first. Anything still pending here (back press
     // before «Listo») leaves no files behind. Location updates stop here.
+    teardownCamera()
     stopLocationUpdates()
     try {
       sessionPaths?.forEach { path ->

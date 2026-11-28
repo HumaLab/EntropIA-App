@@ -258,10 +258,37 @@ class GpsLocationTest {
 
   @Test
   fun `gps timestamp formats are stable UTC`() {
+    // T15 P1: ExifInterface 1.3.7 only accepts `HH:mm:ss` for
+    // TAG_GPS_TIMESTAMP (its GPS_TIMESTAMP_PATTERN is
+    // `^(\d{2}):(\d{2}):(\d{2})$` and it normalizes to the rational
+    // form itself); the old `H/1,M/1,S/1` output was dropped with
+    // `Invalid value for GPSTimeStamp` on every GPS write.
     // 2026-11-24T12:00:00Z
     val timeMs = 1795521600000L
     assertEquals("2026:11:24", GpsLocation.formatGpsDateStamp(timeMs))
-    assertEquals("12/1,0/1,0/1", GpsLocation.formatGpsTimestamp(timeMs))
+    assertEquals("12:00:00", GpsLocation.formatGpsTimestamp(timeMs))
+  }
+
+  @Test
+  fun `gps timestamp zero pads single digit components`() {
+    // T15 P1 logcat-1128 line 105579: a 04:30:42 UTC capture emitted
+    // `4/1,30/1,42/1` and the GPS time was lost. It must travel as
+    // `04:30:42`, which ExifInterface accepts and stores as `4/1,30/1,42/1`.
+    // 2026-11-28T04:30:42Z
+    assertEquals("04:30:42", GpsLocation.formatGpsTimestamp(1795840242000L))
+    // 2026-11-24T04:05:06Z: single-digit hour, minute and second.
+    assertEquals("04:05:06", GpsLocation.formatGpsTimestamp(1795493106000L))
+  }
+
+  @Test
+  fun `gps timestamp covers midnight and end of day in UTC`() {
+    // 2026-11-24T00:00:00Z and 2026-11-24T23:59:59Z. Epoch zero pins
+    // the UTC basis: any default-timezone leak would shift these.
+    assertEquals("00:00:00", GpsLocation.formatGpsTimestamp(1795478400000L))
+    assertEquals("2026:11:24", GpsLocation.formatGpsDateStamp(1795478400000L))
+    assertEquals("23:59:59", GpsLocation.formatGpsTimestamp(1795564799000L))
+    assertEquals("00:00:00", GpsLocation.formatGpsTimestamp(0L))
+    assertEquals("1970:01:01", GpsLocation.formatGpsDateStamp(0L))
   }
 
   @Test

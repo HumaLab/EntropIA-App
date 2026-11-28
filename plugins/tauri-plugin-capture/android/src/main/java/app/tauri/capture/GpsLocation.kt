@@ -345,12 +345,24 @@ object GpsLocation {
     )
   }
 
-  /** `H/1,M/1,S/1` in UTC for `TAG_GPS_TIMESTAMP`. */
+  /**
+   * `HH:mm:ss` in UTC for `TAG_GPS_TIMESTAMP` (T15 P1).
+   *
+   * androidx.exifinterface 1.3.7 `setAttribute` only accepts this shape
+   * for GPSTimeStamp (its `GPS_TIMESTAMP_PATTERN` is
+   * `^(\d{2}):(\d{2}):(\d{2})$`, verified from the AAR bytecode) and
+   * normalizes it to the rational EXIF form itself (`H/1,M/1,S/1` via
+   * `Integer.parseInt` on each group, same as `setGpsInfo` feeds it).
+   * Emitting the rational form directly was rejected with
+   * `Invalid value for GPSTimeStamp` on every GPS write (logcat-1128
+   * line 105579), losing the GPS time; zero-padded `HH:mm:ss` is
+   * accepted and stored as the rational value.
+   */
   fun formatGpsTimestamp(timeMs: Long): String {
     val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US)
     cal.timeInMillis = timeMs
     return String.format(
-      Locale.US, "%d/1,%d/1,%d/1",
+      Locale.US, "%02d:%02d:%02d",
       cal.get(Calendar.HOUR_OF_DAY),
       cal.get(Calendar.MINUTE),
       cal.get(Calendar.SECOND)
