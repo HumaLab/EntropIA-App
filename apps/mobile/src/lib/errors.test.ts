@@ -258,3 +258,15 @@ describe("native literal extraction (T15 P2)", () => {
     expect(unmapped).toEqual([]);
   });
 });
+
+describe("recording start while a stop is finalizing", () => {
+  const literal = "Se está cerrando la grabación; probá de nuevo en unos segundos";
+  it("maps the native gate message in both languages without the Error prefix", () => {
+    expect(friendlyBackendError(literal, "es")).toBe(
+      "Se está cerrando la grabación; probá de nuevo en unos segundos.",
+    );
+    expect(friendlyBackendError(new Error(literal), "en")).toBe(
+      "The recording is still closing; try again in a few seconds.",
+    );
+  });
+});

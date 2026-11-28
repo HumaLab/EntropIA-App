@@ -528,6 +528,10 @@ const KNOWN: Record<string, Entry> = {
     es: "Guardado cancelado.",
     en: "Save cancelled.",
   },
+  "Se está cerrando la grabación; probá de nuevo en unos segundos": {
+    es: "Se está cerrando la grabación; probá de nuevo en unos segundos.",
+    en: "The recording is still closing; try again in a few seconds.",
+  },
   "No se pudo abrir el destino elegido": {
     es: "No se pudo abrir el destino elegido.",
     en: "Could not open the chosen destination.",
