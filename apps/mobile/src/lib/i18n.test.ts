@@ -64,6 +64,43 @@ describe("i18n key parity", () => {
   });
 });
 
+/** T15 S7: former hard-coded Spanish labels live in i18n. */
+describe("T15 S7 photo and consent strings", () => {
+  it("labels the capture method and format in both languages", () => {
+    expect(es.methodSystem).toBe("Cámara del sistema");
+    expect(en.methodSystem).toBe("System camera");
+    expect(es.methodMlkit).toBe("Escáner ML Kit");
+    expect(en.methodMlkit).toBe("ML Kit scanner");
+    expect(es.methodOther).toBe("Otra");
+    expect(en.methodOther).toBe("Other");
+    expect(es.formatOther).toBe("Otro");
+    expect(en.formatOther).toBe("Other");
+  });
+
+  it("labels the GPS flag in both languages", () => {
+    expect(es.gpsYes).toBe("sí");
+    expect(en.gpsYes).toBe("yes");
+    expect(es.gpsNo).toBe("no");
+    expect(en.gpsNo).toBe("no");
+  });
+
+  it("carries the default consent formula in both languages", () => {
+    expect(es.consentDefaultFormula).toContain("{entrevistado}");
+    expect(en.consentDefaultFormula).toContain("{entrevistado}");
+    expect(en.consentDefaultFormula).not.toBe(es.consentDefaultFormula);
+  });
+
+  it("carries the consent fallback labels in both languages", () => {
+    expect(es.consentGenericInterviewee).toBe("la persona entrevistada");
+    expect(en.consentGenericInterviewee.trim().length).toBeGreaterThan(0);
+    expect(en.consentGenericInterviewee).not.toBe(es.consentGenericInterviewee);
+    expect(es.consentGenericProject).toBe("el proyecto");
+    expect(en.consentGenericProject.trim().length).toBeGreaterThan(0);
+    expect(es.consentGenericToday).toBe("hoy");
+    expect(en.consentGenericToday.trim().length).toBeGreaterThan(0);
+  });
+});
+
 /** T15 P2: former recording-ui/photo-burst literals live in i18n. */
 describe("T15 P2 recording and burst strings", () => {
   it("routes the burst save failure through i18n in both languages", () => {

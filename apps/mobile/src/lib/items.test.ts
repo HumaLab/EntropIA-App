@@ -29,11 +29,22 @@ describe("defaultItemTitle and resolveItemTitle", () => {
     expect(defaultItemTitle("interview")).toBe("Entrevista sin título");
   });
 
+  it("has an English default per type when asked", () => {
+    expect(defaultItemTitle("document", "en")).toBe("Document without title");
+    expect(defaultItemTitle("photo", "en")).toBe("Photo without title");
+    expect(defaultItemTitle("interview", "en")).toBe("Interview without title");
+  });
+
   it("prefers the ficha title and falls back to the default", () => {
     expect(resolveItemTitle("document", "Carta de 1923")).toBe("Carta de 1923");
     expect(resolveItemTitle("document", "  ")).toBe("Documento sin título");
     expect(resolveItemTitle("photo", null)).toBe("Foto sin título");
     expect(resolveItemTitle("interview", undefined)).toBe("Entrevista sin título");
+  });
+
+  it("falls back to the English default when asked", () => {
+    expect(resolveItemTitle("document", "  ", "en")).toBe("Document without title");
+    expect(resolveItemTitle("photo", null, "en")).toBe("Photo without title");
   });
 });
 

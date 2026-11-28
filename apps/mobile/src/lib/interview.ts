@@ -1,10 +1,15 @@
 /**
  * Pure interview helpers (T5, S2e+S4): consent formula filling, marker
  * clock, audio level normalization, marked-later gating, interrupted
- * recovery matching, participant defaults/validation and Spanish error
- * mapping. Screens own the Tauri commands and timers; everything here is
- * unit-tested without a phone.
+ * recovery matching, participant defaults/validation. Screens own the
+ * Tauri commands and timers; everything here is unit-tested without a
+ * phone. User-facing labels take the UI language (`es` default keeps
+ * every existing caller working). Backend errors are mapped by
+ * `errors.friendlyBackendError`, never here.
  */
+
+import type { Lang } from "./i18n";
+import { stringsFor } from "./i18n";
 
 /** How often the screen polls `MediaRecorder.getMaxAmplitude()` (~4×/s). */
 export const LEVEL_POLL_MS = 250;
@@ -28,6 +33,11 @@ export const INTERVIEW_RECORDING_KEY = interviewRecordingKey;
 export const DEFAULT_CONSENT_FORMULA =
   "Del proyecto {proyecto}, hoy {fecha}: ¿vos, {entrevistado}, aceptás que grabe esta entrevista para investigación?";
 
+/** Default consent text in the UI language (`es` default keeps callers working). */
+export function defaultConsentFormula(lang: Lang = "es"): string {
+  return stringsFor(lang).consentDefaultFormula;
+}
+
 export interface FormulaVars {
   interviewee?: string | null;
   project?: string | null;
@@ -43,10 +53,11 @@ export const GENERIC_INTERVIEWEE = "la persona entrevistada";
  * back to short generics. Unknown placeholders are left untouched so a
  * future template key never breaks the text.
  */
-export function fillConsentFormula(template: string, vars: FormulaVars): string {
-  const interviewee = (vars.interviewee ?? "").trim() || GENERIC_INTERVIEWEE;
-  const project = (vars.project ?? "").trim() || "el proyecto";
-  const date = (vars.date ?? "").trim() || "hoy";
+export function fillConsentFormula(template: string, vars: FormulaVars, lang: Lang = "es"): string {
+  const s = stringsFor(lang);
+  const interviewee = (vars.interviewee ?? "").trim() || s.consentGenericInterviewee;
+  const project = (vars.project ?? "").trim() || s.consentGenericProject;
+  const date = (vars.date ?? "").trim() || s.consentGenericToday;
   return template
     .replaceAll("{entrevistado}", interviewee)
     .replaceAll("{proyecto}", project)
@@ -163,62 +174,4 @@ export function validateParticipants(rows: ParticipantRow[]): ParticipantError[]
     else if (length > 200) errors.push("participantNameTooLong");
   }
   return errors;
-}
-
-function rawMessage(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error !== null && typeof error === "object" && "message" in error) {
-    return String((error as { message: unknown }).message);
-  }
-  return String(error);
-}
-
-/** Known backend errors mapped to friendly Spanish text. */
-const FRIENDLY: Record<string, string> = {
-  "Permiso de micrófono denegado": "Permiso de micrófono denegado",
-  "No se pudo iniciar la grabación": "No se pudo iniciar la grabación",
-  "No se pudo pausar la grabación": "No se pudo pausar la grabación",
-  "No se pudo reanudar la grabación": "No se pudo reanudar la grabación",
-  "No se pudo mostrar la notificación de grabación":
-    "No se pudo mostrar la notificación de grabación",
-  "No hay grabación activa": "No hay grabación activa",
-  "No hay grabación en pausa": "No hay grabación en pausa.",
-  "Ya hay una grabación activa": "Ya hay una grabación activa",
-  "No se encontró la grabación": "No se encontró la grabación. Quizá se borró el archivo.",
-  "No se puede continuar esa grabación": "No se puede continuar esa grabación.",
-  "No se pudo continuar la grabación": "No se pudo continuar la grabación",
-  "El tramo nuevo no tiene audio válido; se conservó lo recuperado":
-    "El tramo nuevo no tiene audio válido; se conservó lo recuperado",
-  "No se pudo guardar la grabación: no quedó audio válido":
-    "No se pudo guardar la grabación: no quedó audio válido",
-  "Captura cancelada": "Captura cancelada",
-  "an interview keeps its single audio file": "La entrevista ya tiene su audio registrado.",
-  "audio needs duration_ms": "Falta la duración del audio.",
-  "marker ms is past the audio": "El marcador quedó fuera del audio.",
-  "marker text must be 1-500 chars": "El texto del marcador tiene que tener entre 1 y 500 caracteres.",
-  "granted needs end_ms": "Falta el fin del tramo de consentimiento.",
-  "granted needs formula text (1-2000 chars)": "Falta la fórmula de consentimiento.",
-  "consent needs 0 <= start_ms < end_ms": "El tramo de consentimiento no es válido.",
-  "consent end_ms is past the recovered audio":
-    "El tramo marcado quedó fuera del audio recuperado.",
-  "marked_later needs the whole segment listened":
-    "Escuchá el tramo entero antes de marcarlo después.",
-  "marked_later needs marked_by": "Falta quién marcó el consentimiento.",
-  "denied is terminal: delete the recording":
-    "El consentimiento denegado es final: borrá la grabación.",
-  "item not found": "No se encontró el registro.",
-  "file not found inside the app files dir": "No se encontró el archivo de audio.",
-};
-
-/**
- * Spanish error text for the screen. Known backend messages map to
- * friendly text (stop-recovery details stay verbatim); anything else is
- * prefixed with «Error:» so raw backend text never shows bare.
- */
-export function friendlyError(error: unknown): string {
-  const message = rawMessage(error);
-  const known = FRIENDLY[message];
-  if (known !== undefined) return known;
-  if (message.startsWith("No se pudo cerrar la grabación")) return message;
-  return `Error: ${message}`;
 }

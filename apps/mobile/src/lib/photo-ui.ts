@@ -3,8 +3,12 @@
  *
  * `App.svelte` owns the Tauri commands; everything that can be decided
  * from a filename or numbers lives here so it can be unit-tested without
- * a phone.
+ * a phone. Labels take the UI language (`es` default keeps every existing
+ * caller working).
  */
+
+import type { Lang } from "./i18n";
+import { stringsFor } from "./i18n";
 
 export interface PhotoEntry {
   name: string;
@@ -20,17 +24,18 @@ export interface PhotoEntry {
   modifiedMs: number;
 }
 
-/** Spanish label for the capture method, derived from the filename prefix. */
-export function methodLabel(method: string): string {
+/** Label for the capture method, in the UI language, from the filename prefix. */
+export function methodLabel(method: string, lang: Lang = "es"): string {
+  const s = stringsFor(lang);
   switch (method) {
     case "camerax":
       return "CameraX";
     case "system":
-      return "Cámara del sistema";
+      return s.methodSystem;
     case "mlkit":
-      return "Escáner ML Kit";
+      return s.methodMlkit;
     default:
-      return "Otra";
+      return s.methodOther;
   }
 }
 
@@ -62,19 +67,20 @@ export function formatMegapixels(value: number): string {
   return `${value.toFixed(1)} MP`;
 }
 
-/** Spanish label for the sniffed format. */
-export function formatLabel(format: string): string {
+/** Label for the sniffed format, in the UI language. */
+export function formatLabel(format: string, lang: Lang = "es"): string {
   switch (format) {
     case "jpeg":
       return "JPEG";
     case "heic":
       return "HEIC";
     default:
-      return "Otro";
+      return stringsFor(lang).formatOther;
   }
 }
 
-/** Spanish `sí`/`no` for the GPS flag. */
-export function gpsLabel(hasGps: boolean): string {
-  return hasGps ? "sí" : "no";
+/** `sí`/`no` (or `yes`/`no`) for the GPS flag, in the UI language. */
+export function gpsLabel(hasGps: boolean, lang: Lang = "es"): string {
+  const s = stringsFor(lang);
+  return hasGps ? s.gpsYes : s.gpsNo;
 }

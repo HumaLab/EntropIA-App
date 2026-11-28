@@ -17,6 +17,13 @@ describe("method label", () => {
     expect(methodLabel("other")).toBe("Otra");
   });
 
+  it("labels each capture method in English when asked", () => {
+    expect(methodLabel("camerax", "en")).toBe("CameraX");
+    expect(methodLabel("system", "en")).toBe("System camera");
+    expect(methodLabel("mlkit", "en")).toBe("ML Kit scanner");
+    expect(methodLabel("other", "en")).toBe("Other");
+  });
+
   it("derives the method from the filename prefix", () => {
     expect(methodFromName("camerax-20261124-120000-abcd.jpg")).toBe("camerax");
     expect(methodFromName("system-20261124-120000-abcd.jpg")).toBe("system");
@@ -55,8 +62,19 @@ describe("photo formatting", () => {
     expect(formatLabel("other")).toBe("Otro");
   });
 
+  it("labels the sniffed format in English when asked", () => {
+    expect(formatLabel("jpeg", "en")).toBe("JPEG");
+    expect(formatLabel("heic", "en")).toBe("HEIC");
+    expect(formatLabel("other", "en")).toBe("Other");
+  });
+
   it("labels GPS as sí/no", () => {
     expect(gpsLabel(true)).toBe("sí");
     expect(gpsLabel(false)).toBe("no");
+  });
+
+  it("labels GPS as yes/no in English when asked", () => {
+    expect(gpsLabel(true, "en")).toBe("yes");
+    expect(gpsLabel(false, "en")).toBe("no");
   });
 });

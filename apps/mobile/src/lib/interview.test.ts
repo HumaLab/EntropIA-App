@@ -3,10 +3,10 @@ import {
   DEFAULT_CONSENT_FORMULA,
   INTERVIEW_RECORDING_KEY,
   LEVEL_POLL_MS,
+  defaultConsentFormula,
   defaultInterviewerName,
   fillConsentFormula,
   formatMarkerMs,
-  friendlyError,
   markLaterGate,
   matchInterruptedReport,
   normalizeLevel,
@@ -50,6 +50,52 @@ describe("fillConsentFormula", () => {
     });
     expect(out).not.toContain("{entrevistado}");
     expect(out).toContain("J. G.");
+  });
+});
+
+describe("consent language (T15 S7)", () => {
+  it("keeps the Spanish default formula byte-identical", () => {
+    expect(DEFAULT_CONSENT_FORMULA).toBe(
+      "Del proyecto {proyecto}, hoy {fecha}: ¿vos, {entrevistado}, aceptás que grabe esta entrevista para investigación?",
+    );
+    expect(defaultConsentFormula()).toBe(DEFAULT_CONSENT_FORMULA);
+    expect(defaultConsentFormula("es")).toBe(DEFAULT_CONSENT_FORMULA);
+  });
+
+  it("offers the default formula in English with the same placeholders", () => {
+    const out = defaultConsentFormula("en");
+    expect(out).toContain("{entrevistado}");
+    expect(out).toContain("{proyecto}");
+    expect(out).toContain("{fecha}");
+    expect(out).not.toBe(DEFAULT_CONSENT_FORMULA);
+  });
+
+  it("fills the English default formula without leftover placeholders", () => {
+    const out = fillConsentFormula(
+      defaultConsentFormula("en"),
+      { interviewee: "J. G.", project: "box 12", date: "11/24/2026" },
+      "en",
+    );
+    expect(out).not.toContain("{entrevistado}");
+    expect(out).toContain("J. G.");
+  });
+
+  it("falls back to English generics in English", () => {
+    const out = fillConsentFormula(
+      "Hi {entrevistado}, {proyecto}, {fecha}.",
+      { interviewee: null, project: "", date: "" },
+      "en",
+    );
+    expect(out).toBe("Hi the interviewee, the project, today.");
+  });
+
+  it("keeps the Spanish fallbacks by default", () => {
+    const out = fillConsentFormula("Hola {entrevistado}, {proyecto}, {fecha}.", {
+      interviewee: null,
+      project: "",
+      date: "",
+    });
+    expect(out).toBe("Hola la persona entrevistada, el proyecto, hoy.");
   });
 });
 
@@ -165,29 +211,6 @@ describe("validateParticipants", () => {
     expect(validateParticipants([{ name: "Ana", role: "witness" }])).toEqual([
       "participantRoleInvalid",
     ]);
-  });
-});
-
-describe("friendlyError", () => {
-  it("maps known backend errors to friendly Spanish", () => {
-    expect(friendlyError("an interview keeps its single audio file")).toBe(
-      "La entrevista ya tiene su audio registrado.",
-    );
-    expect(friendlyError("marker ms is past the audio")).toBe("El marcador quedó fuera del audio.");
-    expect(friendlyError("marked_later needs the whole segment listened")).toBe(
-      "Escuchá el tramo entero antes de marcarlo después.",
-    );
-    expect(friendlyError("Permiso de micrófono denegado")).toBe("Permiso de micrófono denegado");
-  });
-
-  it("keeps stop-recovery details verbatim", () => {
-    const message = "No se pudo cerrar la grabación; se recuperaron 00:00:21 de audio";
-    expect(friendlyError(message)).toBe(message);
-  });
-
-  it("prefixes unknown errors with Error:", () => {
-    expect(friendlyError("some new backend failure")).toBe("Error: some new backend failure");
-    expect(friendlyError(new Error("boom"))).toBe("Error: boom");
   });
 });
 
