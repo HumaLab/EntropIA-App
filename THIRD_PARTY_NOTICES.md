@@ -85,17 +85,25 @@ under `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/`
 - Used by: the optional INTELLIGENT-mode page-orientation classifier. The
   app keeps all its features without this model.
 
-### DocQuadNet-256 (page corners)
+### DocQuadNet-256 (page corners) — v3 retrained
 
-- Upstream: https://github.com/egdels/makeacopy, commit
-  `a72a7cfd9edeec888f6d02efad4f74790fc80777` (pinned raw URL:
-  `.../raw/a72a7cfd9edeec888f6d02efad4f74790fc80777/app/src/main/assets/docquad/docquadnet256_trained_opset17.ort`).
-- File: `docquadnet256_trained_opset17.ort` (13 404 960 bytes, sha256
-  `f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a`,
-  verified by download on 2026-11-26).
+- Upstream: https://huggingface.co/agusnieto77/docquadnet-256-entropia,
+  revision `3af429a69cccc68a999f736ce73b38de7f425eaa` (pinned download URL:
+  `.../resolve/3af429a69cccc68a999f736ce73b38de7f425eaa/docquadnet256-entropia-v3.onnx`).
+- File: `docquadnet256-entropia-v3.onnx` (13 317 188 bytes, sha256
+  `ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7`,
+  verified by download on 2026-11-29; `license: apache-2.0` on the model card).
 - License: Apache-2.0 for code and weights; license text at
   https://github.com/egdels/makeacopy/blob/main/LICENSE.
-- Copyright: © 2026 Christian Kierdorf / MakeACopy.
+- Derivative notice (rule 5): v3 is a retrain (derivative) of MakeACopy
+  DocQuadNet-256 at commit `a72a7cfd9edeec888f6d02efad4f74790fc80777`
+  (© 2026 Christian Kierdorf / MakeACopy, Apache-2.0). Retrained on the
+  user's 127 annotated field photos (agn1912/capturas/agn1915 ground truth)
+  plus synthetics; same MobileNetV3+FPN I/O contract, ONNX container
+  instead of the previous `.ort` flatbuffer. Previous weights
+  (`docquadnet256_trained_opset17.ort`, 13 404 960 bytes, sha256
+  `f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a`)
+  stay usable until the user explicitly updates (atomic swap).
 - Training data (per the upstream NOTICE, none of it redistributed
   here): UVDoc (MIT), SmartDoc 2015 (CC-BY-4.0), CORD (CC-BY-4.0) and
   DTD (no explicit license text in the original distribution); the

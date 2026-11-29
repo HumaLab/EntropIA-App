@@ -44,7 +44,7 @@ import java.util.zip.Inflater
  * model was consulted and its vote. Unset: no extra fields, output identical.
  *
  * T5/T6 S5-S6: same env gate for the production corner model
- * (`docquadnet-256/docquadnet256_trained_opset17.ort`): a third run with
+ * (`docquadnet-256/` + the catalogued file, T18 v3 `.onnx`): a third run with
  * a `DocQuadDetector` as the `CornerModel` (P4 hull policy on the same
  * detection input production uses), recorded as the gated
  * `prod_corner_*` fields (`corner_policy.py --prod` scores them).
@@ -218,7 +218,9 @@ class EvalHarnessTest {
           println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: model id docquadnet-256 missing from the catalog")
           return null
         }
-      val file = File(File(dir), "docquadnet-256/docquadnet256_trained_opset17.ort")
+      // T18 catalog-driven file name (v3 `.onnx`).
+      val fileName = spec.files.firstOrNull()?.name ?: return null
+      val file = File(File(dir), "docquadnet-256/$fileName")
       if (!file.isFile) {
         println("EvalHarnessTest: ENTROPIA_ML_MODELS=$dir ignored: weights missing at ${file.absolutePath}")
         return null

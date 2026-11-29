@@ -511,4 +511,118 @@ class ModelStoreTest {
     assertEquals(ModelStatus.Installed, store.status("pp-lcnet-doc-ori"))
     assertNotNull(store.installedFile("pp-lcnet-doc-ori", "inference.onnx"))
   }
+
+  // ---- T18 upgrade: legacy keeps working, explicit install swaps ----
+
+  private fun upgradeSpecs(oldBytes: ByteArray, newBytes: ByteArray): Triple<ModelSpec, ModelSpec, FakeFetcher> {
+    val old = ModelSpec(
+      id = "up-model",
+      version = "old1",
+      task = "page-corners",
+      displayName = "Up",
+      tier = ModelTier.INTELLIGENT,
+      format = "ort",
+      license = "Apache-2.0",
+      licenseUrl = "https://example.invalid/LICENSE",
+      sourceUrl = "https://example.invalid/old",
+      files = listOf(ModelFile("old.onnx", "https://example.invalid/old.onnx", oldBytes.size.toLong(), sha256Hex(oldBytes)))
+    )
+    val new = ModelSpec(
+      id = "up-model",
+      version = "new1",
+      task = "page-corners",
+      displayName = "Up",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://example.invalid/LICENSE",
+      sourceUrl = "https://example.invalid/new",
+      files = listOf(ModelFile("new.onnx", "https://example.invalid/new.onnx", newBytes.size.toLong(), sha256Hex(newBytes)))
+    )
+    val fetcher = FakeFetcher(mapOf("https://example.invalid/new.onnx" to newBytes))
+    return Triple(old, new, fetcher)
+  }
+
+  private fun installSpec(spec: ModelSpec, bytes: ByteArray) {
+    val dir = File(File(root, spec.id), spec.version)
+    dir.mkdirs()
+    val target = File(dir, spec.files.single().name)
+    target.writeBytes(bytes)
+    // Marker mirrors ModelStore.writeMarker (sha + size + mtime).
+    File(dir, spec.files.single().name + ".verified").writeText(
+      "sha256=${spec.files.single().sha256}\nsize=${target.length()}\nmtime=${target.lastModified()}\n"
+    )
+  }
+
+  @Test
+  fun `legacy install keeps working and reports updateAvailable`() {
+    val oldBytes = payload(64 * 1024)
+    val newBytes = payload(32 * 1024)
+    val (old, new, fetcher) = upgradeSpecs(oldBytes, newBytes)
+    installSpec(old, oldBytes)
+    val store = ModelStore(root, fetcher, listOf(new), listOf(old))
+    assertEquals(ModelStatus.NotInstalled, store.status("up-model"))
+    assertTrue(store.updateAvailable("up-model"))
+    assertEquals("old1", store.installedVersion("up-model"))
+    assertEquals(old, store.activeSpec("up-model"))
+    val active = store.activeFile("up-model")
+    assertNotNull(active)
+    assertEquals(old.files.single().name, active!!.name)
+    assertArrayEquals(oldBytes, active.readBytes())
+  }
+
+  @Test
+  fun `successful download atomically replaces legacy`() {
+    val oldBytes = payload(64 * 1024)
+    val newBytes = payload(32 * 1024)
+    val (old, new, fetcher) = upgradeSpecs(oldBytes, newBytes)
+    installSpec(old, oldBytes)
+    val store = ModelStore(root, fetcher, listOf(new), listOf(old))
+    assertEquals(DownloadResult.Installed, store.download("up-model", noProgress(), AtomicBoolean(false)))
+    assertEquals(ModelStatus.Installed, store.status("up-model"))
+    assertFalse(store.updateAvailable("up-model"))
+    assertEquals("new1", store.installedVersion("up-model"))
+    assertEquals(new, store.activeSpec("up-model"))
+    assertArrayEquals(newBytes, store.activeFile("up-model")!!.readBytes())
+    // Atomic swap: the old version dir is gone, usage counts only new.
+    assertFalse(File(File(root, "up-model"), "old1").exists())
+    assertTrue(store.usageBytes() >= new.totalBytes)
+  }
+
+  @Test
+  fun `failed download keeps legacy untouched`() {
+    val oldBytes = payload(64 * 1024)
+    val newBytes = payload(32 * 1024)
+    val tampered = newBytes.copyOf().also { it[0] = (it[0] + 1).toByte() }
+    val (old, new, _) = upgradeSpecs(oldBytes, newBytes)
+    installSpec(old, oldBytes)
+    val badFetcher = FakeFetcher(mapOf("https://example.invalid/new.onnx" to tampered))
+    val store = ModelStore(root, badFetcher, listOf(new), listOf(old))
+    assertEquals(DownloadResult.ChecksumMismatch, store.download("up-model", noProgress(), AtomicBoolean(false)))
+    // Old weights untouched and still backing inference.
+    assertTrue(store.updateAvailable("up-model"))
+    assertEquals("old1", store.installedVersion("up-model"))
+    assertArrayEquals(oldBytes, store.activeFile("up-model")!!.readBytes())
+    assertTrue(File(File(File(root, "up-model"), "old1"), "old.onnx").isFile)
+  }
+
+  @Test
+  fun `real v3 corner weights verify against the catalog when ENTROPIA_ML_MODELS is set`() {
+    val base = System.getenv("ENTROPIA_ML_MODELS")
+    assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
+    val spec = ModelCatalog.byId("docquadnet-256")
+    assumeTrue("docquadnet-256 missing from the catalog", spec != null)
+    spec!!
+    assumeTrue("catalog corner file must be .onnx", spec.files.single().name.endsWith(".onnx"))
+    val src = File(File(base!!, "docquadnet-256"), spec.files.single().name)
+    assumeTrue("real v3 weights missing at $src", src.isFile)
+    assertEquals(13317188L, src.length())
+    val store = ModelStore(root, FakeFetcher(emptyMap()))
+    val result = src.inputStream().use { store.installFromStream(spec.id, spec.files.single().name, it) }
+    assertEquals(DownloadResult.Installed, result)
+    assertEquals(ModelStatus.Installed, store.status(spec.id))
+    assertEquals(spec.version, store.installedVersion(spec.id))
+    assertFalse(store.updateAvailable(spec.id))
+    assertNotNull(store.activeFile(spec.id))
+  }
 }

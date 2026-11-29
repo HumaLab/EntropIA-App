@@ -15,6 +15,7 @@ import {
   isCornerInstalled,
   isDownloadActive,
   isOrientationInstalled,
+  isUpdateOffer,
 } from "./models-download";
 import { CORNER_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
@@ -104,6 +105,29 @@ describe("deletionSucceeded (R3-003 deleted flag)", () => {
   it("reports success only when the backend removed something", () => {
     expect(deletionSucceeded({ deleted: true })).toBe(true);
     expect(deletionSucceeded({ deleted: false })).toBe(false);
+  });
+});
+
+describe("isUpdateOffer (T18 legacy installed, current missing)", () => {
+  it("offers the update only on a usable entry flagged by the backend", () => {
+    expect(
+      isUpdateOffer(model({ id: CORNER_MODEL_ID, status: "installed", updateAvailable: true })),
+    ).toBe(true);
+    expect(
+      isUpdateOffer(model({ id: CORNER_MODEL_ID, status: "installed" })),
+    ).toBe(false);
+    expect(
+      isUpdateOffer(
+        model({ id: CORNER_MODEL_ID, status: "installed", updateAvailable: false }),
+      ),
+    ).toBe(false);
+    // A partial download is progress + Cancel, never the update offer.
+    expect(
+      isUpdateOffer(model({ id: CORNER_MODEL_ID, status: "partial", updateAvailable: true })),
+    ).toBe(false);
+    expect(
+      isUpdateOffer(model({ id: CORNER_MODEL_ID, status: "notInstalled", updateAvailable: true })),
+    ).toBe(false);
   });
 });
 

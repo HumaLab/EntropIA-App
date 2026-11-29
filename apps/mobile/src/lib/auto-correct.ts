@@ -549,6 +549,14 @@ export interface CropPolicyParams {
 export const CORNER_POLICY_HULL_AGREEMENT = "hull-agreement";
 
 /**
+ * T18 S4/S6 corner model version for provenance (mirrors the catalog:
+ * retrained DocQuadNet v3, revision `3af429a`, INTELLIGENT tier, id
+ * `docquadnet-256`). The sha256 travels from the installed
+ * `list_models` entry at apply time, never from a second copy here.
+ */
+export const CORNER_MODEL_VERSION = "3af429a";
+
+/**
  * P4 gates of the hull-agreement policy. Mirror Kotlin
  * `AutoCorrect.CORNER_MODEL_THRESHOLD` (0.50) and
  * `AutoCorrect.CORNER_AGREEMENT_IOU` (0.80); kept as literals beside
@@ -581,13 +589,13 @@ export const CORNER_RESCUE_THRESHOLDS = {
  * Merges the native corner provenance into stored edit params under
  * `processing.corners`, e.g.
  * `{"processing":{"corners":{"source":"classic+model-hull",
- * "model":"docquadnet-256","version":"a72a7cf",
+ * "model":"docquadnet-256","version":"3af429a",
  * "sha256":"…","confidence":0.9,"agreementIoU":0.92,
  * "consulted":true,"policy":"hull-agreement",
  * "thresholds":{"modelConfidence":0.5,"agreementIoU":0.8}}}}`
  * and for a rescue
  * `{"processing":{"corners":{"source":"model-rescue",
- * "model":"docquadnet-256","version":"a72a7cf",
+ * "model":"docquadnet-256","version":"3af429a",
  * "sha256":"…","confidence":0.85,"outset":1,
  * "consulted":true,"policy":"model-rescue",
  * "thresholds":{"modelConfidence":0.8,"outsetPct":1}}}}`.

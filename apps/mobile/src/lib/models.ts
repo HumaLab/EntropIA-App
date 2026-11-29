@@ -42,6 +42,16 @@ export interface ModelInfo {
   status: ModelStatus;
   bytesDone: number;
   totalBytes: number;
+  /**
+   * T18 S4/S6 true when verified legacy weights back inference while
+   * the current revision is missing (absent on old natives: no update).
+   */
+  updateAvailable?: boolean | null;
+  /**
+   * T18 S4/S6 installed weights version backing inference (current or
+   * legacy; absent on old natives and when nothing is installed).
+   */
+  installedVersion?: string | null;
 }
 
 /** Outcome of `download_model` / `install_model_from_file`. */
@@ -85,6 +95,15 @@ export function downloadFraction(info: ModelInfo): number {
 /** Only an installed (verified) model may feed inference. */
 export function isModelUsable(info: ModelInfo): boolean {
   return info.status === "installed";
+}
+
+/**
+ * T18 S4/S6 true when verified legacy weights are installed while the
+ * current revision is missing: the old model keeps working and the
+ * Models screen offers the update. Absent on old natives (no update).
+ */
+export function isUpdateAvailable(info: ModelInfo): boolean {
+  return info.updateAvailable === true;
 }
 
 /**

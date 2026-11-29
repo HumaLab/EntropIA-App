@@ -332,6 +332,8 @@ export const es = {
   modelsHintSmart:
     "En modo Inteligente la orientación usa el modelo «Orientación de páginas» y los bordes el modelo «Bordes de la página». Descargalos para activar las mejoras; sin ellos, la app corrige como siempre.",
   modelDownload: "Descargar",
+  modelUpdate: "Actualizar",
+  modelUpdateAvailable: "Actualización disponible",
   modelCancel: "Cancelar",
   modelInstallFile: "Instalar desde archivo",
   modelDelete: "Borrar",
@@ -690,6 +692,8 @@ export const en: Strings = {
   modelsHintSmart:
     "In Smart mode orientation uses the “Page orientation” model and borders use the “Page borders” model. Download them to enable the improvements; without them, the app corrects as always.",
   modelDownload: "Download",
+  modelUpdate: "Update",
+  modelUpdateAvailable: "Update available",
   modelCancel: "Cancel",
   modelInstallFile: "Install from file",
   modelDelete: "Delete",

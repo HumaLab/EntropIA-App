@@ -48,33 +48,49 @@ class ModelCatalogTest {
   }
 
   @Test
-  fun `phase 2 ships docquadnet-256 with measured values`() {
+  fun `phase 2 ships docquadnet-256 v3 with measured values`() {
     val spec = ModelCatalog.byId("docquadnet-256")
     assertNotNull(spec)
     spec!!
-    assertEquals("a72a7cf", spec.version)
+    assertEquals("3af429a", spec.version)
     assertEquals("page-corners", spec.task)
     assertEquals("Bordes de la página", spec.displayName)
     assertEquals(ModelTier.INTELLIGENT, spec.tier)
-    assertEquals("ort", spec.format)
+    assertEquals("onnx", spec.format)
     assertEquals("Apache-2.0", spec.license)
     assertEquals("https://github.com/egdels/makeacopy/blob/main/LICENSE", spec.licenseUrl)
-    assertEquals("https://github.com/egdels/makeacopy", spec.sourceUrl)
+    assertEquals("https://huggingface.co/agusnieto77/docquadnet-256-entropia", spec.sourceUrl)
     assertEquals(1, spec.files.size)
     val file = spec.files.single()
-    assertEquals("docquadnet256_trained_opset17.ort", file.name)
+    assertEquals("docquadnet256-entropia-v3.onnx", file.name)
     assertEquals(
-      "https://github.com/egdels/makeacopy/raw/" +
-        "a72a7cfd9edeec888f6d02efad4f74790fc80777" +
-        "/app/src/main/assets/docquad/docquadnet256_trained_opset17.ort",
+      "https://huggingface.co/agusnieto77/docquadnet-256-entropia" +
+        "/resolve/3af429a69cccc68a999f736ce73b38de7f425eaa" +
+        "/docquadnet256-entropia-v3.onnx",
       file.url
     )
-    assertEquals(13404960L, file.bytes)
+    assertEquals(13317188L, file.bytes)
     assertEquals(
-      "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
+      "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
       file.sha256
     )
-    assertEquals(13404960L, spec.totalBytes)
+    assertEquals(13317188L, spec.totalBytes)
+  }
+
+  @Test
+  fun `legacy corner keeps the superseded ort weights`() {
+    val old = ModelCatalog.legacyCorner
+    assertEquals("docquadnet-256", old.id)
+    assertEquals("a72a7cf", old.version)
+    assertEquals("ort", old.format)
+    assertEquals("docquadnet256_trained_opset17.ort", old.files.single().name)
+    assertEquals(13404960L, old.files.single().bytes)
+    assertEquals(
+      "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
+      old.files.single().sha256
+    )
+    assertEquals(old, ModelCatalog.legacyFor("docquadnet-256"))
+    assertNull(ModelCatalog.legacyFor("pp-lcnet-doc-ori"))
   }
 
   @Test

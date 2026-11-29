@@ -89,13 +89,107 @@ fun settleDownloadOutcome(
 class ModelStore(
   private val root: File,
   private val fetcher: HttpFetcher = UrlConnectionFetcher(),
-  private val catalog: List<ModelSpec> = ModelCatalog.all
+  private val catalog: List<ModelSpec> = ModelCatalog.all,
+  private val legacy: List<ModelSpec> = ModelCatalog.legacy
 ) {
 
   private val inFlight = mutableSetOf<String>()
 
   private fun specOf(id: String): ModelSpec =
     catalog.find { it.id == id } ?: throw IllegalArgumentException("unknown model: $id")
+
+  /** T18 S4/S6 superseded spec for [id] (null when it never rotated). */
+  private fun legacySpecOf(id: String): ModelSpec? = legacy.find { it.id == id }
+
+  /** T18 S4/S6 true when every file of [spec] is installed and verified. */
+  private fun isSpecInstalled(spec: ModelSpec): Boolean {
+    val dir = File(File(root, spec.id), spec.version)
+    for (file in spec.files) {
+      val target = File(dir, file.name)
+      if (!target.isFile) return false
+      if (target.length() != file.bytes || !markerMatches(dir, file, target)) return false
+    }
+    return spec.files.isNotEmpty()
+  }
+
+  /** T18 S4/S6 installed file of an explicit [spec] (null unless verified). */
+  private fun specInstalledFile(spec: ModelSpec, name: String? = null): File? {
+    val wanted = name ?: spec.files.singleOrNull()?.name ?: return null
+    val file = spec.files.find { it.name == wanted } ?: return null
+    val dir = File(File(root, spec.id), spec.version)
+    val target = File(dir, file.name)
+    if (!target.isFile) return null
+    if (target.length() != file.bytes) return null
+    if (!markerMatches(dir, file, target)) return null
+    return target
+  }
+
+  /**
+   * T18 S4/S6 installed version string: the current version when its
+   * files verify, else the legacy version when the superseded weights
+   * are still on disk, else null. Never throws (unknown ids read null).
+   */
+  fun installedVersion(id: String): String? {
+    val spec = catalog.find { it.id == id } ?: return null
+    if (isSpecInstalled(spec)) return spec.version
+    val old = legacySpecOf(id) ?: return null
+    return if (isSpecInstalled(old)) old.version else null
+  }
+
+  /**
+   * T18 S4/S6 true when superseded weights are installed while the
+   * current revision is not: the old model keeps working (see
+   * [activeFile]) and the Models screen offers the update. Never throws.
+   */
+  fun updateAvailable(id: String): Boolean {
+    val spec = catalog.find { it.id == id } ?: return false
+    if (isSpecInstalled(spec)) return false
+    val old = legacySpecOf(id) ?: return false
+    return isSpecInstalled(old)
+  }
+
+  /**
+   * T18 S4/S6 spec backing inference: the current revision when
+   * installed, else the verified legacy weights, else null (classic).
+   * The caller passes this spec's version/sha to the detector so the
+   * provenance records the weights that actually ran. Never throws.
+   */
+  fun activeSpec(id: String): ModelSpec? {
+    val spec = catalog.find { it.id == id } ?: return null
+    if (isSpecInstalled(spec)) return spec
+    val old = legacySpecOf(id) ?: return null
+    return if (isSpecInstalled(old)) old else null
+  }
+
+  /**
+   * T18 S4/S6 file backing inference (verified, current preferred).
+   * Null unless a fully installed revision exists. Never throws.
+   */
+  fun activeFile(id: String, name: String? = null): File? {
+    val spec = catalog.find { it.id == id } ?: return null
+    specInstalledFile(spec, name)?.let { return it }
+    val old = legacySpecOf(id) ?: return null
+    return specInstalledFile(old, name)
+  }
+
+  /**
+   * T18 S6 atomic swap: after the new revision verifies, drop every
+   * other version dir under `<id>/` so the old weights stop counting
+   * toward [usageBytes]. Runs only on explicit user installs (download
+   * or file install); a failed install never touches the old files.
+   */
+  private fun cleanupOldVersions(spec: ModelSpec) {
+    val idDir = File(root, spec.id)
+    if (!idDir.isDirectory) return
+    idDir.listFiles()?.forEach { child ->
+      if (child.isDirectory && child.name != spec.version) {
+        try {
+          child.deleteRecursively()
+        } catch (_: Exception) {
+        }
+      }
+    }
+  }
 
   private fun tryBegin(id: String): Boolean = synchronized(inFlight) {
     if (!inFlight.add(id)) false else true
@@ -246,6 +340,10 @@ class ModelStore(
           else -> return outcome
         }
       }
+      // T18 S6 atomic swap: the new revision verified above; only now
+      // may the superseded weights go (explicit user action, never
+      // before verification).
+      cleanupOldVersions(spec)
       return DownloadResult.Installed
     } finally {
       end(id)
@@ -452,6 +550,8 @@ class ModelStore(
         return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
       }
       writeMarker(dir, file, target)
+      // T18 S6 atomic swap: verified above; only now drop superseded weights.
+      cleanupOldVersions(spec)
       return DownloadResult.Installed
     } finally {
       end(id)

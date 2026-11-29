@@ -62,3 +62,15 @@ export function isDownloadActive(
 export function deletionSucceeded(outcome: { deleted: boolean }): boolean {
   return outcome.deleted === true;
 }
+
+/**
+ * T18 S4/S6 true when the entry offers an update: verified legacy
+ * weights installed while the current revision is missing. The old
+ * model stays usable, so the Models screen shows the installed state
+ * plus the update banner (never a fresh Download).
+ */
+export function isUpdateOffer(
+  entry: ModelInfo,
+): boolean {
+  return entry.updateAvailable === true && isModelUsable(entry);
+}

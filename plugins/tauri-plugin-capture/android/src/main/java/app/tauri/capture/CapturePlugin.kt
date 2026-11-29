@@ -2158,6 +2158,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * = classic). Returns the DocQuad-backed corner model when every gate
    * holds, null (= classic) otherwise. Never throws: any failure means
    * classic.
+   *
+   * T18 S4/S6: resolves the weights via `ModelStore.activeSpec` /
+   * `activeFile`, so a verified legacy install keeps working until the
+   * user explicitly updates; the detector (and the provenance) carries
+   * the version/sha that actually ran.
    */
   private fun neuralCornerModel(invoke: Invoke): AutoCorrect.CornerModel? {
     return try {
@@ -2177,17 +2182,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (_: Exception) {
         false
       }
-      val spec = ModelCatalog.byId(NeuralSettings.CORNER_MODEL_ID) ?: return null
-      val file = modelStore.installedFile(spec.id)
+      val active = try {
+        modelStore.activeSpec(NeuralSettings.CORNER_MODEL_ID)
+      } catch (_: Exception) {
+        null
+      } ?: return null
+      val file = try {
+        modelStore.activeFile(active.id)
+      } catch (_: Exception) {
+        null
+      }
       if (!NeuralSettings.shouldUseCorners(mlMode, featureOn, runtimeAvailable, file != null)) {
         return null
       }
       val modelFile = file ?: return null
-      val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
+      val sha = active.files.find { it.name == modelFile.name }?.sha256 ?: return null
       DocQuadDetector(
         modelFile = modelFile,
-        modelId = spec.id,
-        modelVersion = spec.version,
+        modelId = active.id,
+        modelVersion = active.version,
         modelSha256 = sha
       )
     } catch (_: Exception) {
@@ -2231,27 +2244,51 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   /**
    * R2-010 one catalog row for `list_models`: status plus the partial
    * progress (replaces the old `Triple`, whose Elvis/`>` precedence
-   * trap read the live total through a shared id key).
+   * trap read the live total through a shared id key). T18 adds the
+   * update channel: `updateAvailable` when verified legacy weights are
+   * on disk while the current revision is not, with `installedVersion`
+   * naming the weights that actually back inference.
    */
-  private data class ModelStatusView(val status: String, val bytesDone: Long, val totalBytes: Long)
+  private data class ModelStatusView(
+    val status: String,
+    val bytesDone: Long,
+    val totalBytes: Long,
+    val updateAvailable: Boolean = false,
+    val installedVersion: String? = null
+  )
 
   private fun modelStatusView(id: String): ModelStatusView {
     val spec = ModelCatalog.byId(id) ?: return ModelStatusView("notInstalled", 0L, 0L)
     // R2-003 progress comes from the current holder only: a stale
     // task writes to its own holder, never to a shared id key.
     val live = modelJobs.get(id)
+    // T18 S4/S6: the legacy install keeps inference working while the
+    // current revision is missing; report it as installed + update.
+    val update = try {
+      modelStore.updateAvailable(id)
+    } catch (_: Exception) {
+      false
+    }
+    val installedVer = try {
+      modelStore.installedVersion(id)
+    } catch (_: Exception) {
+      null
+    }
     return when (val status = modelStore.status(id)) {
       is app.tauri.capture.ml.ModelStatus.Installed ->
-        ModelStatusView("installed", spec.totalBytes, spec.totalBytes)
+        ModelStatusView("installed", spec.totalBytes, spec.totalBytes, false, installedVer)
       is app.tauri.capture.ml.ModelStatus.Partial -> {
         val done = live?.bytesDone ?: status.bytesDone
         val total = live?.totalBytes?.takeIf { it > 0L } ?: status.total
-        ModelStatusView("partial", done, total)
+        ModelStatusView("partial", done, total, update, installedVer)
       }
-      is app.tauri.capture.ml.ModelStatus.Corrupt -> ModelStatusView("corrupt", 0L, spec.totalBytes)
+      is app.tauri.capture.ml.ModelStatus.Corrupt ->
+        if (update) ModelStatusView("installed", spec.totalBytes, spec.totalBytes, true, installedVer)
+        else ModelStatusView("corrupt", 0L, spec.totalBytes, false, installedVer)
       is app.tauri.capture.ml.ModelStatus.NotInstalled -> {
-        if (live != null) ModelStatusView("partial", live.bytesDone, live.totalBytes)
-        else ModelStatusView("notInstalled", 0L, spec.totalBytes)
+        if (live != null) ModelStatusView("partial", live.bytesDone, live.totalBytes, update, installedVer)
+        else if (update) ModelStatusView("installed", spec.totalBytes, spec.totalBytes, true, installedVer)
+        else ModelStatusView("notInstalled", 0L, spec.totalBytes, false, null)
       }
     }
   }
@@ -2296,6 +2333,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         entry.put("status", view.status)
         entry.put("bytesDone", view.bytesDone)
         entry.put("totalBytes", view.totalBytes)
+        entry.put("updateAvailable", view.updateAvailable)
+        if (view.installedVersion != null) entry.put("installedVersion", view.installedVersion)
         array.put(entry)
       }
       val ret = JSObject()

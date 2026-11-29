@@ -360,10 +360,13 @@ class DocQuadDetectorTest {
   fun `kotlin matches python on real photos`() {
     val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
     Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
-    val spec = ModelCatalog.byId("docquadnet-256")
-    Assume.assumeTrue("docquadnet-256 missing from the catalog", spec != null)
-    spec!!
-    val file = File(File(modelsDir), "docquadnet-256/docquadnet256_trained_opset17.ort")
+    // T18 port parity stays pinned to the weights the recorded python
+    // outputs were produced with (legacy `.ort`): the Kotlin port math
+    // is unchanged by the v3 retrain, so same weights must still agree.
+    // The v3 `.onnx` contract is covered by `v3 onnx loads...` below.
+    val spec = ModelCatalog.legacyCorner
+    val fileName = spec.files.single().name
+    val file = File(File(modelsDir), "docquadnet-256/$fileName")
     Assume.assumeTrue("missing $file", file.isFile)
     val sha = spec.files.firstOrNull()?.sha256 ?: ""
     Assume.assumeTrue("catalog entry has no sha256", sha.isNotBlank())
@@ -422,5 +425,53 @@ class DocQuadDetectorTest {
     }
     println("DocQuadDetectorTest: parity over $ranStrict strict + $ranConf conf-only images (worst corner $worstCorner, worst conf $worstConf)")
     assertTrue("no strict parity images ran", ranStrict >= 4)
+  }
+
+  /**
+   * T18 S4: the v3 `.onnx` weights load through the shared `OnnxEngine`
+   * session path (same I/O contract as the retired `.ort` file: input
+   * `input` [1,3,256,256], outputs `corner_heatmaps` [1,4,64,64] and
+   * `mask_logits` [1,1,64,64]). Gated on `ENTROPIA_ML_MODELS` pointing
+   * at a dir copy with the catalogued v3 file (see
+   * `/tmp/entropia-ml/models_v3`). Zeros must produce both tensors with
+   * the contracted shapes (no extension or session-option assumptions).
+   */
+  @Test
+  fun `v3 onnx loads and returns both contracted tensors`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val spec = ModelCatalog.byId("docquadnet-256")
+    Assume.assumeTrue("docquadnet-256 missing from the catalog", spec != null)
+    spec!!
+    val fileName = spec.files.single().name
+    Assume.assumeTrue("catalog corner file must be .onnx", fileName.endsWith(".onnx"))
+    val file = File(File(modelsDir), "docquadnet-256/$fileName")
+    Assume.assumeTrue("missing $file", file.isFile)
+    val sha = spec.files.single().sha256
+    OnnxEngine.releaseAll()
+    try {
+      val out = OnnxEngine.infer(
+        modelId = "docquadnet-256-v3-load",
+        modelFile = file,
+        expectedSha256 = sha,
+        inputs = listOf(
+          OnnxEngine.TensorInput(
+            DocQuadDetector.INPUT_NAME,
+            FloatArray(3 * 256 * 256),
+            longArrayOf(1L, 3L, 256L, 256L)
+          )
+        ),
+        outputNames = listOf(DocQuadDetector.OUTPUT_HEAT, DocQuadDetector.OUTPUT_MASK)
+      )
+      assertTrue("expected Ok, got $out", out is OnnxEngine.Outcome.Ok)
+      val tensors = (out as OnnxEngine.Outcome.Ok).value
+      assertEquals(2, tensors.size)
+      assertEquals(4 * 64 * 64, tensors[0].data.size)
+      assertEquals(64 * 64, tensors[1].data.size)
+      println("DocQuadDetectorTest: v3 onnx load ok (${file.name}, ${file.length()} B)")
+    } finally {
+      OnnxEngine.release("docquadnet-256-v3-load")
+      OnnxEngine.releaseAll()
+    }
   }
 }

@@ -11,11 +11,12 @@
     formatModelBytes,
     installModelFromFile,
     isModelUsable,
+    isUpdateAvailable,
     listModels,
     modelsUsage,
     type ModelInfo,
   } from "./models";
-  import { deletionSucceeded, isDownloadActive } from "./models-download";
+  import { deletionSucceeded, isDownloadActive, isUpdateOffer } from "./models-download";
 
   const s = currentStrings();
 
@@ -271,6 +272,11 @@
           </div>
           <p class="meta progress-line" aria-live="polite">{pct} %</p>
         {/if}
+        {#if isUpdateAvailable(model)}
+          <p class="meta update-line" role="status">
+            {s.modelUpdateAvailable} · {formatModelBytes(model.totalBytes)}
+          </p>
+        {/if}
         <div class="model-actions">
           {#if showCancel(model)}
             <button
@@ -279,6 +285,15 @@
               onclick={() => void cancelDownload(model.id)}
             >
               <Icon name="close" size={18} />{s.modelCancel}
+            </button>
+          {:else if isUpdateOffer(model)}
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void startDownload(model.id)}
+              disabled={busy[model.id] === true}
+            >
+              {s.modelUpdate}
             </button>
           {:else if !isModelUsable(model)}
             <button

@@ -387,6 +387,14 @@ pub struct ModelEntry {
     pub status: ModelStatus,
     pub bytes_done: u64,
     pub total_bytes: u64,
+    /// T18 S4/S6 true when verified legacy weights back inference while
+    /// the current revision is missing (old native omits it: false).
+    #[serde(default)]
+    pub update_available: bool,
+    /// T18 S4/S6 installed weights version backing inference (current or
+    /// legacy; missing on old natives and when nothing is installed).
+    #[serde(default)]
+    pub installed_version: Option<String>,
 }
 
 /// T6 S7 phase-1c download/install outcome (mirrors DownloadResult).

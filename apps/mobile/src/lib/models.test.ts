@@ -4,6 +4,7 @@ import {
   downloadFraction,
   formatModelBytes,
   isModelUsable,
+  isUpdateAvailable,
   type ModelInfo,
 } from "./models";
 
@@ -66,5 +67,18 @@ describe("isModelUsable", () => {
     expect(isModelUsable(model({ status: "partial" }))).toBe(false);
     expect(isModelUsable(model({ status: "notInstalled" }))).toBe(false);
     expect(isModelUsable(model({ status: "corrupt" }))).toBe(false);
+  });
+});
+
+describe("isUpdateAvailable (T18 legacy weights installed)", () => {
+  it("is true only when the backend flags a verified legacy install", () => {
+    expect(isUpdateAvailable(model({ status: "installed", updateAvailable: true }))).toBe(true);
+    expect(isUpdateAvailable(model({ status: "installed" }))).toBe(false);
+    expect(isUpdateAvailable(model({ status: "installed", updateAvailable: false }))).toBe(false);
+    expect(isUpdateAvailable(model({ status: "partial", updateAvailable: true }))).toBe(true);
+  });
+
+  it("reads 12.7 MB for the v3 corner weights", () => {
+    expect(formatModelBytes(13317188)).toBe("12.7 MB");
   });
 });

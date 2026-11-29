@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  CORNER_MODEL_VERSION,
   CORNER_POLICY_HULL_AGREEMENT,
   CORNER_POLICY_RESCUE,
   CORNER_POLICY_THRESHOLDS,
@@ -138,6 +139,19 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     expect(kotlinString("CANDIDATE_SOURCE_HULL")).toBe("agreement-hull");
     expect(kotlinString("CANDIDATE_SOURCE_CLASSIC")).toBe("classic");
     expect(kotlinString("CANDIDATE_SOURCE_MODEL")).toBe("model");
+  });
+
+  it("T18 corner provenance mirrors the v3 catalog version", () => {
+    expect(CORNER_MODEL_VERSION).toBe("3af429a");
+    const catalog = readKotlin("ml/ModelCatalog.kt");
+    const versions = Array.from(
+      catalog.matchAll(/id = "docquadnet-256",\s*\n\s*version = "([^"]+)"/g),
+      (m) => m[1],
+    );
+    expect(versions).toContain(CORNER_MODEL_VERSION);
+    expect(versions).toContain("a72a7cf");
+    expect(catalog).toContain("docquadnet256-entropia-v3.onnx");
+    expect(catalog).toContain("ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7");
   });
 
   it("documents gates the native side owns but TS does not mirror", () => {
