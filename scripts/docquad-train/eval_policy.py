@@ -44,9 +44,19 @@ import run_neural as RN  # noqa: E402
 
 EVAL_ROOT = Path("/tmp/entropia-ml")
 SETS_DEFAULT = ("agn1912_eval", "capturas_eval", "field50_eval")
+USER_TYPES = ("spread", "single", "cover")
+USER_TYPES_MODE = False
 
 
 def img_type3(setname: str, g: dict):
+    if USER_TYPES_MODE:
+        # T17: the user's own taxonomy (spread/single/cover) is the reference.
+        for f in g.get("flags", []):
+            if f.startswith("type:"):
+                t = f[5:]
+                if t in USER_TYPES:
+                    return t
+        return None
     if setname == "agn1912_eval":
         for f in g.get("flags", []):
             if f.startswith("type:"):
@@ -57,7 +67,7 @@ def img_type3(setname: str, g: dict):
     return base_img_type(setname, g)
 
 
-def run_candidate(onnx_path: Path, temp: float = 1.0) -> dict[str, tuple]:
+def run_candidate(onnx_path: Path, temp: float = 1.0, sets=None, root: Path | None = None) -> dict[str, tuple]:
     """New-model DQ vote per '<set>:<id>': (quad_pagepx, confidence).
 
     temp: logit temperature (T>1 sharpens). Geometry is ~invariant
@@ -69,8 +79,8 @@ def run_candidate(onnx_path: Path, temp: float = 1.0) -> dict[str, tuple]:
     so.log_severity_level = 3
     sess = ort.InferenceSession(str(onnx_path), so, providers=["CPUExecutionProvider"])
     votes = {}
-    for d in SETS_DEFAULT:
-        for f in sorted((EVAL_ROOT / d / "images").glob("*.json")):
+    for d in (sets if sets is not None else SETS_DEFAULT):
+        for f in sorted(((root or EVAL_ROOT) / d / "images").glob("*.json")):
             j = json.loads(f.read_text())
             pil = Image.open(EVAL_ROOT / d / "images" / j["image"]).convert("RGB")
             inp, lb = RN.docquad_input(pil)
@@ -80,12 +90,12 @@ def run_candidate(onnx_path: Path, temp: float = 1.0) -> dict[str, tuple]:
     return votes
 
 
-def load_with_dq(votes: dict[str, tuple], sets) -> list[dict]:
+def load_with_dq(votes: dict[str, tuple], sets, root: Path | None = None) -> list[dict]:
     """Rec building mirroring preset_sweep.load_all, DQ from votes."""
     import cv2
     recs = []
     for d in sets:
-        ev = EVAL_ROOT / d
+        ev = (root or EVAL_ROOT) / d
         gts = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
                for f in sorted((ev / "images").glob("*.json"))}
         cla = {json.loads(f.read_text())["id"]: json.loads(f.read_text())
@@ -187,11 +197,18 @@ def main() -> int:
                     help="JSON list of '<set>:<id>' gids to keep (held-out filter)")
     ap.add_argument("--temp", type=float, default=1.0,
                     help="logit temperature for calibration probe (default 1.0)")
+    ap.add_argument("--eval-root", default=str(EVAL_ROOT),
+                    help="eval root dir (default /tmp/entropia-ml; T17 user_gt)")
+    ap.add_argument("--user-types", action="store_true",
+                    help="T17: group by the user type flag (spread/single/cover)")
     args = ap.parse_args()
+    global USER_TYPES_MODE
+    USER_TYPES_MODE = bool(args.user_types)
+    root = Path(args.eval_root)
     sets = tuple(s for s in args.sets.split(",") if s)
     keep = set(json.loads(Path(args.filter_ids).read_text())) if args.filter_ids else None
-    votes = run_candidate(Path(args.onnx), temp=args.temp)
-    recs = load_with_dq(votes, sets)
+    votes = run_candidate(Path(args.onnx), temp=args.temp, sets=sets, root=root)
+    recs = load_with_dq(votes, sets, root=root)
     if keep is not None:
         recs = [r for r in recs if r["id"] in keep]
     precompute_cd(recs)

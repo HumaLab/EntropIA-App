@@ -8,8 +8,9 @@ License-clean by construction:
   (never redistributed, never in the repo).
 - No DTD/SmartDoc/CORD/DTD pixels are used.
 
-Layouts: single, two-page spread with gutter, page stack (GT = outer
-boundary), fingers/hands occluding edges, shadows, lighting gradients.
+Layouts: single, two-page spread with gutter, page stack (T17 GT = the top /
+documented sheet, not the stack below, per L29), fingers/hands occluding
+edges, shadows, lighting gradients.
 A share (~30%) stays in the original-training style (flat single doc on
 a dark background, mild perspective) to prevent forgetting.
 """
@@ -181,30 +182,55 @@ def _finger_occlusion(scene: np.ndarray, rng: random.Random, edge_mid: np.ndarra
         scene[m] = skin
 
 
-def _dog_ear(scene: np.ndarray, rng: random.Random, quad: np.ndarray) -> None:
-    """Folded page corner (dog-ear): darker triangle over a random corner.
+def _marble_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """Pale stone/desk background (T17b: DSC05212 is a pale sheet on pale
+    marble, so frame-filling sheets need weak-edge light cases)."""
+    tone = rng.uniform(0.62, 0.84)
+    base = np.zeros((h, w, 3), np.float32)
+    base[:, :] = (tone, tone * rng.uniform(0.97, 1.0), tone * rng.uniform(0.93, 0.99))
+    # Faint veins: a few soft darker strokes.
+    for _ in range(rng.randint(2, 5)):
+        x0, y0 = rng.uniform(0, w), rng.uniform(0, h)
+        x1, y1 = rng.uniform(0, w), rng.uniform(0, h)
+        cv2.line(base, (int(x0), int(y0)), (int(x1), int(y1)),
+                 (float(tone * 0.88),) * 3, 1)
+    base = cv2.GaussianBlur(base, (5, 5), 0)
+    base += rng.uniform(-0.01, 0.01)
+    return np.clip(base, 0.02, 1.0)
 
-    The GT quad stays the OUTER boundary (the ear is paper and may carry
-    content); the model must learn that an interior diagonal crease plus a
-    darker corner triangle does not end the page."""
+
+def _dog_ear(scene: np.ndarray, rng: random.Random, quad: np.ndarray) -> None:
+    """Folded page corner (dog-ear): pale paper-BACK triangle + crease shadow.
+
+    T17b fix: v2 darkened the ear (multiply 0.72-0.88), but a real folded
+    corner like DSC05212 shows the blank paper BACK, which is LIGHTER than
+    the printed front (pale paper, faint edge on marble). The GT quad stays
+    the OUTER boundary; the model must learn that the interior diagonal
+    crease plus a paler corner triangle does not end the page."""
     h, w = scene.shape[:2]
     k = rng.randrange(4)
     corner = quad[k].astype(float)
     e1 = quad[(k + 1) % 4].astype(float)
     e2 = quad[(k - 1) % 4].astype(float)
-    f1 = rng.uniform(0.08, 0.22)
-    f2 = rng.uniform(0.08, 0.22)
+    f1 = rng.uniform(0.08, 0.24)
+    f2 = rng.uniform(0.08, 0.24)
     p1 = corner + (e1 - corner) * f1
     p2 = corner + (e2 - corner) * f2
     tri = np.array([corner, p1, p2], np.int32)
     m = np.zeros((h, w), np.uint8)
     cv2.fillPoly(m, [tri], 1)
-    m = cv2.GaussianBlur(m.astype(np.float32), (5, 5), 0)[..., None]
-    shade = rng.uniform(0.72, 0.88)
-    scene[:] = scene * (1.0 - m * (1.0 - shade))
-    # Crease highlight along the fold line.
-    cv2.line(scene, tuple(p1.astype(int)), tuple(p2.astype(int)),
-             (1.0, 1.0, 1.0), 1)
+    m = cv2.GaussianBlur(m.astype(np.float32), (3, 3), 0)[..., None]
+    # Paper back: pale, near-white, slightly neutral (blank, unprinted).
+    back = rng.uniform(0.88, 0.96)
+    tint = rng.uniform(0.97, 1.0)
+    scene[:] = scene * (1.0 - m) + m * np.array([back, back * tint, back * tint],
+                                                np.float32)
+    # Crease shadow: soft dark line along the fold (the lifted ear casts a
+    # narrow shadow on the page side).
+    crease = np.zeros((h, w), np.float32)
+    cv2.line(crease, tuple(p1.astype(int)), tuple(p2.astype(int)), (1.0,), 2)
+    crease = cv2.GaussianBlur(crease, (5, 5), 0)[..., None]
+    scene[:] = scene * (1.0 - crease * rng.uniform(0.18, 0.32))
     np.clip(scene, 0.0, 1.0, out=scene)
 
 
@@ -260,7 +286,7 @@ def make_scene(rng: random.Random, bank: PageTextureBank | None,
         # Page spans the frame (weak border edges, light backgrounds):
         # the DSC05212 failure mode (frame-filling sheet the model cuts).
         # Light-desk bias: the failure case is a pale sheet on pale marble.
-        bg_fn = rng.choice([_desk_bg, _cloth_bg, _desk_bg])
+        bg_fn = rng.choice([_desk_bg, _cloth_bg, _marble_bg, _marble_bg])
         scene = bg_fn(rng, w, h).astype(np.float32)
         pw, ph = rng.randint(420, 560), rng.randint(560, 640)
         tex = pick_tex(pw, ph)
@@ -357,19 +383,10 @@ def make_scene(rng: random.Random, bank: PageTextureBank | None,
             q[:, 1] = np.clip(q[:, 1], 2, h - 3)
             _paste_quad(scene, tex, q)
             quads.append(q)
-        # GT = outer boundary: convex hull of all sheet corners.
-        pts = np.concatenate(quads, axis=0).astype(np.float32)
-        hull = cv2.convexHull(pts).squeeze(1)
-        # Reduce hull to quad: use min-area rect corners ordered TL,TR,BR,BL.
-        rect = cv2.minAreaRect(hull)
-        box = cv2.boxPoints(rect)
-        # Canonicalize: sort by angle, start at min(x+y).
-        c = box.mean(axis=0)
-        ang = np.arctan2(box[:, 1] - c[1], box[:, 0] - c[0])
-        order = sorted(range(4), key=lambda i: (float(ang[i]), i))
-        sums = [float(box[i, 0] + box[i, 1]) for i in order]
-        tl = min(range(4), key=lambda k: (sums[k], k))
-        quad = box[[order[(tl + i) % 4] for i in range(4)]].astype(np.float32)
+        # T17 GT = the DOCUMENTED (top) sheet, not the stack below (L29:
+        # the crop covers the sheet being recorded). The last pasted sheet
+        # is fully on top by construction, already ordered TL,TR,BR,BL.
+        quad = quads[-1].astype(np.float32)
     # Dog-ear (folded corner): the GT stays the outer boundary (v2: the
     # DSC05212 failure — the model cut a folded corner as the page edge).
     # Flat keeps the original-distribution look (no ears) to anchor memory.

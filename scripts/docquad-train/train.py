@@ -47,8 +47,9 @@ def pil_letterbox_256(img: Image.Image) -> tuple[torch.Tensor, LetterboxTransfor
     return t, lb, (rw, rh, px, py)
 
 
-def load_photos() -> tuple[list[dict], dict[str, dict]]:
-    photos = json.loads((DATA_DIR / "photos.json").read_text())
+def load_photos(data_dir: Path | None = None) -> tuple[list[dict], dict[str, dict]]:
+    dd = Path(data_dir) if data_dir else DATA_DIR
+    photos = json.loads((dd / "photos.json").read_text())
     by_id = {p["id"]: p for p in photos}
     return photos, by_id
 
@@ -178,6 +179,14 @@ def main() -> int:
     ap.add_argument("--synth-per-epoch", type=int, default=1500)
     ap.add_argument("--real-repeat", type=int, default=8)
     ap.add_argument("--distill-w", type=float, default=0.3)
+    ap.add_argument("--distill-corner-w", type=float, default=None,
+                    help="T17a: distill weight on corner heatmaps (heatmap peaks "
+                    "carry the confidence collapse; default = --distill-w)")
+    ap.add_argument("--distill-mask-w", type=float, default=None,
+                    help="T17a: distill weight on the mask head "
+                    "(shape anchor against forgetting; default = --distill-w)")
+    ap.add_argument("--data-dir", type=str, default=str(DATA_DIR),
+                    help="photo index dir (T17 user GT: data_user)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=str, default="")
     ap.add_argument("--resume", action="store_true",
@@ -194,13 +203,13 @@ def main() -> int:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"device={device}", flush=True)
 
-    _, by_id = load_photos()
+    _, by_id = load_photos(Path(args.data_dir))
     if args.all_data:
         train_ids = list(by_id.keys())
         val_ids = list(by_id.keys())
         print(f"all-data: train={len(train_ids)} val={len(val_ids)} (release)", flush=True)
     else:
-        fold_ids = json.loads((DATA_DIR / f"fold{args.fold}.json").read_text())
+        fold_ids = json.loads((Path(args.data_dir) / f"fold{args.fold}.json").read_text())
         fold_set = set(fold_ids)
         train_ids = [pid for pid in by_id if pid not in fold_set]
         val_ids = [pid for pid in by_id if pid in fold_set]
@@ -305,9 +314,12 @@ def main() -> int:
                         tm_full[~is_cached] = tm_s.cpu()
                     th_full = th_full.to(device)
                     tm_full = tm_full.to(device)
-                l_dis = (F.binary_cross_entropy_with_logits(out.corner_heatmaps, th_full.sigmoid()) +
-                         F.binary_cross_entropy_with_logits(out.mask_logits, tm_full.sigmoid())) / 2.0
-                loss = l_cor + l_msk + args.distill_w * l_dis
+                wc = args.distill_corner_w if args.distill_corner_w is not None else args.distill_w
+                wm = args.distill_mask_w if args.distill_mask_w is not None else args.distill_w
+                l_dis_c = F.binary_cross_entropy_with_logits(out.corner_heatmaps, th_full.sigmoid())
+                l_dis_m = F.binary_cross_entropy_with_logits(out.mask_logits, tm_full.sigmoid())
+                l_dis = (wc * l_dis_c + wm * l_dis_m) / 2.0
+                loss = l_cor + l_msk + l_dis
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 opt.step()

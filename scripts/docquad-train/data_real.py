@@ -25,6 +25,18 @@ AGN = Path("/tmp/entropia-ml/agn1912_eval/images")
 CAP = Path("/tmp/entropia-ml/capturas_eval/images")
 OUT = Path("/tmp/entropia-ml/docquad-train/data")
 
+T17_USER_TYPES = ("spread", "single", "cover")
+
+
+def user_coarse_type(flags: list[str]) -> str | None:
+    """T17: the user's own taxonomy is the reference (spread/single/cover)."""
+    for f in flags:
+        if f.startswith("type:"):
+            t = f[5:]
+            if t in T17_USER_TYPES:
+                return t
+    return None
+
 
 def coarse_type(flags: list[str]) -> str:
     t = next((f.split(":", 1)[1] for f in flags if f.startswith("type:")), "single")
@@ -35,21 +47,32 @@ def coarse_type(flags: list[str]) -> str:
     return "single"
 
 
-def load_photos() -> list[dict]:
+def load_photos(agn_dir: Path = AGN, cap_dir: Path = CAP,
+                user_types: bool = False) -> list[dict]:
     photos = []
-    for f in sorted(AGN.glob("*.json")):
+    for f in sorted(agn_dir.glob("*.json")):
         j = json.loads(f.read_text())
+        if j.get("corners") is None:
+            continue
+        t = user_coarse_type(j["flags"]) if user_types else coarse_type(j["flags"])
+        if t is None:
+            continue
         photos.append({"id": f"agn:{j['id']}", "src": "agn1912_eval",
-                       "png": str(AGN / j["image"]), "json": str(f),
+                       "png": str(agn_dir / j["image"]), "json": str(f),
                        "corners": j["corners"], "w": j["page_w"], "h": j["page_h"],
-                       "flags": j["flags"], "type": coarse_type(j["flags"]),
-                       "hand": bool("fingers" in j["flags"] or "spread" in coarse_type(j["flags"]))})
-    for f in sorted(CAP.glob("*.json")):
+                       "flags": j["flags"], "type": t,
+                       "hand": bool("fingers" in j["flags"] or t == "spread")})
+    for f in sorted(cap_dir.glob("*.json")):
         j = json.loads(f.read_text())
+        if j.get("corners") is None:
+            continue
+        t = user_coarse_type(j["flags"]) if user_types else coarse_type(j["flags"])
+        if t is None:
+            continue
         photos.append({"id": f"cap:{j['id']}", "src": "capturas_eval",
-                       "png": str(CAP / j["image"]), "json": str(f),
+                       "png": str(cap_dir / j["image"]), "json": str(f),
                        "corners": j["corners"], "w": j["page_w"], "h": j["page_h"],
-                       "flags": j["flags"], "type": coarse_type(j["flags"]),
+                       "flags": j["flags"], "type": t,
                        "hand": bool("fingers" in j["flags"])})
     return photos
 
@@ -72,18 +95,30 @@ def strat_folds(photos: list[dict], k: int = 5, seed: int = 0) -> list[list[dict
 
 
 def main() -> int:
-    photos = load_photos()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default="/tmp/entropia-ml",
+                    help="eval root (T17 user GT: /tmp/entropia-ml/user_gt)")
+    ap.add_argument("--out", default=str(OUT), help="output data dir")
+    ap.add_argument("--user-types", action="store_true",
+                    help="T17: stratify by the user type flag (spread/single/cover)")
+    a = ap.parse_args()
+    root = Path(a.root)
+    out = Path(a.out)
+    photos = load_photos(root / "agn1912_eval" / "images",
+                         root / "capturas_eval" / "images",
+                         user_types=a.user_types)
     print(f"photos: {len(photos)} (agn={sum(1 for p in photos if p['src']=='agn1912_eval')}, "
           f"cap={sum(1 for p in photos if p['src']=='capturas_eval')})")
     print("types:", dict(Counter(p["type"] for p in photos)))
     folds = strat_folds(photos)
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "photos.json").write_text(json.dumps(photos, indent=1))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "photos.json").write_text(json.dumps(photos, indent=1))
     for i, fold in enumerate(folds):
-        (OUT / f"fold{i}.json").write_text(json.dumps([p["id"] for p in fold], indent=1))
+        (out / f"fold{i}.json").write_text(json.dumps([p["id"] for p in fold], indent=1))
         print(f"fold{i}: n={len(fold)} types={dict(Counter(p['type'] for p in fold))}")
     # Dedupe check: agn PNGs are byte-identical to field50; we only use agn quads once.
-    print("wrote", OUT)
+    print("wrote", out)
     return 0
 
 
