@@ -217,10 +217,11 @@ class AutoCorrectOrientationModelTest {
   }
 
   @Test
-  fun `disagreeing confident neural preserves the original`() {
-    // S6: classic pronounces a sideways correction, the confident
-    // neural model says the opposite — ambiguity, so neither rotation
-    // applies. Neural-first would apply the neural rotation here.
+  fun `disagreeing confident neural applies neural-alone (T21)`() {
+    // T21 S5-S6 (L35 pre-registered rule): a confident neural vote
+    // (>= 0.85) overrides even a pronounced classic disagreement —
+    // the vote is taken on the same page warp. Below 0.85 the veto
+    // stands (see the weak/mid disagreeing tests).
     val (px, w, h) = sidewaysTextPage()
     val classic = AutoCorrect.correct(px, w, h)
     assertTrue(
@@ -232,9 +233,9 @@ class AutoCorrectOrientationModelTest {
       px, w, h,
       orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(disagree, 0.95f) }
     )
-    assertEquals(0, got.rotationDegrees)
-    assertEquals("none", got.orientationSource)
-    assertNull(got.orientationModelId)
+    assertEquals(disagree, got.rotationDegrees)
+    assertEquals(AutoCorrect.ORIENTATION_SOURCE_NEURAL_ALONE, got.orientationSource)
+    assertNull(got.orientationScope)
     // The consultation is still recorded (D8).
     assertTrue(got.orientationNeuralConsulted)
     assertEquals(0.95, got.orientationNeuralProbability!!, 1e-6)

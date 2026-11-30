@@ -83,6 +83,24 @@ object AutoCorrect {
   const val ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD = 0.85f
 
   /**
+   * T21 S5-S6 (L35 pre-registered rule, fixed on AGN 1918 BEFORE
+   * looking at AGN 1917 — do not tune on AGN 1917): when the 0.1.10
+   * orientation policy abstains (no agreement-based rotation), the
+   * PP-LCNet doc-ori vote alone applies if its probability reaches
+   * this threshold. The vote is taken on the same input the 0.1.10
+   * policy uses for that photo (page warp / DQ crop / full frame per
+   * the existing scopes). Provenance records the new decision path
+   * as `orientationSource=neural-alone` (distinct from agreement
+   * `neural`). Measured: on AGN 1918 the rule fixes 1 miss
+   * (page-path hull veto at 0.93) with harm 0; the wrong full-frame
+   * vote (90 at 0.82) stays below it.
+   */
+  const val ORIENTATION_NEURAL_ALONE_THRESHOLD = 0.85f
+
+  /** Provenance source for the T21 neural-alone rule (see above). */
+  const val ORIENTATION_SOURCE_NEURAL_ALONE = "neural-alone"
+
+  /**
    * T5/T6 S5-S6 (D5 agreement precedent, D8): P4 "conservative hull"
    * gates for the optional page-corner model
    * (`scripts/ml-bench/corner_policy.py`, pooled over 269 images: P4
@@ -1054,12 +1072,22 @@ object AutoCorrect {
       val useNeural = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
         (neuralRotation == orientation.rotationDegrees && classicPronounced ||
           !classicPronounced && neuralProbability >= ORIENTATION_NEURAL_THRESHOLD)
+      // T21 S5-S6 (L35): the pre-registered neural-alone rule. When
+      // the agreement policy above abstains, the neural vote on this
+      // same page warp still applies if it reaches 0.85 — including
+      // a confident disagreement (veto override). Below 0.85 the
+      // veto/abstain stands (S6 preserves the original).
+      val useNeuralAlone = !useNeural && neuralRotation != null &&
+        neuralRotation in VALID_ROTATIONS &&
+        neuralProbability >= ORIENTATION_NEURAL_ALONE_THRESHOLD
       val rotation = when {
         useNeural -> neuralRotation!!
+        useNeuralAlone -> neuralRotation!!
         // A neural vote that loses (disagreement with a pronounced
-        // classic vote, or below threshold on a classic abstention)
-        // preserves the original (S6): an abstention already carries
-        // rotation 0, a disagreement must not apply either rotation.
+        // classic vote below 0.85, or below threshold on a classic
+        // abstention) preserves the original (S6): an abstention
+        // already carries rotation 0, a disagreement must not apply
+        // either rotation.
         neuralRotation != null -> 0
         // No neural vote at all: the classic pipeline decides exactly
         // as today (no model == byte-identical classic).
@@ -1073,14 +1101,15 @@ object AutoCorrect {
       // T5 S6 (D8) provenance for edit_state.edit_json.
       val orientationSource = when {
         useNeural -> "neural"
+        useNeuralAlone -> ORIENTATION_SOURCE_NEURAL_ALONE
         rotation != 0 || orientation.reason == "upright" -> "classic"
         else -> "none"
       }
-      val orientationModelId = if (useNeural) neuralGuess?.modelId else null
-      val orientationModelVersion = if (useNeural) neuralGuess?.modelVersion else null
-      val orientationModelSha256 = if (useNeural) neuralGuess?.modelSha256 else null
+      val orientationModelId = if (useNeural || useNeuralAlone) neuralGuess?.modelId else null
+      val orientationModelVersion = if (useNeural || useNeuralAlone) neuralGuess?.modelVersion else null
+      val orientationModelSha256 = if (useNeural || useNeuralAlone) neuralGuess?.modelSha256 else null
       val orientationProbability = when {
-        useNeural -> neuralProbability.toDouble()
+        useNeural || useNeuralAlone -> neuralProbability.toDouble()
         orientationSource == "classic" -> orientation.confidence
         else -> 0.0
       }
@@ -1333,12 +1362,22 @@ object AutoCorrect {
               dqNeuralProb >= ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD
             val dqUse = dqNeuralRot != null && dqNeuralRot in VALID_ROTATIONS &&
               (dqAgree || !dqPronounced && dqNeuralProb >= ORIENTATION_NEURAL_THRESHOLD)
-            if (dqUse) {
+            // T21 S5-S6 (L35): neural-alone on the DQ crop. When the
+            // agreement policy above abstains, the DQ neural vote
+            // still applies on this same crop if it reaches 0.85 —
+            // including a confident disagreement. Below 0.85 the
+            // existing full-frame fallback below still runs, so
+            // previous behavior is preserved.
+            val dqUseAlone = !dqUse && dqNeuralRot != null &&
+              dqNeuralRot in VALID_ROTATIONS &&
+              dqNeuralProb >= ORIENTATION_NEURAL_ALONE_THRESHOLD
+            if (dqUse || dqUseAlone) {
+              val dqAlone = !dqUse
               return Result(
                 null, 0.0, CropFractions.ZERO, confidence,
                 dqNeuralRot!!, dqClassic.confidence, dqClassic.reason,
                 CropFractions.ZERO, CropFractions.ZERO,
-                "neural",
+                if (dqAlone) ORIENTATION_SOURCE_NEURAL_ALONE else "neural",
                 dqGuess?.modelId,
                 dqGuess?.modelVersion,
                 dqGuess?.modelSha256,
@@ -1386,17 +1425,29 @@ object AutoCorrect {
       val useNeural = neuralRotation != null && neuralRotation in VALID_ROTATIONS &&
         ((agree && neuralProbability >= ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD) ||
           !classicPronounced && neuralProbability >= ORIENTATION_NEURAL_THRESHOLD)
-      val rotation = if (useNeural) neuralRotation!! else 0
-      val source = if (useNeural) "neural" else "none"
+      // T21 S5-S6 (L35): neural-alone on the full frame. When the
+      // agreement policy above abstains, the full-frame neural vote
+      // still applies if it reaches 0.85 — including a confident
+      // disagreement (veto override). Below 0.85 the original is
+      // preserved (S6).
+      val useNeuralAlone = !useNeural && neuralRotation != null &&
+        neuralRotation in VALID_ROTATIONS &&
+        neuralProbability >= ORIENTATION_NEURAL_ALONE_THRESHOLD
+      val rotation = if (useNeural || useNeuralAlone) neuralRotation!! else 0
+      val source = when {
+        useNeural -> "neural"
+        useNeuralAlone -> ORIENTATION_SOURCE_NEURAL_ALONE
+        else -> "none"
+      }
       Result(
         null, 0.0, CropFractions.ZERO, confidence,
         rotation, classic.confidence, classic.reason,
         CropFractions.ZERO, CropFractions.ZERO,
         source,
-        if (useNeural) guess?.modelId else null,
-        if (useNeural) guess?.modelVersion else null,
-        if (useNeural) guess?.modelSha256 else null,
-        if (useNeural) neuralProbability.toDouble() else 0.0,
+        if (useNeural || useNeuralAlone) guess?.modelId else null,
+        if (useNeural || useNeuralAlone) guess?.modelVersion else null,
+        if (useNeural || useNeuralAlone) guess?.modelSha256 else null,
+        if (useNeural || useNeuralAlone) neuralProbability.toDouble() else 0.0,
         true,
         guess?.rotationToApply,
         guess?.probability?.toDouble(),

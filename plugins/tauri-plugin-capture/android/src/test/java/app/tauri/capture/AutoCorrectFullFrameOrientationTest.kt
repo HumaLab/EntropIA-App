@@ -115,7 +115,10 @@ class AutoCorrectFullFrameOrientationTest {
   }
 
   @Test
-  fun `full-frame disagreement preserves the original`() {
+  fun `full-frame disagreement plus confident neural applies neural-alone (T21)`() {
+    // T21 S5-S6 (L35 pre-registered rule): on the full frame, a
+    // confident disagreeing vote (>= 0.85) overrides the veto. Below
+    // 0.85 the original is preserved (S6).
     val (px, w, h) = fullFrameSidewaysText()
     val fullClassic = PageOrientation.estimate(px, w, h)
     assertTrue(fullClassic.rotationDegrees != 0 || fullClassic.reason == "upright")
@@ -125,8 +128,8 @@ class AutoCorrectFullFrameOrientationTest {
       orientationModel = AutoCorrect.OrientationModel { _, _, _ -> guess(disagree, 0.95f) }
     )
     assertNull(got.quad)
-    assertEquals(0, got.rotationDegrees)
-    assertEquals("none", got.orientationSource)
+    assertEquals(disagree, got.rotationDegrees)
+    assertEquals(AutoCorrect.ORIENTATION_SOURCE_NEURAL_ALONE, got.orientationSource)
     assertEquals("full-frame", got.orientationScope)
     assertEquals("none", got.cornerSource)
     assertTrue(got.orientationNeuralConsulted)
