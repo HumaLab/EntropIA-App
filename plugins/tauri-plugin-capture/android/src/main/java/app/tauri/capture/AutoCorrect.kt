@@ -53,6 +53,86 @@ object AutoCorrect {
   const val DESKEW_STEP_DEGREES = 0.5
   const val DESKEW_MIN_PEAK_RATIO = 1.25
   const val DESKEW_MIN_DEGREES = 0.5
+  /**
+   * T22 S5: fine second-stage deskew (see [estimateSkewFine]): narrow
+   * ±5° range (the page/frame is already roughly rectified or upright),
+   * 0.25° steps, lower peak gate 1.10 with a top/bottom-half consistency
+   * veto (each populated half must peak within 0.75° of the full-frame
+   * best with its own ratio >= 1.06). Only fills abstains of the coarse
+   * stage; a fired coarse angle is never second-guessed.
+   */
+  const val DESKEW_FINE_MAX_DEGREES = 5.0
+  const val DESKEW_FINE_STEP_DEGREES = 0.25
+  const val DESKEW_FINE_MIN_PEAK_RATIO = 1.10
+  const val DESKEW_FINE_MIN_HALF_RATIO = 1.06
+  const val DESKEW_FINE_MAX_HALF_SPLIT = 0.75
+  const val DESKEW_FINE_MIN_HALF_SHARE = 0.25
+  /**
+   * T22 S6: prominence exclusion half-width (degrees). Skirt sidelobes
+   * of a sharp peak stay inside; a genuinely different tilt lies
+   * outside and must pass the prominence gate.
+   */
+  const val DESKEW_PROMINENCE_EXCLUDE = 2.5
+  /** Provenance for [Result.straightenMethod]: no correction applied. */
+  const val STRAIGHTEN_METHOD_NONE = "none"
+  /** Provenance: the classic ±15°/0.5° projection sweep produced the angle. */
+  const val STRAIGHTEN_METHOD_PROJECTION = "projection"
+  /** Provenance: the T22 fine ±5°/0.25° gated sweep produced the angle. */
+  const val STRAIGHTEN_METHOD_PROJECTION_FINE = "projection-fine"
+  /**
+   * T22 S5: provenance for the wide ±30°/0.5° sweep (full-frame path
+   * only, where hand-held rolls exceed the coarse range). Same 1.25 gate
+   * as the coarse stage plus the halves-confirmation veto.
+   */
+  const val STRAIGHTEN_METHOD_PROJECTION_WIDE = "projection-wide"
+  /**
+   * T22 S5-S6: minimum quad/mask coverage (fraction of the frame) for a
+   * fine or masked straighten. A partial quad (text-block lock, single
+   * page of a spread) measures one page side, not the page the GT spans;
+   * derotating the whole output by it harms the GT mean. Below this the
+   * measurement abstains (S6: ambiguity keeps the original) and the
+   * frame path falls back to the unmasked frame. Calibrated on the 219
+   * user-annotated photos (T22): partial quads sit at 0.2-0.5, whole
+   * pages at 0.7+.
+   */
+  const val STRAIGHTEN_MASK_MIN_COVERAGE = 0.55
+
+  /**
+   * T22 S6: a quad plausibly covers the whole page (vs a text-block
+   * lock or a single spread page) when it spans this share of the
+   * frame. Partial quads would measure one page side and derotate the
+   * whole output by it, so the fine straighten abstains on them.
+   */
+  internal fun isPagePlausibleQuad(quad: List<EditMath.NPoint>): Boolean {
+    if (quad.size != 4) return false
+    if (!quad.all { it.x.isFinite() && it.y.isFinite() }) return false
+    return EditMath.quadArea(quad) >= STRAIGHTEN_MASK_MIN_COVERAGE
+  }
+
+  /**
+   * T22 S5: straighten mask priority. A whole-page DQ quad first
+   * (whole-page bias, same region the orientation vote read), else the
+   * accepted classic quad when it plausibly covers the page, else null
+   * (unmasked frame). Partial quads abstain to the frame. Never throws.
+   */
+  internal fun pickStraightenMask(
+    dqQuad: List<EditMath.NPoint>?,
+    classicQuad: List<EditMath.NPoint>?
+  ): List<EditMath.NPoint>? {
+    // Any geometrically valid DQ guess counts as a mask candidate
+    // (translation invariance: the mask only selects WHERE text is
+    // read, it never warps); the coverage gate below and the peak,
+    // halves and block gates still decide, so a weak guess only widens
+    // the reading window instead of forcing a fix. No confidence floor:
+    // a low-confidence but well-placed quad still isolates the page.
+    try {
+      val dqOk = dqQuad?.takeIf { validModelQuad(it) && isPagePlausibleQuad(it) }
+      if (dqOk != null) return dqOk
+      return classicQuad?.takeIf { isPagePlausibleQuad(it) }
+    } catch (_: Exception) {
+      return null
+    }
+  }
 
   /** Long edge of the warped image the deskew/trim measure on (px). */
   const val MEASURE_LONG_EDGE = 800
@@ -481,6 +561,7 @@ object AutoCorrect {
     val a = result.appliedTrim
     return "decision=$decision confidence=${result.confidence} " +
       "quad=$quad skew=${result.straightenDegrees} " +
+      "straightenMethod=${result.straightenMethod} " +
       "rotation=${result.rotationDegrees} " +
       "orientationConfidence=${result.orientationConfidence} " +
       "orientationReason=${result.orientationReason} " +
@@ -658,7 +739,17 @@ object AutoCorrect {
      * the whole unwarped frame (no quad applied); null on the page
      * path, so the model-less classic result stays byte-identical.
      */
-    val orientationScope: String? = null
+    val orientationScope: String? = null,
+    /**
+     * T22 S5-S6 (D8): which deskew stage produced [straightenDegrees].
+     * [STRAIGHTEN_METHOD_NONE] (no correction), [STRAIGHTEN_METHOD_PROJECTION]
+     * (the classic ±15°/0.5° sweep), [STRAIGHTEN_METHOD_PROJECTION_FINE]
+     * (the narrow ±5°/0.25° second stage with the halves-consistency veto).
+     * The orientation scope (null page, "dq-crop", "full-frame") names
+     * the measured input. Recorded in `edit_state.processing` next to
+     * the angle, and in the [describe] line. Plain data, never throws.
+     */
+    val straightenMethod: String = STRAIGHTEN_METHOD_NONE
   )
 
   /**
@@ -845,7 +936,8 @@ object AutoCorrect {
                 pixels, w, h, 0.0, orientationModel,
                 cornerModelId, cornerModelVersion, cornerModelSha256,
                 cornerModelConfidence, cornerAgreementIoU, true,
-                candidateQuad, candidateSource, candidateConfidence
+                candidateQuad, candidateSource, candidateConfidence,
+              maskQuad = quad
               )
             }
           } else if (quad == null &&
@@ -885,7 +977,8 @@ object AutoCorrect {
                   pixels, w, h, 0.0, orientationModel,
                   cornerModelId, cornerModelVersion, cornerModelSha256,
                   cornerModelConfidence, cornerAgreementIoU, true,
-                  candidateQuad, candidateSource, candidateConfidence
+                  candidateQuad, candidateSource, candidateConfidence,
+                maskQuad = quad
                 )
               }
             } else {
@@ -893,7 +986,8 @@ object AutoCorrect {
                 pixels, w, h, 0.0, orientationModel,
                 cornerModelId, cornerModelVersion, cornerModelSha256,
                 cornerModelConfidence, cornerAgreementIoU, true,
-                candidateQuad, candidateSource, candidateConfidence
+                candidateQuad, candidateSource, candidateConfidence,
+              maskQuad = quad
               )
             }
           } else if (quad != null &&
@@ -933,7 +1027,8 @@ object AutoCorrect {
                   pixels, w, h, 0.0, orientationModel,
                   cornerModelId, cornerModelVersion, cornerModelSha256,
                   cornerModelConfidence, cornerAgreementIoU, true,
-                  candidateQuad, candidateSource, candidateConfidence
+                  candidateQuad, candidateSource, candidateConfidence,
+                maskQuad = quad
                 )
               }
             } else {
@@ -941,7 +1036,8 @@ object AutoCorrect {
                 pixels, w, h, 0.0, orientationModel,
                 cornerModelId, cornerModelVersion, cornerModelSha256,
                 cornerModelConfidence, cornerAgreementIoU, true,
-                candidateQuad, candidateSource, candidateConfidence
+                candidateQuad, candidateSource, candidateConfidence,
+              maskQuad = quad
               )
             }
           } else {
@@ -955,7 +1051,8 @@ object AutoCorrect {
               cornerModelConfidence, cornerAgreementIoU, true,
               candidateQuad, candidateSource, candidateConfidence,
               validGuess.quad, validGuess.confidence, cropPolicy,
-              rp, rw, rh, focalPx
+              rp, rw, rh, focalPx,
+              maskQuad = quad
             )
           }
         }
@@ -1129,12 +1226,16 @@ object AutoCorrect {
       } else {
         null
       }
-      val skew = if (upright != null && quad != null) {
-        estimateSkew(upright.pixels, upright.width, upright.height)
+      // T22 S5: coarse projection sweep first (unchanged angles), then
+      // the fine second stage on abstain (lower gate, ±5°, 0.25° steps,
+      // halves-consistency veto). The producing stage travels into
+      // provenance with the angle.
+      val (skew, straightenMethod) = if (upright != null && quad != null) {
+        estimateStraighten(upright.pixels, upright.width, upright.height, EditMath.quadArea(quad))
       } else if (quad == null) {
-        0.0
+        Pair(0.0, STRAIGHTEN_METHOD_NONE)
       } else {
-        estimateSkew(mp, mw, mh)
+        estimateStraighten(mp, mw, mh, EditMath.quadArea(quad))
       }
       // T5/T6 S5-S6 P4: the hull applies as-is — no trim folding. The
       // hull is an outer bound by construction ("never smaller than
@@ -1207,7 +1308,8 @@ object AutoCorrect {
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
           cornerOutsetPct = cornerOutsetPct,
-          cornerConsulted = cornerConsulted
+          cornerConsulted = cornerConsulted,
+          straightenMethod = straightenMethod
         )
       }
       if (quad != null) {
@@ -1226,7 +1328,8 @@ object AutoCorrect {
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
           cornerOutsetPct = cornerOutsetPct,
-          cornerConsulted = cornerConsulted
+          cornerConsulted = cornerConsulted,
+          straightenMethod = straightenMethod
         )
       }
       // T5c/T9 A: no quad means no warp — but the orientation is
@@ -1287,7 +1390,13 @@ object AutoCorrect {
     refPixels: IntArray? = null,
     refW: Int = 0,
     refH: Int = 0,
-    focalPx: Double? = null
+    focalPx: Double? = null,
+    /**
+     * T22 S5: accepted classic quad to mask the straighten measurement
+     * with when the agreement abstained on it (null when classic found
+     * nothing). The mask only selects where text is read.
+     */
+    maskQuad: List<EditMath.NPoint>? = null
   ): Result {
     val legacy = Result(
       null, 0.0, CropFractions.ZERO, confidence,
@@ -1302,7 +1411,42 @@ object AutoCorrect {
       candidateSource = candidateSource,
       candidateConfidence = candidateConfidence
     )
-    if (orientationModel == null) return legacy
+    // T22 S5: without any model the classic vote alone never rotates the
+    // full frame — but when it confidently reads the frame upright, the
+    // residual tilt is still measurable with the page-path estimator.
+    // Anything else keeps the legacy "no correction" result, so classic
+    // stays byte-identical there. Never throws.
+    // T22 S5 page mask for the straighten measurement, preferred
+    // order: pickStraightenMask (confident whole-page DQ, else a
+    // covering classic quad, else the unmasked frame). A partial
+    // text-lock would measure one page side of a spread and derotate
+    // the whole output by it (S6: abstain instead). Translation-invariant
+    // angles: the mask only selects where text is read, it never warps.
+    // Erode a kept mask toward the page interior (the trim fold later
+    // cuts these same dark bands on the page path; the frame path never
+    // folds, so the mask would otherwise read desk texture as page tilt).
+    // A degenerate inset keeps the original mask.
+    val maskBase = pickStraightenMask(dqQuad, maskQuad)?.let { q ->
+      try {
+        val inset = EditMath.insetQuad(q, 0.03, 0.03, 0.03, 0.03)
+        if (EditMath.isValidQuad(inset)) inset else q
+      } catch (_: Exception) {
+        q
+      }
+    }
+    if (orientationModel == null) {
+      return try {
+        val voted = PageOrientation.estimate(pixels, w, h)
+        if (voted.rotationDegrees == 0 && voted.reason == "upright") {
+          val (deg, method) = estimateStraightenMasked(pixels, w, h, maskBase, true)
+          if (deg != 0.0) legacy.copy(straightenDegrees = deg, straightenMethod = method) else legacy
+        } else {
+          legacy
+        }
+      } catch (_: Exception) {
+        legacy
+      }
+    }
     // T20 S5-S6: DQ-crop vote before the full frame. When the corner
     // agreement abstained but a geometrically valid model quad meets
     // the policy model floor, warp it at full detail and vote with the
@@ -1373,8 +1517,27 @@ object AutoCorrect {
               dqNeuralProb >= ORIENTATION_NEURAL_ALONE_THRESHOLD
             if (dqUse || dqUseAlone) {
               val dqAlone = !dqUse
+              // T22 S5: the rotation was decided on the isolated DQ page,
+              // so the residual tilt is measured on the upright frame
+              // masked to the page (a warp would bend under a rotated DQ
+              // quad; the mask only selects text). The output stays
+              // rotation-only (no quad is applied); only the straighten
+              // is new. Never throws: any failure keeps 0/none.
+              val dqStraighten = try {
+                val uprightFrame = rotateWarped(pixels, w, h, dqNeuralRot!!)
+                if (uprightFrame != null) {
+                  val maskRot = maskBase?.let { rotateQuadPoints(it, w, h, dqNeuralRot) }
+                  estimateStraightenMasked(
+                    uprightFrame.pixels, uprightFrame.width, uprightFrame.height, maskRot, true
+                  )
+                } else {
+                  Pair(0.0, STRAIGHTEN_METHOD_NONE)
+                }
+              } catch (_: Exception) {
+                Pair(0.0, STRAIGHTEN_METHOD_NONE)
+              }
               return Result(
-                null, 0.0, CropFractions.ZERO, confidence,
+                null, dqStraighten.first, CropFractions.ZERO, confidence,
                 dqNeuralRot!!, dqClassic.confidence, dqClassic.reason,
                 CropFractions.ZERO, CropFractions.ZERO,
                 if (dqAlone) ORIENTATION_SOURCE_NEURAL_ALONE else "neural",
@@ -1395,7 +1558,8 @@ object AutoCorrect {
                 orientationScope = ORIENTATION_SCOPE_DQ_CROP,
                 candidateQuad = candidateQuad,
                 candidateSource = candidateSource,
-                candidateConfidence = candidateConfidence
+                candidateConfidence = candidateConfidence,
+                straightenMethod = dqStraighten.second
               )
             }
           }
@@ -1439,8 +1603,35 @@ object AutoCorrect {
         useNeuralAlone -> ORIENTATION_SOURCE_NEURAL_ALONE
         else -> "none"
       }
+      // T22 S5: the rotation is decided, so the frame it yields is meant
+      // upright and the residual tilt is measurable on it (rotated
+      // upright first): an applied rotation, a confident neural-alone
+      // vote, or a quiet classic (+agreeing neural) upright. An
+      // undecided frame (abstain/veto over a possibly sideways page)
+      // keeps 0/none: measuring a non-upright frame would be garbage.
+      // Never throws.
+      val quietUpright = rotation == 0 && classic.rotationDegrees == 0 &&
+        classic.reason == "upright" && (neuralRotation == null || neuralRotation == 0)
+      val decidedFrame = useNeural || useNeuralAlone || rotation != 0 || quietUpright
+      val frameStraighten = if (decidedFrame) {
+        try {
+          val uprightFrame = rotateWarped(pixels, w, h, rotation)
+          if (uprightFrame != null) {
+            val maskRot = maskBase?.let { rotateQuadPoints(it, w, h, rotation) }
+            estimateStraightenMasked(
+              uprightFrame.pixels, uprightFrame.width, uprightFrame.height, maskRot, true
+            )
+          } else {
+            Pair(0.0, STRAIGHTEN_METHOD_NONE)
+          }
+        } catch (_: Exception) {
+          Pair(0.0, STRAIGHTEN_METHOD_NONE)
+        }
+      } else {
+        Pair(0.0, STRAIGHTEN_METHOD_NONE)
+      }
       Result(
-        null, 0.0, CropFractions.ZERO, confidence,
+        null, frameStraighten.first, CropFractions.ZERO, confidence,
         rotation, classic.confidence, classic.reason,
         CropFractions.ZERO, CropFractions.ZERO,
         source,
@@ -1461,7 +1652,8 @@ object AutoCorrect {
         orientationScope = ORIENTATION_SCOPE_FULL_FRAME,
         candidateQuad = candidateQuad,
         candidateSource = candidateSource,
-        candidateConfidence = candidateConfidence
+        candidateConfidence = candidateConfidence,
+        straightenMethod = frameStraighten.second
       )
     } catch (_: Exception) {
       legacy
@@ -2019,12 +2211,301 @@ object AutoCorrect {
   }
 
   /**
+   * T22 S5-S6 (D8): the deskew measurement with its diagnostics.
+   * [degrees] is the CORRECTION to apply as `straightenDegrees`
+   * (opposite sign of the detected tilt), 0 when the peak is not sharp,
+   * below half a degree, or the image has no usable text mass.
+   * [peakRatio] is best-variance over median-variance on the deciding
+   * sweep (0 when no sweep ran); [darkFraction] is the Otsu dark share
+   * that gated the text mass. Pure data, never throws by itself.
+   */
+  data class SkewEstimate(
+    val degrees: Double,
+    val peakRatio: Double,
+    val darkFraction: Double
+  )
+
+  /** Deskew point field: dark-pixel coordinates over the shared bins. */
+  private class SkewField(
+    val xs: List<Int>,
+    val ys: List<Int>,
+    val lo: Int,
+    val bins: Int,
+    val darkFraction: Double,
+    val usable: Boolean,
+    val w: Int = 0,
+    val h: Int = 0
+  )
+
+  /**
+   * T22 S5: clockwise rotation of normalized quad corners with the
+   * [rotateWarped] index maps, returned normalized in the rotated frame.
+   * Used to carry a straighten mask (classic/DQ quad) into the upright
+   * frame the residual is measured on. Never throws.
+   */
+  internal fun rotateQuadPoints(
+    quad: List<EditMath.NPoint>,
+    w: Int,
+    h: Int,
+    rotation: Int
+  ): List<EditMath.NPoint>? {
+    try {
+      if (quad.size != 4 || w <= 0 || h <= 0) return null
+      val rot = ((rotation % 360) + 360) % 360
+      val (nw, nh) = if (rot == 90 || rot == 270) Pair(h, w) else Pair(w, h)
+      if (nw <= 1 || nh <= 1) return null
+      return quad.map { p ->
+        val x = p.x * (w - 1)
+        val y = p.y * (h - 1)
+        val (rx, ry) = when (rot) {
+          0 -> Pair(x, y)
+          180 -> Pair(w - 1 - x, h - 1 - y)
+          90 -> Pair(h - 1 - y, x)
+          270 -> Pair(y, w - 1 - x)
+          else -> return null
+        }
+        EditMath.NPoint(rx / (nw - 1), ry / (nh - 1))
+      }
+    } catch (_: Exception) {
+      return null
+    }
+  }
+
+  /**
+   * T22 S5: Otsu threshold over the masked population only (stride-4
+   * subsample of the inside-mask pixels; Otsu needs mass, not density).
+   * Returns 128.0 when nothing usable was seen (the field then reads
+   * unusable downstream). Never throws.
+   */
+  private fun maskedOtsu(
+    gray: IntArray,
+    w: Int,
+    h: Int,
+    mask: List<EditMath.NPoint>
+  ): Double {
+    try {
+      val hist = IntArray(256)
+      var n = 0L
+      var i = 0
+      val step = 4
+      while (i < w * h) {
+        val nx = (i % w).toDouble() / (w - 1)
+        val ny = (i / w).toDouble() / (h - 1)
+        if (quadContains(mask, EditMath.NPoint(nx, ny))) {
+          hist[gray[i].coerceIn(0, 255)]++
+          n++
+        }
+        i += step
+      }
+      if (n == 0L) return 128.0
+      val total = n.toDouble()
+      var sumAll = 0.0
+      for (b in 0 until 256) sumAll += b * hist[b]
+      var sumB = 0.0
+      var wB = 0.0
+      var bestVar = -1.0
+      var thresh = 128
+      for (b in 0 until 256) {
+        wB += hist[b]
+        if (wB == 0.0) continue
+        val wF = total - wB
+        if (wF == 0.0) break
+        sumB += b * hist[b]
+        val mB = sumB / wB
+        val mF = (sumAll - sumB) / wF
+        val between = wB * wF * (mB - mF) * (mB - mF)
+        if (between > bestVar) {
+          bestVar = between
+          thresh = b
+        }
+      }
+      return thresh.toDouble()
+    } catch (_: Exception) {
+      return 128.0
+    }
+  }
+
+  /**
+   * Shared Otsu dark-pixel extraction for the deskew sweeps (the exact
+   * S9b sampling: every stride-th pixel, stride = pixels/150_000).
+   * Never throws: any failure (or too-small input) yields an unusable
+   * field with the measured fraction (0 when nothing was measured).
+   */
+  private fun skewField(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    mask: List<EditMath.NPoint>? = null
+  ): SkewField {
+    try {
+      if (w < 40 || h < 40 || pixels.size < w * h) return SkewField(emptyList(), emptyList(), 0, 0, 0.0, false)
+      // T22 S5 page mask (normalized quad in this frame): only dark
+      // pixels inside the page count, so desk texture never outvotes
+      // tilted page text. A malformed mask matches nothing and the field
+      // reads unusable (safe abstain), never a false angle.
+      val useMask = mask != null && mask.size == 4 && mask.all { it.x.isFinite() && it.y.isFinite() }
+      val gray = CornerDetect.toGrayscale(pixels, w, h)
+      // The binarization threshold adapts to the measured population:
+      // a global Otsu over frame + dark desk lands below bright page
+      // ink, hiding the text and leaving stray-pixel noise whose sweep
+      // argmax is a lottery. Inside a mask the histogram is the page
+      // itself, so text reads dark. Unmasked keeps the legacy global
+      // Otsu exactly (page-path behavior unchanged).
+      val thresh = if (useMask) {
+        maskedOtsu(gray, w, h, mask!!)
+      } else {
+        otsuThreshold(gray)
+      }
+      val stride = maxOf(1, (w * h) / 150_000)
+      val xs = mutableListOf<Int>()
+      val ys = mutableListOf<Int>()
+      var i = 0
+      var dark = 0
+      var total = 0
+      while (i < w * h) {
+        if (useMask) {
+          val nx = (i % w).toDouble() / (w - 1)
+          val ny = (i / w).toDouble() / (h - 1)
+          if (!quadContains(mask!!, EditMath.NPoint(nx, ny))) {
+            i += stride
+            continue
+          }
+        }
+        total++
+        if (gray[i] <= thresh) {
+          dark++
+          xs.add(i % w)
+          ys.add(i / w)
+        }
+        i += stride
+      }
+      if (total == 0) return SkewField(emptyList(), emptyList(), 0, 0, 0.0, false)
+      val frac = dark.toDouble() / total
+      // Blank (no text) or solid (no paper): no profile to read.
+      if (frac < 0.005 || frac > 0.6 || xs.isEmpty()) {
+        return SkewField(emptyList(), emptyList(), 0, 0, frac, false)
+      }
+      val lo = -w
+      val hi = h + w
+      val bins = hi - lo
+      if (bins <= 0) return SkewField(emptyList(), emptyList(), 0, 0, frac, false)
+      return SkewField(xs, ys, lo, bins, frac, true, w, h)
+    } catch (_: Exception) {
+      return SkewField(emptyList(), emptyList(), 0, 0, 0.0, false)
+    }
+  }
+
+  /**
+   * One projection-profile variance sweep over [from]..[to] in [step]
+   * increments (the S9b measure: horizontal-profile variance over the
+   * dark pixels). Returns (bestDeg, bestVar, medianVar); bestDeg is NaN
+   * when interrupted so the caller abstains. [hist] is scratch.
+   */
+  /** One projection-profile variance sweep; carries the full spectrum
+   * for the prominence veto ([secondBest]). Never throws (NaN best on
+   * interruption so the caller abstains). */
+  private class SweepResult(
+    val best: Double,
+    val bestVar: Double,
+    val median: Double,
+    val vars: DoubleArray,
+    val from: Double,
+    val step: Double
+  )
+  private fun sweepRange(
+    xs: List<Int>,
+    ys: List<Int>,
+    lo: Int,
+    bins: Int,
+    hist: IntArray,
+    from: Double,
+    to: Double,
+    step: Double
+  ): SweepResult {
+    val count = ((to - from) / step).toInt() + 1
+    val vars = DoubleArray(count)
+    for (s in 0 until count) {
+      if (interrupted()) return SweepResult(Double.NaN, 0.0, 0.0, vars, from, step)
+      val deg = from + s * step
+      val rad = Math.toRadians(deg)
+      val c = cos(rad)
+      val sn = sin(rad)
+      hist.fill(0)
+      for (k in xs.indices) {
+        val yp = (ys[k] * c - xs[k] * sn).toInt() - lo
+        if (yp in 0 until bins) hist[yp]++
+      }
+      vars[s] = variance(hist)
+    }
+    var best = 0
+    for (s in 1 until count) if (vars[s] > vars[best]) best = s
+    val sorted = vars.sorted()
+    return SweepResult(from + best * step, vars[best], sorted[sorted.size / 2], vars, from, step)
+  }
+
+  /**
+   * T22 S6: peak-prominence veto on the full ±30° spectrum. A single
+   * concentrated diagonal (paper crease, shadow edge, show-through
+   * stroke) can outpeak real text, so a lone argmax is not enough: the
+   * best outside ±[DESKEW_PROMINENCE_EXCLUDE] must stay below
+   * max([gate], half the best ratio), or be the same broad peak (no
+   * deep valley between: the minimum in between reaches 90% of the
+   * smaller). A deep valley means a genuinely different tilt family
+   * (spread pages, page vs artifact), where no single correction is
+   * right — veto. Returns true when the peak stands (near-)alone.
+   * Never throws.
+   */
+  private fun peakStandsAloneWide(
+    f: SkewField,
+    hist: IntArray,
+    bestDeg: Double,
+    bestRatio: Double,
+    gate: Double,
+    split: Double
+  ): Boolean {
+    try {
+      if (!bestDeg.isFinite() || !(bestRatio > 0.0)) return false
+      val r = sweepRange(f.xs, f.ys, f.lo, f.bins, hist, -30.0, 30.0, DESKEW_STEP_DEGREES)
+      if (!r.best.isFinite() || !(r.median > 0.0)) return true
+      if (r.bestVar < gate * r.median) return true
+      if (abs(r.best - bestDeg) > split) return true
+      // All veto quantities below come from this same sweep.
+      var bestIdx = 0
+      for (s in 1 until r.vars.size) if (r.vars[s] > r.vars[bestIdx]) bestIdx = s
+      var second = Double.NEGATIVE_INFINITY
+      var secondIdx = -1
+      for (s in r.vars.indices) {
+        val deg = r.from + s * r.step
+        if (abs(deg - bestDeg) <= DESKEW_PROMINENCE_EXCLUDE) continue
+        if (r.vars[s] > second) {
+          second = r.vars[s]
+          secondIdx = s
+        }
+      }
+      if (secondIdx < 0 || !second.isFinite() || !(second > 0.0)) return true
+      val r1 = r.bestVar / r.median
+      if (second < maxOf(gate, 0.5 * r1) * r.median) return true
+      val secondDeg = r.from + secondIdx * r.step
+      if (abs(secondDeg - bestDeg) <= split) return true
+      var valley = Double.POSITIVE_INFINITY
+      for (s in (minOf(bestIdx, secondIdx) + 1) until maxOf(bestIdx, secondIdx)) {
+        if (r.vars[s] < valley) valley = r.vars[s]
+      }
+      if (valley >= 0.9 * minOf(r.bestVar, second)) return true
+      return false
+    } catch (_: Exception) {
+      return false
+    }
+  }
+
+
+
+
+  /**
    * S9b deskew: binarize (Otsu), then sweep -15...+15° maximizing the
    * horizontal projection-profile variance over the dark (text) pixels.
-   * Returns the CORRECTION to apply as `straightenDegrees` (opposite
-   * sign of the detected tilt), or 0 when the peak is not sharp
-   * ([DESKEW_MIN_PEAK_RATIO] over the median), below half a degree, or
-   * the image has no usable text mass.
+   * See [estimateSkew] for the angle contract; this variant additionally
+   * reports the deciding peak ratio and the text mass.
    *
    * Coarse-to-fine: a 2° sweep over the full range finds the peak
    * neighbourhood (16 evaluations on the legacy 0.5° lattice), then a
@@ -2037,35 +2518,14 @@ object AutoCorrect {
    * threshold (the 16-sample median could disagree with the legacy
    * 61-sample median right at the gate).
    */
-  fun estimateSkew(pixels: IntArray, w: Int, h: Int): Double {
-    if (w < 40 || h < 40 || pixels.size < w * h) return 0.0
+  fun estimateSkewDetailed(pixels: IntArray, w: Int, h: Int): SkewEstimate {
+    val f = skewField(pixels, w, h)
+    if (!f.usable) return SkewEstimate(0.0, 0.0, f.darkFraction)
     try {
-      val gray = CornerDetect.toGrayscale(pixels, w, h)
-      val thresh = otsuThreshold(gray)
-      val stride = maxOf(1, (w * h) / 150_000)
-      val xs = mutableListOf<Int>()
-      val ys = mutableListOf<Int>()
-      var i = 0
-      var dark = 0
-      var total = 0
-      while (i < w * h) {
-        total++
-        if (gray[i] <= thresh) {
-          dark++
-          xs.add(i % w)
-          ys.add(i / w)
-        }
-        i += stride
-      }
-      if (total == 0) return 0.0
-      val frac = dark.toDouble() / total
-      // Blank (no text) or solid (no paper): no profile to read.
-      if (frac < 0.005 || frac > 0.6) return 0.0
-      if (xs.isEmpty()) return 0.0
-      val lo = -w
-      val hi = h + w
-      val bins = hi - lo
-      if (bins <= 0) return 0.0
+      val xs = f.xs
+      val ys = f.ys
+      val lo = f.lo
+      val bins = f.bins
       // One histogram buffer reused across angles (fill instead of
       // alloc): identical counts, no per-step allocation.
       val hist = IntArray(bins)
@@ -2084,21 +2544,21 @@ object AutoCorrect {
       val coarseCount = (2 * DESKEW_MAX_DEGREES / coarseStep).toInt() + 1
       val coarseVars = DoubleArray(coarseCount)
       for (s in 0 until coarseCount) {
-        if (interrupted()) return 0.0
+        if (interrupted()) return SkewEstimate(0.0, 0.0, f.darkFraction)
         coarseVars[s] = varAt(-DESKEW_MAX_DEGREES + s * coarseStep)
       }
       var coarseBest = 0
       for (s in 1 until coarseCount) if (coarseVars[s] > coarseVars[coarseBest]) coarseBest = s
       val sorted = coarseVars.sorted()
       val median = sorted[sorted.size / 2]
-      if (!(median > 0.0)) return 0.0
+      if (!(median > 0.0)) return SkewEstimate(0.0, 0.0, f.darkFraction)
       val coarseRatio = coarseVars[coarseBest] / median
       if (coarseRatio >= DESKEW_MIN_PEAK_RATIO - 0.03 &&
         coarseRatio < DESKEW_MIN_PEAK_RATIO + 0.03
       ) {
-        return estimateSkewFull(xs, ys, lo, bins, hist)
+        return fullSweepDetailed(f)
       }
-      if (coarseRatio < DESKEW_MIN_PEAK_RATIO) return 0.0
+      if (coarseRatio < DESKEW_MIN_PEAK_RATIO) return SkewEstimate(0.0, coarseRatio, f.darkFraction)
       val coarseBestDeg = -DESKEW_MAX_DEGREES + coarseBest * coarseStep
       val refineRadius = 2.5
       var r0 = coarseBestDeg - refineRadius
@@ -2112,7 +2572,7 @@ object AutoCorrect {
       var bestVar = coarseVars[coarseBest]
       var bestK = -1
       for (k in kMin..kMax) {
-        if (interrupted()) return 0.0
+        if (interrupted()) return SkewEstimate(0.0, 0.0, f.darkFraction)
         val deg = -DESKEW_MAX_DEGREES + k * DESKEW_STEP_DEGREES
         if (deg == coarseBestDeg) continue
         val v = varAt(deg)
@@ -2130,14 +2590,14 @@ object AutoCorrect {
         bestK == kMax && r1 < DESKEW_MAX_DEGREES ||
         bestDeg <= -DESKEW_MAX_DEGREES || bestDeg >= DESKEW_MAX_DEGREES
       ) {
-        return estimateSkewFull(xs, ys, lo, bins, hist)
+        return fullSweepDetailed(f)
       }
-      if (bestVar < DESKEW_MIN_PEAK_RATIO * median) return 0.0
-      if (abs(bestDeg) < DESKEW_MIN_DEGREES) return 0.0
+      if (bestVar < DESKEW_MIN_PEAK_RATIO * median) return SkewEstimate(0.0, bestVar / median, f.darkFraction)
+      if (abs(bestDeg) < DESKEW_MIN_DEGREES) return SkewEstimate(0.0, bestVar / median, f.darkFraction)
       // The sweep finds the tilt; the correction straightens it back.
-      return -bestDeg
+      return SkewEstimate(-bestDeg, bestVar / median, f.darkFraction)
     } catch (_: Exception) {
-      return 0.0
+      return SkewEstimate(0.0, 0.0, f.darkFraction)
     }
   }
 
@@ -2145,38 +2605,293 @@ object AutoCorrect {
    * Exact legacy deskew: the full -15...+15° sweep in 0.5° steps with
    * its own 61-sample median gate. Runs only on the rare near-gate and
    * window-edge fallbacks above, so its cost stays off the hot path.
+   * Same angles as the historical [estimateSkewFull], plus diagnostics.
    */
-  private fun estimateSkewFull(
-    xs: List<Int>,
-    ys: List<Int>,
-    lo: Int,
-    bins: Int,
-    hist: IntArray
-  ): Double {
-    val steps = (2 * DESKEW_MAX_DEGREES / DESKEW_STEP_DEGREES).toInt() + 1
-    val vars = DoubleArray(steps)
-    for (s in 0 until steps) {
-      if (interrupted()) return 0.0
-      val deg = -DESKEW_MAX_DEGREES + s * DESKEW_STEP_DEGREES
-      val rad = Math.toRadians(deg)
-      val c = cos(rad)
-      val sn = sin(rad)
-      hist.fill(0)
-      for (k in xs.indices) {
-        val yp = (ys[k] * c - xs[k] * sn).toInt() - lo
-        if (yp in 0 until bins) hist[yp]++
-      }
-      vars[s] = variance(hist)
+  private fun fullSweepDetailed(f: SkewField): SkewEstimate {
+    try {
+      val hist = IntArray(f.bins)
+      val r = sweepRange(
+        f.xs, f.ys, f.lo, f.bins, hist,
+        -DESKEW_MAX_DEGREES, DESKEW_MAX_DEGREES, DESKEW_STEP_DEGREES
+      )
+      if (!r.best.isFinite() || !(r.median > 0.0)) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      if (r.bestVar < DESKEW_MIN_PEAK_RATIO * r.median) return SkewEstimate(0.0, r.bestVar / r.median, f.darkFraction)
+      if (abs(r.best) < DESKEW_MIN_DEGREES) return SkewEstimate(0.0, r.bestVar / r.median, f.darkFraction)
+      return SkewEstimate(-r.best, r.bestVar / r.median, f.darkFraction)
+    } catch (_: Exception) {
+      return SkewEstimate(0.0, 0.0, f.darkFraction)
     }
-    var best = 0
-    for (s in 1 until steps) if (vars[s] > vars[best]) best = s
-    val sorted = vars.sorted()
-    val median = sorted[sorted.size / 2]
-    if (!(median > 0.0) || vars[best] < DESKEW_MIN_PEAK_RATIO * median) return 0.0
-    val bestDeg = -DESKEW_MAX_DEGREES + best * DESKEW_STEP_DEGREES
-    if (abs(bestDeg) < DESKEW_MIN_DEGREES) return 0.0
-    return -bestDeg
   }
+
+  /**
+   * S9b deskew angle: the CORRECTION to apply as `straightenDegrees`
+   * (opposite sign of the detected tilt), or 0 when the peak is not sharp
+   * ([DESKEW_MIN_PEAK_RATIO] over the median), below half a degree, or
+   * the image has no usable text mass. Identical lattice and gates as
+   * the historical sweep (see [estimateSkewDetailed]); only the
+   * diagnostics travel separately there.
+   */
+  fun estimateSkew(pixels: IntArray, w: Int, h: Int): Double {
+    return try {
+      estimateSkewDetailed(pixels, w, h).degrees
+    } catch (_: Exception) {
+      0.0
+    }
+  }
+
+  /**
+   * T22 S5: fine second-stage deskew for tilts the coarse stage abstains
+   * on. Narrow ±[DESKEW_FINE_MAX_DEGREES] range (the input is already
+   * roughly rectified or upright), [DESKEW_FINE_STEP_DEGREES] steps, lower
+   * peak gate [DESKEW_FINE_MIN_PEAK_RATIO] — but the lower gate only fires
+   * with halves consistency: the dark pixels split into top/bottom halves
+   * (at h/2); a populated half ([DESKEW_FINE_MIN_HALF_SHARE] of the points)
+   * must peak within [DESKEW_FINE_MAX_HALF_SPLIT] of the full-frame best
+   * with its own ratio >= [DESKEW_FINE_MIN_HALF_RATIO]. A sparse half is
+   * skipped (partial-page frames); disagreeing halves (spread/curve
+   * signature: each page side tilts its own way) veto the correction.
+   * The range edge vetoes too (a true tilt beyond ±5° belongs to the
+   * coarse stage, which already abstained). Returns the CORRECTION like
+   * [estimateSkewDetailed]. Never throws.
+   */
+  fun estimateSkewFine(pixels: IntArray, w: Int, h: Int): SkewEstimate {
+    return try {
+      val f = skewField(pixels, w, h, null)
+      if (!f.usable) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      fineOnField(f, h, IntArray(f.bins))
+    } catch (_: Exception) {
+      SkewEstimate(0.0, 0.0, 0.0)
+    }
+  }
+
+  /**
+   * T22 S5: the page/frame straightening measurement: the coarse sweep
+   * first (historical angles), the fine sweep only on coarse abstain. A
+   * fired coarse angle is never second-guessed. Returns the correction
+   * with the producing stage ([STRAIGHTEN_METHOD_NONE] when 0).
+   * Never throws.
+   */
+  /**
+   * T22 S5-S6: page/frame straightening without a mask: the coarse sweep
+   * first (historical angles), the fine sweep only on coarse abstain
+   * AND on a full-page-plausible input ([pageCoverage], fraction of the
+   * frame): a partial quad (text-block lock, single page of a spread)
+   * would measure one page side and derotate the whole output by it.
+   * Never throws.
+   */
+  fun estimateStraighten(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    pageCoverage: Double = 1.0
+  ): Pair<Double, String> {
+    return try {
+      val coarse = estimateSkewDetailed(pixels, w, h)
+      if (coarse.degrees != 0.0) return Pair(coarse.degrees, STRAIGHTEN_METHOD_PROJECTION)
+      if (pageCoverage < STRAIGHTEN_MASK_MIN_COVERAGE) return Pair(0.0, STRAIGHTEN_METHOD_NONE)
+      val fine = estimateSkewFine(pixels, w, h)
+      if (fine.degrees != 0.0) return Pair(fine.degrees, STRAIGHTEN_METHOD_PROJECTION_FINE)
+      Pair(0.0, STRAIGHTEN_METHOD_NONE)
+    } catch (_: Exception) {
+      Pair(0.0, STRAIGHTEN_METHOD_NONE)
+    }
+  }
+
+  /**
+   * T22 S5: wide ±30°/0.5° deskew for the full-frame path, where
+   * hand-held rolls exceed the coarse range. Same 1.25 peak gate, plus
+   * block consensus and wide-range prominence vetoes (a single tilted
+   * band or diagonal on clutter must not straighten the frame).
+   * Range-edge bests are kept (a 32° tilt corrected by 30 still
+   * improves), like the coarse stage. Returns the CORRECTION like
+   * [estimateSkewDetailed]. Never throws.
+   */
+  fun estimateSkewWide(pixels: IntArray, w: Int, h: Int): SkewEstimate {
+    return try {
+      val f = skewField(pixels, w, h, null)
+      if (!f.usable) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      wideOnField(f, h, IntArray(f.bins))
+    } catch (_: Exception) {
+      SkewEstimate(0.0, 0.0, 0.0)
+    }
+  }
+
+
+  /**
+   * T22 S5: block consensus shared by the masked coarse, wide and fine
+   * stages. A global argmax can be hijacked by a single concentrated
+   * diagonal (paper crease, show-through stroke, halftone corner): its
+   * points collapse into one bin and every half-split still agrees, so
+   * halves cannot veto it. A 4x4 grid can: each populated block
+   * (>= max(100, 1%) of the points) sweeps the same range and votes its
+   * best when its own ratio reaches [blockGate]. The correction applies
+   * only with >= 6 votes, the vote median within [split] of [bestDeg]
+   * and >= 60% of the votes within [split]. Uniform page text votes
+   * everywhere and passes; a localized artifact or a spread/curve
+   * (sides tilt their own ways) cannot assemble a consensus. A sparse
+   * field (too few voting blocks) abstains. Never throws.
+   */
+  private fun blockConfirm(
+    f: SkewField,
+    hist: IntArray,
+    bestDeg: Double,
+    from: Double,
+    to: Double,
+    split: Double,
+    blockGate: Double
+  ): Boolean {
+    try {
+      val n = f.xs.size.toDouble()
+      if (!(n > 0.0) || f.w <= 0 || f.h <= 0) return false
+      val step = if (to - from > 10.0) DESKEW_STEP_DEGREES else DESKEW_FINE_STEP_DEGREES
+      val minPts = maxOf(100.0, 0.01 * n)
+      val votes = mutableListOf<Double>()
+      for (gy in 0 until 4) {
+        for (gx in 0 until 4) {
+          val x0 = gx * f.w / 4
+          val x1 = (gx + 1) * f.w / 4
+          val y0 = gy * f.h / 4
+          val y1 = (gy + 1) * f.h / 4
+          val bxs = mutableListOf<Int>()
+          val bys = mutableListOf<Int>()
+          for (j in f.xs.indices) {
+            if (f.xs[j] >= x0 && f.xs[j] < x1 && f.ys[j] >= y0 && f.ys[j] < y1) {
+              bxs.add(f.xs[j])
+              bys.add(f.ys[j])
+            }
+          }
+          if (bxs.size < minPts) continue
+          val b = sweepRange(bxs, bys, f.lo, f.bins, hist, from, to, step)
+          if (!b.best.isFinite() || !(b.median > 0.0)) continue
+          if (b.bestVar < blockGate * b.median) continue
+          votes.add(b.best)
+        }
+      }
+      if (votes.size < 6) return false
+      val sorted = votes.sorted()
+      val median = if (sorted.size % 2 == 1) sorted[sorted.size / 2]
+        else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+      if (abs(median - bestDeg) > split) return false
+      val near = votes.count { abs(it - bestDeg) <= split }
+      return near * 1.0 / votes.size >= 0.6
+    } catch (_: Exception) {
+      return false
+    }
+  }
+
+  /**
+   * T22 S5: frame-path straightening on one field (masked or whole
+   * frame): wide first (its ±30° lattice covers the coarse range with
+   * the same gate and stricter vetoes), then coarse, then fine. The
+   * legacy staged coarse stays exclusive to the page path. Never throws.
+   */
+  fun estimateStraightenMasked(
+    pixels: IntArray,
+    w: Int,
+    h: Int,
+    mask: List<EditMath.NPoint>?,
+    wide: Boolean
+  ): Pair<Double, String> {
+    return try {
+      val f = skewField(pixels, w, h, mask)
+      if (!f.usable) return Pair(0.0, STRAIGHTEN_METHOD_NONE)
+      val hist = IntArray(f.bins)
+      if (wide) {
+        val wideEst = wideOnField(f, h, hist)
+        if (wideEst.degrees != 0.0) return Pair(wideEst.degrees, STRAIGHTEN_METHOD_PROJECTION_WIDE)
+      }
+      val coarse = coarseOnField(f, h, hist)
+      if (coarse.degrees != 0.0) return Pair(coarse.degrees, STRAIGHTEN_METHOD_PROJECTION)
+      val fine = fineOnField(f, h, hist)
+      if (fine.degrees != 0.0) return Pair(fine.degrees, STRAIGHTEN_METHOD_PROJECTION_FINE)
+      Pair(0.0, STRAIGHTEN_METHOD_NONE)
+    } catch (_: Exception) {
+      Pair(0.0, STRAIGHTEN_METHOD_NONE)
+    }
+  }
+
+  /**
+   * T22 S5: plain ±15°/0.5° sweep on an extracted field (masked or
+   * unmasked frame only; the page path keeps the legacy staged sweep).
+   * Same block-consensus and prominence vetoes as the wide stage.
+   * Never throws.
+   */
+  private fun coarseOnField(f: SkewField, h: Int, hist: IntArray): SkewEstimate {
+    try {
+      val r = sweepRange(
+        f.xs, f.ys, f.lo, f.bins, hist,
+        -DESKEW_MAX_DEGREES, DESKEW_MAX_DEGREES, DESKEW_STEP_DEGREES
+      )
+      if (!r.best.isFinite() || !(r.median > 0.0)) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      val ratio = r.bestVar / r.median
+      if (ratio < DESKEW_MIN_PEAK_RATIO) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (abs(r.best) < DESKEW_MIN_DEGREES) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (!peakStandsAloneWide(f, hist, r.best, ratio, DESKEW_MIN_PEAK_RATIO, 1.0)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      if (!blockConfirm(f, hist, r.best, -DESKEW_MAX_DEGREES, DESKEW_MAX_DEGREES, 1.0, 1.10)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      return SkewEstimate(-r.best, ratio, f.darkFraction)
+    } catch (_: Exception) {
+      return SkewEstimate(0.0, 0.0, f.darkFraction)
+    }
+  }
+
+  /**
+   * T22 S5: wide stage on an extracted field (shared by the masked and
+   * unmasked paths). Never throws.
+   */
+  private fun wideOnField(f: SkewField, h: Int, hist: IntArray): SkewEstimate {
+    try {
+      val r = sweepRange(
+        f.xs, f.ys, f.lo, f.bins, hist, -30.0, 30.0, DESKEW_STEP_DEGREES
+      )
+      if (!r.best.isFinite() || !(r.median > 0.0)) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      val ratio = r.bestVar / r.median
+      if (ratio < DESKEW_MIN_PEAK_RATIO) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (abs(r.best) < DESKEW_MIN_DEGREES) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (!peakStandsAloneWide(f, hist, r.best, ratio, DESKEW_MIN_PEAK_RATIO, 1.0)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      if (!blockConfirm(f, hist, r.best, -30.0, 30.0, 1.0, 1.10)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      return SkewEstimate(-r.best, ratio, f.darkFraction)
+    } catch (_: Exception) {
+      return SkewEstimate(0.0, 0.0, f.darkFraction)
+    }
+  }
+
+  /**
+   * T22 S5: fine stage on an extracted field (shared by the masked and
+   * unmasked paths). Same gates as [estimateSkewFine]. Never throws.
+   */
+  private fun fineOnField(f: SkewField, h: Int, hist: IntArray): SkewEstimate {
+    try {
+      val r = sweepRange(
+        f.xs, f.ys, f.lo, f.bins, hist,
+        -DESKEW_FINE_MAX_DEGREES, DESKEW_FINE_MAX_DEGREES, DESKEW_FINE_STEP_DEGREES
+      )
+      if (!r.best.isFinite() || !(r.median > 0.0)) return SkewEstimate(0.0, 0.0, f.darkFraction)
+      val ratio = r.bestVar / r.median
+      if (ratio < DESKEW_FINE_MIN_PEAK_RATIO) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (abs(r.best) < DESKEW_MIN_DEGREES) return SkewEstimate(0.0, ratio, f.darkFraction)
+      if (r.best <= -DESKEW_FINE_MAX_DEGREES || r.best >= DESKEW_FINE_MAX_DEGREES) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      if (!peakStandsAloneWide(f, hist, r.best, ratio, DESKEW_FINE_MIN_PEAK_RATIO, DESKEW_FINE_MAX_HALF_SPLIT)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      if (!blockConfirm(f, hist, r.best, -DESKEW_FINE_MAX_DEGREES, DESKEW_FINE_MAX_DEGREES, DESKEW_FINE_MAX_HALF_SPLIT, DESKEW_FINE_MIN_HALF_RATIO)) {
+        return SkewEstimate(0.0, ratio, f.darkFraction)
+      }
+      return SkewEstimate(-r.best, ratio, f.darkFraction)
+    } catch (_: Exception) {
+      return SkewEstimate(0.0, 0.0, f.darkFraction)
+    }
+  }
+
 
   /**
    * S9c margin trim: projection profiles on the (warped) image. Each side

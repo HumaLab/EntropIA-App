@@ -61,6 +61,14 @@ import {
 export interface NativeAutoCorrect {
   quad: EditQuad | null;
   straightenDegrees: number;
+  /**
+   * T22 S5/D8 straighten provenance: which deskew stage produced
+   * `straightenDegrees` (`"none" | "projection" | "projection-fine" |
+   * "projection-wide"`, absent on old natives). Stored in
+   * `edit_state.edit_json` under `processing.straighten` (phone-local,
+   * never exported).
+   */
+  straightenMethod?: string | null;
   crop?: EditCrop | null;
   confidence: number;
   /**
@@ -484,6 +492,71 @@ export function withOrientationProvenance(
 }
 
 /**
+ * T22 S5-S6/D8 deskew-stage provenance. The native side
+ * (`AutoCorrect.kt`) is the single source of truth; the TS side keeps
+ * literal copies beside the stored `processing.straighten` so the
+ * entry stays self-describing (mirrors the orientation policy
+ * constants above). Pin-checked in `ml-constants-sync.test.ts`.
+ */
+export const STRAIGHTEN_METHOD_NONE = "none";
+export const STRAIGHTEN_METHOD_PROJECTION = "projection";
+export const STRAIGHTEN_METHOD_PROJECTION_FINE = "projection-fine";
+export const STRAIGHTEN_METHOD_PROJECTION_WIDE = "projection-wide";
+
+/** Which deskew stage produced the stored straightening angle. */
+export type StraightenMethod =
+  | "none"
+  | "projection"
+  | "projection-fine"
+  | "projection-wide";
+
+export interface StraightenProvenance {
+  method: StraightenMethod;
+}
+
+/**
+ * Merges the native straighten provenance into stored edit params
+ * under `processing.straighten`, e.g.
+ * `{"processing":{"straighten":{"method":"projection-fine"}}}`.
+ * The merge keeps every existing `processing` sibling (and every edit
+ * param) untouched; the lenient `parseEditParams` keeps ignoring the
+ * extra key, and `edit_state` never travels in the export package
+ * (phone-local, like every other edit param). Absent or unknown wire
+ * methods add nothing: byte-identical to the pre-T22 merge.
+ */
+export function withStraightenProvenance(
+  paramsJson: string,
+  native: NativeAutoCorrect,
+): string {
+  let params: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(paramsJson);
+    params =
+      typeof parsed === "object" && parsed !== null
+        ? { ...(parsed as Record<string, unknown>) }
+        : {};
+  } catch {
+    params = {};
+  }
+  const method = native.straightenMethod;
+  if (
+    method === STRAIGHTEN_METHOD_NONE ||
+    method === STRAIGHTEN_METHOD_PROJECTION ||
+    method === STRAIGHTEN_METHOD_PROJECTION_FINE ||
+    method === STRAIGHTEN_METHOD_PROJECTION_WIDE
+  ) {
+    const existing = params.processing;
+    const processing: Record<string, unknown> =
+      typeof existing === "object" && existing !== null
+        ? { ...(existing as Record<string, unknown>) }
+        : {};
+    processing.straighten = { method } satisfies StraightenProvenance;
+    params.processing = processing;
+  }
+  return JSON.stringify(params);
+}
+
+/**
  * T5/T6 S5-S6/D8 phase-2 corner provenance stored in `edit_state`
  * under `processing.corners` (phone-local, never exported).
  * T9 adds the `"model-rescue"` source with its safety outset.
@@ -816,7 +889,7 @@ export async function enqueueAutoCorrect(
     await (deps.saveParams ?? setEditState)(
       targetId,
       withTriggerProvenance(
-        withCornerProvenance(withOrientationProvenance(serializeEditParams(params), native), native),
+        withCornerProvenance(withOrientationProvenance(withStraightenProvenance(serializeEditParams(params), native), native), native),
         "auto",
       ),
     );

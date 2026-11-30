@@ -1891,6 +1891,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             "straightenDegrees",
             EditMath.clampStraighten(result.straightenDegrees, ImageEdit.MAX_STRAIGHTEN_DEGREES)
           )
+          // T22 S5/D8: which deskew stage produced the angle (the TS
+          // side stores it under processing.straighten).
+          ret.put("straightenMethod", result.straightenMethod)
           // R9d: the quarter-turn correction travels as the existing
           // rotationDegrees edit param (the editor shows it,
           // Restablecer undoes it).

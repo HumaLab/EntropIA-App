@@ -18,6 +18,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  STRAIGHTEN_METHOD_NONE,
+  STRAIGHTEN_METHOD_PROJECTION,
+  STRAIGHTEN_METHOD_PROJECTION_FINE,
+  STRAIGHTEN_METHOD_PROJECTION_WIDE,
   CORNER_MODEL_VERSION,
   CORNER_POLICY_HULL_AGREEMENT,
   CORNER_POLICY_RESCUE,
@@ -174,5 +178,30 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     for (const [name, expected] of skipped) {
       expect(kotlinNumber(name)).toBeCloseTo(expected, 6);
     }
+  });
+});
+
+describe("T22 straighten provenance mirrors the AutoCorrect.kt stage constants", () => {
+  it("deskew stage wire strings match STRAIGHTEN_METHOD_*", () => {
+    expect(kotlinString("STRAIGHTEN_METHOD_NONE")).toBe("none");
+    expect(kotlinString("STRAIGHTEN_METHOD_PROJECTION")).toBe("projection");
+    expect(kotlinString("STRAIGHTEN_METHOD_PROJECTION_FINE")).toBe(
+      "projection-fine",
+    );
+    expect(kotlinString("STRAIGHTEN_METHOD_PROJECTION_WIDE")).toBe(
+      "projection-wide",
+    );
+    expect(STRAIGHTEN_METHOD_NONE).toBe(
+      kotlinString("STRAIGHTEN_METHOD_NONE"),
+    );
+    expect(STRAIGHTEN_METHOD_PROJECTION).toBe(
+      kotlinString("STRAIGHTEN_METHOD_PROJECTION"),
+    );
+    expect(STRAIGHTEN_METHOD_PROJECTION_FINE).toBe(
+      kotlinString("STRAIGHTEN_METHOD_PROJECTION_FINE"),
+    );
+    expect(STRAIGHTEN_METHOD_PROJECTION_WIDE).toBe(
+      kotlinString("STRAIGHTEN_METHOD_PROJECTION_WIDE"),
+    );
   });
 });

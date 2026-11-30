@@ -33,6 +33,8 @@ import {
   repairBogusAutoTrims,
   withCornerProvenance,
   withOrientationProvenance,
+  withStraightenProvenance,
+  STRAIGHTEN_METHOD_PROJECTION_FINE,
   CORNER_MODEL_VERSION,
   CORNER_POLICY_HULL_AGREEMENT,
   CORNER_POLICY_THRESHOLDS,
@@ -43,6 +45,7 @@ import {
   type AutoCorrectTarget,
   type CornerProvenance,
   type NativeAutoCorrect,
+  type StraightenProvenance,
   type OrientationProvenance,
   type RepairDeps,
 } from "./auto-correct";
@@ -1462,5 +1465,48 @@ describe("withDewarpProvenance + withTriggerProvenance (T12 S6)", () => {
     const both = JSON.parse(withTriggerProvenance(withOri, "manual"));
     expect(both.processing.orientation.source).toBe("classic");
     expect(both.processing.trigger).toBe("manual");
+  });
+});
+
+describe("withStraightenProvenance merge (T22 S5/D8)", () => {
+  it("records a known deskew stage beside sibling processing keys", () => {
+    const base = JSON.parse(serializeEditParams(emptyEditParams())) as Record<
+      string,
+      unknown
+    >;
+    base.processing = { orientation: { source: "classic" } };
+    const merged = withStraightenProvenance(JSON.stringify(base), {
+      ...nativeQuad(),
+      straightenDegrees: -2,
+      straightenMethod: STRAIGHTEN_METHOD_PROJECTION_FINE,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: {
+        orientation: { source: string };
+        straighten: StraightenProvenance;
+      };
+    };
+    expect(stored.processing.orientation).toEqual({ source: "classic" });
+    expect(stored.processing.straighten).toEqual({
+      method: "projection-fine",
+    });
+    const provenance: StraightenProvenance = stored.processing.straighten;
+    expect(provenance.method).toBe("projection-fine");
+  });
+
+  it("omits absent or unknown wire methods (byte-identical pre-T22 merge)", () => {
+    for (const native of [
+      { ...nativeQuad(), straightenDegrees: -2 },
+      { ...nativeQuad(), straightenDegrees: -2, straightenMethod: "weird-stage" },
+    ]) {
+      const merged = withStraightenProvenance(
+        serializeEditParams(emptyEditParams()),
+        native,
+      );
+      const stored = JSON.parse(merged) as {
+        processing?: { straighten?: unknown };
+      };
+      expect(stored.processing?.straighten).toBeUndefined();
+    }
   });
 });
