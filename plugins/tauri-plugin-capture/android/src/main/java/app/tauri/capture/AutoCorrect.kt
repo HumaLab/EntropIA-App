@@ -56,17 +56,16 @@ object AutoCorrect {
   /**
    * T22 S5: fine second-stage deskew (see [estimateSkewFine]): narrow
    * ±5° range (the page/frame is already roughly rectified or upright),
-   * 0.25° steps, lower peak gate 1.10 with a top/bottom-half consistency
-   * veto (each populated half must peak within 0.75° of the full-frame
-   * best with its own ratio >= 1.06). Only fills abstains of the coarse
-   * stage; a fired coarse angle is never second-guessed.
+   * 0.25° steps, lower peak gate 1.10 with consensus vetoes (wide-range
+   * prominence plus 4x4 block agreement, same machinery as the wide
+   * stage). Only fills abstains of the coarse stage; a fired coarse
+   * angle is never second-guessed.
    */
   const val DESKEW_FINE_MAX_DEGREES = 5.0
   const val DESKEW_FINE_STEP_DEGREES = 0.25
   const val DESKEW_FINE_MIN_PEAK_RATIO = 1.10
   const val DESKEW_FINE_MIN_HALF_RATIO = 1.06
   const val DESKEW_FINE_MAX_HALF_SPLIT = 0.75
-  const val DESKEW_FINE_MIN_HALF_SHARE = 0.25
   /**
    * T22 S6: prominence exclusion half-width (degrees). Skirt sidelobes
    * of a sharp peak stay inside; a genuinely different tilt lies
@@ -82,7 +81,7 @@ object AutoCorrect {
   /**
    * T22 S5: provenance for the wide ±30°/0.5° sweep (full-frame path
    * only, where hand-held rolls exceed the coarse range). Same 1.25 gate
-   * as the coarse stage plus the halves-confirmation veto.
+   * as the coarse stage plus the prominence and block-consensus vetoes.
    */
   const val STRAIGHTEN_METHOD_PROJECTION_WIDE = "projection-wide"
   /**
@@ -744,7 +743,8 @@ object AutoCorrect {
      * T22 S5-S6 (D8): which deskew stage produced [straightenDegrees].
      * [STRAIGHTEN_METHOD_NONE] (no correction), [STRAIGHTEN_METHOD_PROJECTION]
      * (the classic ±15°/0.5° sweep), [STRAIGHTEN_METHOD_PROJECTION_FINE]
-     * (the narrow ±5°/0.25° second stage with the halves-consistency veto).
+     * (the narrow ±5°/0.25° second stage with the prominence and
+     * block-consensus vetoes).
      * The orientation scope (null page, "dq-crop", "full-frame") names
      * the measured input. Recorded in `edit_state.processing` next to
      * the angle, and in the [describe] line. Plain data, never throws.
@@ -1228,7 +1228,7 @@ object AutoCorrect {
       }
       // T22 S5: coarse projection sweep first (unchanged angles), then
       // the fine second stage on abstain (lower gate, ±5°, 0.25° steps,
-      // halves-consistency veto). The producing stage travels into
+      // prominence and block-consensus vetoes). The producing stage travels into
       // provenance with the angle.
       val (skew, straightenMethod) = if (upright != null && quad != null) {
         estimateStraighten(upright.pixels, upright.width, upright.height, EditMath.quadArea(quad))
@@ -2644,15 +2644,14 @@ object AutoCorrect {
    * on. Narrow ±[DESKEW_FINE_MAX_DEGREES] range (the input is already
    * roughly rectified or upright), [DESKEW_FINE_STEP_DEGREES] steps, lower
    * peak gate [DESKEW_FINE_MIN_PEAK_RATIO] — but the lower gate only fires
-   * with halves consistency: the dark pixels split into top/bottom halves
-   * (at h/2); a populated half ([DESKEW_FINE_MIN_HALF_SHARE] of the points)
-   * must peak within [DESKEW_FINE_MAX_HALF_SPLIT] of the full-frame best
-   * with its own ratio >= [DESKEW_FINE_MIN_HALF_RATIO]. A sparse half is
-   * skipped (partial-page frames); disagreeing halves (spread/curve
-   * signature: each page side tilts its own way) veto the correction.
-   * The range edge vetoes too (a true tilt beyond ±5° belongs to the
-   * coarse stage, which already abstained). Returns the CORRECTION like
-   * [estimateSkewDetailed]. Never throws.
+   * with consensus vetoes: the wide-range prominence veto (no genuinely
+   * different tilt family outside ±[DESKEW_PROMINENCE_EXCLUDE]) and the
+   * 4x4 block consensus (each populated block must agree within
+   * [DESKEW_FINE_MAX_HALF_SPLIT], see [blockConfirm]). Disagreeing blocks
+   * (spread/curve signature: each page side tilts its own way) veto the
+   * correction. The range edge vetoes too (a true tilt beyond ±5° belongs
+   * to the coarse stage, which already abstained). Returns the CORRECTION
+   * like [estimateSkewDetailed]. Never throws.
    */
   fun estimateSkewFine(pixels: IntArray, w: Int, h: Int): SkewEstimate {
     return try {
