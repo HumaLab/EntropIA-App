@@ -117,7 +117,7 @@ class UserGtShipRuleTest {
         n++
         val gid = "$set:$id"
         val fold = foldOf[gid]
-        val v3m: DocQuadDetector = if (set == "agn1917_eval" || set == "agn1915_eval") v3det else foldDet[fold ?: error("no fold for $gid")]
+        val v3m: DocQuadDetector = if (set == "agn1917_eval" || set == "agn1915_eval" || set == "agn1918_eval") v3det else foldDet[fold ?: error("no fold for $gid")]
         val det = dec(png, AutoCorrect.MEASURE_LONG_EDGE)
         val ref = dec(png, AutoCorrect.REFINE_LONG_EDGE)
         val configs = listOf(

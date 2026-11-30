@@ -374,6 +374,16 @@ object AutoCorrect {
   const val ORIENTATION_SCOPE_FULL_FRAME = "full-frame"
 
   /**
+   * T20 S5-S6: scope recorded in [Result.orientationScope] when the
+   * rotation was decided on the DQ-crop warp (the model quad warped at
+   * full detail) after no agreement quad applied. The DQ crop
+   * isolates the page (less desk clutter) so the vote is page-like;
+   * when it abstains the existing full-frame fallback still runs, so
+   * previous full-frame behavior is preserved.
+   */
+  const val ORIENTATION_SCOPE_DQ_CROP = "dq-crop"
+
+  /**
    * T5 S5: neural orientation source, applied on the same upright-warp
    * input `PageOrientation` uses. Returns the correction guess, or null
    * to abstain (model unavailable, file missing, inference error,
@@ -918,13 +928,16 @@ object AutoCorrect {
             }
           } else {
             // Disagreement (or no classic quad to agree with): abstain
-            // on corners (S6), but still evaluate the full-frame
-            // orientation (T5c/T9 A).
+            // on corners (S6), but still evaluate the DQ-crop warp
+            // first (T20: the model quad isolates the page) and then
+            // the full-frame orientation (T5c/T9 A).
             return fullFrameFallback(
               pixels, w, h, 0.0, orientationModel,
               cornerModelId, cornerModelVersion, cornerModelSha256,
               cornerModelConfidence, cornerAgreementIoU, true,
-              candidateQuad, candidateSource, candidateConfidence
+              candidateQuad, candidateSource, candidateConfidence,
+              validGuess.quad, validGuess.confidence, cropPolicy,
+              rp, rw, rh, focalPx
             )
           }
         }
@@ -1238,7 +1251,14 @@ object AutoCorrect {
     cornerConsulted: Boolean,
     candidateQuad: List<EditMath.NPoint>? = null,
     candidateSource: String? = null,
-    candidateConfidence: Double = 0.0
+    candidateConfidence: Double = 0.0,
+    dqQuad: List<EditMath.NPoint>? = null,
+    dqConfidence: Double = 0.0,
+    dqPolicy: CropPolicy? = null,
+    refPixels: IntArray? = null,
+    refW: Int = 0,
+    refH: Int = 0,
+    focalPx: Double? = null
   ): Result {
     val legacy = Result(
       null, 0.0, CropFractions.ZERO, confidence,
@@ -1254,6 +1274,96 @@ object AutoCorrect {
       candidateConfidence = candidateConfidence
     )
     if (orientationModel == null) return legacy
+    // T20 S5-S6: DQ-crop vote before the full frame. When the corner
+    // agreement abstained but a geometrically valid model quad meets
+    // the policy model floor, warp it at full detail and vote with the
+    // page-path agreement (agree any-prob, abstain-alone >= 0.90; any
+    // disagreement preserves for the full-frame attempt below). A
+    // confident DQ crop isolates the page (less desk clutter) so the
+    // neural vote is page-like instead of full-frame-weak. When it
+    // yields no rotation the existing full-frame vote still runs, so
+    // previous full-frame behavior is preserved.
+    if (dqQuad != null && dqPolicy != null &&
+      dqConfidence >= dqPolicy.modelMinConf && validModelQuad(dqQuad)
+    ) {
+      try {
+        val clamped = rescueQuadFor(dqQuad, w, h, 0.0)
+        if (clamped != null) {
+          val hasRef = refPixels != null && refW > 0 && refH > 0 &&
+            refPixels.size >= refW * refH
+          val dqWarped = if (hasRef) {
+            try {
+              warpQuad(
+                refPixels!!, refW, refH, clamped, focalPx,
+                PageOrientation.ORIENTATION_LONG_EDGE
+              )
+            } catch (_: Exception) {
+              null
+            }
+          } else {
+            null
+          } ?: try {
+            warpQuad(
+              pixels, w, h, clamped, null,
+              PageOrientation.ORIENTATION_LONG_EDGE
+            )
+          } catch (_: Exception) {
+            null
+          }
+          if (dqWarped != null) {
+            val dqClassic = try {
+              PageOrientation.estimate(dqWarped.pixels, dqWarped.width, dqWarped.height)
+            } catch (_: Exception) {
+              PageOrientation.Result(0, 0.0, "failed", 1.0, 0.0)
+            }
+            val dqGuess = try {
+              orientationModel.predict(dqWarped.pixels, dqWarped.width, dqWarped.height)
+            } catch (_: Throwable) {
+              null
+            }
+            val dqNeuralRot = dqGuess?.rotationToApply?.takeIf { it in VALID_ROTATIONS }
+            val dqNeuralProb = dqGuess?.probability ?: 0f
+            val dqPronounced = dqClassic.rotationDegrees != 0 || dqClassic.reason == "upright"
+            // T20 S6 hardening (same as the full frame): a weak
+            // agreement (correlated classic+neural failure, e.g. 0.54)
+            // must not rotate. Agreement needs 0.85; abstain-alone
+            // needs D5 0.90.
+            val dqAgree = dqNeuralRot != null && dqNeuralRot in VALID_ROTATIONS &&
+              dqNeuralRot == dqClassic.rotationDegrees && dqPronounced &&
+              dqNeuralProb >= ORIENTATION_FULL_FRAME_AGREEMENT_THRESHOLD
+            val dqUse = dqNeuralRot != null && dqNeuralRot in VALID_ROTATIONS &&
+              (dqAgree || !dqPronounced && dqNeuralProb >= ORIENTATION_NEURAL_THRESHOLD)
+            if (dqUse) {
+              return Result(
+                null, 0.0, CropFractions.ZERO, confidence,
+                dqNeuralRot!!, dqClassic.confidence, dqClassic.reason,
+                CropFractions.ZERO, CropFractions.ZERO,
+                "neural",
+                dqGuess?.modelId,
+                dqGuess?.modelVersion,
+                dqGuess?.modelSha256,
+                dqNeuralProb.toDouble(),
+                true,
+                dqGuess?.rotationToApply,
+                dqGuess?.probability?.toDouble(),
+                cornerSource = "none",
+                cornerModelId = cornerModelId,
+                cornerModelVersion = cornerModelVersion,
+                cornerModelSha256 = cornerModelSha256,
+                cornerModelConfidence = cornerModelConfidence,
+                cornerAgreementIoU = cornerAgreementIoU,
+                cornerConsulted = cornerConsulted,
+                orientationScope = ORIENTATION_SCOPE_DQ_CROP,
+                candidateQuad = candidateQuad,
+                candidateSource = candidateSource,
+                candidateConfidence = candidateConfidence
+              )
+            }
+          }
+        }
+      } catch (_: Exception) {
+      }
+    }
     return try {
       val classic = try {
         PageOrientation.estimate(pixels, w, h)
