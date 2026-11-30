@@ -1847,7 +1847,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             NeuralSettings.CROP_LEVEL_DEFAULT
           }
           val cropLevel = NeuralSettings.parseCropLevel(cropLevelRaw.toString())
-          val cropPolicy = AutoCorrect.CropPolicy.fromLevel(cropLevel)
+          // T19 S5-S8: the preset table follows the ACTIVE corner model
+          // version (the spec that actually runs): v3 weights select the
+          // recalibrated v3 table, legacy weights (or classic mode, where
+          // the policy is ignored) keep the legacy table byte-identical.
+          val cornerModelVersion = try {
+            modelStore.activeSpec(NeuralSettings.CORNER_MODEL_ID)?.version
+          } catch (_: Exception) {
+            null
+          }
+          val cropPolicy = AutoCorrect.CropPolicy.fromLevel(cropLevel, cornerModelVersion)
           val result = AutoCorrect.correct(
             pixels, w, h, focalPx, refPixels, refW, refH,
             orientationModel = orientationModel,
@@ -1966,6 +1975,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           // one the keys stay absent (byte-identical classic path).
           if (cornerModel != null) {
             ret.put("cornerPolicyLevel", cropLevel)
+            // T19 S5-S8: preset-table identity for
+            // edit_state.edit_json (TS stores it under
+            // processing.corners.table), so a later reader knows which
+            // calibration produced the stored crop.
+            ret.put("cornerPolicyTable", AutoCorrect.tableIdFor(cornerModelVersion))
             ret.put("cornerPolicyAgreementIou", cropPolicy.agreementIou)
             ret.put("cornerPolicyModelConfidence", cropPolicy.modelMinConf)
             if (cropPolicy.highAgreementIou != null) {

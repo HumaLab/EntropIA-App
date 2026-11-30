@@ -130,6 +130,12 @@ export interface NativeAutoCorrect {
    * when a corner model ran; absent on old natives and in classic mode.
    */
   cornerPolicyLevel?: number | null;
+  /**
+   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"`)
+   * of the calibration that produced the stored crop. Present exactly
+   * when the other policy keys are; absent on old natives.
+   */
+  cornerPolicyTable?: string | null;
   cornerPolicyAgreementIou?: number | null;
   cornerPolicyModelConfidence?: number | null;
   /** Null when the high-agreement path is off (L1 «Prudente»). */
@@ -501,6 +507,12 @@ export interface CornerProvenance {
    */
   level?: number;
   /**
+   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"`)
+   * of the calibration that produced the stored crop. Present exactly
+   * when `level` is; absent on old natives.
+   */
+  table?: string;
+  /**
    * D6 step 3: the measured gates of the applied level (null = that
    * path is off, e.g. L1 «Prudente» switches HI and rescue off).
    * Present exactly when `level` is.
@@ -662,6 +674,12 @@ export function withCornerProvenance(
     const level = native.cornerPolicyLevel;
     if (typeof level === "number" && Number.isFinite(level)) {
       corners.level = level;
+      // T19 S5-S8: preset-table identity of the calibration that
+      // produced the stored crop (native is the single source of
+      // truth; TS only records it). Absent on old natives.
+      if (typeof native.cornerPolicyTable === "string" && native.cornerPolicyTable !== "") {
+        corners.table = native.cornerPolicyTable;
+      }
       corners.policyParams = {
         agreementIoU: normalizeGate(native.cornerPolicyAgreementIou),
         modelConfidence: normalizeGate(native.cornerPolicyModelConfidence),

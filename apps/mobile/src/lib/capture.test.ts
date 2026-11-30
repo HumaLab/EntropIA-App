@@ -48,6 +48,7 @@ function nativeResult() {
     cornerConsulted: true,
     cornerOutsetPct: 1,
     cornerPolicyLevel: 3,
+    cornerPolicyTable: "v3-v1",
     cornerPolicyAgreementIou: 0.8,
     cornerPolicyModelConfidence: 0.5,
     cornerPolicyHighAgreementIou: null,
@@ -92,6 +93,39 @@ describe("autoCorrectPhoto provenance threading (T15 P2)", () => {
     };
     expect(stored.processing.orientation.scope).toBe("full-frame");
     expect(stored.processing.corners.outset).toBe(1);
+  });
+
+  it("threads the preset-table identity into processing.corners.table", async () => {
+    invokeMock.mockResolvedValue(nativeResult());
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    expect(result.cornerPolicyTable).toBe("v3-v1");
+    const paramsJson = serializeEditParams(emptyEditParams());
+    const stored = JSON.parse(
+      withCornerProvenance(withOrientationProvenance(paramsJson, result), result),
+    ) as {
+      processing: {
+        corners: { table?: string; level?: number };
+      };
+    };
+    expect(stored.processing.corners.table).toBe("v3-v1");
+    expect(stored.processing.corners.level).toBe(3);
+  });
+
+  it("omits the table on older natives that lack it", async () => {
+    const legacy = nativeResult();
+    delete (legacy as Record<string, unknown>).cornerPolicyTable;
+    invokeMock.mockResolvedValue(legacy);
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "smart" });
+    expect(result.cornerPolicyTable).toBeNull();
+    const paramsJson = serializeEditParams(emptyEditParams());
+    const stored = JSON.parse(
+      withCornerProvenance(withOrientationProvenance(paramsJson, result), result),
+    ) as {
+      processing: {
+        corners: { table?: string };
+      };
+    };
+    expect(stored.processing.corners.table).toBeUndefined();
   });
 
   it("keeps mapping every other provenance field (no regressions)", async () => {

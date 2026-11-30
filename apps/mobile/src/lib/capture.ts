@@ -491,6 +491,8 @@ export interface AutoCorrectResult {
    * when a corner model ran; absent on old natives and in classic mode.
    */
   cornerPolicyLevel?: number | null;
+  /** T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"`). */
+  cornerPolicyTable?: string | null;
   cornerPolicyAgreementIou?: number | null;
   cornerPolicyModelConfidence?: number | null;
   /** Null when the high-agreement path is off (L1 «Prudente»). */
@@ -576,6 +578,7 @@ export async function autoCorrectPhoto(
     cornerCandidateSource?: string | null;
     cornerCandidateConfidence?: number | null;
     cornerPolicyLevel?: number | null;
+    cornerPolicyTable?: string | null;
     cornerPolicyAgreementIou?: number | null;
     cornerPolicyModelConfidence?: number | null;
     cornerPolicyHighAgreementIou?: number | null;
@@ -618,6 +621,7 @@ export async function autoCorrectPhoto(
     cornerCandidateSource: raw?.cornerCandidateSource ?? null,
     cornerCandidateConfidence: raw?.cornerCandidateConfidence ?? null,
     cornerPolicyLevel: raw?.cornerPolicyLevel ?? null,
+    cornerPolicyTable: raw?.cornerPolicyTable ?? null,
     cornerPolicyAgreementIou: raw?.cornerPolicyAgreementIou ?? null,
     cornerPolicyModelConfidence: raw?.cornerPolicyModelConfidence ?? null,
     cornerPolicyHighAgreementIou: raw?.cornerPolicyHighAgreementIou ?? null,

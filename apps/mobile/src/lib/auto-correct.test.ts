@@ -1236,6 +1236,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
       processing: { corners: CornerProvenance };
     };
     expect(stored.processing.corners.level).toBe(5);
+    expect(stored.processing.corners.table).toBeUndefined();
     expect(stored.processing.corners.policyParams).toEqual({
       agreementIoU: 0.8,
       modelConfidence: 0.5,
@@ -1243,6 +1244,38 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
       rescueConfidence: 0.7,
       outsetPct: 1,
       hullOutsetPct: 2.4,
+    });
+  });
+
+  it("records the preset-table identity beside the level", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "model-rescue",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "3af429a",
+      cornerModelSha256: "ec003f57",
+      cornerModelConfidence: 0.5,
+      cornerConsulted: true,
+      cornerPolicyLevel: 5,
+      cornerPolicyTable: "v3-v1",
+      cornerPolicyAgreementIou: 0.8,
+      cornerPolicyModelConfidence: 0.4,
+      cornerPolicyHighAgreementIou: 0.88,
+      cornerPolicyRescueConfidence: 0.45,
+      cornerPolicyRescueOutsetPct: 1.25,
+      cornerPolicyHullOutsetPct: 0.5,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.table).toBe("v3-v1");
+    expect(stored.processing.corners.policyParams).toEqual({
+      agreementIoU: 0.8,
+      modelConfidence: 0.4,
+      highAgreementIoU: 0.88,
+      rescueConfidence: 0.45,
+      outsetPct: 1.25,
+      hullOutsetPct: 0.5,
     });
   });
 

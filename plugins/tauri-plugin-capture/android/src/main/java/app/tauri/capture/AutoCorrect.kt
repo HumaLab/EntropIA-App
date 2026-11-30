@@ -220,6 +220,36 @@ object AutoCorrect {
   const val CANDIDATE_SOURCE_MODEL = "model"
 
   /**
+   * T19 S5-S8: preset-table identities for provenance
+   * (`edit_state.processing.corners.table`). The legacy table keeps
+   * the 0.1.4-0.1.8 gates calibrated for the `a72a7cf` weights; the v3
+   * table carries the recalibrated gates on v3's confidence scale
+   * (measured on the 169-photo user GT, see
+   * `/tmp/entropia-ml/user_gt/recalibration.md`).
+   */
+  const val CROP_TABLE_LEGACY_ID = "legacy-v1"
+  const val CROP_TABLE_V3_ID = "v3-v1"
+
+  /**
+   * T19 S5-S8: corner model version selecting the recalibrated table.
+   * Mirrors `ModelCatalog` (`docquadnet-256` v3 revision `3af429a`);
+   * pinned in `ml-constants-sync.test.ts`. Unknown or absent versions
+   * fall back to the legacy table (highest gates = most prudent,
+   * S6-safe) until they are calibrated with their own table.
+   */
+  const val CORNER_MODEL_V3_VERSION = "3af429a"
+
+  /**
+   * T19 S5-S8: preset-table identity for [modelVersion] (parallels
+   * `CropPolicy.presetsFor`): [CROP_TABLE_V3_ID] for the calibrated v3
+   * revision, [CROP_TABLE_LEGACY_ID] for anything else. Recorded in
+   * `edit_state.processing.corners.table`, so a later reader knows
+   * which calibration produced the stored crop. Never throws.
+   */
+  fun tableIdFor(modelVersion: String?): String =
+    if (modelVersion == CORNER_MODEL_V3_VERSION) CROP_TABLE_V3_ID else CROP_TABLE_LEGACY_ID
+
+  /**
    * D6 step 3: the 5-position «Recorte automático» slider as data. The
    * five gates of the corner agreement policy travel together; the
    * defaults ARE the measured current gates (preset 3, the recommended
@@ -231,6 +261,11 @@ object AutoCorrect {
    * classic-side input and must never crash the policy). [hullOutsetPct]
    * is the D6 step 4 safety outset applied to the hull/agreement quad
    * (percent of the page diagonal, same helper as the rescue outset).
+   *
+   * T19: the table is keyed by the ACTIVE corner model version
+   * ([presetsFor]/[fromLevel] with a version): legacy weights keep the
+   * legacy table byte-identical, v3 weights select [PRESETS_V3], so a
+   * model update never mis-calibrates the control again.
    */
   data class CropPolicy(
     val agreementIou: Double = CORNER_AGREEMENT_IOU,
@@ -272,9 +307,58 @@ object AutoCorrect {
         CropPolicy(0.80, 0.50, 0.88, 0.75, 1.0, CORNER_HULL_OUTSET_L5_PCT)
       )
 
+      /**
+       * T19 S5-S8: recalibrated presets for DocQuadNet v3
+       * ([CORNER_MODEL_V3_VERSION]) on v3's confidence scale. Hull
+       * margins stay exactly the legacy ones (2.4/2.4/2.4/1.5/0.5 %:
+       * the slider still regulates the margin); the confidence gates
+       * move down to where v3's mass sits: model floor 0.50 -> 0.40,
+       * rescue 0.80/0.75 -> 0.45, containment 0.70 -> 0.45, rescue
+       * outset 1.0 -> 1.25 % (the extra outset absorbs the 1-1.5 %
+       * fore-edge slivers the k=1 % rescue cut on curved book pages).
+       * Gates 0.30-0.60 score identically on the 169 photos: below the
+       * 0.60 [QUAD_MIN_CONFIDENCE] accept floor no rescue quad passes
+       * anyway, so 0.45 sits mid-flat-region (robust to mirror-vs-device
+       * numeric wobble) and fires whenever the quad is geometrically
+       * acceptable.
+       * Measured on the 169-photo user GT (127 held-out for v3 + 42
+       * genuine held-out AGN 1917): every level keeps every user type
+       * at or below the legacy+legacy harm (h3 and h1) while L5 on
+       * classic-missing photos goes from 0/26 applied (0.1.8) to 6/26
+       * applied, 5 correct. See
+       * `/tmp/entropia-ml/user_gt/recalibration.md`.
+       */
+      val PRESETS_V3: List<CropPolicy> = listOf(
+        CropPolicy(0.80, 0.40, null, null, 1.25, 2.4, null),
+        CropPolicy(0.80, 0.40, 0.93, 0.45, 1.25, 2.4, 0.45),
+        CropPolicy(0.80, 0.40, 0.90, 0.45, 1.25, 2.4, 0.45),
+        CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, CORNER_HULL_OUTSET_L4_PCT, 0.45),
+        CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, CORNER_HULL_OUTSET_L5_PCT, 0.45)
+      )
+
+      /**
+       * T19 S5-S8: table backing inference for [modelVersion] (the
+       * version of the spec that actually runs,
+       * `ModelStore.activeSpec`): the v3 table for the calibrated v3
+       * revision, the legacy table for anything else (legacy weights,
+       * absent model, unknown revision: highest gates = most prudent,
+       * S6-safe). Never throws.
+       */
+      fun presetsFor(modelVersion: String?): List<CropPolicy> =
+        if (modelVersion == CORNER_MODEL_V3_VERSION) PRESETS_V3 else PRESETS
+
       /** Level 1..5 to its preset (anything else clamps, never throws). */
       fun fromLevel(level: Int): CropPolicy =
         PRESETS[level.coerceIn(1, 5) - 1]
+
+      /**
+       * T19 S5-S8: level 1..5 to its preset in the table backing
+       * [modelVersion] (anything else clamps, never throws). A null or
+       * unknown version serves the legacy table, so existing callers
+       * without a version behave exactly as before.
+       */
+      fun fromLevel(level: Int, modelVersion: String?): CropPolicy =
+        presetsFor(modelVersion)[level.coerceIn(1, 5) - 1]
     }
   }
 

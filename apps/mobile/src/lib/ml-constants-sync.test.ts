@@ -143,6 +143,10 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
 
   it("T18 corner provenance mirrors the v3 catalog version", () => {
     expect(CORNER_MODEL_VERSION).toBe("3af429a");
+    // T19: the preset-table selector keys on the same v3 revision.
+    expect(kotlinString("CORNER_MODEL_V3_VERSION")).toBe(CORNER_MODEL_VERSION);
+    expect(kotlinString("CROP_TABLE_LEGACY_ID")).toBe("legacy-v1");
+    expect(kotlinString("CROP_TABLE_V3_ID")).toBe("v3-v1");
     const catalog = readKotlin("ml/ModelCatalog.kt");
     const versions = Array.from(
       catalog.matchAll(/id = "docquadnet-256",\s*\n\s*version = "([^"]+)"/g),

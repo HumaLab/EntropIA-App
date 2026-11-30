@@ -207,11 +207,41 @@ class EvalHarnessTest {
    * names a dir with the catalogued DocQuadNet weights; never throws
    * (a broken model must not break the classic harness — the error is
    * recorded per image instead).
+   *
+   * T19 S8: `ENTROPIA_EVAL_CORNER_MODEL`/`entropia.evalCornerModel`
+   * (`<file>|<version>|<sha256>`) overrides the weights file the
+   * detector loads (e.g. the superseded legacy `.ort` for the
+   * legacy-vs-v3 comparison on one eval dir). The catalog version is
+   * otherwise the single source of truth; the override is recorded in
+   * `prod_corner_model` so votes stay attributable. Never throws.
    */
   private fun prodCornerModel(): Pair<AutoCorrect.CornerModel, String>? {
     val prop = System.getProperty("entropia.mlModels", "")
     val dir = (if (prop.isNotBlank()) prop else (System.getenv("ENTROPIA_ML_MODELS") ?: "")).trim()
     if (dir.isBlank()) return null
+    val overrideProp = System.getProperty("entropia.evalCornerModel", "")
+    val overrideRaw = (if (overrideProp.isNotBlank()) overrideProp
+      else (System.getenv("ENTROPIA_EVAL_CORNER_MODEL") ?: "")).trim()
+    if (overrideRaw.isNotBlank()) {
+      val parts = overrideRaw.split("|")
+      if (parts.size != 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) {
+        println("EvalHarnessTest: ENTROPIA_EVAL_CORNER_MODEL=$overrideRaw ignored: want <file>|<version>|<sha256>")
+        return null
+      }
+      return try {
+        val file = File(parts[0])
+        if (!file.isFile) {
+          println("EvalHarnessTest: ENTROPIA_EVAL_CORNER_MODEL=$overrideRaw ignored: weights missing")
+          null
+        } else {
+          val model = DocQuadDetector(file, "docquadnet-256", parts[1], parts[2])
+          Pair(model, "docquadnet-256@${parts[1]}")
+        }
+      } catch (e: Exception) {
+        println("EvalHarnessTest: ENTROPIA_EVAL_CORNER_MODEL=$overrideRaw ignored: ${e.javaClass.simpleName}: ${e.message}")
+        null
+      }
+    }
     return try {
       val spec = ModelCatalog.byId("docquadnet-256")
         ?: run {
