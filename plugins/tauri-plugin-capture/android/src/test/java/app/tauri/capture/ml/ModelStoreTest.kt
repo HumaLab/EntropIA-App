@@ -607,8 +607,7 @@ class ModelStoreTest {
   }
 
   @Test
-  fun `real v3 corner weights verify against the catalog when ENTROPIA_ML_MODELS is set`() {
-    val base = System.getenv("ENTROPIA_ML_MODELS")
+  fun `real v3 corner weights verify against the catalog when ENTROPIA_ML_MODELS is set`() {    val base = System.getenv("ENTROPIA_ML_MODELS")
     assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
     val spec = ModelCatalog.byId("docquadnet-256")
     assumeTrue("docquadnet-256 missing from the catalog", spec != null)
@@ -624,5 +623,248 @@ class ModelStoreTest {
     assertEquals(spec.version, store.installedVersion(spec.id))
     assertFalse(store.updateAvailable(spec.id))
     assertNotNull(store.activeFile(spec.id))
+  }
+
+  // ---- R3-005: file install with legacy present swaps ----
+
+  @Test
+  fun `installFromStream with legacy present swaps to the new revision`() {
+    val oldBytes = payload(64 * 1024)
+    val newBytes = payload(32 * 1024)
+    val (old, new, _) = upgradeSpecs(oldBytes, newBytes)
+    installSpec(old, oldBytes)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(new), listOf(old))
+    assertTrue(store.updateAvailable("up-model"))
+    val result = ByteArrayInputStream(newBytes).use { store.installFromStream("up-model", "new.onnx", it) }
+    assertEquals(DownloadResult.Installed, result)
+    assertEquals(ModelStatus.Installed, store.status("up-model"))
+    assertFalse(store.updateAvailable("up-model"))
+    assertEquals("new1", store.installedVersion("up-model"))
+    assertArrayEquals(newBytes, store.activeFile("up-model")!!.readBytes())
+    // Atomic swap: the old version dir is gone.
+    assertFalse(File(File(root, "up-model"), "old1").exists())
+  }
+
+  // ---- R1: the new revision must load before it retires the old one ----
+
+  private fun upgradeSpecsWithSmoke(oldBytes: ByteArray, newBytes: ByteArray): Triple<ModelSpec, ModelSpec, FakeFetcher> {
+    val (old, new, fetcher) = upgradeSpecs(oldBytes, newBytes)
+    val smoked = new.copy(
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("input", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("corner_heatmaps", "mask_logits")
+      )
+    )
+    return Triple(old, smoked, fetcher)
+  }
+
+  @Test
+  fun `installFromStream new weights that do not load keep legacy active`() {
+    // Corrupt-but-correct-length: size+sha verify by construction, but
+    // ORT cannot load random bytes — the swap must not happen.
+    val oldBytes = payload(64 * 1024)
+    val garbage = payload(32 * 1024)
+    val (old, new, _) = upgradeSpecsWithSmoke(oldBytes, garbage)
+    installSpec(old, oldBytes)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(new), listOf(old))
+    assertTrue(store.updateAvailable("up-model"))
+    val result = ByteArrayInputStream(garbage).use { store.installFromStream("up-model", "new.onnx", it) }
+    assertTrue("expected Failed, got $result", result is DownloadResult.Failed)
+    assertTrue(
+      "reason must name the load check, got ${(result as DownloadResult.Failed).reason}",
+      result.reason.contains("failed to load")
+    )
+    // The superseded weights are untouched and still back inference.
+    assertTrue(store.updateAvailable("up-model"))
+    assertEquals("old1", store.installedVersion("up-model"))
+    assertArrayEquals(oldBytes, store.activeFile("up-model")!!.readBytes())
+    assertTrue(File(File(File(root, "up-model"), "old1"), "old.onnx").isFile)
+    // The bad revision was discarded, not left behind.
+    assertFalse(File(File(File(root, "up-model"), "new1"), "new.onnx").exists())
+  }
+
+  @Test
+  fun `download new weights that do not load keeps legacy active`() {
+    val oldBytes = payload(64 * 1024)
+    val garbage = payload(32 * 1024)
+    val (old, new, _) = upgradeSpecsWithSmoke(oldBytes, garbage)
+    installSpec(old, oldBytes)
+    val fetcher = FakeFetcher(mapOf("https://example.invalid/new.onnx" to garbage))
+    val store = ModelStore(root, fetcher, listOf(new), listOf(old))
+    val result = store.download("up-model", noProgress(), AtomicBoolean(false))
+    assertTrue("expected Failed, got $result", result is DownloadResult.Failed)
+    assertTrue(
+      "reason must name the load check, got ${(result as DownloadResult.Failed).reason}",
+      result.reason.contains("failed to load")
+    )
+    assertTrue(store.updateAvailable("up-model"))
+    assertEquals("old1", store.installedVersion("up-model"))
+    assertArrayEquals(oldBytes, store.activeFile("up-model")!!.readBytes())
+    assertTrue(File(File(File(root, "up-model"), "old1"), "old.onnx").isFile)
+  }
+
+  @Test
+  fun `real v3 install with legacy present swaps after the load check`() {
+    val base = System.getenv("ENTROPIA_ML_MODELS")
+    assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
+    val spec = ModelCatalog.byId("docquadnet-256")
+    assumeTrue("docquadnet-256 missing from the catalog", spec != null)
+    spec!!
+    val legacy = ModelCatalog.legacyFor(spec.id)
+    assumeTrue("legacy corner spec missing", legacy != null)
+    legacy!!
+    val legacySrc = File(File(base!!, spec.id), legacy.files.single().name)
+    assumeTrue("legacy weights missing at $legacySrc", legacySrc.isFile)
+    val newSrc = File(File(base, spec.id), spec.files.single().name)
+    assumeTrue("real v3 weights missing at $newSrc", newSrc.isFile)
+    installSpec(legacy, legacySrc.readBytes())
+    val store = ModelStore(root, FakeFetcher(emptyMap()))
+    assertTrue(store.updateAvailable(spec.id))
+    val result = newSrc.inputStream().use { store.installFromStream(spec.id, spec.files.single().name, it) }
+    assertEquals(DownloadResult.Installed, result)
+    assertFalse(store.updateAvailable(spec.id))
+    assertEquals(spec.version, store.installedVersion(spec.id))
+    assertEquals(spec.files.single().name, store.activeFile(spec.id)!!.name)
+    // Atomic swap: the superseded version dir is gone.
+    assertFalse(File(File(root, spec.id), legacy.version).exists())
+    // Zeros infer through the installed weights (the warmed session works).
+    OnnxEngine.releaseAll()
+    try {
+      val out = OnnxEngine.infer(
+        modelId = spec.id,
+        modelFile = store.activeFile(spec.id)!!,
+        expectedSha256 = spec.files.single().sha256,
+        inputs = listOf(
+          OnnxEngine.TensorInput("input", FloatArray(3 * 256 * 256), longArrayOf(1L, 3L, 256L, 256L))
+        ),
+        outputNames = listOf("corner_heatmaps", "mask_logits")
+      )
+      assertTrue("expected Ok, got $out", out is OnnxEngine.Outcome.Ok)
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+  }
+
+  @Test
+  fun `real orientation and uvdoc installs pass the load check`() {
+    val base = System.getenv("ENTROPIA_ML_MODELS")
+    assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
+    val store = ModelStore(root, FakeFetcher(emptyMap()))
+    for (id in listOf("pp-lcnet-doc-ori", "uvdoc")) {
+      val spec = ModelCatalog.byId(id)
+      assumeTrue("$id missing from the catalog", spec != null)
+      spec!!
+      val src = File(File(base!!, id), spec.files.single().name)
+      assumeTrue("real weights missing at $src", src.isFile)
+      val result = src.inputStream().use { store.installFromStream(spec.id, spec.files.single().name, it) }
+      assertEquals("$id must load, got $result", DownloadResult.Installed, result)
+      assertEquals(ModelStatus.Installed, store.status(spec.id))
+    }
+  }
+
+  // ---- R3-002: the swap releases the loaded engine session ----
+  @Test
+  fun `successful install releases the loaded engine session`() {
+    assumeTrue("desktop ORT must be on the test classpath", OnnxEngine.isRuntimeAvailable())
+    val base = System.getenv("ENTROPIA_ML_MODELS")
+    assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
+    val real = File(File(base!!, "pp-lcnet-doc-ori"), "inference.onnx")
+    assumeTrue("missing phase-0 weights at $real", real.isFile)
+    val bytes = real.readBytes()
+    val size = 224
+    OnnxEngine.releaseAll()
+    val out = OnnxEngine.infer(
+      modelId = "swap-probe",
+      modelFile = real,
+      expectedSha256 = sha256Hex(bytes),
+      inputs = listOf(
+        OnnxEngine.TensorInput("x", FloatArray(3 * size * size), longArrayOf(1L, 3L, size.toLong(), size.toLong()))
+      ),
+      outputNames = listOf("fetch_name_0")
+    )
+    assertTrue("zeros must infer, got $out", out is OnnxEngine.Outcome.Ok)
+    assertEquals(1, OnnxEngine.cachedCount())
+    try {
+      val fixture = payload(1024)
+      val (store, spec) = storeFor(fixture, FakeFetcher(emptyMap()), "swap-probe")
+      val result = ByteArrayInputStream(fixture).use { store.installFromStream(spec.id, spec.files.single().name, it) }
+      assertEquals(DownloadResult.Installed, result)
+      assertEquals("no session may outlive the install", 0, OnnxEngine.cachedCount())
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+  }
+
+  // ---- R3-003: only a fully verified spec retires the old weights ----
+
+  @Test
+  fun `cleanup is gated on every file of the spec being verified`() {
+    // Two-file spec: installing only the first file must not retire
+    // the legacy weights (R3-003), even though that file verifies.
+    val oldBytes = payload(16 * 1024)
+    val partA = payload(8 * 1024)
+    val partB = payload(8 * 1024)
+    val old = ModelSpec(
+      id = "two-file",
+      version = "old1",
+      task = "page-corners",
+      displayName = "Two",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://example.invalid/LICENSE",
+      sourceUrl = "https://example.invalid/old",
+      files = listOf(
+        ModelFile("old.onnx", "https://example.invalid/old.onnx", oldBytes.size.toLong(), sha256Hex(oldBytes))
+      )
+    )
+    val new = ModelSpec(
+      id = "two-file",
+      version = "new1",
+      task = "page-corners",
+      displayName = "Two",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://example.invalid/LICENSE",
+      sourceUrl = "https://example.invalid/new",
+      files = listOf(
+        ModelFile("a.onnx", "https://example.invalid/a.onnx", partA.size.toLong(), sha256Hex(partA)),
+        ModelFile("b.onnx", "https://example.invalid/b.onnx", partB.size.toLong(), sha256Hex(partB))
+      )
+    )
+    installSpec(old, oldBytes)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(new), listOf(old))
+    val result = ByteArrayInputStream(partA).use { store.installFromStream("two-file", "a.onnx", it) }
+    assertEquals(DownloadResult.Installed, result)
+    // Legacy still present and still backing inference: the spec is
+    // not fully installed, so no swap and the old weights stay active.
+    assertTrue(File(File(File(root, "two-file"), "old1"), "old.onnx").isFile)
+    assertArrayEquals(oldBytes, store.activeFile("two-file")!!.readBytes())
+    assertEquals("old1", store.installedVersion("two-file"))
+  }
+
+  // ---- R3-006: failed cleanup deletions are logged ----
+
+  @Test
+  fun `failed cleanup deletions are logged and keep the install`() {
+    assumeTrue("needs a non-root user (permissions gate the failure)", System.getProperty("user.name") != "root")
+    val oldBytes = payload(16 * 1024)
+    val newBytes = payload(8 * 1024)
+    val (old, new, _) = upgradeSpecs(oldBytes, newBytes)
+    installSpec(old, oldBytes)
+    val legacyDir = File(File(root, "up-model"), "old1")
+    assumeTrue("legacy dir missing", legacyDir.isDirectory)
+    val logs = mutableListOf<String>()
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(new), listOf(old)) { logs.add(it) }
+    assertTrue(legacyDir.setWritable(false))
+    try {
+      val result = ByteArrayInputStream(newBytes).use { store.installFromStream("up-model", "new.onnx", it) }
+      assertEquals(DownloadResult.Installed, result)
+      assertTrue("cleanup failure must be logged, got $logs", logs.any { it.contains("cleanup failed") && it.contains("old1") })
+      assertTrue("legacy dir survives the failed cleanup", legacyDir.isDirectory)
+    } finally {
+      legacyDir.setWritable(true)
+    }
   }
 }

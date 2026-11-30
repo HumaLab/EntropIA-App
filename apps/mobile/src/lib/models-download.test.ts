@@ -16,6 +16,7 @@ import {
   isDownloadActive,
   isOrientationInstalled,
   isUpdateOffer,
+  showUpdateBanner,
 } from "./models-download";
 import { CORNER_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
@@ -131,8 +132,7 @@ describe("isUpdateOffer (T18 legacy installed, current missing)", () => {
   });
 });
 
-describe("isDewarpInstalled (T12 B single source)", () => {
-  it("is true only for a usable (installed) dewarp entry", async () => {
+describe("isDewarpInstalled (T12 B single source)", () => {  it("is true only for a usable (installed) dewarp entry", async () => {
     const { isDewarpInstalled } = await import("./models-download");
     const { DEWARP_MODEL_ID } = await import("./models");
     const dewarp = { id: DEWARP_MODEL_ID, status: "installed" } as Partial<ModelInfo>;
@@ -153,5 +153,56 @@ describe("isDewarpInstalled (T12 B single source)", () => {
         model({ id: DEWARP_MODEL_ID, status: "installed" }),
       ]),
     ).toBe(true);
+  });
+});
+
+describe("showUpdateBanner (R3-004 steady state only)", () => {
+  const updateEntry = () =>
+    model({ id: CORNER_MODEL_ID, status: "installed", updateAvailable: true });
+
+  it("shows the banner on an update offer with no download running", () => {
+    expect(showUpdateBanner(updateEntry(), new Set())).toBe(true);
+  });
+
+  it("hides the banner while a locally started download runs", () => {
+    // Steady-state entry, job just started: progress has not flipped
+    // the status to partial yet, but the local id already marks it.
+    expect(showUpdateBanner(updateEntry(), new Set([CORNER_MODEL_ID]))).toBe(false);
+  });
+
+  it("hides the banner while the backend reports a partial download", () => {
+    const partial = model({
+      id: CORNER_MODEL_ID,
+      status: "partial",
+      bytesDone: 1024,
+      updateAvailable: true,
+    });
+    expect(showUpdateBanner(partial, new Set())).toBe(false);
+  });
+
+  it("hides the banner without an update offer", () => {
+    expect(showUpdateBanner(model({ status: "installed" }), new Set())).toBe(false);
+    expect(
+      showUpdateBanner(
+        model({ status: "installed", updateAvailable: false }),
+        new Set(),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("R3-001 the update offer never replaces Delete", () => {
+  it("shows both Update and Delete on an update-available entry", async () => {
+    const { isDeleteVisible } = await import("./models");
+    const entry = model({
+      id: CORNER_MODEL_ID,
+      status: "installed",
+      updateAvailable: true,
+    });
+    // Both button conditions hold together in steady state: the Update
+    // branch and the Delete button render at once.
+    expect(isUpdateOffer(entry)).toBe(true);
+    expect(isDownloadActive(entry, new Set())).toBe(false);
+    expect(isDeleteVisible(entry)).toBe(true);
   });
 });

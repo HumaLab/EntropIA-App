@@ -74,3 +74,16 @@ export function isUpdateOffer(
 ): boolean {
   return entry.updateAvailable === true && isModelUsable(entry);
 }
+
+/**
+ * R3-004 true when the «Actualización disponible» banner shows: an
+ * update offer in steady state only. While a download runs (locally
+ * started or backend-reported partial) the banner hides — the entry
+ * already shows progress + Cancel.
+ */
+export function showUpdateBanner(
+  entry: ModelInfo,
+  localDownloading: ReadonlySet<string>,
+): boolean {
+  return isUpdateOffer(entry) && !isDownloadActive(entry, localDownloading);
+}

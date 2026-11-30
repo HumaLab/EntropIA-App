@@ -105,6 +105,7 @@ const KOTLIN_MODEL_ERRORS = [
   "No hay selector de archivos disponible",
   "No se pudo leer el archivo elegido",
   "Este modelo necesita varios archivos",
+  "El nuevo modelo no se pudo cargar; se mantiene la versión anterior",
 ];
 
 describe("Kotlin model error coupling (R2-009/R2-010)", () => {

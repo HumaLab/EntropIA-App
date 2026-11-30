@@ -11,9 +11,12 @@ import kotlin.concurrent.withLock
  * CPU only (no NNAPI), intra-op threads = 2, inter-op = 1.
  *
  * - Sessions load lazily from model files ([infer] validates the sha256
- *   before the first load) and are cached by (model id, file path,
- *   sha256); [release]/[releaseAll] close them to free memory (called on
- *   trimMemory/idle by the plugin later).
+ *   before the first load) and are cached by (model id, canonical path,
+ *   sha256, size, mtime); [release]/[releaseAll] close them to free memory
+ *   (called on trimMemory/idle by the plugin later). A cached session is
+ *   reused only while its backing file still matches the key, so an
+ *   update swap that deletes the legacy weights can never keep serving
+ *   the old session under the new revision (R3-002).
  * - All access is serialized through one lock, so two inferences never
  *   run concurrently and a release cannot race a run.
  * - ORT is an optional dependency (`entropia.neural=false` builds it as
@@ -87,7 +90,10 @@ object OnnxEngine {
    * Runs one inference, loading and caching the session on first use.
    * The file's sha256 is verified (streaming) before any load; a cached
    * session is reused only when id, canonical path and sha256 all match.
-   * Fully serialized: concurrent callers queue on the engine lock.
+   * Fully serialized: concurrent callers queue on the engine lock. A cached
+   * session is reused only when the backing file still matches the full
+   * key (id, canonical path, sha256, size, mtime); a swapped or deleted
+   * file misses the cache and re-hashes.
    */
   fun infer(
     modelId: String,
@@ -107,20 +113,40 @@ object OnnxEngine {
     }
     val canonical: String
     try {
-      if (!modelFile.isFile || !modelFile.canRead()) {
-        return Outcome.Err(Failure.InvalidInput("model file is not readable: $modelFile"))
-      }
       canonical = modelFile.canonicalPath
     } catch (t: Throwable) {
       return Outcome.Err(Failure.InvalidInput("cannot access model file: ${t.message}"))
     }
     lock.withLock {
       try {
+        // R3-002: drop every cached session whose backing file is gone
+        // (an update swap deleted the legacy dir). They can never serve
+        // again, and this also covers the unreadable-file return below,
+        // which must not leak a stale entry.
+        sessions.entries.filter { !File(it.key.path).isFile }.forEach { (k, s) ->
+          closeQuietly(s)
+          sessions.remove(k)
+        }
+        if (!modelFile.isFile || !modelFile.canRead()) {
+          return Outcome.Err(Failure.InvalidInput("model file is not readable: $modelFile"))
+        }
         val key = CacheKey(
           modelId, canonical, expectedSha256.trim().lowercase(),
           modelFile.length(), modelFile.lastModified()
         )
         var session = sessions[key]
+        // R3-002: the weights may have been swapped since the session
+        // was cached: reuse it only while the backing file is still
+        // there with the size and mtime the key records. Anything else
+        // drops the entry so the load below re-hashes and re-opens.
+        if (session != null) {
+          val backing = File(canonical)
+          if (!backing.isFile || backing.length() != key.length || backing.lastModified() != key.lastModified) {
+            closeQuietly(session)
+            sessions.remove(key)
+            session = null
+          }
+        }
         if (session == null) {
           // Hash once per load, not per inference: a cached session was
           // verified when it was opened and the file has not changed since.

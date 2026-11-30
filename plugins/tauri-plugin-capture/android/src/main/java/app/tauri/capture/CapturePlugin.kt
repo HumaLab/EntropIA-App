@@ -2367,6 +2367,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   private fun readableDownloadFailure(reason: String): String {
     return when {
       reason.contains("busy") -> MODEL_ERR_BUSY
+      // R1: the new weights verified but do not load — the old ones
+      // stay active, so the message must say that (es+en in errors.ts).
+      reason.contains("failed to load") -> MODEL_ERR_MODEL_LOAD
       else -> MODEL_ERR_DOWNLOAD
     }
   }
@@ -2570,7 +2573,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           invoke.reject(MODEL_ERR_INSTALL)
           return@submit
         }
-        invoke.resolve(downloadOutcomeJson(outcome))
+        val resolved = downloadOutcomeJson(outcome)
+        // R1: the install path resolves the raw reason; translate the
+        // load-check marker to the user-facing literal (mapped to
+        // es+en in `errors.ts`, pinned in `errors.test.ts`).
+        if (outcome is app.tauri.capture.ml.DownloadResult.Failed &&
+          outcome.reason.contains("failed to load")
+        ) {
+          try {
+            resolved.put("reason", MODEL_ERR_MODEL_LOAD)
+          } catch (_: Exception) {
+          }
+        }
+        invoke.resolve(resolved)
       } catch (e: Exception) {
         Logger.error("onInstallModelResult failed: ${e.message}")
         try {
@@ -2615,6 +2630,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     const val MODEL_ERR_READ_FILE = "No se pudo leer el archivo elegido"
     const val MODEL_ERR_NO_PICKER = "No hay selector de archivos disponible"
     const val MODEL_ERR_MULTI_FILE = "Este modelo necesita varios archivos"
+    /**
+     * R1: the new weights verified (size+sha) but do not load — the
+     * previous revision stays active. Mirrored in `errors.ts` (es+en)
+     * and pinned by `KOTLIN_MODEL_ERRORS` in `errors.test.ts`.
+     */
+    const val MODEL_ERR_MODEL_LOAD = "El nuevo modelo no se pudo cargar; se mantiene la versión anterior"
 
     const val DEWARP_ERR_MODEL_NOT_INSTALLED = "El modelo de aplanado no está instalado"
     const val DEWARP_ERR_NEEDS_ADVANCED = "El aplanado necesita el modo Avanzada"

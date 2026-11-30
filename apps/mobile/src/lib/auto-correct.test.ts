@@ -33,6 +33,7 @@ import {
   repairBogusAutoTrims,
   withCornerProvenance,
   withOrientationProvenance,
+  CORNER_MODEL_VERSION,
   CORNER_POLICY_HULL_AGREEMENT,
   CORNER_POLICY_THRESHOLDS,
   CORNER_POLICY_RESCUE,
@@ -1094,6 +1095,67 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
       source: "none",
       confidence: 0,
     });
+  });
+
+  it("R1 keeps the legacy corner version verbatim, never the fixed constant", () => {
+    // A legacy install (a72a7cf) backing inference must be recorded
+    // as a72a7cf even though CORNER_MODEL_VERSION names v3: the merge
+    // stores what the native side reports, with no constant fallback.
+    expect(CORNER_MODEL_VERSION).toBe("3af429a");
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "a72a7cf",
+      cornerModelSha256: "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
+      cornerModelConfidence: 0.9,
+      cornerAgreementIoU: 0.92,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.version).toBe("a72a7cf");
+    expect(stored.processing.corners.sha256).toBe(
+      "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
+    );
+  });
+
+  it("R1 keeps the v3 corner version verbatim", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "3af429a",
+      cornerModelSha256: "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
+      cornerModelConfidence: 0.91,
+      cornerAgreementIoU: 0.95,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.model).toBe("docquadnet-256");
+    expect(stored.processing.corners.version).toBe(CORNER_MODEL_VERSION);
+    expect(stored.processing.corners.sha256).toBe(
+      "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
+    );
+  });
+
+  it("R1 stores no version when the native side reports none", () => {
+    // Inference failure (consulted, no model keys): the merge must not
+    // invent the fixed constant as a fallback.
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "none",
+      cornerModelConfidence: 0,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners).not.toHaveProperty("version");
+    expect(stored.processing.corners).not.toHaveProperty("sha256");
   });
 
   it("keeps the orientation provenance beside the corners", () => {

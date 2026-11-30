@@ -549,10 +549,13 @@ export interface CropPolicyParams {
 export const CORNER_POLICY_HULL_AGREEMENT = "hull-agreement";
 
 /**
- * T18 S4/S6 corner model version for provenance (mirrors the catalog:
+ * T18 S4/S6 corner model version for provenance sync (mirrors the catalog:
  * retrained DocQuadNet v3, revision `3af429a`, INTELLIGENT tier, id
- * `docquadnet-256`). The sha256 travels from the installed
- * `list_models` entry at apply time, never from a second copy here.
+ * `docquadnet-256`). Sync-only: `withCornerProvenance` stores the
+ * version+sha the native side reports for the weights that actually ran
+ * (`native.cornerModelVersion`/`cornerModelSha256`, legacy `a72a7cf` when
+ * the superseded weights back inference) and never falls back to this
+ * constant. Pinned in `ml-constants-sync.test.ts`.
  */
 export const CORNER_MODEL_VERSION = "3af429a";
 

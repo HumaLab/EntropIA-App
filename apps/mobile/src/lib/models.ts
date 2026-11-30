@@ -98,6 +98,16 @@ export function isModelUsable(info: ModelInfo): boolean {
 }
 
 /**
+ * R3-001 true when the entry offers Delete: installed (usable), a
+ * partial download, or a corrupt install. The update offer never
+ * replaces it: an update-available entry is installed, so both the
+ * Update and the Delete buttons show together.
+ */
+export function isDeleteVisible(info: ModelInfo): boolean {
+  return isModelUsable(info) || info.status === "partial" || info.status === "corrupt";
+}
+
+/**
  * T18 S4/S6 true when verified legacy weights are installed while the
  * current revision is missing: the old model keeps working and the
  * Models screen offers the update. Absent on old natives (no update).

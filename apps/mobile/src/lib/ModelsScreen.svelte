@@ -10,13 +10,13 @@
     downloadFraction,
     formatModelBytes,
     installModelFromFile,
+    isDeleteVisible,
     isModelUsable,
-    isUpdateAvailable,
     listModels,
     modelsUsage,
     type ModelInfo,
   } from "./models";
-  import { deletionSucceeded, isDownloadActive, isUpdateOffer } from "./models-download";
+  import { deletionSucceeded, isDownloadActive, isUpdateOffer, showUpdateBanner } from "./models-download";
 
   const s = currentStrings();
 
@@ -272,7 +272,7 @@
           </div>
           <p class="meta progress-line" aria-live="polite">{pct} %</p>
         {/if}
-        {#if isUpdateAvailable(model)}
+        {#if showUpdateBanner(model, downloading)}
           <p class="meta update-line" role="status">
             {s.modelUpdateAvailable} · {formatModelBytes(model.totalBytes)}
           </p>
@@ -313,7 +313,7 @@
           >
             {s.modelInstallFile}
           </button>
-          {#if isModelUsable(model) || model.status === "partial" || model.status === "corrupt"}
+          {#if isDeleteVisible(model)}
             <button
               type="button"
               class="btn btn-ghost btn-danger"

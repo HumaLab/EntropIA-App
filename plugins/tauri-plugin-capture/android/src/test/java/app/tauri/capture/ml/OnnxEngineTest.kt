@@ -109,8 +109,86 @@ class OnnxEngineTest {
     OnnxEngine.releaseAll()
   }
 
-  private fun sha256Hex(file: File): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
+  // ---- R3-002: a swapped or deleted file never reuses the stale session ----
+
+  private fun docQuadInputs(): List<OnnxEngine.TensorInput> = listOf(
+    OnnxEngine.TensorInput(
+      "input",
+      FloatArray(3 * 256 * 256),
+      longArrayOf(1L, 3L, 256L, 256L)
+    )
+  )
+
+  private fun docQuadOutputs(): List<String> = listOf("corner_heatmaps", "mask_logits")
+
+  @Test
+  fun `same id with a swapped file evicts the stale session`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val spec = ModelCatalog.byId("docquadnet-256")
+    Assume.assumeTrue("docquadnet-256 missing from the catalog", spec != null)
+    spec!!
+    val file = File(File(modelsDir), "docquadnet-256/${spec.files.single().name}")
+    Assume.assumeTrue("missing $file", file.isFile)
+    val sha = spec.files.single().sha256
+    val a = File.createTempFile("swap-a", ".onnx")
+    val b = File.createTempFile("swap-b", ".onnx")
+    try {
+      file.copyTo(a, overwrite = true)
+      file.copyTo(b, overwrite = true)
+      OnnxEngine.releaseAll()
+      try {
+        val first = OnnxEngine.infer("swap-id", a, sha, docQuadInputs(), docQuadOutputs())
+        assertTrue("expected Ok, got $first", first is OnnxEngine.Outcome.Ok)
+        assertEquals(1, OnnxEngine.cachedCount())
+        // Same id, different backing file (the update swap): the old
+        // session is evicted, never kept alongside the new one.
+        val second = OnnxEngine.infer("swap-id", b, sha, docQuadInputs(), docQuadOutputs())
+        assertTrue("expected Ok, got $second", second is OnnxEngine.Outcome.Ok)
+        assertEquals(1, OnnxEngine.cachedCount())
+      } finally {
+        OnnxEngine.releaseAll()
+      }
+      assertEquals(0, OnnxEngine.cachedCount())
+    } finally {
+      a.delete()
+      b.delete()
+    }
+  }
+
+  @Test
+  fun `deleted weights invalidate the cached session`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val spec = ModelCatalog.byId("docquadnet-256")
+    Assume.assumeTrue("docquadnet-256 missing from the catalog", spec != null)
+    spec!!
+    val file = File(File(modelsDir), "docquadnet-256/${spec.files.single().name}")
+    Assume.assumeTrue("missing $file", file.isFile)
+    val sha = spec.files.single().sha256
+    val tmp = File.createTempFile("stale", ".onnx")
+    try {
+      file.copyTo(tmp, overwrite = true)
+      OnnxEngine.releaseAll()
+      try {
+        val first = OnnxEngine.infer("stale-id", tmp, sha, docQuadInputs(), docQuadOutputs())
+        assertTrue("expected Ok, got $first", first is OnnxEngine.Outcome.Ok)
+        assertEquals(1, OnnxEngine.cachedCount())
+        // The swap deleted the backing file: the cached session must
+        // not serve again (a hit would run legacy weights as v3).
+        assertTrue(tmp.delete())
+        val second = OnnxEngine.infer("stale-id", tmp, sha, docQuadInputs(), docQuadOutputs())
+        assertTrue("expected Err, got $second", second is OnnxEngine.Outcome.Err)
+        assertEquals("stale entry must be dropped", 0, OnnxEngine.cachedCount())
+      } finally {
+        OnnxEngine.releaseAll()
+      }
+    } finally {
+      tmp.delete()
+    }
+  }
+
+  private fun sha256Hex(file: File): String {    val digest = java.security.MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->
       val buf = ByteArray(1 shl 16)
       while (true) {

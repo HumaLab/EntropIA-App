@@ -9,6 +9,17 @@ enum class ModelTier {
   ADVANCED
 }
 
+/** T18 R1 one dummy input for the install-time load check (zeros). */
+data class SmokeInput(val name: String, val shape: LongArray)
+
+/**
+ * R1 T18 install-time load check: zero input(s) plus expected outputs
+ * for one dummy inference on the new weights before the superseded
+ * revision is dropped. Null (fixtures, specs without a contract)
+ * skips the check: size AND sha256 still gate every install.
+ */
+data class SmokeCheck(val inputs: List<SmokeInput>, val outputNames: List<String>)
+
 /** T4 S4 one downloadable weight file pinned to a fixed revision. */
 data class ModelFile(
   val name: String,
@@ -28,7 +39,14 @@ data class ModelSpec(
   val license: String,
   val licenseUrl: String,
   val sourceUrl: String,
-  val files: List<ModelFile>
+  val files: List<ModelFile>,
+  /**
+   * R1 T18 install-time load check contract (null skips the check).
+   * Mirrors the detector I/O: DocQuad `input` [1,3,256,256] ->
+   * `corner_heatmaps` + `mask_logits`; orientation `x` [1,3,224,224]
+   * -> `fetch_name_0`; UVDoc `image` [1,3,256,256] -> `fetch_name_0`.
+   */
+  val smoke: SmokeCheck? = null
 ) {
   val totalBytes: Long get() = files.sumOf { it.bytes }
 }
@@ -95,6 +113,10 @@ object ModelCatalog {
           bytes = 13317188L,
           sha256 = "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7"
         )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("input", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("corner_heatmaps", "mask_logits")
       )
     ),
     ModelSpec(
@@ -115,6 +137,10 @@ object ModelCatalog {
           bytes = 6788069L,
           sha256 = "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
         )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("x", longArrayOf(1L, 3L, 224L, 224L))),
+        outputNames = listOf("fetch_name_0")
       )
     ),
     ModelSpec(
@@ -135,6 +161,10 @@ object ModelCatalog {
           bytes = 31684150L,
           sha256 = "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6"
         )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("image", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("fetch_name_0")
       )
     )
   )

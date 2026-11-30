@@ -419,6 +419,12 @@ const KNOWN: Record<string, Entry> = {
     es: "Este modelo todavía no se puede instalar desde archivo.",
     en: "This model cannot be installed from a file yet.",
   },
+  // R1: the new weights verified (size+sha) but do not load — the
+  // previous revision stays active and the Models screen shows this.
+  "El nuevo modelo no se pudo cargar; se mantiene la versión anterior": {
+    es: "El nuevo modelo no se pudo cargar; se mantiene la versión anterior.",
+    en: "The new model could not be loaded; the previous version was kept.",
+  },
   "Captura cancelada": { es: "Captura cancelada.", en: "Capture cancelled." },
   // T15 P2 camera/photo native rejections (CapturePlugin `thumbnailPhoto`,
   // `editPhoto`, `capturePhoto*`, `autoCorrect*` + `CameraXCaptureActivity`

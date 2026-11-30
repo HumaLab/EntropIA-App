@@ -90,7 +90,12 @@ class ModelStore(
   private val root: File,
   private val fetcher: HttpFetcher = UrlConnectionFetcher(),
   private val catalog: List<ModelSpec> = ModelCatalog.all,
-  private val legacy: List<ModelSpec> = ModelCatalog.legacy
+  private val legacy: List<ModelSpec> = ModelCatalog.legacy,
+  /**
+   * R3-006 sink for cleanup failures (defaults to stderr; tests inject
+   * a recorder). Only failed deletions log — the happy path stays quiet.
+   */
+  private val log: (String) -> Unit = { System.err.println(it) }
 ) {
 
   private val inFlight = mutableSetOf<String>()
@@ -177,16 +182,76 @@ class ModelStore(
    * other version dir under `<id>/` so the old weights stop counting
    * toward [usageBytes]. Runs only on explicit user installs (download
    * or file install); a failed install never touches the old files.
+   *
+   * R3-002: the loaded ORT session for [spec.id] is released first
+   * ([OnnxEngine.release] takes the engine lock, so an in-flight
+   * inference finishes before the weights go away and no stale legacy
+   * session outlives the swap while provenance records the new
+   * revision). R3-003: the swap only runs when every file of [spec]
+   * is installed and verified — a partial file install never retires
+   * the superseded weights. R3-006: failed deletions are logged.
    */
   private fun cleanupOldVersions(spec: ModelSpec) {
+    if (!isSpecInstalled(spec)) return
+    try {
+      OnnxEngine.release(spec.id)
+    } catch (_: Throwable) {
+    }
     val idDir = File(root, spec.id)
     if (!idDir.isDirectory) return
     idDir.listFiles()?.forEach { child ->
       if (child.isDirectory && child.name != spec.version) {
         try {
-          child.deleteRecursively()
-        } catch (_: Exception) {
+          if (!child.deleteRecursively()) {
+            log("cleanup failed for ${spec.id}/${child.name}")
+          }
+        } catch (e: Exception) {
+          log("cleanup failed for ${spec.id}/${child.name}: ${e.message}")
         }
+      }
+    }
+  }
+
+  /**
+   * R1 T18 load check: runs one dummy inference (zeros, [SmokeCheck]
+   * shapes) over every file of the just-verified [spec], so weights
+   * ORT cannot load never retire working legacy weights. Returns null
+   * when the new revision loads — or when there is nothing meaningful
+   * to check (specs without a smoke contract, or a runtime-less build
+   * where ORT is compiled out and size+sha are the only gate) — else a
+   * detail for the failure reason. Never throws.
+   */
+  private fun smokeCheck(spec: ModelSpec): String? {
+    val smoke = spec.smoke ?: return null
+    if (!OnnxEngine.isRuntimeAvailable()) return null
+    val dir = versionDir(spec)
+    for (file in spec.files) {
+      val target = File(dir, file.name)
+      val inputs = smoke.inputs.map { entry ->
+        val size = entry.shape.fold(1L) { acc, d -> acc * d }
+        if (size <= 0L || size > Int.MAX_VALUE) return "${spec.id}/${file.name}: bad smoke shape ${entry.shape.toList()}"
+        OnnxEngine.TensorInput(entry.name, FloatArray(size.toInt()), entry.shape)
+      }
+      when (val out = OnnxEngine.infer(spec.id, target, file.sha256, inputs, smoke.outputNames)) {
+        is OnnxEngine.Outcome.Ok -> Unit
+        is OnnxEngine.Outcome.Err -> return "${spec.id}/${file.name}: ${out.failure.reason}"
+      }
+    }
+    return null
+  }
+
+  /** R1: discards the just-installed revision (files + markers) without
+   * touching any other version dir (the superseded weights stay). */
+  private fun discardVersion(spec: ModelSpec) {
+    val dir = versionDir(spec)
+    for (file in spec.files) {
+      try {
+        File(dir, file.name).delete()
+      } catch (_: Exception) {
+      }
+      try {
+        markerFor(dir, file).delete()
+      } catch (_: Exception) {
       }
     }
   }
@@ -340,9 +405,17 @@ class ModelStore(
           else -> return outcome
         }
       }
-      // T18 S6 atomic swap: the new revision verified above; only now
-      // may the superseded weights go (explicit user action, never
-      // before verification).
+      // T18 S6 atomic swap: the new revision verified above — but only
+      // size+sha so far. R1: run one dummy inference first; when the
+      // new weights do not load, discard them, keep the superseded
+      // weights active, and surface Failed (never the swap).
+      val loadFailure = smokeCheck(spec)
+      if (loadFailure != null) {
+        discardVersion(spec)
+        return DownloadResult.Failed("new weights failed to load, keeping previous version: $loadFailure")
+      }
+      // Only now may the superseded weights go (explicit user action,
+      // never before verification + load check).
       cleanupOldVersions(spec)
       return DownloadResult.Installed
     } finally {
@@ -550,7 +623,15 @@ class ModelStore(
         return DownloadResult.Failed("install failed for ${spec.id}/${file.name}: ${e.message}")
       }
       writeMarker(dir, file, target)
-      // T18 S6 atomic swap: verified above; only now drop superseded weights.
+      // R1: the stream verified (size+sha) — but only that. Run one
+      // dummy inference before the swap; when the new weights do not
+      // load, discard them and keep the superseded weights active.
+      val specLoadFailure = smokeCheck(spec)
+      if (specLoadFailure != null) {
+        discardVersion(spec)
+        return DownloadResult.Failed("new weights failed to load, keeping previous version: $specLoadFailure")
+      }
+      // T18 S6 atomic swap: verified + loads above; only now drop superseded weights.
       cleanupOldVersions(spec)
       return DownloadResult.Installed
     } finally {

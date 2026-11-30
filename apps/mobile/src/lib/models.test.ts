@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   downloadFraction,
   formatModelBytes,
+  isDeleteVisible,
   isModelUsable,
   isUpdateAvailable,
   type ModelInfo,
@@ -67,6 +68,21 @@ describe("isModelUsable", () => {
     expect(isModelUsable(model({ status: "partial" }))).toBe(false);
     expect(isModelUsable(model({ status: "notInstalled" }))).toBe(false);
     expect(isModelUsable(model({ status: "corrupt" }))).toBe(false);
+  });
+});
+
+describe("isDeleteVisible (R3-001 beside the update offer)", () => {
+  it("shows Delete for installed, partial and corrupt entries", () => {
+    expect(isDeleteVisible(model({ status: "installed" }))).toBe(true);
+    expect(isDeleteVisible(model({ status: "partial" }))).toBe(true);
+    expect(isDeleteVisible(model({ status: "corrupt" }))).toBe(true);
+    expect(isDeleteVisible(model({ status: "notInstalled" }))).toBe(false);
+  });
+
+  it("keeps Delete visible on an update-available entry", () => {
+    expect(
+      isDeleteVisible(model({ status: "installed", updateAvailable: true })),
+    ).toBe(true);
   });
 });
 
