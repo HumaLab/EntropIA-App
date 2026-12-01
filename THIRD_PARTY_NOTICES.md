@@ -85,22 +85,28 @@ under `plugins/tauri-plugin-capture/android/src/main/java/app/tauri/capture/ml/`
 - Used by: the optional INTELLIGENT-mode page-orientation classifier. The
   app keeps all its features without this model.
 
-### DocQuadNet-256 (page corners) — v3 retrained
+### DocQuadNet-256 (page corners) — v4 retrained
 
 - Upstream: https://huggingface.co/agusnieto77/docquadnet-256-entropia,
-  revision `3af429a69cccc68a999f736ce73b38de7f425eaa` (pinned download URL:
-  `.../resolve/3af429a69cccc68a999f736ce73b38de7f425eaa/docquadnet256-entropia-v3.onnx`).
-- File: `docquadnet256-entropia-v3.onnx` (13 317 188 bytes, sha256
-  `ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7`,
-  verified by download on 2026-11-29; `license: apache-2.0` on the model card).
+  revision `cb76c2faba994e330e6f272ea5f1af24d388c926` (pinned download URL:
+  `.../resolve/cb76c2faba994e330e6f272ea5f1af24d388c926/docquadnet256-entropia-v4.onnx`).
+- File: `docquadnet256-entropia-v4.onnx` (13 317 188 bytes, sha256
+  `700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021`,
+  verified by download on 2026-12-01; `license: apache-2.0` on the model card).
 - License: Apache-2.0 for code and weights; license text at
   https://github.com/egdels/makeacopy/blob/main/LICENSE.
-- Derivative notice (rule 5): v3 is a retrain (derivative) of MakeACopy
-  DocQuadNet-256 at commit `a72a7cfd9edeec888f6d02efad4f74790fc80777`
-  (© 2026 Christian Kierdorf / MakeACopy, Apache-2.0). Retrained on the
-  user's 127 annotated field photos (agn1912/capturas/agn1915 ground truth)
-  plus synthetics; same MobileNetV3+FPN I/O contract, ONNX container
-  instead of the previous `.ort` flatbuffer. Previous weights
+- Derivative notice (rule 5): v4 is a retrain (derivative) of the v3
+  retrain (`docquadnet256-entropia-v3.onnx`, revision
+  `3af429a69cccc68a999f736ce73b38de7f425eaa`), itself a derivative of
+  MakeACopy DocQuadNet-256 at commit
+  `a72a7cfd9edeec888f6d02efad4f74790fc80777` (© 2026 Christian Kierdorf
+  / MakeACopy, Apache-2.0). Retrained on the user's 219 annotated field
+  photos (agn1912/capturas/agn1915/agn1917/agn1918 ground truth) plus
+  synthetics including procedural patterned/fabric weaves; same
+  MobileNetV3+FPN I/O contract (ONNX). Previous weights
+  (`docquadnet256-entropia-v3.onnx`, 13 317 188 bytes, sha256
+  `ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7`)
+  and the original
   (`docquadnet256_trained_opset17.ort`, 13 404 960 bytes, sha256
   `f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a`)
   stay usable until the user explicitly updates (atomic swap).

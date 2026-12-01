@@ -1102,9 +1102,9 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
 
   it("R1 keeps the legacy corner version verbatim, never the fixed constant", () => {
     // A legacy install (a72a7cf) backing inference must be recorded
-    // as a72a7cf even though CORNER_MODEL_VERSION names v3: the merge
+    // as a72a7cf even though CORNER_MODEL_VERSION names v4: the merge
     // stores what the native side reports, with no constant fallback.
-    expect(CORNER_MODEL_VERSION).toBe("3af429a");
+    expect(CORNER_MODEL_VERSION).toBe("cb76c2f");
     const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
       ...nativeQuad(),
       cornerSource: "classic+model-hull",
@@ -1124,7 +1124,28 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
     );
   });
 
-  it("R1 keeps the v3 corner version verbatim", () => {
+  it("R1 keeps the v4 corner version verbatim", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelId: "docquadnet-256",
+      cornerModelVersion: "cb76c2f",
+      cornerModelSha256: "700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021",
+      cornerModelConfidence: 0.91,
+      cornerAgreementIoU: 0.95,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.model).toBe("docquadnet-256");
+    expect(stored.processing.corners.version).toBe(CORNER_MODEL_VERSION);
+    expect(stored.processing.corners.sha256).toBe(
+      "700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021",
+    );
+  });
+
+  it("R1 keeps the superseded v3 corner version verbatim", () => {
     const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
       ...nativeQuad(),
       cornerSource: "classic+model-hull",
@@ -1138,8 +1159,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
     const stored = JSON.parse(merged) as {
       processing: { corners: CornerProvenance };
     };
-    expect(stored.processing.corners.model).toBe("docquadnet-256");
-    expect(stored.processing.corners.version).toBe(CORNER_MODEL_VERSION);
+    expect(stored.processing.corners.version).toBe("3af429a");
     expect(stored.processing.corners.sha256).toBe(
       "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
     );

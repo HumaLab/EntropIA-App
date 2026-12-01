@@ -1847,9 +1847,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             NeuralSettings.CROP_LEVEL_DEFAULT
           }
           val cropLevel = NeuralSettings.parseCropLevel(cropLevelRaw.toString())
-          // T19 S5-S8: the preset table follows the ACTIVE corner model
-          // version (the spec that actually runs): v3 weights select the
-          // recalibrated v3 table, legacy weights (or classic mode, where
+          // T25 S5-S8: the preset table follows the ACTIVE corner model
+          // version (the spec that actually runs): v4 weights select the
+          // recalibrated v4 table, v3 weights the v3 table, legacy weights
+          // (or classic mode, where
           // the policy is ignored) keep the legacy table byte-identical.
           val cornerModelVersion = try {
             modelStore.activeSpec(NeuralSettings.CORNER_MODEL_ID)?.version

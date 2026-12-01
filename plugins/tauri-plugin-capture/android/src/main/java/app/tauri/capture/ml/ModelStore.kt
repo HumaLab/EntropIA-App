@@ -103,8 +103,8 @@ class ModelStore(
   private fun specOf(id: String): ModelSpec =
     catalog.find { it.id == id } ?: throw IllegalArgumentException("unknown model: $id")
 
-  /** T18 S4/S6 superseded spec for [id] (null when it never rotated). */
-  private fun legacySpecOf(id: String): ModelSpec? = legacy.find { it.id == id }
+  /** T25 S4/S6 superseded specs for [id], newest first (empty when it never rotated). */
+  private fun legacySpecsOf(id: String): List<ModelSpec> = legacy.filter { it.id == id }
 
   /** T18 S4/S6 true when every file of [spec] is installed and verified. */
   private fun isSpecInstalled(spec: ModelSpec): Boolean {
@@ -130,51 +130,53 @@ class ModelStore(
   }
 
   /**
-   * T18 S4/S6 installed version string: the current version when its
-   * files verify, else the legacy version when the superseded weights
-   * are still on disk, else null. Never throws (unknown ids read null).
+   * T25 S4/S6 installed version string: the current version when its
+   * files verify, else the newest installed superseded version when a
+   * previous revision is still on disk (v3 preferred over the legacy
+   * `.ort`), else null. Never throws (unknown ids read null).
    */
   fun installedVersion(id: String): String? {
     val spec = catalog.find { it.id == id } ?: return null
     if (isSpecInstalled(spec)) return spec.version
-    val old = legacySpecOf(id) ?: return null
-    return if (isSpecInstalled(old)) old.version else null
+    return legacySpecsOf(id).firstOrNull { isSpecInstalled(it) }?.version
   }
 
   /**
-   * T18 S4/S6 true when superseded weights are installed while the
+   * T25 S4/S6 true when a superseded revision is installed while the
    * current revision is not: the old model keeps working (see
    * [activeFile]) and the Models screen offers the update. Never throws.
    */
   fun updateAvailable(id: String): Boolean {
     val spec = catalog.find { it.id == id } ?: return false
     if (isSpecInstalled(spec)) return false
-    val old = legacySpecOf(id) ?: return false
-    return isSpecInstalled(old)
+    return legacySpecsOf(id).any { isSpecInstalled(it) }
   }
 
   /**
-   * T18 S4/S6 spec backing inference: the current revision when
-   * installed, else the verified legacy weights, else null (classic).
-   * The caller passes this spec's version/sha to the detector so the
-   * provenance records the weights that actually ran. Never throws.
+   * T25 S4/S6 spec backing inference: the current revision when
+   * installed, else the newest installed superseded revision, else
+   * null (classic). The caller passes this spec's version/sha to the
+   * detector so the provenance records the weights that actually ran.
+   * Never throws.
    */
   fun activeSpec(id: String): ModelSpec? {
     val spec = catalog.find { it.id == id } ?: return null
     if (isSpecInstalled(spec)) return spec
-    val old = legacySpecOf(id) ?: return null
-    return if (isSpecInstalled(old)) old else null
+    return legacySpecsOf(id).firstOrNull { isSpecInstalled(it) }
   }
 
   /**
-   * T18 S4/S6 file backing inference (verified, current preferred).
-   * Null unless a fully installed revision exists. Never throws.
+   * T25 S4/S6 file backing inference (verified, current preferred,
+   * then the newest installed superseded revision). Null unless a fully
+   * installed revision exists. Never throws.
    */
   fun activeFile(id: String, name: String? = null): File? {
     val spec = catalog.find { it.id == id } ?: return null
     specInstalledFile(spec, name)?.let { return it }
-    val old = legacySpecOf(id) ?: return null
-    return specInstalledFile(old, name)
+    for (old in legacySpecsOf(id)) {
+      specInstalledFile(old, name)?.let { return it }
+    }
+    return null
   }
 
   /**

@@ -363,7 +363,7 @@ class DocQuadDetectorTest {
     // T18 port parity stays pinned to the weights the recorded python
     // outputs were produced with (legacy `.ort`): the Kotlin port math
     // is unchanged by the v3 retrain, so same weights must still agree.
-    // The v3 `.onnx` contract is covered by `v3 onnx loads...` below.
+    // The catalogued `.onnx` contract is covered by `corner onnx loads...` below.
     val spec = ModelCatalog.legacyCorner
     val fileName = spec.files.single().name
     val file = File(File(modelsDir), "docquadnet-256/$fileName")
@@ -428,16 +428,17 @@ class DocQuadDetectorTest {
   }
 
   /**
-   * T18 S4: the v3 `.onnx` weights load through the shared `OnnxEngine`
-   * session path (same I/O contract as the retired `.ort` file: input
-   * `input` [1,3,256,256], outputs `corner_heatmaps` [1,4,64,64] and
-   * `mask_logits` [1,1,64,64]). Gated on `ENTROPIA_ML_MODELS` pointing
-   * at a dir copy with the catalogued v3 file (see
-   * `/tmp/entropia-ml/models_v3`). Zeros must produce both tensors with
-   * the contracted shapes (no extension or session-option assumptions).
+   * T25 S4: the catalogued corner `.onnx` weights (v4) load through the
+   * shared `OnnxEngine` session path (same I/O contract as the previous
+   * revisions: input `input` [1,3,256,256], outputs `corner_heatmaps`
+   * [1,4,64,64] and `mask_logits` [1,1,64,64]). Gated on
+   * `ENTROPIA_ML_MODELS` pointing at a dir copy with the catalogued
+   * corner file (see `/tmp/entropia-ml/models_v4`). Zeros must produce
+   * both tensors with the contracted shapes (no extension or
+   * session-option assumptions).
    */
   @Test
-  fun `v3 onnx loads and returns both contracted tensors`() {
+  fun `corner onnx loads and returns both contracted tensors`() {
     val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
     Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
     val spec = ModelCatalog.byId("docquadnet-256")
@@ -451,7 +452,7 @@ class DocQuadDetectorTest {
     OnnxEngine.releaseAll()
     try {
       val out = OnnxEngine.infer(
-        modelId = "docquadnet-256-v3-load",
+        modelId = "docquadnet-256-load",
         modelFile = file,
         expectedSha256 = sha,
         inputs = listOf(
@@ -468,9 +469,9 @@ class DocQuadDetectorTest {
       assertEquals(2, tensors.size)
       assertEquals(4 * 64 * 64, tensors[0].data.size)
       assertEquals(64 * 64, tensors[1].data.size)
-      println("DocQuadDetectorTest: v3 onnx load ok (${file.name}, ${file.length()} B)")
+      println("DocQuadDetectorTest: corner onnx load ok (${file.name}, ${file.length()} B)")
     } finally {
-      OnnxEngine.release("docquadnet-256-v3-load")
+      OnnxEngine.release("docquadnet-256-load")
       OnnxEngine.releaseAll()
     }
   }

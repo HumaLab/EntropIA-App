@@ -607,14 +607,14 @@ class ModelStoreTest {
   }
 
   @Test
-  fun `real v3 corner weights verify against the catalog when ENTROPIA_ML_MODELS is set`() {    val base = System.getenv("ENTROPIA_ML_MODELS")
+  fun `real corner weights verify against the catalog when ENTROPIA_ML_MODELS is set`() {    val base = System.getenv("ENTROPIA_ML_MODELS")
     assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
     val spec = ModelCatalog.byId("docquadnet-256")
     assumeTrue("docquadnet-256 missing from the catalog", spec != null)
     spec!!
     assumeTrue("catalog corner file must be .onnx", spec.files.single().name.endsWith(".onnx"))
     val src = File(File(base!!, "docquadnet-256"), spec.files.single().name)
-    assumeTrue("real v3 weights missing at $src", src.isFile)
+    assumeTrue("real corner weights missing at $src", src.isFile)
     assertEquals(13317188L, src.length())
     val store = ModelStore(root, FakeFetcher(emptyMap()))
     val result = src.inputStream().use { store.installFromStream(spec.id, spec.files.single().name, it) }
@@ -704,19 +704,19 @@ class ModelStoreTest {
   }
 
   @Test
-  fun `real v3 install with legacy present swaps after the load check`() {
+  fun `real v4 install with a superseded revision present swaps after the load check`() {
     val base = System.getenv("ENTROPIA_ML_MODELS")
     assumeTrue("ENTROPIA_ML_MODELS not set", base != null && base.isNotEmpty())
     val spec = ModelCatalog.byId("docquadnet-256")
     assumeTrue("docquadnet-256 missing from the catalog", spec != null)
     spec!!
     val legacy = ModelCatalog.legacyFor(spec.id)
-    assumeTrue("legacy corner spec missing", legacy != null)
+    assumeTrue("superseded corner spec missing", legacy != null)
     legacy!!
     val legacySrc = File(File(base!!, spec.id), legacy.files.single().name)
     assumeTrue("legacy weights missing at $legacySrc", legacySrc.isFile)
     val newSrc = File(File(base, spec.id), spec.files.single().name)
-    assumeTrue("real v3 weights missing at $newSrc", newSrc.isFile)
+    assumeTrue("real v4 weights missing at $newSrc", newSrc.isFile)
     installSpec(legacy, legacySrc.readBytes())
     val store = ModelStore(root, FakeFetcher(emptyMap()))
     assertTrue(store.updateAvailable(spec.id))

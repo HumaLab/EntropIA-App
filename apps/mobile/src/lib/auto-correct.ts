@@ -139,7 +139,8 @@ export interface NativeAutoCorrect {
    */
   cornerPolicyLevel?: number | null;
   /**
-   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"`)
+   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"` |
+   * `"v4-v1"`)
    * of the calibration that produced the stored crop. Present exactly
    * when the other policy keys are; absent on old natives.
    */
@@ -580,7 +581,8 @@ export interface CornerProvenance {
    */
   level?: number;
   /**
-   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"`)
+   * T19 S5-S8: preset-table identity (`"legacy-v1"` | `"v3-v1"` |
+   * `"v4-v1"`)
    * of the calibration that produced the stored crop. Present exactly
    * when `level` is; absent on old natives.
    */
@@ -634,15 +636,15 @@ export interface CropPolicyParams {
 export const CORNER_POLICY_HULL_AGREEMENT = "hull-agreement";
 
 /**
- * T18 S4/S6 corner model version for provenance sync (mirrors the catalog:
- * retrained DocQuadNet v3, revision `3af429a`, INTELLIGENT tier, id
+ * T25 S4/S6 corner model version for provenance sync (mirrors the catalog:
+ * retrained DocQuadNet v4, revision `cb76c2f`, INTELLIGENT tier, id
  * `docquadnet-256`). Sync-only: `withCornerProvenance` stores the
  * version+sha the native side reports for the weights that actually ran
- * (`native.cornerModelVersion`/`cornerModelSha256`, legacy `a72a7cf` when
- * the superseded weights back inference) and never falls back to this
- * constant. Pinned in `ml-constants-sync.test.ts`.
+ * (`native.cornerModelVersion`/`cornerModelSha256`, superseded `3af429a`
+ * or legacy `a72a7cf` when those weights back inference) and never falls
+ * back to this constant. Pinned in `ml-constants-sync.test.ts`.
  */
-export const CORNER_MODEL_VERSION = "3af429a";
+export const CORNER_MODEL_VERSION = "cb76c2f";
 
 /**
  * P4 gates of the hull-agreement policy. Mirror Kotlin

@@ -57,11 +57,12 @@ data class ModelSpec(
  * produced by `scripts/ml-bench/fetch_models.py`), never copied from
  * model cards. Without a downloaded model the app behaves as before.
  *
- * T18 S4/S6: the page-corner entry is the retrained DocQuadNet v3
+ * T25 S4/S6: the page-corner entry is the retrained DocQuadNet v4
  * (HF `agusnieto77/docquadnet-256-entropia`, same MobileNetV3+FPN I/O
- * contract as the previous `.ort` weights but ONNX). The previous
- * weights stay available as [legacyCorner] so users who installed them
- * keep working until they explicitly update (see `ModelStore`).
+ * contract as v3 and the previous `.ort` weights but ONNX). Both
+ * previous revisions stay available as superseded specs (v3 `3af429a`,
+ * legacy `a72a7cf`) so users who installed them keep working until
+ * they explicitly update (see `ModelStore`).
  */
 object ModelCatalog {
   /** T18 S4/S6 previous corner weights (a72a7cf `.ort`, 13 404 960 B). */
@@ -87,16 +88,46 @@ object ModelCatalog {
     )
   )
 
-  /** T18 S4/S6 superseded specs by id (today only the corner model). */
-  val legacy: List<ModelSpec> = listOf(legacyCorner)
+  /** T25 S4/S6 superseded v3 corner weights (3af429a `.onnx`, 13 317 188 B). */
+  val v3Corner: ModelSpec = ModelSpec(
+    id = "docquadnet-256",
+    version = "3af429a",
+    task = "page-corners",
+    displayName = "Bordes de la página",
+    tier = ModelTier.INTELLIGENT,
+    format = "onnx",
+    license = "Apache-2.0",
+    licenseUrl = "https://github.com/egdels/makeacopy/blob/main/LICENSE",
+    sourceUrl = "https://huggingface.co/agusnieto77/docquadnet-256-entropia",
+    files = listOf(
+      ModelFile(
+        name = "docquadnet256-entropia-v3.onnx",
+        url = "https://huggingface.co/agusnieto77/docquadnet-256-entropia" +
+          "/resolve/3af429a69cccc68a999f736ce73b38de7f425eaa" +
+          "/docquadnet256-entropia-v3.onnx",
+        bytes = 13317188L,
+        sha256 = "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7"
+      )
+    ),
+    smoke = SmokeCheck(
+      inputs = listOf(SmokeInput("input", longArrayOf(1L, 3L, 256L, 256L))),
+      outputNames = listOf("corner_heatmaps", "mask_logits")
+    )
+  )
 
-  /** T18 S4 superseded spec for [id], or null when it never rotated. */
+  /** T25 S4/S6 superseded specs by id, newest first (today only the corner model). */
+  val legacy: List<ModelSpec> = listOf(v3Corner, legacyCorner)
+
+  /** T25 S4/S6 superseded specs for [id], newest first (empty when it never rotated). */
+  fun legacySpecsFor(id: String): List<ModelSpec> = legacy.filter { it.id == id }
+
+  /** T25 S4/S6 newest superseded spec for [id], or null when it never rotated. */
   fun legacyFor(id: String): ModelSpec? = legacy.find { it.id == id }
 
   val all: List<ModelSpec> = listOf(
     ModelSpec(
       id = "docquadnet-256",
-      version = "3af429a",
+      version = "cb76c2f",
       task = "page-corners",
       displayName = "Bordes de la página",
       tier = ModelTier.INTELLIGENT,
@@ -106,12 +137,12 @@ object ModelCatalog {
       sourceUrl = "https://huggingface.co/agusnieto77/docquadnet-256-entropia",
       files = listOf(
         ModelFile(
-          name = "docquadnet256-entropia-v3.onnx",
+          name = "docquadnet256-entropia-v4.onnx",
           url = "https://huggingface.co/agusnieto77/docquadnet-256-entropia" +
-            "/resolve/3af429a69cccc68a999f736ce73b38de7f425eaa" +
-            "/docquadnet256-entropia-v3.onnx",
+            "/resolve/cb76c2faba994e330e6f272ea5f1af24d388c926" +
+            "/docquadnet256-entropia-v4.onnx",
           bytes = 13317188L,
-          sha256 = "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7"
+          sha256 = "700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021"
         )
       ),
       smoke = SmokeCheck(

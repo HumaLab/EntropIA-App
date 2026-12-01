@@ -35,9 +35,10 @@ import kotlin.math.sqrt
 /**
  * T5/T6 S2,S4-S6: DocQuadNet-256 page-corner detector (D6 revisited).
  *
- * Model contract (T18 v3 `docquadnet256-entropia-v3.onnx`, Apache-2.0,
- * derivative of makeacopy `docquadnet256_trained_opset17.ort` retrained
- * on the user-annotated ground truth): input `input` [1,3,256,256]
+ * Model contract (T25 v4 `docquadnet256-entropia-v4.onnx`, Apache-2.0,
+ * derivative of the v3 retrain of makeacopy
+ * `docquadnet256_trained_opset17.ort` on the user-annotated ground
+ * truth): input `input` [1,3,256,256]
  * float32 RGB 0..1 NCHW, outputs `corner_heatmaps` [1,4,64,64] (logits)
  * and `mask_logits` [1,1,64,64] (logits). Same I/O contract as the
  * previous `.ort` weights; only the container changed (`.onnx` loads

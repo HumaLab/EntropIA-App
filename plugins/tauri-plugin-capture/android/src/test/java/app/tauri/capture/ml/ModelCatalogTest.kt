@@ -48,11 +48,11 @@ class ModelCatalogTest {
   }
 
   @Test
-  fun `phase 2 ships docquadnet-256 v3 with measured values`() {
+  fun `phase 2 ships docquadnet-256 v4 with measured values`() {
     val spec = ModelCatalog.byId("docquadnet-256")
     assertNotNull(spec)
     spec!!
-    assertEquals("3af429a", spec.version)
+    assertEquals("cb76c2f", spec.version)
     assertEquals("page-corners", spec.task)
     assertEquals("Bordes de la página", spec.displayName)
     assertEquals(ModelTier.INTELLIGENT, spec.tier)
@@ -62,19 +62,39 @@ class ModelCatalogTest {
     assertEquals("https://huggingface.co/agusnieto77/docquadnet-256-entropia", spec.sourceUrl)
     assertEquals(1, spec.files.size)
     val file = spec.files.single()
-    assertEquals("docquadnet256-entropia-v3.onnx", file.name)
+    assertEquals("docquadnet256-entropia-v4.onnx", file.name)
     assertEquals(
       "https://huggingface.co/agusnieto77/docquadnet-256-entropia" +
-        "/resolve/3af429a69cccc68a999f736ce73b38de7f425eaa" +
-        "/docquadnet256-entropia-v3.onnx",
+        "/resolve/cb76c2faba994e330e6f272ea5f1af24d388c926" +
+        "/docquadnet256-entropia-v4.onnx",
       file.url
     )
     assertEquals(13317188L, file.bytes)
     assertEquals(
-      "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
+      "700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021",
       file.sha256
     )
     assertEquals(13317188L, spec.totalBytes)
+  }
+
+  @Test
+  fun `superseded v3 corner keeps its measured weights`() {
+    val old = ModelCatalog.v3Corner
+    assertEquals("docquadnet-256", old.id)
+    assertEquals("3af429a", old.version)
+    assertEquals("onnx", old.format)
+    assertEquals("docquadnet256-entropia-v3.onnx", old.files.single().name)
+    assertEquals(13317188L, old.files.single().bytes)
+    assertEquals(
+      "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7",
+      old.files.single().sha256
+    )
+    assertEquals(old, ModelCatalog.legacyFor("docquadnet-256"))
+    assertEquals(
+      listOf("3af429a", "a72a7cf"),
+      ModelCatalog.legacySpecsFor("docquadnet-256").map { it.version }
+    )
+    assertTrue(ModelCatalog.legacySpecsFor("pp-lcnet-doc-ori").isEmpty())
   }
 
   @Test
@@ -89,7 +109,7 @@ class ModelCatalogTest {
       "f0f2f52d7d79ff02d346c8f9d0c9e903407366aeea1747cdcff160c401e3e72a",
       old.files.single().sha256
     )
-    assertEquals(old, ModelCatalog.legacyFor("docquadnet-256"))
+    assertEquals(old, ModelCatalog.legacySpecsFor("docquadnet-256").last())
     assertNull(ModelCatalog.legacyFor("pp-lcnet-doc-ori"))
   }
 

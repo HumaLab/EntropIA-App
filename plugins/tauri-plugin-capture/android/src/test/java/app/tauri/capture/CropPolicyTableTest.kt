@@ -32,10 +32,10 @@ class CropPolicyTableTest {
     (1..5).map { AutoCorrect.CropPolicy.fromLevel(it, versionFor(table)) }
 
   private fun versionFor(table: List<AutoCorrect.CropPolicy>): String? =
-    if (table === AutoCorrect.CropPolicy.PRESETS_V3) {
-      AutoCorrect.CORNER_MODEL_V3_VERSION
-    } else {
-      "a72a7cf"
+    when (table) {
+      AutoCorrect.CropPolicy.PRESETS_V4 -> AutoCorrect.CORNER_MODEL_V4_VERSION
+      AutoCorrect.CropPolicy.PRESETS_V3 -> AutoCorrect.CORNER_MODEL_V3_VERSION
+      else -> "a72a7cf"
     }
 
   @Test
@@ -126,7 +126,11 @@ class CropPolicyTableTest {
 
   @Test
   fun `both tables stay monotonic`() {
-    for (table in listOf(AutoCorrect.CropPolicy.PRESETS, AutoCorrect.CropPolicy.PRESETS_V3)) {
+    for (table in listOf(
+      AutoCorrect.CropPolicy.PRESETS,
+      AutoCorrect.CropPolicy.PRESETS_V3,
+      AutoCorrect.CropPolicy.PRESETS_V4
+    )) {
       // Higher gates never tighten with the level: agreement/model
       // floor flat or looser, HI/rescue/containment null (off) only at
       // L1 then non-tightening, hull outset flat or tighter.

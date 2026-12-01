@@ -149,9 +149,8 @@ class UserGtShipRuleTest {
    * AutoCorrect with the shipped per-model presets), but over the 219
    * user photos (data_v4 folds) + AGN 1919 final: v3_ship baseline vs the
    * v4 candidate (held-out per-fold weights, v4final on AGN 1919 which no
-   * fold ever trained on) with the candidate table from [v4TableFromEnv]
-   * (default = the shipped v3 values; the calibrated proposal travels in
-   * T24_V4_TABLE because app code is frozen). Env: T24_V4_OUT (required),
+   * fold ever trained on) with the SHIPPED v4 table (an experimental
+   * candidate may still travel in T24_V4_TABLE). Env: T24_V4_OUT (required),
    * T24_V4_SETS, T24_V4_LIMIT, T24_V4_RUNS, T24_FOLDS_DIR, T24_V4_TABLE. */
   @Test
   fun probeV4() {
@@ -238,18 +237,14 @@ class UserGtShipRuleTest {
     println("T24Probe: wrote $n photos to $outPath")
   }
 
-  /** T24 default candidate table: the shipped v3 values. A recalibrated
-   * proposal travels in T24_V4_TABLE (35 comma doubles, "null" for absent
-   * optionals, row-major 5 levels x 7 params) because app code is frozen. */
+  /** T25 default candidate table: the shipped v4 values
+   * ([AutoCorrect.CropPolicy.PRESETS_V4]). A recalibrated proposal may
+   * still travel in T24_V4_TABLE (35 comma doubles, "null" for absent
+   * optionals, row-major 5 levels x 7 params) for experiments; an empty
+   * env runs the SHIPPED integration. */
   private fun v4TableFromEnv(): List<AutoCorrect.CropPolicy> {
     val raw = (System.getenv("T24_V4_TABLE") ?: "").trim()
-    if (raw.isEmpty()) return listOf(
-      AutoCorrect.CropPolicy(0.80, 0.40, null, null, 1.25, 2.4, null),
-      AutoCorrect.CropPolicy(0.80, 0.40, 0.93, 0.45, 1.25, 2.4, 0.45),
-      AutoCorrect.CropPolicy(0.80, 0.40, 0.90, 0.45, 1.25, 2.4, 0.45),
-      AutoCorrect.CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, 1.5, 0.45),
-      AutoCorrect.CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, 0.5, 0.45)
-    )
+    if (raw.isEmpty()) return AutoCorrect.CropPolicy.PRESETS_V4
     val t = raw.split(",").map { it.trim() }
     require(t.size == 35) { "T24_V4_TABLE needs 35 values" }
     fun opt(s: String): Double? = if (s == "null") null else s.toDouble()

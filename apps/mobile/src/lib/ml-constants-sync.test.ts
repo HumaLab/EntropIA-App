@@ -145,20 +145,29 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     expect(kotlinString("CANDIDATE_SOURCE_MODEL")).toBe("model");
   });
 
-  it("T18 corner provenance mirrors the v3 catalog version", () => {
-    expect(CORNER_MODEL_VERSION).toBe("3af429a");
-    // T19: the preset-table selector keys on the same v3 revision.
-    expect(kotlinString("CORNER_MODEL_V3_VERSION")).toBe(CORNER_MODEL_VERSION);
+  it("T25 corner provenance mirrors the v4 catalog version", () => {
+    expect(CORNER_MODEL_VERSION).toBe("cb76c2f");
+    // T25: the preset-table selector keys on the v4 revision; the v3
+    // revision keeps its own table for existing installs.
+    expect(kotlinString("CORNER_MODEL_V4_VERSION")).toBe(CORNER_MODEL_VERSION);
+    expect(kotlinString("CORNER_MODEL_V3_VERSION")).toBe("3af429a");
     expect(kotlinString("CROP_TABLE_LEGACY_ID")).toBe("legacy-v1");
     expect(kotlinString("CROP_TABLE_V3_ID")).toBe("v3-v1");
+    expect(kotlinString("CROP_TABLE_V4_ID")).toBe("v4-v1");
     const catalog = readKotlin("ml/ModelCatalog.kt");
     const versions = Array.from(
       catalog.matchAll(/id = "docquadnet-256",\s*\n\s*version = "([^"]+)"/g),
       (m) => m[1],
     );
     expect(versions).toContain(CORNER_MODEL_VERSION);
+    expect(versions).toContain("3af429a");
     expect(versions).toContain("a72a7cf");
+    // The shipped entry (`all`) is v4; the older two are superseded.
+    const shipped = catalog.slice(catalog.indexOf("val all"));
+    expect(shipped).toMatch(/id = "docquadnet-256",\s*\n\s*version = "cb76c2f"/);
+    expect(catalog).toContain("docquadnet256-entropia-v4.onnx");
     expect(catalog).toContain("docquadnet256-entropia-v3.onnx");
+    expect(catalog).toContain("700b533eb6069342c4ab661ac308c5cd38fefcf483443883d8375d3905ef9021");
     expect(catalog).toContain("ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7");
   });
 
