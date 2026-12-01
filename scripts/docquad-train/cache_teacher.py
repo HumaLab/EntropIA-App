@@ -28,8 +28,15 @@ OUT = Path("/tmp/entropia-ml/docquad-train/runs/teacher_cache.pt")
 
 
 def main() -> int:
-    photos = json.loads((DATA_DIR / "photos.json").read_text())
-    teacher = Teacher()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default=str(DATA_DIR))
+    ap.add_argument("--teacher-onnx", default="",
+                    help="T24: cache logits from this ONNX (default: legacy .ort)")
+    ap.add_argument("--out", default=str(OUT))
+    a = ap.parse_args()
+    photos = json.loads((Path(a.data_dir) / "photos.json").read_text())
+    teacher = Teacher(a.teacher_onnx or None)
     cache: dict[str, dict[str, torch.Tensor]] = {}
     for p in photos:
         with Image.open(p["png"]) as im:
@@ -38,9 +45,10 @@ def main() -> int:
         cache[p["id"]] = {"corner": tc[0].cpu(), "mask": tm[0].cpu()}
         if len(cache) % 20 == 0:
             print(f"cached {len(cache)}/{len(photos)}", flush=True)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(cache, OUT)
-    print(f"wrote {OUT} ({len(cache)} photos)", flush=True)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(cache, out)
+    print(f"wrote {out} ({len(cache)} photos)", flush=True)
     return 0
 
 

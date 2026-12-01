@@ -80,6 +80,119 @@ def _cloth_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
     return np.clip(base, 0.02, 1.0)
 
 
+def _check_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """T24 gingham/check tablecloth (AGN 1917/1919 fabric class).
+
+    Two-tone overlapping bands (classic red/white or blue/white picnic
+    cloth); the checks give strong straight edges the corner model must
+    learn to ignore. Fully procedural."""
+    palettes = [((0.80, 0.10, 0.12), (0.92, 0.90, 0.86)),
+                ((0.10, 0.25, 0.65), (0.90, 0.91, 0.92)),
+                ((0.15, 0.45, 0.20), (0.90, 0.92, 0.88))]
+    dark, light = rng.choice(palettes)
+    cell = rng.randint(28, 70)
+    yy, xx = np.mgrid[0:h, 0:w]
+    bx = ((xx // cell) % 2).astype(np.float32)
+    by = ((yy // cell) % 2).astype(np.float32)
+    m = (bx + by) % 2  # checkerboard
+    base = np.zeros((h, w, 3), np.float32)
+    for c in range(3):
+        base[:, :, c] = light[c] * (1.0 - m) + dark[c] * m
+    # Gingham overlap: soften with a translucent white band set.
+    band = (((xx // cell) % 2) * 0.5 + ((yy // cell) % 2) * 0.5) / 2.0
+    base = base * 0.85 + 0.15 * (1.0 - band[..., None])
+    base += rng.uniform(-0.015, 0.015)
+    return np.clip(base, 0.02, 1.0)
+
+
+def _floral_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """T24 small floral/fruit print on cloth (AGN 1919 tablecloth class).
+
+    Light base with scattered two-tone dots/blossoms plus a weave;
+    prints are small relative to the page so they read as texture, not
+    structure. Fully procedural."""
+    tone = rng.uniform(0.75, 0.90)
+    base = np.zeros((h, w, 3), np.float32)
+    base[:, :] = (tone, tone * rng.uniform(0.96, 1.0),
+                    tone * rng.uniform(0.93, 0.98))
+    # Weave.
+    freq = rng.uniform(0.35, 0.6)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    base += (0.02 * np.sin(xx * freq) * np.sin(yy * freq))[..., None]
+    # Blossoms: petal ring + contrasting center, random small sizes.
+    for _ in range(rng.randint(60, 140)):
+        cx, cy = rng.uniform(0, w), rng.uniform(0, h)
+        r = rng.uniform(4, 12)
+        petal = np.array([rng.uniform(0.5, 0.8), rng.uniform(0.1, 0.3),
+                          rng.uniform(0.1, 0.3)], np.float32)
+        center = np.array([rng.uniform(0.15, 0.35), rng.uniform(0.35, 0.5),
+                           rng.uniform(0.1, 0.25)], np.float32)
+        for px, col in ((r, petal), (r * 0.45, center)):
+            cv2.circle(base, (int(cx), int(cy)), max(1, int(px)),
+                       (float(col[0]), float(col[1]), float(col[2])), -1)
+    # Leaves: small green ellipses.
+    for _ in range(rng.randint(40, 90)):
+        cx, cy = rng.uniform(0, w), rng.uniform(0, h)
+        cv2.ellipse(base, (int(cx), int(cy)),
+                    (rng.randint(3, 7), rng.randint(6, 12)),
+                    rng.uniform(0, 180), 0, 360,
+                    (0.25, rng.uniform(0.4, 0.55), 0.25), -1)
+    base += rng.uniform(-0.012, 0.012)
+    return np.clip(base, 0.02, 1.0)
+
+
+def _stripe_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """T24 striped ticking/tablecloth fabric (AGN 1917 class)."""
+    tone = rng.uniform(0.55, 0.8)
+    base = np.zeros((h, w, 3), np.float32)
+    base[:, :] = (tone, tone * 0.98, tone * 0.95)
+    period = rng.randint(18, 46)
+    stripe_w = rng.randint(3, 8)
+    yy, xx = np.mgrid[0:h, 0:w]
+    vert = rng.random() < 0.5
+    coord = xx if vert else yy
+    dark = (coord % period) < stripe_w
+    col = rng.uniform(0.35, 0.6)
+    base[dark] *= col
+    # Cross-thread weave + slight wrinkle shading.
+    yyf, xxf = yy.astype(np.float32), xx.astype(np.float32)
+    base += (0.025 * np.sin(xxf * 0.5) * np.sin(yyf * 0.5))[..., None]
+    wr = np.sin(xxf * 0.01 + rng.uniform(0, 6.0)) * rng.uniform(0.02, 0.06)
+    base += wr[..., None]
+    base += rng.uniform(-0.012, 0.012)
+    return np.clip(base, 0.02, 1.0)
+
+
+def _fabric_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """T24 heavy linen/canvas weave with wrinkles (fabric close-ups)."""
+    tone = rng.uniform(0.35, 0.65)
+    warm = rng.uniform(-0.04, 0.06)
+    base = np.zeros((h, w, 3), np.float32)
+    base[:, :] = (tone + warm, tone, tone - warm * 0.5)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    thread = 0.05 * np.sin(xx * 0.9) * np.sin(yy * 0.9)
+    thread += 0.03 * np.sin(xx * 0.23 + 1.0) * np.sin(yy * 0.31)
+    base += thread[..., None]
+    # Wrinkle folds: a few soft dark diagonal bands.
+    for _ in range(rng.randint(2, 5)):
+        x0, y0 = rng.uniform(0, w), rng.uniform(0, h)
+        ang = rng.uniform(0, math.pi)
+        dist = np.abs((xx - x0) * math.sin(ang) - (yy - y0) * math.cos(ang))
+        band = np.exp(-(dist / rng.uniform(15, 45)) ** 2)
+        base *= (1.0 - band * rng.uniform(0.05, 0.16))[..., None]
+    base += rng.uniform(-0.015, 0.015)
+    return np.clip(base, 0.02, 1.0)
+
+
+def _patterned_bg(rng: random.Random, w: int, h: int) -> np.ndarray:
+    """T24 dispatcher: textured/fabric/patterned backgrounds.
+
+    The v4 target domain (AGN 1917 87/93/96/97 class, AGN 1919): pages
+    on checks, florals, stripes, heavy fabric — not just wood/desk."""
+    return rng.choice([_check_bg, _floral_bg, _stripe_bg, _fabric_bg,
+                        _check_bg, _floral_bg])(rng, w, h)
+
+
 def _procedural_paper(rng: random.Random, w: int, h: int) -> np.ndarray:
     paper = rng.uniform(0.82, 0.95)
     img = np.zeros((h, w, 3), np.float32)
@@ -270,7 +383,8 @@ def make_scene(rng: random.Random, bank: PageTextureBank | None,
     else:
         kind = rng.choice(["single", "single", "spread", "spread", "stack",
                            "handheld", "framefill", "framefill"])
-    bg_fn = rng.choice([_wood_bg, _desk_bg, _cloth_bg, _desk_bg])
+    bg_fn = rng.choice([_wood_bg, _desk_bg, _cloth_bg, _desk_bg,
+                        _patterned_bg, _patterned_bg])
     scene = bg_fn(rng, w, h).astype(np.float32)
 
     def pick_tex(pw: int, ph: int) -> np.ndarray:
@@ -286,7 +400,10 @@ def make_scene(rng: random.Random, bank: PageTextureBank | None,
         # Page spans the frame (weak border edges, light backgrounds):
         # the DSC05212 failure mode (frame-filling sheet the model cuts).
         # Light-desk bias: the failure case is a pale sheet on pale marble.
-        bg_fn = rng.choice([_desk_bg, _cloth_bg, _marble_bg, _marble_bg])
+        # T24: frame-filling sheets on pale marble AND on fabric/patterned
+        # cloth (the AGN 1917/1919 failure class: v3 conf 0.03-0.43).
+        bg_fn = rng.choice([_desk_bg, _cloth_bg, _marble_bg, _marble_bg,
+                            _patterned_bg, _patterned_bg])
         scene = bg_fn(rng, w, h).astype(np.float32)
         pw, ph = rng.randint(420, 560), rng.randint(560, 640)
         tex = pick_tex(pw, ph)

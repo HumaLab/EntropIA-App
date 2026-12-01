@@ -59,38 +59,41 @@ class RealSet(torch.utils.data.Dataset):
         self.ids = list(ids)
         self.by_id = by_id
         self.sigma = sigma
+        # T24: real targets are FIXED (same photos every epoch), so
+        # precompute once (~160 ms/photo for the mask polygon loop).
+        # Same samples and losses as before, no recipe change.
+        self.items: list[dict] = []
+        for pid in self.ids:
+            p = by_id[pid]
+            with Image.open(p["png"]) as im:
+                im = im.convert("RGB")
+                x, lb, _ = pil_letterbox_256(im)
+            corners_src = np.array(p["corners"], np.float64)
+            c256 = np.clip(lb.forward(corners_src), 0.0, 255.0).astype(np.float32)
+            hm = generate_corner_heatmaps_64(c256, self.sigma)
+            mk = generate_mask_target_64(c256).astype(np.float32)
+            self.items.append({"x": x, "corner": torch.from_numpy(hm),
+                               "mask": torch.from_numpy(mk).unsqueeze(0), "pid": pid,
+                               "corners_src": corners_src, "w": p["w"], "h": p["h"],
+                               "lb": lb})
+        print(f"real precomputed: {len(self.items)} photos", flush=True)
 
     def __len__(self) -> int:
-        return len(self.ids)
+        return len(self.items)
 
     def __getitem__(self, i: int) -> dict:
-        pid = self.ids[int(i)]
-        p = self.by_id[pid]
-        with Image.open(p["png"]) as im:
-            im = im.convert("RGB")
-            x, lb, _ = pil_letterbox_256(im)
-        corners_src = np.array(p["corners"], np.float64)
-        c256 = np.clip(lb.forward(corners_src), 0.0, 255.0).astype(np.float32)
-        hm = generate_corner_heatmaps_64(c256, self.sigma)
-        mk = generate_mask_target_64(c256).astype(np.float32)
-        return {"x": x, "corner": torch.from_numpy(hm),
-                "mask": torch.from_numpy(mk).unsqueeze(0), "pid": pid,
-                "corners_src": corners_src, "w": p["w"], "h": p["h"], "lb": lb}
+        return self.items[int(i)]
 
 
 class RealSetWithCache(RealSet):
     """RealSet + cached teacher logits (no ORT call at train time)."""
     def __init__(self, ids, by_id, cache: dict, sigma: float = 2.0):
         super().__init__(ids, by_id, sigma)
-        self.cache = cache
-
-    def __getitem__(self, i: int) -> dict:
-        d = super().__getitem__(i)
-        t = self.cache[d["pid"]]
-        d["tcorner"] = t["corner"]
-        d["tmask"] = t["mask"]
-        d["cached"] = True
-        return d
+        for d in self.items:
+            t = cache[d["pid"]]
+            d["tcorner"] = t["corner"]
+            d["tmask"] = t["mask"]
+            d["cached"] = True
 
 
 class SynthSet(torch.utils.data.Dataset):
@@ -133,11 +136,11 @@ def collate(batch: list[dict]) -> dict:
 
 
 class Teacher:
-    def __init__(self):
+    def __init__(self, onnx_path: Path | str | None = None):
         import onnxruntime as ort
         so = ort.SessionOptions()
         so.log_severity_level = 3
-        self.sess = ort.InferenceSession(str(TEACHER_PATH), so,
+        self.sess = ort.InferenceSession(str(onnx_path or TEACHER_PATH), so,
                                          providers=["CPUExecutionProvider"])
 
     def logits(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -191,8 +194,14 @@ def main() -> int:
     ap.add_argument("--out", type=str, default="")
     ap.add_argument("--resume", action="store_true",
                     help="resume from out/checkpoints/last.pt (model+optimizer+epoch)")
+    ap.add_argument("--workers", type=int, default=8,
+                    help="T24: dataloader workers (synth scenes ~130 ms each)")
     ap.add_argument("--teacher-cache", type=str, default="",
                     help="runs/teacher_cache.pt with cached ORT logits for real photos")
+    ap.add_argument("--init-from", type=str, default="",
+                    help="T24: init weights from a torch checkpoint (fine-tune "
+                    "from v3 release_v3/weights.pt); falls back to ImageNet "
+                    "backbone init when empty")
     ap.add_argument("--all-data", action="store_true",
                     help="train on ALL photos (release model); validates on train")
     args = ap.parse_args()
@@ -235,13 +244,21 @@ def main() -> int:
     # Backbone from public ImageNet weights (torchvision) for convergence.
     import torchvision
     model = DocQuadNet256(backbone="large", fpn_channels=96)
-    try:
-        ref = torchvision.models.mobilenet_v3_large(
-            weights=torchvision.models.MobileNet_V3_Large_Weights.IMAGENET1K_V1)
-        model.backbone_features.load_state_dict(ref.features.state_dict(), strict=False)
-        print("backbone: ImageNet init", flush=True)
-    except Exception as e:
-        print(f"backbone: random init ({e})", flush=True)
+    backbone_from_imagenet = True
+    if args.init_from:
+        obj0 = torch.load(str(Path(args.init_from)), map_location="cpu")
+        model.load_state_dict(obj0["model_state"]
+                              if "model_state" in obj0 else obj0, strict=True)
+        print(f"init: weights from {args.init_from}", flush=True)
+        backbone_from_imagenet = False
+    if backbone_from_imagenet:
+        try:
+            ref = torchvision.models.mobilenet_v3_large(
+                weights=torchvision.models.MobileNet_V3_Large_Weights.IMAGENET1K_V1)
+            model.backbone_features.load_state_dict(ref.features.state_dict(), strict=False)
+            print("backbone: ImageNet init", flush=True)
+        except Exception as e:
+            print(f"backbone: random init ({e})", flush=True)
     model = model.to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
 
@@ -288,7 +305,7 @@ def main() -> int:
             real_rep = torch.utils.data.ConcatDataset([real_ds] * args.real_repeat)
             mixed = torch.utils.data.ConcatDataset([real_rep, synth_ds])
             loader = torch.utils.data.DataLoader(mixed, batch_size=args.batch, shuffle=True,
-                                                 num_workers=4, collate_fn=collate,
+                                                 num_workers=args.workers, collate_fn=collate,
                                                  generator=gen)
             s_cor = s_msk = s_dis = s_tot = 0.0
             nb = 0

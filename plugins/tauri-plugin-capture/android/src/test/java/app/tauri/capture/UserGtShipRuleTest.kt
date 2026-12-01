@@ -144,4 +144,250 @@ class UserGtShipRuleTest {
     File(outPath).writeText(sb.toString())
     println("T19Probe: wrote $n photos to $outPath")
   }
+
+  /** T24 S5-S8: v4 ship-rule probe. Same production path as [probe] (real
+   * AutoCorrect with the shipped per-model presets), but over the 219
+   * user photos (data_v4 folds) + AGN 1919 final: v3_ship baseline vs the
+   * v4 candidate (held-out per-fold weights, v4final on AGN 1919 which no
+   * fold ever trained on) with the candidate table from [v4TableFromEnv]
+   * (default = the shipped v3 values; the calibrated proposal travels in
+   * T24_V4_TABLE because app code is frozen). Env: T24_V4_OUT (required),
+   * T24_V4_SETS, T24_V4_LIMIT, T24_V4_RUNS, T24_FOLDS_DIR, T24_V4_TABLE. */
+  @Test
+  fun probeV4() {
+    val outPath = System.getenv("T24_V4_OUT") ?: ""
+    Assume.assumeTrue("T24_V4_OUT unset", outPath.isNotBlank())
+    val limit = (System.getenv("T24_V4_LIMIT") ?: "0").toInt()
+    val root = File("/tmp/entropia-ml/user_gt")
+    val runs = File(System.getenv("T24_V4_RUNS")
+      ?: "/tmp/entropia-ml/docquad-train/runs")
+    val foldsDir = File(System.getenv("T24_FOLDS_DIR")
+      ?: "/tmp/entropia-ml/docquad-train/data_v4")
+    val v3file = File("/tmp/entropia-ml/models_v3/docquadnet-256/docquadnet256-entropia-v3.onnx")
+    val legacyFile = File("/tmp/entropia-ml/models/docquadnet-256/docquadnet256_trained_opset17.ort")
+    val v3sha = sha(v3file)
+    check(v3sha == "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7") { "v3 sha $v3sha" }
+    val foldOf = HashMap<String, Int>()
+    for (i in 0..4) {
+      val t = File(foldsDir, "fold$i.json").readText()
+      Regex("\"((?:agn1915:|agn:|cap:|1917:|1918:))([^\"]+)\"").findAll(t).forEach {
+        val set = when (it.groupValues[1]) {
+          "agn:" -> "agn1912_eval"
+          "cap:" -> "capturas_eval"
+          "agn1915:" -> "agn1915_eval"
+          "1917:" -> "agn1917_eval"
+          else -> "agn1918_eval"
+        }
+        foldOf["$set:${it.groupValues[2]}"] = i
+      }
+    }
+    check(foldOf.size == 219) { "folds ${foldOf.size}" }
+    val v4det = (0..4).map { i ->
+      val f = File(runs, "v4fold$i/docquad.onnx")
+      DocQuadDetector(f, "docquadnet-256-v4fold$i", "t24v4", sha(f))
+    }
+    val v4finFile = File(runs, "v4final/docquad.onnx")
+    val v4fin = DocQuadDetector(v4finFile, "docquadnet-256-v4final", "t24v4", sha(v4finFile))
+    val v3det = DocQuadDetector(v3file, "docquadnet-256", "3af429a", v3sha)
+    val legDet = DocQuadDetector(legacyFile, "docquadnet-256-legacy", "a72a7cf", sha(legacyFile))
+    val v4table = v4TableFromEnv()
+    val sb = StringBuilder()
+    var n = 0
+    for (set in (System.getenv("T24_V4_SETS")
+      ?: "agn1912_eval,capturas_eval,agn1915_eval,agn1917_eval,agn1918_eval,agn1919_eval").split(",")) {
+      val imgs = File(root, "$set/images").listFiles { f -> f.name.endsWith(".png") }!!.sortedBy { it.name }
+      for (png in imgs) {
+        val id = png.nameWithoutExtension
+        val sc = File(png.parentFile, "$id.json").readText()
+        val flags = sc.substringAfter("\"flags\"").substringBefore("]")
+        if (flags.contains("no_corner_gt") || flags.contains("orientation-only") || flags.contains("non-document")) continue
+        val type = Regex("type:(\\w+)").find(flags)?.groupValues?.get(1) ?: continue
+        if (limit > 0 && n >= limit) continue
+        n++
+        val gid = "$set:$id"
+        val fold = foldOf[gid]
+        val v4m: DocQuadDetector = if (set == "agn1919_eval") v4fin else v4det[fold ?: error("no fold for $gid")]
+        val det = dec(png, AutoCorrect.MEASURE_LONG_EDGE)
+        val ref = dec(png, AutoCorrect.REFINE_LONG_EDGE)
+        val cfgs = listOf(
+          Pair("v3_ship", Cached(v3det)),
+          Pair("legacy", Cached(legDet)),
+          Pair("v4", Cached(v4m))
+        )
+        for ((cfg, model) in cfgs) {
+          for (level in 1..5) {
+            val policy = when (cfg) {
+              "v3_ship" -> AutoCorrect.CropPolicy.fromLevel(level, "3af429a")
+              "legacy" -> AutoCorrect.CropPolicy.fromLevel(level, "a72a7cf")
+              else -> v4table[level - 1]
+            }
+            val r = AutoCorrect.correct(det.px, det.w, det.h, null, ref.px, ref.w, ref.h, null, model, policy)
+            val q = r.quad
+            val qs = if (q == null) "null" else q.joinToString(",", "[", "]") { p ->
+              "[${fmt(p.x * (det.w - 1) * det.stride)},${fmt(p.y * (det.h - 1) * det.stride)}]"
+            }
+            sb.append("{\"cfg\":\"$cfg\",\"gid\":\"$gid\",\"set\":\"$set\",\"type\":\"$type\",\"level\":$level,")
+              .append("\"fold\":${fold ?: -1},\"src\":\"${r.cornerSource}\",\"outset\":${r.cornerOutsetPct},")
+              .append("\"mconf\":${r.cornerModelConfidence},\"iou\":${r.cornerAgreementIoU ?: "null"},\"quad\":$qs}\n")
+          }
+        }
+        println("T24Probe: $n $gid")
+      }
+    }
+    File(outPath).writeText(sb.toString())
+    println("T24Probe: wrote $n photos to $outPath")
+  }
+
+  /** T24 default candidate table: the shipped v3 values. A recalibrated
+   * proposal travels in T24_V4_TABLE (35 comma doubles, "null" for absent
+   * optionals, row-major 5 levels x 7 params) because app code is frozen. */
+  private fun v4TableFromEnv(): List<AutoCorrect.CropPolicy> {
+    val raw = (System.getenv("T24_V4_TABLE") ?: "").trim()
+    if (raw.isEmpty()) return listOf(
+      AutoCorrect.CropPolicy(0.80, 0.40, null, null, 1.25, 2.4, null),
+      AutoCorrect.CropPolicy(0.80, 0.40, 0.93, 0.45, 1.25, 2.4, 0.45),
+      AutoCorrect.CropPolicy(0.80, 0.40, 0.90, 0.45, 1.25, 2.4, 0.45),
+      AutoCorrect.CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, 1.5, 0.45),
+      AutoCorrect.CropPolicy(0.80, 0.40, 0.88, 0.45, 1.25, 0.5, 0.45)
+    )
+    val t = raw.split(",").map { it.trim() }
+    require(t.size == 35) { "T24_V4_TABLE needs 35 values" }
+    fun opt(s: String): Double? = if (s == "null") null else s.toDouble()
+    return (0 until 5).map { lv ->
+      val o = lv * 7
+      AutoCorrect.CropPolicy(t[o].toDouble(), t[o + 1].toDouble(), opt(t[o + 2]), opt(t[o + 3]),
+        t[o + 4].toDouble(), t[o + 5].toDouble(), opt(t[o + 6]))
+    }
+  }
+
+  /** Label key (anotar) -> user_gt gid for the T24 orientation labels. */
+  private fun oriGidOf(key: String): String? {
+    val id = key.substringAfter(":", key)
+    if (id == key) return null
+    val set = when {
+      key.startsWith("agn:") -> "agn1912_eval"
+      key.startsWith("cap:") -> "capturas_eval"
+      key.startsWith("agn1915:") -> "agn1915_eval"
+      key.startsWith("agn1917:") -> "agn1917_eval"
+      key.startsWith("agn1918:") -> "agn1918_eval"
+      key.startsWith("agn1919:") -> "agn1919_eval"
+      else -> return null
+    }
+    return "$set:$id"
+  }
+
+  /** T24 S5-S6: production orientation policy probe (0.1.12: agreement +
+   * DQ-crop scope + neural-alone >= 0.85) with the shipped orientation
+   * weights vs the held-out fine-tuned ones, in the real [AutoCorrect]
+   * path (corner setup from T24_ORI_CORNER: v3 production or the v4
+   * candidate). Expected rotation = rot_warped from T24_ORI_LABELS
+   * (rotation to apply to the warped page). Levels from T24_ORI_LEVELS
+   * (default "3,5"). Env: T24_ORI_OUT (required), T24_ORI_SETS,
+   * T24_ORI_LIMIT, T24_ORI_CURRENT, T24_ORI_RUNS, T24_ORI_CORNER,
+   * T24_FOLDS_DIR, T24_V4_RUNS, T24_V4_TABLE. */
+  @Test
+  fun orientationProbe() {
+    val outPath = System.getenv("T24_ORI_OUT") ?: ""
+    Assume.assumeTrue("T24_ORI_OUT unset", outPath.isNotBlank())
+    val limit = (System.getenv("T24_ORI_LIMIT") ?: "0").toInt()
+    val levels = (System.getenv("T24_ORI_LEVELS") ?: "3,5").split(",")
+      .map { it.trim().toInt() }.filter { it in 1..5 }
+    require(levels.isNotEmpty()) { "T24_ORI_LEVELS empty" }
+    val root = File("/tmp/entropia-ml/user_gt")
+    val labelsText = File(System.getenv("T24_ORI_LABELS")
+      ?: "/tmp/entropia-ml/orient-train/labels_warped.json").readText()
+    val expected = HashMap<String, Int>()
+    Regex("\"([^\"]+)\":\\s*\\{[^}]*?\"rot_warped\":\\s*(\\d+)")
+      .findAll(labelsText).forEach {
+        val gid = oriGidOf(it.groupValues[1]) ?: return@forEach
+        expected[gid] = it.groupValues[2].toInt()
+      }
+    check(expected.size == 249) { "labels ${expected.size}" }
+    val foldsDir = File(System.getenv("T24_FOLDS_DIR")
+      ?: "/tmp/entropia-ml/docquad-train/data_v4")
+    val foldOf = HashMap<String, Int>()
+    for (i in 0..4) {
+      val t = File(foldsDir, "fold$i.json").readText()
+      Regex("\"((?:agn1915:|agn:|cap:|1917:|1918:))([^\"]+)\"").findAll(t).forEach {
+        val set = when (it.groupValues[1]) {
+          "agn:" -> "agn1912_eval"
+          "cap:" -> "capturas_eval"
+          "agn1915:" -> "agn1915_eval"
+          "1917:" -> "agn1917_eval"
+          else -> "agn1918_eval"
+        }
+        foldOf["$set:${it.groupValues[2]}"] = i
+      }
+    }
+    val cornerMode = (System.getenv("T24_ORI_CORNER") ?: "v3").trim()
+    val runs = File(System.getenv("T24_V4_RUNS")
+      ?: "/tmp/entropia-ml/docquad-train/runs")
+    val v3file = File("/tmp/entropia-ml/models_v3/docquadnet-256/docquadnet256-entropia-v3.onnx")
+    val v3sha = sha(v3file)
+    check(v3sha == "ec003f57e1e39866041e08e97dbacc9e8104a43f897e135022b01829ab6bf4c7") { "v3 sha $v3sha" }
+    val v3det = DocQuadDetector(v3file, "docquadnet-256", "3af429a", v3sha)
+    val v4det = (0..4).map { i ->
+      val f = File(runs, "v4fold$i/docquad.onnx")
+      DocQuadDetector(f, "docquadnet-256-v4fold$i", "t24v4", sha(f))
+    }
+    val v4finFile = File(runs, "v4final/docquad.onnx")
+    val v4fin = DocQuadDetector(v4finFile, "docquadnet-256-v4final", "t24v4", sha(v4finFile))
+    val v4table = v4TableFromEnv()
+    val curFile = File(System.getenv("T24_ORI_CURRENT")
+      ?: "/tmp/entropia-ml/models/pp-lcnet-doc-ori/inference.onnx")
+    val curSha = sha(curFile)
+    val curOri = app.tauri.capture.ml.DocOrientationClassifier(
+      curFile, "pp-lcnet-doc-ori", "7330ab7", curSha)
+    val oriRuns = File(System.getenv("T24_ORI_RUNS") ?: "/tmp/entropia-ml/orient-train")
+    val candOri = (0..4).map { i ->
+      val f = File(oriRuns, "ori_fold$i/model.onnx")
+      app.tauri.capture.ml.DocOrientationClassifier(f, "pp-lcnet-doc-ori-fold$i", "t24ori", sha(f))
+    }
+    val finOriFile = File(oriRuns, "ori_final/model.onnx")
+    val finOri = app.tauri.capture.ml.DocOrientationClassifier(
+      finOriFile, "pp-lcnet-doc-ori-final", "t24ori", sha(finOriFile))
+    val sb = StringBuilder()
+    var n = 0
+    for (set in (System.getenv("T24_ORI_SETS")
+      ?: "agn1912_eval,capturas_eval,agn1915_eval,agn1917_eval,agn1918_eval,agn1919_eval").split(",")) {
+      val imgs = File(root, "$set/images").listFiles { f -> f.name.endsWith(".png") }!!.sortedBy { it.name }
+      for (png in imgs) {
+        val id = png.nameWithoutExtension
+        val gid = "$set:$id"
+        val exp = expected[gid] ?: continue
+        val sc = File(png.parentFile, "$id.json").readText()
+        val flags = sc.substringAfter("\"flags\"").substringBefore("]")
+        if (flags.contains("no_corner_gt") || flags.contains("orientation-only") || flags.contains("non-document")) continue
+        val type = Regex("type:(\\w+)").find(flags)?.groupValues?.get(1) ?: continue
+        if (limit > 0 && n >= limit) continue
+        n++
+        val fold = foldOf[gid]
+        val det = dec(png, AutoCorrect.MEASURE_LONG_EDGE)
+        val ref = dec(png, AutoCorrect.REFINE_LONG_EDGE)
+        val cornerM: AutoCorrect.CornerModel = if (cornerMode == "v4") {
+          if (set == "agn1919_eval") v4fin else v4det[fold ?: error("no fold for $gid")]
+        } else {
+          v3det
+        }
+        val candM: app.tauri.capture.ml.DocOrientationClassifier =
+          if (set == "agn1919_eval") finOri else candOri[fold ?: error("no fold for $gid")]
+        for (level in levels) {
+          val policy = if (cornerMode == "v4") v4table[level - 1]
+            else AutoCorrect.CropPolicy.fromLevel(level, "3af429a")
+          for ((cfg, om) in listOf(Pair("current", curOri), Pair("candidate", candM))) {
+            val cm = Cached(cornerM)
+            val r = AutoCorrect.correct(det.px, det.w, det.h, null, ref.px, ref.w, ref.h, om, cm, policy)
+            sb.append("{\"cfg\":\"$cfg\",\"gid\":\"$gid\",\"set\":\"$set\",\"type\":\"$type\",\"level\":$level,")
+              .append("\"fold\":${fold ?: -1},\"expected\":$exp,\"rotation\":${r.rotationDegrees},")
+              .append("\"scope\":\"${r.orientationScope ?: "-"}\",\"source\":\"${r.orientationSource}\",")
+              .append("\"prob\":${r.orientationProbability},\"neural\":${r.orientationNeuralRotation ?: "null"},")
+              .append("\"nprob\":${r.orientationNeuralProbability ?: "null"}}\n")
+          }
+        }
+        println("T24Ori: $n $gid")
+      }
+    }
+    File(outPath).writeText(sb.toString())
+    println("T24Ori: wrote $n photos to $outPath")
+  }
 }
