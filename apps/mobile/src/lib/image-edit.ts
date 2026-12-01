@@ -271,6 +271,151 @@ export function estimateAspect(
 }
 
 /**
+ * T26 S5/S6: relative tolerance between the projective aspect
+ * (`estimateAspect`) and the stable edge aspect (`quadAspectEdge`)
+ * beyond which the projective estimate is discarded for the edge
+ * fallback — unless it snaps to standard paper (then it stays).
+ * Measured on the 249 user-annotated photos: 12 quads disagree beyond
+ * 10 %, every one warp-verified improving-or-neutral under the guard
+ * (4 clear projective failures fixed, 3 snapping projectives kept);
+ * the AGN 1921 distortion class disagrees by 10-63 % (49 % for the
+ * device-00286 class, 46 % for the 00299 model-quad variant).
+ * Mirrors `EditMath.ASPECT_DISAGREE_TOL` exactly.
+ */
+export const ASPECT_DISAGREE_TOL = 0.1;
+
+/** Provenance paths for `AspectDecision.path` (mirrors `EditMath`). */
+export const ASPECT_PATH_PROJECTIVE = "projective";
+export const ASPECT_PATH_EDGE_NULL = "edge-null";
+export const ASPECT_PATH_EDGE_DISAGREEMENT = "edge-disagreement";
+export const ASPECT_PATH_NONE = "none";
+
+export type AspectPath =
+  | "projective"
+  | "edge-null"
+  | "edge-disagreement"
+  | "none";
+
+export interface AspectDecision {
+  projective: number | null;
+  edge: number | null;
+  path: AspectPath;
+}
+
+/**
+ * T26 S5/S6: edge-length ratio rail for quad acceptance. The 249 user
+ * quads peak at 2.67; 4.0 fires on nothing real (S6: only the truly
+ * degenerate abstains). Pixel-space (imageW/H), since normalized
+ * space distorts the ratio on non-square frames. Mirrors
+ * `EditMath.MAX_QUAD_EDGE_RATIO` exactly.
+ */
+export const MAX_QUAD_EDGE_RATIO = 4.0;
+
+/**
+ * T26 S5/S6: mean opposite-edge aspect (top+bottom over left+right),
+ * the stable estimator the guard falls back to. Always defined for a
+ * geometrically valid quad (unlike the projective estimate, null on
+ * 42 % of the user quads); validated as the output-aspect ruler on
+ * the user sets (by-type medians match physical paper in frame
+ * orientation). Null on bad input, tiny edges or a ratio outside
+ * [0.2, 5] (same domain as `estimateAspect`). Mirrors
+ * `EditMath.quadAspectEdge` exactly.
+ */
+export function quadAspectEdge(
+  quad: Point[],
+  imageW: number,
+  imageH: number,
+): number | null {
+  try {
+    if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) return null;
+    const top = edgePx(quad[0], quad[1], imageW, imageH);
+    const bot = edgePx(quad[2], quad[3], imageW, imageH);
+    const left = edgePx(quad[0], quad[3], imageW, imageH);
+    const right = edgePx(quad[1], quad[2], imageW, imageH);
+    if (![top, bot, left, right].every((v) => Number.isFinite(v))) return null;
+    const meanW = 0.5 * (top + bot);
+    const meanH = 0.5 * (left + right);
+    if (!Number.isFinite(meanW) || !Number.isFinite(meanH) || meanW < 1 || meanH < 1) {
+      return null;
+    }
+    const ratio = meanW / meanH;
+    if (!Number.isFinite(ratio) || ratio < 0.2 || ratio > 5) return null;
+    return ratio;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * T26 S5/S6: which aspect estimate wins for `quadTargetSize`. Both
+ * estimators are computed (`estimateAspect` with `focalPx`, plus the
+ * stable `quadAspectEdge`); a null projective estimate keeps the
+ * legacy max-edge fallback (`edge-null`). When both are defined but
+ * disagree beyond `ASPECT_DISAGREE_TOL`, the projective estimate is
+ * discarded — unless it snaps to standard paper within ±4 % (then it
+ * stays): a snapping estimate is physical evidence the edge mean
+ * cannot overrule. (An orientation flip across 1.0 is NOT its own
+ * rule: measured on the 249 user quads + 862 applied v4 quads,
+ * sub-tolerance flips fire only on already-bad quads and the fallback
+ * lands on the wrong side of 1.0 there; above-tolerance flips are
+ * already caught by the disagreement gate.) The output size is
+ * therefore ALWAYS either today's projective size or today's
+ * null-estimate fallback size, never a novel third value (S6: the
+ * guard can only replace a self-contradicting estimate with the
+ * existing fallback). Mirrors `EditMath.quadAspectDecision` exactly.
+ */
+export function quadAspectDecision(
+  quad: Point[],
+  imageW: number,
+  imageH: number,
+  focalPx?: number | null,
+): AspectDecision {
+  const edge = quadAspectEdge(quad, imageW, imageH);
+  const projective = estimateAspect(quad, imageW, imageH, focalPx);
+  if (projective === null) return { projective: null, edge, path: "edge-null" };
+  if (edge === null) return { projective, edge: null, path: "projective" };
+  if (Math.abs(projective - edge) / edge <= ASPECT_DISAGREE_TOL) {
+    return { projective, edge, path: "projective" };
+  }
+  // Paper arbitration: a snapping projective estimate carries
+  // physical evidence, so it keeps today's output.
+  if (snapAspect(projective) !== projective) {
+    return { projective, edge, path: "projective" };
+  }
+  return { projective, edge, path: "edge-disagreement" };
+}
+
+/**
+ * T26 S6: true when the quad geometry is degenerate (one side
+ * dwarfing another beyond anything in the 249 user quads). Extreme
+ * corner angles and self-near-collinearity are already gated by
+ * `isValidQuad` + convexity + the 30–150° sanity check; the gap was
+ * the edge-length ratio. Mirrors `EditMath.isDegenerateQuad` exactly.
+ */
+export function isDegenerateQuad(
+  quad: Point[],
+  imageW: number,
+  imageH: number,
+): boolean {
+  try {
+    if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) return true;
+    const edges = [
+      edgePx(quad[0], quad[1], imageW, imageH),
+      edgePx(quad[2], quad[3], imageW, imageH),
+      edgePx(quad[0], quad[3], imageW, imageH),
+      edgePx(quad[1], quad[2], imageW, imageH),
+    ];
+    if (!edges.every((v) => Number.isFinite(v))) return true;
+    const shortest = Math.min(...edges);
+    const longest = Math.max(...edges);
+    if (!(shortest > 0)) return true;
+    return longest / shortest > MAX_QUAD_EDGE_RATIO;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * R9c S9a: true when the quad is the whole frame within
  * `IDENTITY_MARGIN`. A full-frame quad carries no sheet information (the
  * perspective fix is the identity), so `quadTargetSize` skips the paper
@@ -326,7 +471,12 @@ export function snapAspect(aspect: number): number {
  * projective aspect; a null estimate falls back to the legacy max-edge
  * size. Never exceeds `maxPixels`. The estimate carries the orientation:
  * aspect ≥ 1 → landscape, aspect < 1 → portrait.
- * Mirrors `EditMath.quadTargetSize` exactly.
+ *
+ * T26 S5/S6: `guardAspect` enables the aspect guard
+ * (`quadAspectDecision`). The guard applies only to model-path quads
+ * (the AutoCorrect page path passes `cornerSource != "none"`, the
+ * editor autosave passes its flag); classic and manual quads keep the
+ * legacy sizing (false). Mirrors `EditMath.quadTargetSize` exactly.
  */
 export function quadTargetSize(
   quad: Point[],
@@ -334,6 +484,7 @@ export function quadTargetSize(
   imageH: number,
   focalPx?: number | null,
   maxPixels: number = MAX_PIXELS,
+  guardAspect: boolean = true,
 ): { width: number; height: number } {
   try {
     if (quad.length !== 4 || !(imageW > 0) || !(imageH > 0)) {
@@ -348,7 +499,19 @@ export function quadTargetSize(
     }
     const longPx = Math.max(top, bot, left, right);
     if (!Number.isFinite(longPx) || longPx < 1) return { width: 1, height: 1 };
-    const estimated = estimateAspect(quad, imageW, imageH, focalPx);
+    // T26 S5/S6: the aspect guard decides which estimate wins — on
+    // model-path quads only (`guardAspect`); classic and manual quads
+    // keep the legacy projective sizing. A "projective" decision keeps
+    // today's snapped projective size; any edge path keeps the legacy
+    // max-edge fallback size, so the output is always one of the two
+    // pre-guard outputs (S6).
+    const decision = quadAspectDecision(quad, imageW, imageH, focalPx);
+    const legacyEstimated = estimateAspect(quad, imageW, imageH, focalPx);
+    const estimated = !guardAspect
+      ? legacyEstimated
+      : decision.path === ASPECT_PATH_PROJECTIVE
+        ? decision.projective
+        : null;
     // A full-frame quad IS the frame: the fix is the identity, so no
     // paper snap (it would resize an untouched frame).
     const aspect = estimated === null ? null : isNearFullFrame(quad) ? estimated : snapAspect(estimated);

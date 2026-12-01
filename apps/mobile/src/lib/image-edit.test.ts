@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ASPECT_PATH_EDGE_DISAGREEMENT,
+  ASPECT_PATH_EDGE_NULL,
+  ASPECT_PATH_PROJECTIVE,
   clampUnit,
   estimateAspect,
   isNearFullFrame,
@@ -315,5 +318,109 @@ describe("editedFilter", () => {
     expect(editedFilter([{ role: "original", filter: "original" }])).toBe("original");
     expect(editedFilter([])).toBe("original");
     expect(editedFilter([{ role: "edited", filter: "sepia" }])).toBe("original");
+  });
+});
+
+// T26 S5/S6: aspect guard (synthetic quads only, no user photos). Mirrors
+// the JVM T26AspectGuardTest: on violent projective vs edge disagreement
+// the projective estimate is discarded for the stable edge fallback,
+// unless it snaps to standard paper. Outputs stay either today's
+// projective size or today's null-estimate fallback size.
+describe("T26 quadAspectDecision", () => {
+  // Full-res device frame (S22 lot, 3060x4080).
+  const W = 3060;
+  const H = 4080;
+  // Python-00299-like rescue quad: proj ~0.29 vs edge ~0.565 (49% off).
+  const f299 = [
+    { x: 0.2541, y: 0.1939 },
+    { x: 0.6799, y: 0.1766 },
+    { x: 0.6753, y: 0.7285 },
+    { x: 0.2709, y: 0.7452 },
+  ];
+  // JVM-00286 hull quad: proj ~1.365 vs edge ~1.376 (agree).
+  const f286 = [
+    { x: 0.0638, y: 0.2594 },
+    { x: 0.8902, y: 0.2597 },
+    { x: 0.884, y: 0.7101 },
+    { x: 0.0962, y: 0.6884 },
+  ];
+  // JVM-00298 rescue quad: projective estimate null, edge ~1.085.
+  const f298 = [
+    { x: 0.067, y: 0.2258 },
+    { x: 0.8976, y: 0.1909 },
+    { x: 0.8781, y: 0.7719 },
+    { x: 0.0743, y: 0.7753 },
+  ];
+  // Mild orientation flip (proj ~1.013 vs edge ~0.993).
+  const flipMild = [
+    { x: 0.2, y: 0.2 },
+    { x: 0.7989, y: 0.1922 },
+    { x: 0.8, y: 0.8 },
+    { x: 0.2, y: 0.8 },
+  ];
+
+  it("wild projective estimate falls back to the edge size", async () => {
+    const { quadAspectDecision } = await import("./image-edit");
+    const d = quadAspectDecision(f299, W, H, null);
+    expect(d.path).toBe(ASPECT_PATH_EDGE_DISAGREEMENT);
+    expect(quadTargetSize(f299, W, H)).toEqual({ width: 1305, height: 2252 });
+  });
+
+  it("agreement keeps the projective snapped size", async () => {
+    const { quadAspectDecision } = await import("./image-edit");
+    expect(quadAspectDecision(f286, W, H, null).path).toBe(ASPECT_PATH_PROJECTIVE);
+    expect(quadTargetSize(f286, W, H)).toEqual({ width: 2529, height: 1788 });
+  });
+
+  it("null estimate keeps the legacy max-edge fallback", async () => {
+    const { quadAspectDecision } = await import("./image-edit");
+    expect(quadAspectDecision(f298, W, H, null).path).toBe(ASPECT_PATH_EDGE_NULL);
+    expect(quadTargetSize(f298, W, H)).toEqual({ width: 2546, height: 2371 });
+  });
+
+  it("sub-tolerance flip keeps the projective size", async () => {
+    const { quadAspectDecision } = await import("./image-edit");
+    // A sub-tolerance orientation flip is NOT its own rule (measured:
+    // firing there flips already-bad quads to the wrong side of 1.0).
+    expect(quadAspectDecision(flipMild, 1000, 1000, null).path).toBe(
+      ASPECT_PATH_PROJECTIVE,
+    );
+    expect(quadTargetSize(flipMild, 1000, 1000)).toEqual({ width: 608, height: 601 });
+  });
+
+  it("snapping projective estimate survives the disagreement", async () => {
+    const { quadAspectDecision } = await import("./image-edit");
+    const tiltedA4 = [
+      { x: 0.3769475955253341, y: 0.3639262889028854 },
+      { x: 0.5996114437352287, y: 0.35846532218972293 },
+      { x: 0.6102468604828234, y: 0.6219130947237376 },
+      { x: 0.4170650851203298, y: 0.6178395374723953 },
+    ];
+    expect(quadAspectDecision(tiltedA4, 1000, 1000, null).path).toBe(
+      ASPECT_PATH_PROJECTIVE,
+    );
+    expect(quadTargetSize(tiltedA4, 1000, 1000)).toEqual({ width: 186, height: 264 });
+  });
+
+  it("guard flag off keeps the legacy wild size", async () => {
+    // F299 with the guard disabled: today's squashed sliver (the wire
+    // default for classic/manual warps keeps them byte-identical).
+    expect(quadTargetSize(f299, W, H, null, 100_000_000, false)).toEqual({
+      width: 653,
+      height: 2252,
+    });
+  });
+
+  it("edge aspect is the stable mean of opposite sides", async () => {
+    const { quadAspectEdge } = await import("./image-edit");
+    expect(quadAspectEdge(f299, W, H)).toBeCloseTo(0.5652, 3);
+    expect(quadAspectEdge(f286, W, H)).toBeCloseTo(1.376, 3);
+  });
+
+  it("degenerate rail rejects extreme edge ratios only", async () => {
+    const { isDegenerateQuad } = await import("./image-edit");
+    expect(isDegenerateQuad(rectToQuad({ x: 0.02, y: 0.39, width: 0.94, height: 0.22 }), 1000, 1000)).toBe(true);
+    expect(isDegenerateQuad(rectToQuad({ x: 0.05, y: 0.385, width: 0.9, height: 0.23 }), 1000, 1000)).toBe(false);
+    expect(isDegenerateQuad(rectToQuad({ x: 0.09, y: 0.35, width: 0.81, height: 0.3 }), 1000, 1000)).toBe(false);
   });
 });

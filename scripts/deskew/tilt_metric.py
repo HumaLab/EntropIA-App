@@ -170,8 +170,35 @@ def is_near_full_frame(quad, margin=0.03):
     return True
 
 
-def quad_target_size(quad_n, iw, ih, max_long_edge=800, max_pixels=100_000_000):
-    """Mirror AutoCorrect.warpQuad sizing (focal null). quad_n normalized."""
+ASPECT_DISAGREE_TOL = 0.10
+
+
+def quad_aspect_edge(quad, iw, ih):
+    """T26 S5/S6 mirror of EditMath.quadAspectEdge (focal null)."""
+    try:
+        xs = [p[0] - iw / 2.0 for p in quad]
+        ys = [p[1] - ih / 2.0 for p in quad]
+        top = math.hypot(xs[0] - xs[1], ys[0] - ys[1])
+        bot = math.hypot(xs[2] - xs[3], ys[2] - ys[3])
+        left = math.hypot(xs[0] - xs[3], ys[0] - ys[3])
+        right = math.hypot(xs[1] - xs[2], ys[1] - ys[2])
+        mean_w, mean_h = 0.5 * (top + bot), 0.5 * (left + right)
+        if mean_w < 1.0 or mean_h < 1.0:
+            return None
+        r = mean_w / mean_h
+        return r if 0.2 <= r <= 5.0 else None
+    except Exception:
+        return None
+
+
+def quad_target_size(quad_n, iw, ih, max_long_edge=800, max_pixels=100_000_000, guard=False):
+    """Mirror AutoCorrect.warpQuad sizing (focal null). quad_n normalized.
+
+    T26 S5/S6: guard=False keeps the legacy projective sizing (pre-fix
+    code); guard=True mirrors the fixed EditMath.quadTargetSize
+    (projective vs edge disagreement beyond ASPECT_DISAGREE_TOL with
+    paper arbitration falls back to the legacy max-edge size).
+    """
     quad = [(p[0] * iw, p[1] * ih) for p in quad_n]
     top = edge_px(quad[0][0], quad[0][1], quad[1][0], quad[1][1])
     bot = edge_px(quad[2][0], quad[2][1], quad[3][0], quad[3][1])
@@ -179,6 +206,20 @@ def quad_target_size(quad_n, iw, ih, max_long_edge=800, max_pixels=100_000_000):
     right = edge_px(quad[1][0], quad[1][1], quad[2][0], quad[2][1])
     long_px = max(top, bot, left, right)
     asp = estimate_aspect(quad, iw, ih)
+    if guard and asp is not None:
+        # T26 guarded sizing: mirror EditMath.quadAspectDecision.
+        edge = quad_aspect_edge(quad, iw, ih)
+        keep = True
+        if edge is None:
+            keep = True
+        elif abs(asp - edge) / edge <= ASPECT_DISAGREE_TOL:
+            keep = True
+        elif snap_aspect(asp) != asp:
+            keep = True
+        else:
+            keep = False
+        if not keep:
+            asp = None
     if asp is not None and not is_near_full_frame(quad_n):
         asp = snap_aspect(asp)
     else:
@@ -229,7 +270,7 @@ def rot_cw_about_center(x, y, cx, cy, deg):
     return cx + dx * c - dy * s, cy + dx * s + dy * c
 
 
-def map_gt_to_output(gt, app_quad_n, iw, ih, rotation, straighten):
+def map_gt_to_output(gt, app_quad_n, iw, ih, rotation, straighten, guard=False):
     """GT corners (px) -> app output frame. Returns list of (x, y)."""
     if app_quad_n is None:
         # No quad: output = original frame rotated by `rotation`.
@@ -239,7 +280,7 @@ def map_gt_to_output(gt, app_quad_n, iw, ih, rotation, straighten):
             cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
             out = [rot_cw_about_center(x, y, cx, cy, straighten) for (x, y) in out]
         return out, w, h
-    tw, th = quad_target_size(app_quad_n, iw, ih)
+    tw, th = quad_target_size(app_quad_n, iw, ih, guard=guard)
     src_px = []
     for (nx, ny) in app_quad_n:
         src_px += [nx * (iw - 1), ny * (ih - 1)]

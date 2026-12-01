@@ -382,6 +382,137 @@ object EditMath {
     quadTargetSize(quad, imageW, imageH, null, ImageEdit.MAX_PIXELS)
 
   /**
+   * T26 S5/S6: relative tolerance between the projective aspect
+   * ([estimateAspect]) and the stable edge aspect ([quadAspectEdge])
+   * beyond which the projective estimate is discarded for the edge
+   * fallback — unless it snaps to standard paper (then it stays).
+   * Measured on the 249 user-annotated photos: 12 quads disagree beyond
+   * 10 %, every one warp-verified improving-or-neutral under the guard
+   * (4 clear projective failures fixed, 3 snapping projectives kept);
+   * the AGN 1921 distortion class disagrees by 10-63 % (49 % for the
+   * device-00286 class, 46 % for the 00299 model-quad variant).
+   */
+  const val ASPECT_DISAGREE_TOL = 0.10
+
+  /** Provenance paths for [AspectDecision.path]. */
+  const val ASPECT_PATH_PROJECTIVE = "projective"
+  const val ASPECT_PATH_EDGE_NULL = "edge-null"
+  const val ASPECT_PATH_EDGE_DISAGREEMENT = "edge-disagreement"
+  const val ASPECT_PATH_NONE = "none"
+
+  /**
+   * T26 S5/S6: edge-length ratio rail for quad acceptance. The 249 user
+   * quads peak at 2.67; 4.0 fires on nothing real (S6: only the truly
+   * degenerate abstains). Pixel-space (imageW/H), since normalized
+   * space distorts the ratio on non-square frames.
+   */
+  const val MAX_QUAD_EDGE_RATIO = 4.0
+
+  /**
+   * T26 S5/S6: which aspect estimate wins for [quadTargetSize]: the
+   * projective estimate and the stable edge estimate side by side,
+   * plus the winning path. Mirrors `AspectDecision` in `image-edit.ts`.
+   */
+  data class AspectDecision(
+    val projective: Double?,
+    val edge: Double?,
+    val path: String
+  )
+
+  /**
+   * T26 S5/S6: mean opposite-edge aspect (top+bottom over left+right),
+   * the stable estimator the guard falls back to. Always defined for a
+   * geometrically valid quad (unlike the projective estimate, null on
+   * 42 % of the user quads); validated as the output-aspect ruler on
+   * the user sets (by-type medians match physical paper in frame
+   * orientation). Null on bad input, tiny edges or a ratio outside
+   * [0.2, 5] (same domain as [estimateAspect]).
+   */
+  fun quadAspectEdge(quad: List<NPoint>, imageW: Int, imageH: Int): Double? {
+    if (quad.size != 4 || imageW <= 0 || imageH <= 0) return null
+    try {
+      val top = edgePx(quad[0], quad[1], imageW, imageH)
+      val bot = edgePx(quad[2], quad[3], imageW, imageH)
+      val left = edgePx(quad[0], quad[3], imageW, imageH)
+      val right = edgePx(quad[1], quad[2], imageW, imageH)
+      if (!top.isFinite() || !bot.isFinite() || !left.isFinite() || !right.isFinite()) return null
+      val meanW = 0.5 * (top + bot)
+      val meanH = 0.5 * (left + right)
+      if (!meanW.isFinite() || !meanH.isFinite() || meanW < 1.0 || meanH < 1.0) return null
+      val ratio = meanW / meanH
+      if (!ratio.isFinite() || ratio < 0.2 || ratio > 5.0) return null
+      return ratio
+    } catch (_: Exception) {
+      return null
+    }
+  }
+
+  /**
+   * T26 S5/S6: which aspect estimate wins for [quadTargetSize]. Both
+   * estimators are computed ([estimateAspect] with [focalPx], plus the
+   * stable [quadAspectEdge]); a null projective estimate keeps the
+   * legacy max-edge fallback ([ASPECT_PATH_EDGE_NULL]). When both are
+   * defined but disagree beyond [ASPECT_DISAGREE_TOL], the projective
+   * estimate is discarded — unless it snaps to standard paper within
+   * ±4 % (then it stays): a snapped estimate is physical evidence the
+   * edge mean cannot overrule. (An orientation flip across 1.0 is NOT
+   * its own rule: measured on the 249 user quads + 862 applied v4
+   * quads, sub-tolerance flips fire only on already-bad quads and the
+   * fallback lands on the wrong side of 1.0 there; above-tolerance
+   * flips are already caught by the disagreement gate.) The output size
+   * is therefore ALWAYS either today's projective size or today's
+   * null-estimate fallback size, never a novel third value (S6: the
+   * guard can only replace a self-contradicting estimate with the
+   * existing fallback).
+   */
+  fun quadAspectDecision(
+    quad: List<NPoint>,
+    imageW: Int,
+    imageH: Int,
+    focalPx: Double? = null
+  ): AspectDecision {
+    val edge = quadAspectEdge(quad, imageW, imageH)
+    val projective = estimateAspect(quad, imageW, imageH, focalPx)
+    if (projective == null) return AspectDecision(null, edge, ASPECT_PATH_EDGE_NULL)
+    if (edge == null) return AspectDecision(projective, null, ASPECT_PATH_PROJECTIVE)
+    if (abs(projective - edge) / edge <= ASPECT_DISAGREE_TOL) {
+      return AspectDecision(projective, edge, ASPECT_PATH_PROJECTIVE)
+    }
+    // Paper arbitration: a snapping projective estimate carries
+    // physical evidence, so it keeps today's output.
+    if (snapAspect(projective) != projective) {
+      return AspectDecision(projective, edge, ASPECT_PATH_PROJECTIVE)
+    }
+    return AspectDecision(projective, edge, ASPECT_PATH_EDGE_DISAGREEMENT)
+  }
+
+  /**
+   * T26 S6: true when the quad geometry is degenerate (one side
+   * dwarfing another beyond anything in the 249 user quads). Extreme
+   * corner angles and self-near-collinearity are already gated by
+   * [isValidQuad] + convexity + the 30–150° sanity check; the gap was
+   * the edge-length ratio.
+   */
+  fun isDegenerateQuad(quad: List<NPoint>, imageW: Int, imageH: Int): Boolean {
+    try {
+      if (quad.size != 4 || imageW <= 0 || imageH <= 0) return true
+      val edges = listOf(
+        edgePx(quad[0], quad[1], imageW, imageH),
+        edgePx(quad[2], quad[3], imageW, imageH),
+        edgePx(quad[0], quad[3], imageW, imageH),
+        edgePx(quad[1], quad[2], imageW, imageH)
+      )
+      if (edges.any { !it.isFinite() }) return true
+      val shortest = edges.min()
+      val longest = edges.max()
+      if (!(shortest > 0.0)) return true
+      return longest / shortest > MAX_QUAD_EDGE_RATIO
+    } catch (_: Exception) {
+      return true
+    }
+  }
+
+  /**
    * Destination rectangle for a perspective fix: the longer measured
    * edge keeps its length, the other side derives from the projective
    * aspect ([estimateAspect], R9c S9a with a known [focalPx] in pixels
@@ -390,13 +521,21 @@ object EditMath {
    * size. Never exceeds [maxPixels] (scales down preserving the ratio).
    * The estimate carries the orientation: aspect >= 1 → landscape,
    * aspect < 1 → portrait.
+   *
+   * T26 S5/S6: [guardAspect] enables the aspect guard
+   * ([quadAspectDecision]): a violently disagreeing projective estimate
+   * falls back to the legacy max-edge size. The guard applies only to
+   * model-path quads (the AutoCorrect page path passes
+   * `cornerSource != "none"`, the editor autosave passes its flag);
+   * classic and manual quads keep the legacy sizing (false).
    */
   fun quadTargetSize(
     quad: List<NPoint>,
     imageW: Int,
     imageH: Int,
     focalPx: Double?,
-    maxPixels: Long = ImageEdit.MAX_PIXELS
+    maxPixels: Long = ImageEdit.MAX_PIXELS,
+    guardAspect: Boolean = true
   ): Pair<Int, Int> {
     if (quad.size != 4 || imageW <= 0 || imageH <= 0) return Pair(1, 1)
     try {
@@ -407,7 +546,19 @@ object EditMath {
       if (!top.isFinite() || !bot.isFinite() || !left.isFinite() || !right.isFinite()) return Pair(1, 1)
       val longPx = maxOf(top, bot, left, right)
       if (!longPx.isFinite() || longPx < 1.0) return Pair(1, 1)
-      val aspect = estimateAspect(quad, imageW, imageH, focalPx)?.let {
+      // T26 S5/S6: the aspect guard decides which estimate wins — on
+      // model-path quads only ([guardAspect]); classic and manual
+      // quads keep the legacy projective sizing. A "projective"
+      // decision keeps today's snapped projective size; any edge path
+      // keeps the legacy max-edge fallback size, so the output is
+      // always one of the two pre-guard outputs (S6).
+      val estimated = if (!guardAspect) {
+        estimateAspect(quad, imageW, imageH, focalPx)
+      } else {
+        val decision = quadAspectDecision(quad, imageW, imageH, focalPx)
+        if (decision.path == ASPECT_PATH_PROJECTIVE) decision.projective else null
+      }
+      val aspect = estimated?.let {
         // A full-frame quad IS the frame: the fix is the identity, so no
         // paper snap (it would resize an untouched frame).
         if (isNearFullFrame(quad)) it else snapAspect(it)
@@ -502,7 +653,14 @@ object ImageEdit {
     straightenDegrees: Double = 0.0,
     quality: Int = DEFAULT_QUALITY,
     preserveGpsFrom: File? = null,
-    filter: EditFilter = EditFilter.ORIGINAL
+    filter: EditFilter = EditFilter.ORIGINAL,
+    /**
+     * T26 S5/S6: enables the aspect guard ([EditMath.quadTargetSize]
+     * with [EditMath.quadAspectDecision]). The editor autosave passes
+     * true only for model-path quads (the bridge carries it); classic,
+     * manual and measurement warps keep the legacy sizing (false).
+     */
+    guardAspect: Boolean = false
   ): Applied {
     if (!src.isFile || src.length() == 0L) throw EditFailure("No se encontró la foto")
     val q = quality.coerceIn(1, 100)
@@ -540,7 +698,7 @@ object ImageEdit {
       val focalPx = readFocalPixels(src, bitmap.width, bitmap.height)
       var working = bitmap
       if (active != null) {
-        working = applyQuad(working, active, focalPx)
+        working = applyQuad(working, active, focalPx, guardAspect)
         if (working !== bitmap) bitmap.recycle()
       }
       // Quarter-turn rotation first, then the small straightening angle.
@@ -628,13 +786,13 @@ object ImageEdit {
   }
 
   /** Maps the normalized quad to an upright rectangle (perspective fix). */
-  private fun applyQuad(bitmap: Bitmap, quad: List<EditMath.NPoint>, focalPx: Double? = null): Bitmap {
+  private fun applyQuad(bitmap: Bitmap, quad: List<EditMath.NPoint>, focalPx: Double? = null, guardAspect: Boolean = false): Bitmap {
     val w = bitmap.width.toFloat()
     val h = bitmap.height.toFloat()
     // T9 S6b (R9c S9a with focal): destination keeps the long measured
     // edge, the other side derives from the snapped projective aspect
     // (fallback: legacy max edges).
-    val (finalW, finalH) = EditMath.quadTargetSize(quad, bitmap.width, bitmap.height, focalPx, MAX_PIXELS)
+    val (finalW, finalH) = EditMath.quadTargetSize(quad, bitmap.width, bitmap.height, focalPx, MAX_PIXELS, guardAspect)
     val srcPts = floatArrayOf(
       (quad[0].x * w).toFloat(), (quad[0].y * h).toFloat(),
       (quad[1].x * w).toFloat(), (quad[1].y * h).toFloat(),

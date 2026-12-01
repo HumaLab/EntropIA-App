@@ -624,6 +624,9 @@ object AutoCorrect {
       "cornerAgreementIoU=${result.cornerAgreementIoU} " +
       "cornerOutsetPct=${result.cornerOutsetPct} " +
       "cornerConsulted=${result.cornerConsulted} " +
+      "aspectDecision=${result.aspectDecision} " +
+      "aspectProjective=${result.aspectProjective} " +
+      "aspectEdge=${result.aspectEdge} " +
       candidateSummary(result) +
       "trim=left=${t.left},top=${t.top},right=${t.right},bottom=${t.bottom} " +
       "skinTrim=left=${s.left},top=${s.top},right=${s.right},bottom=${s.bottom} " +
@@ -796,7 +799,18 @@ object AutoCorrect {
      * the measured input. Recorded in `edit_state.processing` next to
      * the angle, and in the [describe] line. Plain data, never throws.
      */
-    val straightenMethod: String = STRAIGHTEN_METHOD_NONE
+    val straightenMethod: String = STRAIGHTEN_METHOD_NONE,
+    /**
+     * T26 S5/S6 (D8): which aspect estimate won the output size
+     * ([EditMath.ASPECT_PATH_PROJECTIVE], [EditMath.ASPECT_PATH_EDGE_NULL]
+     * or [EditMath.ASPECT_PATH_EDGE_DISAGREEMENT];
+     * [EditMath.ASPECT_PATH_NONE] when no quad applied). Recorded in
+     * `edit_state.processing.corners.aspect` with the two compared
+     * estimates, and in the [describe] line. Plain data, never throws.
+     */
+    val aspectDecision: String = EditMath.ASPECT_PATH_NONE,
+    val aspectProjective: Double? = null,
+    val aspectEdge: Double? = null
   )
 
   /**
@@ -842,7 +856,7 @@ object AutoCorrect {
       } catch (_: Exception) {
         null
       }
-      val paperQuad = paper?.takeIf { acceptQuad(it) }?.quad
+      val paperQuad = paper?.takeIf { acceptQuadAt(it, w, h) }?.quad
       val paperConfidence = paper?.confidence ?: 0.0
       // R9c S9b: tighten the photometric quad with gradient edges
       // before anything measures on it. A refinement that fails its own
@@ -855,7 +869,7 @@ object AutoCorrect {
         } catch (_: Exception) {
           null
         }
-        val gated = refined?.takeIf { acceptQuad(CornerDetect.SuggestResult(it, paperConfidence)) }
+        val gated = refined?.takeIf { acceptQuadAt(CornerDetect.SuggestResult(it, paperConfidence), w, h) }
         // Paper-consistency veto (R9c): a refinement that changes the
         // snapped paper locked onto clutter — keep the coarse quad.
         if (gated != null && !paperConsistent(paperQuad, gated, rw, rh, focalPx)) null else gated
@@ -875,7 +889,7 @@ object AutoCorrect {
       val accepted = if (useQuad != null) {
         suggest
       } else {
-        suggest?.takeIf { acceptQuad(it) }
+        suggest?.takeIf { acceptQuadAt(it, w, h) }
       }
       var quad = accepted?.quad
       val confidence = accepted?.confidence ?: 0.0
@@ -962,13 +976,13 @@ object AutoCorrect {
               null
             }
             val fits = expanded != null &&
-              acceptQuad(CornerDetect.SuggestResult(expanded, confidence))
+              acceptQuadAt(CornerDetect.SuggestResult(expanded, confidence), w, h)
             if (fits) {
               quad = expanded
               cornerSource = CORNER_SOURCE_HULL
               cornerOutsetPct = cropPolicy.hullOutsetPct
             } else if (hull != null &&
-              acceptQuad(CornerDetect.SuggestResult(hull, confidence))
+              acceptQuadAt(CornerDetect.SuggestResult(hull, confidence), w, h)
             ) {
               // Outset-only failure: keep the unexpanded agreement hull
               // with no outset recorded (0.0).
@@ -1002,8 +1016,8 @@ object AutoCorrect {
               validGuess.quad, w, h, cropPolicy.rescueOutsetPct
             )
             val fits = rescued != null &&
-              acceptQuad(
-                CornerDetect.SuggestResult(rescued, validGuess.confidence)
+              acceptQuadAt(
+                CornerDetect.SuggestResult(rescued, validGuess.confidence), w, h
               )
             if (fits) {
               quad = rescued
@@ -1012,8 +1026,8 @@ object AutoCorrect {
             } else if (cropPolicy.rescueOutsetPct != 0.0) {
               val raw = rescueQuadFor(validGuess.quad, w, h, 0.0)
               val rawFits = raw != null &&
-                acceptQuad(
-                  CornerDetect.SuggestResult(raw, validGuess.confidence)
+                acceptQuadAt(
+                  CornerDetect.SuggestResult(raw, validGuess.confidence), w, h
                 )
               if (rawFits) {
                 quad = raw
@@ -1052,8 +1066,8 @@ object AutoCorrect {
               validGuess.quad, w, h, cropPolicy.hullOutsetPct
             )
             val fits = contained != null &&
-              acceptQuad(
-                CornerDetect.SuggestResult(contained, validGuess.confidence)
+              acceptQuadAt(
+                CornerDetect.SuggestResult(contained, validGuess.confidence), w, h
               )
             if (fits) {
               quad = contained
@@ -1062,8 +1076,8 @@ object AutoCorrect {
             } else if (cropPolicy.hullOutsetPct != 0.0) {
               val raw = rescueQuadFor(validGuess.quad, w, h, 0.0)
               val rawFits = raw != null &&
-                acceptQuad(
-                  CornerDetect.SuggestResult(raw, validGuess.confidence)
+                acceptQuadAt(
+                  CornerDetect.SuggestResult(raw, validGuess.confidence), w, h
                 )
               if (rawFits) {
                 quad = raw
@@ -1108,10 +1122,11 @@ object AutoCorrect {
       // a quad was accepted. Without a quad there is no warp to measure
       // on, so a standalone trim is never emitted (it was the bogus 8 %
       // symmetric crop of the field report).
-      val warped = if (quad != null) warpQuad(rp, rw, rh, quad, focalPx) else null
+      val warped = if (quad != null) warpQuad(rp, rw, rh, quad, focalPx, MEASURE_LONG_EDGE, cornerSource != "none") else null
       if (quad != null && warped == null) {
         // The quad failed to warp: report the quad alone rather than a
         // trim measured on the unwarped frame.
+        val aspect = aspectInfoFor(quad, rw, rh, focalPx, cornerSource != "none")
         return Result(
           quad, 0.0, CropFractions.ZERO, confidence,
           cornerSource = cornerSource,
@@ -1121,7 +1136,10 @@ object AutoCorrect {
           cornerModelConfidence = cornerModelConfidence,
           cornerAgreementIoU = cornerAgreementIoU,
           cornerOutsetPct = cornerOutsetPct,
-          cornerConsulted = cornerConsulted
+          cornerConsulted = cornerConsulted,
+          aspectDecision = aspect.path,
+          aspectProjective = aspect.projective,
+          aspectEdge = aspect.edge
         )
       }
       val mw = warped?.width ?: w
@@ -1146,7 +1164,7 @@ object AutoCorrect {
       // reason logged.
       val orientWarped = if (quad != null && hasRef) {
         try {
-          warpQuad(rp, rw, rh, quad, focalPx, PageOrientation.ORIENTATION_LONG_EDGE)
+          warpQuad(rp, rw, rh, quad, focalPx, PageOrientation.ORIENTATION_LONG_EDGE, cornerSource != "none")
         } catch (_: Exception) {
           null
         }
@@ -1343,6 +1361,7 @@ object AutoCorrect {
           quad
         }
         val valid = if (EditMath.isValidQuad(folded)) folded else quad
+        val aspect = aspectInfoFor(valid, rw, rh, focalPx, cornerSource != "none")
         return Result(
           valid, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, totalTrim,
@@ -1356,13 +1375,17 @@ object AutoCorrect {
           cornerAgreementIoU = cornerAgreementIoU,
           cornerOutsetPct = cornerOutsetPct,
           cornerConsulted = cornerConsulted,
-          straightenMethod = straightenMethod
+          straightenMethod = straightenMethod,
+          aspectDecision = aspect.path,
+          aspectProjective = aspect.projective,
+          aspectEdge = aspect.edge
         )
       }
       if (quad != null) {
         // Quad accepted with no trims: still carries the rotation (the
         // editor shows it, Restablecer undoes it) and the folded-trim
         // log fields (zero).
+        val aspect = aspectInfoFor(quad, rw, rh, focalPx, cornerSource != "none")
         return Result(
           quad, skew, CropFractions.ZERO, if (paperQuad != null) paperConfidence else confidence,
           rotation, orientation.confidence, orientation.reason, skinTrim, CropFractions.ZERO,
@@ -1376,7 +1399,10 @@ object AutoCorrect {
           cornerAgreementIoU = cornerAgreementIoU,
           cornerOutsetPct = cornerOutsetPct,
           cornerConsulted = cornerConsulted,
-          straightenMethod = straightenMethod
+          straightenMethod = straightenMethod,
+          aspectDecision = aspect.path,
+          aspectProjective = aspect.projective,
+          aspectEdge = aspect.edge
         )
       }
       // T5c/T9 A: no quad means no warp — but the orientation is
@@ -1515,7 +1541,7 @@ object AutoCorrect {
             try {
               warpQuad(
                 refPixels!!, refW, refH, clamped, focalPx,
-                PageOrientation.ORIENTATION_LONG_EDGE
+                PageOrientation.ORIENTATION_LONG_EDGE, false
               )
             } catch (_: Exception) {
               null
@@ -1525,7 +1551,7 @@ object AutoCorrect {
           } ?: try {
             warpQuad(
               pixels, w, h, clamped, null,
-              PageOrientation.ORIENTATION_LONG_EDGE
+              PageOrientation.ORIENTATION_LONG_EDGE, false
             )
           } catch (_: Exception) {
             null
@@ -1774,6 +1800,52 @@ object AutoCorrect {
   /** True when the quad is the whole frame within [IDENTITY_MARGIN]. */
   fun isNearFullFrame(quad: List<EditMath.NPoint>): Boolean =
     EditMath.isNearFullFrame(quad, IDENTITY_MARGIN)
+
+  /**
+   * T26 S6 («ante la duda, conservar»): the high gate plus the
+   * degenerate-geometry rail, in the pixel space the quad is
+   * normalized to ([imageW] x [imageH]: detection-frame for every
+   * [correct] call site). A degenerate quad abstains exactly like a
+   * gate failure — the original is preserved. Never throws.
+   */
+  fun acceptQuadAt(result: CornerDetect.SuggestResult, imageW: Int, imageH: Int): Boolean {
+    if (!acceptQuad(result)) return false
+    return try {
+      !EditMath.isDegenerateQuad(result.quad, imageW, imageH)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * T26 S5/S6: aspect-guard provenance for an applied quad, measured
+   * in the refine/warp pixel space (scale-invariant with the full-res
+   * `ImageEdit.apply` decision on the same normalized quad). [guard]
+   * mirrors the sizing actually used (model-path quads only); a legacy
+   * sizing reports the legacy-style decision. Never throws: any failure
+   * reports [EditMath.ASPECT_PATH_NONE].
+   */
+  private fun aspectInfoFor(
+    quad: List<EditMath.NPoint>,
+    imageW: Int,
+    imageH: Int,
+    focalPx: Double?,
+    guard: Boolean
+  ): EditMath.AspectDecision =
+    try {
+      if (!guard) {
+        val projective = EditMath.estimateAspect(quad, imageW, imageH, focalPx)
+        if (projective == null) {
+          EditMath.AspectDecision(null, EditMath.quadAspectEdge(quad, imageW, imageH), EditMath.ASPECT_PATH_EDGE_NULL)
+        } else {
+          EditMath.AspectDecision(projective, EditMath.quadAspectEdge(quad, imageW, imageH), EditMath.ASPECT_PATH_PROJECTIVE)
+        }
+      } else {
+        EditMath.quadAspectDecision(quad, imageW, imageH, focalPx)
+      }
+    } catch (_: Exception) {
+      EditMath.AspectDecision(null, null, EditMath.ASPECT_PATH_NONE)
+    }
 
   /**
    * T5/T6 S5-S6 P4: plausibility gate for a corner-model quad. Four
@@ -3090,12 +3162,18 @@ object AutoCorrect {
     h: Int,
     quad: List<EditMath.NPoint>,
     focalPx: Double? = null,
-    maxLongEdge: Int = MEASURE_LONG_EDGE
+    maxLongEdge: Int = MEASURE_LONG_EDGE,
+    /**
+     * T26 S5/S6: enables the aspect guard in the output sizing. The
+     * page path passes `cornerSource != "none"` (model-path quads
+     * only); orientation-only and classic warps keep legacy sizing.
+     */
+    guardAspect: Boolean = true
   ): Warped? {
     try {
       if (quad.size != 4 || w <= 0 || h <= 0 || pixels.size < w * h) return null
       if (!EditMath.isValidQuad(quad)) return null
-      val (tw0, th0) = EditMath.quadTargetSize(quad, w, h, focalPx)
+      val (tw0, th0) = EditMath.quadTargetSize(quad, w, h, focalPx, ImageEdit.MAX_PIXELS, guardAspect)
       if (tw0 <= 0 || th0 <= 0) return null
       val longest = maxOf(tw0, th0)
       val cap = if (maxLongEdge > 0) maxLongEdge else MEASURE_LONG_EDGE

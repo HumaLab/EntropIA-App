@@ -100,3 +100,27 @@ describe("edit_photo quad wire (T10 S6c)", () => {
     });
   });
 });
+
+describe("edit_photo aspectGuard wire (T26 S5/S6)", () => {
+  it("sends the guard flag only when set (model-path autosave)", async () => {
+    invokeMock.mockResolvedValueOnce({
+      path: "/e.jpg",
+      width: 10,
+      height: 10,
+      bytes: 10,
+      location: "none",
+    });
+    await editPhoto("src.jpg", { rotationDegrees: 0, aspectGuard: true }, false);
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|edit_photo", {
+      srcPath: "src.jpg",
+      rotationDegrees: 0,
+      straightenDegrees: null,
+      crop: null,
+      quad: null,
+      quality: null,
+      filter: null,
+      gpsEnabled: false,
+      aspectGuard: true,
+    });
+  });
+});

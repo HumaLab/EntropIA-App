@@ -133,6 +133,15 @@ export interface NativeAutoCorrect {
    */
   cornerOutsetPct?: number | null;
   /**
+   * T26 S5/S6 aspect-guard provenance: which size estimate won
+   * (`"projective"` | `"edge-null"` | `"edge-disagreement"` |
+   * `"none"` when no quad applied), plus the two compared estimates.
+   * Absent on old natives.
+   */
+  aspectDecision?: string | null;
+  aspectProjective?: number | null;
+  aspectEdge?: number | null;
+  /**
    * D6 step 3: the «Recorte automático» slider level (1..5) the native
    * side applied, plus the measured gates of that preset. Present only
    * when a corner model ran; absent on old natives and in classic mode.
@@ -564,6 +573,23 @@ export function withStraightenProvenance(
  */
 export type CornerSource = "classic+model-hull" | "model-rescue" | "none";
 
+/**
+ * T26 S5/S6: aspect-guard provenance. `decision` names the winning
+ * size estimate (`"projective"` | `"edge-null"` |
+ * `"edge-disagreement"` | `"none"` when no quad applied, mirroring
+ * Kotlin `EditMath`); `projective`/`edge` are the two estimates the
+ * guard compared (present only when the native computed them).
+ * Phone-local under `processing.corners`, never exported; absent on
+ * old natives, where the merge stays byte-identical.
+ */
+export type AspectDecision = "projective" | "edge-null" | "edge-disagreement" | "none";
+
+export interface AspectProvenance {
+  decision: AspectDecision;
+  projective?: number;
+  edge?: number;
+}
+
 export interface CornerProvenance {
   source: CornerSource;
   model?: string;
@@ -605,6 +631,12 @@ export interface CornerProvenance {
   policy?: string;
   /** Policy gates, recorded beside a consulted vote. */
   thresholds?: { modelConfidence: number; agreementIoU?: number; outsetPct?: number };
+  /**
+   * T26 S5/S6: aspect-guard provenance (which size estimate won).
+   * Present only when the native side reports it; absent on old
+   * natives, where the merge stays byte-identical.
+   */
+  aspect?: AspectProvenance;
 }
 
 /**
@@ -716,6 +748,11 @@ export function withCornerProvenance(
   if (native.cornerModelId != null) corners.model = native.cornerModelId;
   if (native.cornerModelVersion != null) corners.version = native.cornerModelVersion;
   if (native.cornerModelSha256 != null) corners.sha256 = native.cornerModelSha256;
+  // T26 S5/S6: aspect-guard provenance (which size estimate won).
+  // Present only when the native side reports it; absent on old
+  // natives, where the merge stays byte-identical.
+  const aspect = toAspectProvenance(native);
+  if (aspect !== null) corners.aspect = aspect;
   const agreementIoU = native.cornerAgreementIoU;
   if (typeof agreementIoU === "number" && Number.isFinite(agreementIoU)) {
     corners.agreementIoU = agreementIoU;
@@ -778,6 +815,32 @@ export function withCornerProvenance(
 /** Lenient wire source: hull and rescue pass through, else none. */
 function toCornerSource(raw: string | null | undefined): CornerSource {
   return raw === "classic+model-hull" || raw === "model-rescue" ? raw : "none";
+}
+
+/**
+ * T26 S5/S6: lenient aspect-guard provenance. Known decisions pass
+ * through with their estimates (finite numbers only); anything else
+ * (old natives, classic mode without a quad) adds nothing, so the
+ * merge stays byte-identical to the pre-guard shape.
+ */
+function toAspectProvenance(native: NativeAutoCorrect): AspectProvenance | null {
+  const decision = native.aspectDecision;
+  if (
+    decision !== "projective" &&
+    decision !== "edge-null" &&
+    decision !== "edge-disagreement" &&
+    decision !== "none"
+  ) {
+    return null;
+  }
+  const out: AspectProvenance = { decision };
+  if (typeof native.aspectProjective === "number" && Number.isFinite(native.aspectProjective)) {
+    out.projective = native.aspectProjective;
+  }
+  if (typeof native.aspectEdge === "number" && Number.isFinite(native.aspectEdge)) {
+    out.edge = native.aspectEdge;
+  }
+  return out;
 }
 
 /** Lenient wire source: anything but neural/classic is none. */
@@ -871,6 +934,13 @@ export async function enqueueAutoCorrect(
     }
     const params = autoCorrectResultToEditParams(native);
     const options = editParamsToOptions(params, target.kind === "document");
+    // T26 S5/S6: the aspect guard sizes the final warp only for
+    // model-path quads (the native cornerSource names the engine that
+    // decided the corners, including model-containment); classic and
+    // manual quads omit the flag and keep the legacy sizing.
+    if (native.cornerSource != null && native.cornerSource !== "none") {
+      options.aspectGuard = true;
+    }
     const loadGps = deps.loadGps ?? loadGpsEnabled;
     const gps = await loadGps().catch(() => false);
     if (currentEpoch(targetId) !== epoch) {

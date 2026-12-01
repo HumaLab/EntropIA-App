@@ -1530,3 +1530,56 @@ describe("withStraightenProvenance merge (T22 S5/D8)", () => {
     }
   });
 });
+
+describe("withCornerProvenance aspect guard (T26 S5/S6)", () => {
+  it("merges the aspect-guard provenance when the native reports it", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "model-rescue",
+      cornerModelConfidence: 0.85,
+      cornerConsulted: true,
+      aspectDecision: "edge-disagreement",
+      aspectProjective: 0.29,
+      aspectEdge: 0.565,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners.aspect).toEqual({
+      decision: "edge-disagreement",
+      projective: 0.29,
+      edge: 0.565,
+    });
+  });
+
+  it("omits the aspect key on old natives (byte-identical pre-T26 merge)", () => {
+    const merged = withCornerProvenance(serializeEditParams(emptyEditParams()), {
+      ...nativeQuad(),
+      cornerSource: "classic+model-hull",
+      cornerModelConfidence: 0.9,
+      cornerConsulted: true,
+    });
+    const stored = JSON.parse(merged) as {
+      processing: { corners: CornerProvenance };
+    };
+    expect(stored.processing.corners).not.toHaveProperty("aspect");
+  });
+});
+
+describe("enqueueAutoCorrect aspect guard flag (T26 S5/S6)", () => {
+  it("passes aspectGuard for model-path quads only", async () => {
+    const { deps, spies } = flowDeps({
+      correctFn: vi.fn(async () => ({ ...nativeQuad(), cornerSource: "classic+model-hull" })),
+    });
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    const [, options] = spies.editFn.mock.calls[0] as [string, EditOptions];
+    expect(options.aspectGuard).toBe(true);
+  });
+
+  it("omits aspectGuard for classic quads (legacy sizing)", async () => {
+    const { deps, spies } = flowDeps();
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
+    const [, options] = spies.editFn.mock.calls[0] as [string, EditOptions];
+    expect(options).not.toHaveProperty("aspectGuard");
+  });
+});

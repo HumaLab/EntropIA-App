@@ -128,6 +128,13 @@ export interface EditOptions {
    * native side gates the model on it). Wire-only, never persisted.
    */
   mlMode?: MlMode | null;
+  /**
+   * T26 S5/S6: enables the aspect guard in the native final warp.
+   * The auto-correct autosave passes true only for model-path quads
+   * (cornerSource set); classic, manual and old callers omit it and
+   * keep the legacy sizing. Wire-only, never persisted.
+   */
+  aspectGuard?: boolean | null;
 }
 
 /** T7 S5c one recordable input (`list_input_devices`, built-in first). */
@@ -414,6 +421,9 @@ export function editPhoto(
   // (absent keeps the pre-T12 wire exactly as before, like `filter`).
   if (options?.dewarp != null) payload["dewarp"] = options.dewarp;
   if (options?.mlMode != null) payload["mlMode"] = options.mlMode;
+  // T26 S5/S6: the aspect-guard flag travels only when set (absent
+  // keeps the legacy sizing, like `dewarp`).
+  if (options?.aspectGuard != null) payload["aspectGuard"] = options.aspectGuard;
   return invoke<EditedPhoto>("plugin:capture|edit_photo", payload);
 }
 

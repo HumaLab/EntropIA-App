@@ -1119,6 +1119,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val filterArg = try { args.getString("filter", null) } catch (_: Exception) { null }
     val dewarpRequested = try { args.optBoolean("dewarp", false) } catch (_: Exception) { false }
     val editMlMode = try { args.getString("mlMode", null) } catch (_: Exception) { null }
+    // T26 S5/S6: the aspect guard sizes the final warp only for
+    // model-path quads (the autosave passes true exactly then);
+    // classic, manual and old callers keep the legacy sizing.
+    val aspectGuard = try { args.optBoolean("aspectGuard", false) } catch (_: Exception) { false }
     val crop = args.optJSONObject("crop")?.let { obj ->
       ImageEdit.CropRect(
         x = obj.optDouble("x", 0.0),
@@ -1158,7 +1162,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           straightenDegrees = straighten,
           quality = quality,
           preserveGpsFrom = if (GpsLocation.shouldKeepLocationForEdit(gpsEnabled)) src else null,
-          filter = filter
+          filter = filter,
+          guardAspect = aspectGuard
         )
         // T12 B: page dewarp as a reversible edit step (after
         // perspective/rotation, before the response): the derived file
@@ -1973,6 +1978,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           }
           ret.put("cornerOutsetPct", result.cornerOutsetPct)
           ret.put("cornerConsulted", result.cornerConsulted)
+          // T26 S5/S6: aspect-guard provenance (which size estimate won
+          // the output size, plus the two compared estimates). Always
+          // present ("none" when no quad applied), like straightenMethod.
+          ret.put("aspectDecision", result.aspectDecision)
+          if (result.aspectProjective != null) ret.put("aspectProjective", result.aspectProjective)
+          if (result.aspectEdge != null) ret.put("aspectEdge", result.aspectEdge)
           // D6 step 3: the crop-policy level + measured gates for
           // edit_state.edit_json (TS stores them under
           // processing.corners). Only when a corner model ran: without
