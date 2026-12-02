@@ -858,7 +858,7 @@ internal object RecordingController {
         elapsedMs = 0L
       )
     )
-    recordingLog(focusSession, "start", "path=$outputPath")
+    recordingLog(focusSession, "start", "file=${java.io.File(outputPath).name}")
     appContext?.let { notify(it, buildNotification(it)) }
     tickHandler.removeCallbacks(tick)
     tickHandler.postDelayed(tick, 1000)
