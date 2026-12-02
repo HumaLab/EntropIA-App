@@ -129,6 +129,19 @@ pub struct Marker {
     pub text: String,
 }
 
+/// T32 S6 outcome of the shared-audio repair (`repair_interview_audio`).
+/// `detached` tells the caller whether ITS row was removed; `shared_with`
+/// lists the other items referencing the same bytes; `kept_by` names the
+/// row holder proven to be the only possible recorder (created no later
+/// than the file's last write), if any. Bytes on disk are never touched.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioRepairReport {
+    pub detached: bool,
+    pub shared_with: Vec<String>,
+    pub kept_by: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemDetail {

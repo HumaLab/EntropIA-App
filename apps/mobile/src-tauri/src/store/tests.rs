@@ -1919,3 +1919,302 @@ fn burst_items_keep_their_own_captured_at() {
         assert_eq!(&row.captured_at, shot);
     }
 }
+
+/// T32 S6 helper: pins the recording file's last write `secs_ago` seconds
+/// in the past (the independent ownership fact the repair relies on).
+fn set_mtime_secs_ago(path: &str, secs_ago: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+/// RFC 3339 instant `secs_ago` seconds before now (item creation time).
+fn rfc3339_secs_ago(secs_ago: i64) -> String {
+    (chrono::Local::now() - chrono::Duration::seconds(secs_ago))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+#[test]
+fn repair_interview_audio_detaches_items_created_after_the_recording() {
+    // T32 S6 (JD-B-001): the S22 shape. Interview 1 recorded the 0:29 file;
+    // 00008 and 00009 were created AFTER its last write and adopted it.
+    // Every one of them holds a claim setting (adoption wrote it too), so
+    // claims prove nothing; the creation-vs-last-write fact does.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_1 = f.interview(&batch);
+    let iv_8 = f.interview(&batch);
+    let iv_9 = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    for id in [&iv_1, &iv_8, &iv_9] {
+        f.store
+            .register_file(id, None, "audio", &audio, Some(29_000))
+            .unwrap();
+        f.store
+            .set_setting(&format!("interview.recording.{id}"), &audio)
+            .unwrap();
+        f.store
+            .set_setting(&format!("interview.join.{id}"), "1200")
+            .unwrap();
+    }
+    f.store
+        .set_created_at_for_test(&iv_1, &rfc3339_secs_ago(7_200))
+        .unwrap();
+    set_mtime_secs_ago(&audio, 3_600);
+    // 00008/00009 keep their creation time (now): after the last write.
+    let report = f.store.repair_interview_audio(&iv_8).unwrap();
+    assert!(report.detached, "00008 never recorded this file");
+    assert_eq!(report.kept_by.as_deref(), Some(iv_1.as_str()));
+    assert!(f.store.get_item(&iv_8).unwrap().files.is_empty());
+    assert!(f.store.get_item(&iv_9).unwrap().files.is_empty());
+    assert_eq!(f.store.get_item(&iv_1).unwrap().files.len(), 1);
+    assert!(std::path::Path::new(&audio).is_file(), "S6: never delete source audio");
+    // The detached items lose only the pointers naming the shared file;
+    // the owner keeps its own.
+    for id in [&iv_8, &iv_9] {
+        assert!(f.store.get_setting(&format!("interview.recording.{id}")).unwrap().is_none());
+        assert!(f.store.get_setting(&format!("interview.join.{id}")).unwrap().is_none());
+    }
+    assert_eq!(
+        f.store
+            .get_setting(&format!("interview.recording.{iv_1}"))
+            .unwrap()
+            .as_deref(),
+        Some(audio.as_str())
+    );
+    // Opening the owner afterwards is a no-op.
+    let report = f.store.repair_interview_audio(&iv_1).unwrap();
+    assert!(!report.detached);
+    assert!(report.shared_with.is_empty());
+}
+
+#[test]
+fn repair_interview_audio_never_trusts_a_claim_setting_alone() {
+    // JD-A-006: a claim is not proof. Both items predate the last write
+    // (either could have recorded it): nothing changes even though only
+    // B holds a claim.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_a = f.interview(&batch);
+    let iv_b = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    f.store.register_file(&iv_a, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.register_file(&iv_b, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store
+        .set_setting(&format!("interview.recording.{iv_b}"), &audio)
+        .unwrap();
+    f.store
+        .set_created_at_for_test(&iv_a, &rfc3339_secs_ago(7_200))
+        .unwrap();
+    f.store
+        .set_created_at_for_test(&iv_b, &rfc3339_secs_ago(7_100))
+        .unwrap();
+    set_mtime_secs_ago(&audio, 3_600);
+    for id in [&iv_a, &iv_b] {
+        let report = f.store.repair_interview_audio(id).unwrap();
+        assert!(!report.detached);
+        assert!(report.kept_by.is_none());
+        assert_eq!(report.shared_with.len(), 1);
+    }
+    assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
+    assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
+    assert!(std::path::Path::new(&audio).is_file());
+}
+
+#[test]
+fn repair_interview_audio_keeps_rows_when_no_holder_can_be_the_owner() {
+    // JD-A-007: the kept owner must hold a row. A and B both postdate the
+    // last write and only C (no row) claims the file: deleting both rows
+    // would orphan the bytes, so nothing changes and nobody is "kept".
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_a = f.interview(&batch);
+    let iv_b = f.interview(&batch);
+    let iv_c = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    f.store.register_file(&iv_a, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.register_file(&iv_b, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store
+        .set_setting(&format!("interview.recording.{iv_c}"), &audio)
+        .unwrap();
+    set_mtime_secs_ago(&audio, 3_600);
+    let report = f.store.repair_interview_audio(&iv_b).unwrap();
+    assert!(!report.detached);
+    assert!(report.kept_by.is_none());
+    assert_eq!(report.shared_with, vec![iv_a.clone()]);
+    assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
+    assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
+}
+
+#[test]
+fn repair_interview_audio_keeps_a_detached_items_own_interrupted_claim() {
+    // JD-A-008: B's settings name B's OWN interrupted recording (not the
+    // shared file). Detaching the shared row must leave them, so B can
+    // still resume its surviving audio after process death.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_a = f.interview(&batch);
+    let iv_b = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    let own_b = f.capture("recordings/b-interrupted.aac", &[9; 64]);
+    f.store.register_file(&iv_a, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.register_file(&iv_b, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store
+        .set_setting(&format!("interview.recording.{iv_b}"), &own_b)
+        .unwrap();
+    f.store
+        .set_setting(&format!("interview.join.{iv_b}"), "4000")
+        .unwrap();
+    f.store
+        .set_created_at_for_test(&iv_a, &rfc3339_secs_ago(7_200))
+        .unwrap();
+    set_mtime_secs_ago(&audio, 3_600);
+    let report = f.store.repair_interview_audio(&iv_b).unwrap();
+    assert!(report.detached);
+    assert_eq!(
+        f.store
+            .get_setting(&format!("interview.recording.{iv_b}"))
+            .unwrap()
+            .as_deref(),
+        Some(own_b.as_str())
+    );
+    assert_eq!(
+        f.store
+            .get_setting(&format!("interview.join.{iv_b}"))
+            .unwrap()
+            .as_deref(),
+        Some("4000")
+    );
+    assert!(std::path::Path::new(&own_b).is_file());
+}
+
+#[test]
+fn delete_item_keeps_bytes_another_item_still_references() {
+    // JD-A-009 / JD-B-002: deleting the wrong duplicate must never unlink
+    // the sole source recording of the other interview.
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_a = f.interview(&batch);
+    let iv_b = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    f.store.register_file(&iv_a, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.register_file(&iv_b, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.delete_item(&iv_b).unwrap();
+    assert!(std::path::Path::new(&audio).is_file(), "A still references the bytes");
+    let files = f.store.get_item(&iv_a).unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert!(f.store.resolve_file(&iv_a, &files[0].rel_path).is_ok());
+    // The last reference going removes the bytes as before.
+    f.store.delete_item(&iv_a).unwrap();
+    assert!(!std::path::Path::new(&audio).exists());
+}
+
+#[test]
+fn repair_interview_audio_is_a_noop_without_audio_or_sharing() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = f.interview(&batch);
+    let report = f.store.repair_interview_audio(&iv).unwrap();
+    assert!(!report.detached);
+    assert!(report.kept_by.is_none());
+    assert!(report.shared_with.is_empty());
+    let audio = f.capture("recordings/solo.aac", &[7; 64]);
+    f.store
+        .register_file(&iv, None, "audio", &audio, Some(5_000))
+        .unwrap();
+    let report = f.store.repair_interview_audio(&iv).unwrap();
+    assert!(!report.detached);
+    assert!(report.shared_with.is_empty());
+    assert_eq!(f.store.get_item(&iv).unwrap().files.len(), 1);
+}
+
+/// T32 S6 helper: pins the file's last write to an absolute Unix second.
+fn set_mtime_at(path: &str, unix_secs: u64) {
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+/// RFC 3339 instant for an absolute Unix second (item creation time).
+fn rfc3339_at(unix_secs: i64) -> String {
+    chrono::DateTime::from_timestamp(unix_secs, 0)
+        .unwrap()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// Owner A created well before the last write; B created `b_after_write`
+/// seconds after it (A/B share the file). Returns (A, B, report-for-B, f).
+fn repair_with_b_created_after_write(
+    b_after_write: i64,
+    a_after_write: i64,
+) -> (Fixture, String, String, crate::store::models::AudioRepairReport) {
+    const WRITE: i64 = 1_790_000_000;
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv_a = f.interview(&batch);
+    let iv_b = f.interview(&batch);
+    let audio = f.capture("recordings/shared.aac", &[7; 64]);
+    f.store.register_file(&iv_a, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store.register_file(&iv_b, None, "audio", &audio, Some(29_000)).unwrap();
+    f.store
+        .set_created_at_for_test(&iv_a, &rfc3339_at(WRITE + a_after_write))
+        .unwrap();
+    f.store
+        .set_created_at_for_test(&iv_b, &rfc3339_at(WRITE + b_after_write))
+        .unwrap();
+    set_mtime_at(&audio, WRITE as u64);
+    let report = f.store.repair_interview_audio(&iv_b).unwrap();
+    (f, iv_a, iv_b, report)
+}
+
+#[test]
+fn repair_interview_audio_ignores_small_clock_corrections() {
+    // JD-A-006 round 2: B created 60 s after A's last write could be a
+    // backwards clock correction, not proof B never recorded: untouched.
+    let (f, iv_a, iv_b, report) = repair_with_b_created_after_write(60, -3_600);
+    assert!(!report.detached);
+    assert!(report.kept_by.is_none());
+    assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
+    assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
+}
+
+#[test]
+fn repair_interview_audio_margin_boundary_is_strict() {
+    // Exactly mtime + 120 s is still inside the margin: untouched.
+    let (f, _a, iv_b, report) = repair_with_b_created_after_write(120, -3_600);
+    assert!(!report.detached);
+    assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
+    // One second past the margin excludes B.
+    let (f, iv_a, iv_b, report) = repair_with_b_created_after_write(121, -3_600);
+    assert!(report.detached);
+    assert_eq!(report.kept_by.as_deref(), Some(iv_a.as_str()));
+    assert!(f.store.get_item(&iv_b).unwrap().files.is_empty());
+}
+
+#[test]
+fn repair_interview_audio_still_detaches_the_s22_case_three_minutes_apart() {
+    let (f, iv_a, iv_b, report) = repair_with_b_created_after_write(180, -60);
+    assert!(report.detached);
+    assert_eq!(report.kept_by.as_deref(), Some(iv_a.as_str()));
+    assert!(f.store.get_item(&iv_b).unwrap().files.is_empty());
+    assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
+}
+
+#[test]
+fn repair_interview_audio_never_keeps_an_owner_created_after_the_write() {
+    // A (created 30 s after the write) is the only holder inside the
+    // margin, but it postdates the write itself: not proven, untouched.
+    let (f, iv_a, iv_b, report) = repair_with_b_created_after_write(3_600, 30);
+    assert!(!report.detached);
+    assert!(report.kept_by.is_none());
+    assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
+    assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
+}

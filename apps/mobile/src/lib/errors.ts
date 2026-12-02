@@ -131,6 +131,10 @@ const KNOWN: Record<string, Entry> = {
     es: "La entrevista ya tiene su audio registrado.",
     en: "The interview already has its audio.",
   },
+  "recording belongs to another interview": {
+    es: "Esta grabación la inició otra entrevista: no se registró aquí.",
+    en: "That recording was started by another interview: it was not registered here.",
+  },
   "edited needs its original on the same page": {
     es: "La edición necesita su original en la misma página.",
     en: "The edit needs its original on the same page.",

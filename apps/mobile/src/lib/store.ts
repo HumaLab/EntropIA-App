@@ -214,6 +214,28 @@ export function deleteItem(itemId: string): Promise<void> {
 }
 
 /**
+ * T32 S6 outcome of the shared-audio repair: `detached` tells whether
+ * this item lost the row it did not start, `sharedWith` lists the other
+ * items referencing the same bytes, `keptBy` names the proven owner.
+ */
+export interface AudioRepairReport {
+  detached: boolean;
+  sharedWith: string[];
+  keptBy: string | null;
+}
+
+/**
+ * T32 S6 conservative repair for an interview holding another interview's
+ * audio: only the proven non-starter loses its file row, bytes on disk
+ * are never touched. Ambiguous shares are left in place and reported.
+ */
+export function repairInterviewAudio(itemId: string): Promise<AudioRepairReport> {
+  return invoke<AudioRepairReport>("store_repair_interview_audio", {
+    item_id: itemId,
+  });
+}
+
+/**
  * R10 S10 «Mover a otro lote»: reassigns the item, keeping its pages and
  * file rows untouched (paths are files-dir-relative, never batch-scoped)
  * and its export history keyed by item id. Bumps the revision.

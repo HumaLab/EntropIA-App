@@ -212,6 +212,14 @@ pub fn store_resolve_file(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn store_repair_interview_audio(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+) -> Result<crate::store::models::AudioRepairReport, String> {
+    store(&app).map_err(err)?.repair_interview_audio(&item_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)]
 pub fn store_set_consent(
     app: AppHandle<tauri::Wry>,

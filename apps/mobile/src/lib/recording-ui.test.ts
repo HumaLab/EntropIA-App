@@ -26,6 +26,9 @@ import {
   shouldPoll,
   stateLabel,
   findAdoptableFinished,
+  liveRecordingOwnership,
+  foreignLiveTransition,
+  mayRegisterRecording,
   shouldRegisterLowSpaceStop,
   statusErrorText,
   stopReasonMessage,
@@ -772,5 +775,140 @@ describe("i18n-routed recorder strings (T15 P2)", () => {
     const { stopReasonMessage: message } = await import("./recording-ui");
     expect(message("low_space", "es")).toBe(es.lowSpaceStopped);
     expect(message("low_space", "en")).toBe(en.lowSpaceStopped);
+  });
+});
+
+describe("liveRecordingOwnership (T32 S6 JD-A-005)", () => {
+  const live = (state: RecordingStatus["state"], path?: string | null): RecordingStatus => ({
+    state,
+    path,
+    elapsedMs: 1000,
+    sizeBytes: 10,
+  });
+
+  it("is own only when the live path is exactly this interview's claim", () => {
+    expect(liveRecordingOwnership(live("recording", "/r/a.aac"), "/r/a.aac")).toBe("own");
+    expect(liveRecordingOwnership(live("paused", "/r/a.aac"), "/r/a.aac")).toBe("own");
+  });
+
+  it("is own while resuming this interview's interrupted file (status.path is the segment)", () => {
+    const resumed = { ...live("recording", "/r/a.segment.aac"), resumeOriginalPath: "/r/a.aac" };
+    expect(liveRecordingOwnership(resumed, "/r/a.aac")).toBe("own");
+    expect(liveRecordingOwnership(resumed, "/r/b.aac")).toBe("foreign");
+  });
+
+  it("is foreign when another interview's recording is live (empty B never binds A)", () => {
+    expect(liveRecordingOwnership(live("recording", "/r/a.aac"), null)).toBe("foreign");
+    expect(liveRecordingOwnership(live("recording", "/r/a.aac"), "")).toBe("foreign");
+    expect(liveRecordingOwnership(live("paused", "/r/a.aac"), "/r/b.aac")).toBe("foreign");
+    // A live recorder with no reported path cannot be proven ours.
+    expect(liveRecordingOwnership(live("recording", null), "/r/b.aac")).toBe("foreign");
+  });
+
+  it("is none when nothing is live", () => {
+    expect(liveRecordingOwnership(live("idle", "/r/a.aac"), "/r/a.aac")).toBe("none");
+    expect(liveRecordingOwnership(live("error"), null)).toBe("none");
+    expect(liveRecordingOwnership(null, "/r/a.aac")).toBe("none");
+  });
+});
+
+describe("foreignLiveTransition (T32 S6 JD-A-005 round 2)", () => {
+  const live = (state: RecordingStatus["state"], path?: string | null): RecordingStatus => ({
+    state,
+    path,
+    elapsedMs: 1000,
+    sizeBytes: 10,
+    interruptionMarks: [400],
+  });
+
+  it("keeps a status-only poll while another interview records, never binding it", () => {
+    for (const wasForeign of [false, true]) {
+      expect(foreignLiveTransition(wasForeign, live("recording", "/r/a.aac"), null)).toEqual({
+        foreignLive: true,
+        bind: false,
+        poll: "status",
+      });
+    }
+  });
+
+  it("releases B when A's recording ends: Start re-enabled, polling stops, A's marks never synced", () => {
+    expect(foreignLiveTransition(true, live("idle", "/r/a.aac"), null)).toEqual({
+      foreignLive: false,
+      bind: false,
+      poll: "stop",
+    });
+    expect(foreignLiveTransition(true, live("error"), null)).toEqual({
+      foreignLive: false,
+      bind: false,
+      poll: "stop",
+    });
+  });
+
+  it("binds normally once the live recording is this interview's own", () => {
+    expect(foreignLiveTransition(true, live("recording", "/r/b.aac"), "/r/b.aac")).toEqual({
+      foreignLive: false,
+      bind: true,
+      poll: "active",
+    });
+    expect(foreignLiveTransition(false, live("paused", "/r/b.aac"), "/r/b.aac")).toEqual({
+      foreignLive: false,
+      bind: true,
+      poll: "active",
+    });
+  });
+
+  it("leaves the normal idle path untouched when nothing foreign was live", () => {
+    expect(foreignLiveTransition(false, live("idle"), "/r/b.aac")).toEqual({
+      foreignLive: false,
+      bind: true,
+      poll: "unchanged",
+    });
+  });
+});
+
+describe("mayRegisterRecording (T32 S6 JD-A-001)", () => {
+  it("allows the owner whose claim names the file", () => {
+    expect(
+      mayRegisterRecording({
+        path: "/r/a.aac",
+        ownerClaim: "/r/a.aac",
+        ownerIsCurrent: true,
+        screenRecPath: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("allows the screen that started the file while it is still bound to the owner", () => {
+    expect(
+      mayRegisterRecording({
+        path: "/r/a.aac",
+        ownerClaim: null,
+        ownerIsCurrent: true,
+        screenRecPath: "/r/a.aac",
+      }),
+    ).toBe(true);
+  });
+
+  it("never lets a swapped screen's in-memory path authorize the new item", () => {
+    // B loaded during the claim await: A's in-memory path is not B's claim.
+    expect(
+      mayRegisterRecording({
+        path: "/r/a.aac",
+        ownerClaim: null,
+        ownerIsCurrent: false,
+        screenRecPath: "/r/a.aac",
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a file nobody bound to this owner claimed", () => {
+    expect(
+      mayRegisterRecording({
+        path: "/r/a.aac",
+        ownerClaim: "/r/b.aac",
+        ownerIsCurrent: true,
+        screenRecPath: "/r/b.aac",
+      }),
+    ).toBe(false);
   });
 });

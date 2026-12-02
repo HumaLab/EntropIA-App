@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
-  import { resolveInterviewAudioSrc } from "./interview-audio";
+  import { onDestroy, untrack } from "svelte";
+  import { createAudioSrcTracker, shouldShowInterviewPlayer } from "./interview-audio";
   import {
     listInputDevices,
     listRecordings,
@@ -39,6 +39,8 @@
     INPUT_DEVICE_SETTING_KEY,
     STOP_REASON_LOW_SPACE,
     findAdoptableFinished,
+    foreignLiveTransition,
+    mayRegisterRecording,
     formatClock,
     hasLowSpaceWarning,
     inputChangedMessage,
@@ -66,6 +68,7 @@
     getSetting,
     listBatches,
     registerFile,
+    repairInterviewAudio,
     setConsent,
     setSetting,
     updateFicha,
@@ -99,6 +102,19 @@
   let recPath = $state<string | null>(null);
   let interrupted = $state<InterruptedReport | null>(null);
   let downgraded = $state(false);
+  // T32 S7: the screen is bound to one interview. App.svelte mounts it
+  // with the still-stale previous item while the new detail loads, so
+  // per-interview state must reset and init must re-run on every id
+  // change — otherwise the previous interview's path/audio leaks into
+  // the new one (S22 0.1.20: a new interview opened with the previous
+  // audio adopted and no way to record).
+  let loadedId = $state<string | null>(null);
+  let initToken = 0;
+  let repaired = $state(false);
+  let repairConflict = $state(false);
+  // T32 S6 (JD-A-005): another interview's recording is live; this
+  // screen never binds pause/stop/markers to it.
+  let foreignLive = $state(false);
 
   // Recorder polling.
   let recorder = $state<CaptureRecordingStatus>({ state: "idle", elapsedMs: 0, sizeBytes: 0 });
@@ -155,6 +171,7 @@
   // Marked-later playback (no seeking: reaching a point proves it was heard).
   let audioEl = $state<HTMLAudioElement | null>(null);
   let audioSrc = $state<string | null>(null);
+  let audioPending = $state(false);
   let listenedMs = $state(0);
   let currentPosMs = $state(0);
   let playing = $state(false);
@@ -241,6 +258,13 @@
     levelTimer = window.setInterval(() => void pollLevel(), LEVEL_POLL_MS);
   }
 
+  /** T32 S6 (JD-A-005): status-only poll while another interview records. */
+  function trackStatusOnly(): void {
+    if (statusTimer !== null && levelTimer === null) return;
+    stopTimers();
+    statusTimer = window.setInterval(() => void pollStatus(), 1000);
+  }
+
   // Terminal deadline for a resolved start that never leaves idle (R3).
   let startAttemptAt = $state<number | null>(null);
 
@@ -286,6 +310,22 @@
         await refresh().catch(() => {});
         return;
       }
+      // T32 S6 (JD-A-005): a live recording that is not this
+      // interview's claim is never bound here (no controls, no markers);
+      // a status-only poll notices when it ends and re-enables Start.
+      const wasForeign = foreignLive;
+      const step = foreignLiveTransition(wasForeign, next, recPath);
+      foreignLive = step.foreignLive;
+      if (!step.bind) {
+        starting = false;
+        startAttemptAt = null;
+        recorder = { state: "idle", elapsedMs: 0, sizeBytes: 0 };
+        level = 0;
+        if (step.poll === "status") trackStatusOnly();
+        else stopTimers();
+        return;
+      }
+      if (wasForeign && step.poll === "active") trackWhileActive();
       const previous = recorder;
       recorder = next;
       await maybeMarkInterruption(previous, next);
@@ -399,23 +439,52 @@
     }
   }
 
-  async function registerCurrentAudio(path: string, durationMs: number): Promise<void> {
-    await registerFile(item.id, "audio", path, undefined, Math.max(1, Math.floor(durationMs)));
-    recPath = path;
-    await setSetting(recKey(), path).catch(() => {});
+  /**
+   * T32 S6: a finished recording is registered ONLY into `ownerId`, the
+   * item snapshotted before any await (JD-A-001), and only when that
+   * item's claim names the file — or, while this screen is still bound
+   * to the owner (`gen` unchanged), the path this screen started. The
+   * current `item.id` is never re-read for the write. Otherwise the file
+   * stays on disk for its owner.
+   */
+  async function registerCurrentAudio(
+    ownerId: string,
+    gen: number,
+    path: string,
+    durationMs: number,
+  ): Promise<void> {
+    const bound = (): boolean => gen === initToken && item.id === ownerId;
+    const screenRecPath = bound() ? recPath : null;
+    const ownerClaim = await getSetting(interviewRecordingKey(ownerId)).catch(() => null);
+    if (!mayRegisterRecording({ path, ownerClaim, ownerIsCurrent: bound(), screenRecPath })) {
+      throw new Error("recording belongs to another interview");
+    }
+    await registerFile(ownerId, "audio", path, undefined, Math.max(1, Math.floor(durationMs)));
+    if (bound()) recPath = path;
+    if (ownerClaim !== path) {
+      await setSetting(interviewRecordingKey(ownerId), path).catch(() => {});
+    }
   }
 
   /** Stop the recorder and register the audio; falls back to the kept file. */
   async function stopAndRegister(): Promise<void> {
+    // T32 S6: the owner is the item this screen showed when the stop
+    // began; a swap during the awaits never redirects the registration
+    // or the marker sync to the newly shown item.
+    const ownerId = item.id;
+    const gen = initToken;
+    const bound = (): boolean => gen === initToken && item.id === ownerId;
     try {
       const stopped = await stopRecording();
-      await registerCurrentAudio(stopped.path, stopped.durationMs);
+      await registerCurrentAudio(ownerId, gen, stopped.path, stopped.durationMs);
     } catch (failure) {
+      if (!bound()) throw failure;
       const recovered = await recoverStoppedFile();
       if (!recovered) throw failure;
       error = failureMessage(failure);
-      await registerCurrentAudio(recovered.path, recovered.durationMs);
+      await registerCurrentAudio(ownerId, gen, recovered.path, recovered.durationMs);
     }
+    if (!bound()) return;
     // T6 S5b M1 after-stop sync: the finished listing carries the
     // joined-timeline marks, so the offset here is 0.
     try {
@@ -672,9 +741,85 @@
     }
   }
 
-  async function init(): Promise<void> {
+  /** Per-interview reset for the T32 id-bound screen: no path, audio,
+   * poll or consent choice leaks from the previous interview. Global
+   * picks (formula, mic device) are re-read by init. */
+  function resetInterviewState(): void {
     loading = true;
     error = null;
+    busy = false;
+    starting = false;
+    startAttemptAt = null;
+    recPath = null;
+    interrupted = null;
+    joiningMs = null;
+    downgraded = false;
+    repaired = false;
+    repairConflict = false;
+    foreignLive = false;
+    recorder = { state: "idle", elapsedMs: 0, sizeBytes: 0 };
+    level = 0;
+    listenedMs = 0;
+    currentPosMs = 0;
+    playing = false;
+    markedBy = "";
+    markerText = "";
+    recordedRef = false;
+    allowTranscription = false;
+    allowCloud = false;
+    confirmDelete = false;
+    moveOpen = false;
+    addedInterruptionMs = [];
+    inputs = [];
+  }
+
+  // T32 S7: re-run init for every interview id (mount + swaps while the
+  // stale previous item is still mounted). The token aborts a superseded
+  // init before any store write, so a late response can never register
+  // the previous interview's file into the new one.
+  $effect(() => {
+    const id = item.id;
+    if (id === loadedId) return;
+    stopTimers();
+    resetInterviewState();
+    loadedId = id;
+    const token = ++initToken;
+    untrack(() => void init(id, token));
+  });
+
+  // T32 S6 (JD-A-002 / JD-A-011 / JD-B-003): the player source follows
+  // this item's own audio row. A stop or adoption registers the row on
+  // the same id (init does not re-run), so the source is re-resolved on
+  // every (id, row) change; a superseded resolution never lands.
+  const audioTracker = createAudioSrcTracker();
+  $effect(() => {
+    const id = item.id;
+    const rel = audioFile?.relPath ?? null;
+    untrack(() => {
+      void audioTracker.update(
+        id,
+        rel,
+        () => item.id === id && (audioFile?.relPath ?? null) === rel,
+        (src, pending) => {
+          audioSrc = src;
+          audioPending = pending;
+          if (src === null) {
+            playing = false;
+            listenedMs = 0;
+            currentPosMs = 0;
+          }
+        },
+      );
+    });
+  });
+
+  async function init(snapshotId: string, token: number, runRepair = true): Promise<void> {
+    loading = true;
+    error = null;
+    const snapshotKey = interviewRecordingKey(snapshotId);
+    const snapshotJoinKey = `interview.join.${snapshotId}`;
+    // A superseded init (item swapped mid-load) must not write anything.
+    const alive = (): boolean => token === initToken && item.id === snapshotId;
     try {
       const [formula, version, defaults, batches, savedPath, savedJoin, report, list] =
         await Promise.all([
@@ -682,11 +827,12 @@
           getSetting("consent.formula_version").catch(() => null),
           getSetting("ficha.defaults").catch(() => null),
           listBatches().catch(() => []),
-          getSetting(recKey()).catch(() => null),
-          getSetting(joinKey()).catch(() => null),
+          getSetting(snapshotKey).catch(() => null),
+          getSetting(snapshotJoinKey).catch(() => null),
           recoveryReport().catch(() => ({ reports: [] })),
           listRecordings().catch(() => []),
         ]);
+      if (!alive()) return;
       formulaTemplate = formula ?? "";
       formulaFromSettings = (formula ?? "").trim().length > 0;
       const parsed = Number.parseInt(version ?? "1", 10);
@@ -699,6 +845,7 @@
       // offering «Continuar» again (which fails with «Ya hay una grabación
       // activa»).
       const liveNow = await recordingStatus().catch(() => null);
+      if (!alive()) return;
       const recorderActive =
         liveNow !== null && (liveNow.state === "recording" || liveNow.state === "paused");
       const entry = recorderActive
@@ -715,15 +862,39 @@
           listInputDevices().catch(() => []),
           getSetting(INPUT_DEVICE_SETTING_KEY).catch(() => null),
         ]);
+        if (!alive()) return;
         inputs = Array.isArray(micList) ? micList : [];
         selectedMicId = resolveSelectedInput(inputs, savedMic);
       } catch {
+        if (!alive()) return;
         inputs = [];
         selectedMicId = null;
       }
-      if (audioFile) {
+      if (audioFile && runRepair) {
         recordedRef = true;
-        audioSrc = await resolveInterviewAudioSrc(item.id, recPath, audioFile);
+        // T32 S6 data repair: the store detaches this item's shared row
+        // only when an independent fact (this item was created after the
+        // file's last write, and exactly one holder could have recorded
+        // it) proves it is not the recorder; it drops only pointers that
+        // name the shared file. Bytes are never touched. On a detach the
+        // screen re-initializes from the store (its own interrupted
+        // recording, if any, stays resumable); ambiguity keeps everything
+        // and warns. The player source follows the row (audio effect).
+        const repair = await repairInterviewAudio(snapshotId).catch(() => null);
+        if (!alive()) return;
+        if (repair?.detached) {
+          await refresh().catch(() => {});
+          if (!alive()) return;
+          recPath = null;
+          joiningMs = null;
+          interrupted = null;
+          repaired = true;
+          // Awaited so this call's `finally` cannot clear `loading` early.
+          return await init(snapshotId, token, false);
+        }
+        repairConflict = repair !== null && repair.keptBy === null && repair.sharedWith.length > 0;
+      } else if (audioFile) {
+        recordedRef = true;
       }
       if (consent && consent.status !== "pending") recordedRef = true;
       // Crash recovery (PLAN «Consentimiento oral» 5): a granted interview
@@ -735,7 +906,8 @@
         consent.endMs !== undefined &&
         entry.durationMs < consent.endMs
       ) {
-        await setConsent(item.id, {
+        if (!alive()) return;
+        await setConsent(snapshotId, {
           status: "pending",
           recoveredDurationMs: entry.durationMs,
         });
@@ -753,7 +925,9 @@
         const adoptableDurationMs = Math.floor(adoptable?.durationMs ?? 0);
         if (adoptable && recPath && adoptableDurationMs >= 1) {
           try {
-            await registerCurrentAudio(recPath, adoptableDurationMs);
+            if (!alive()) return;
+            await registerCurrentAudio(snapshotId, token, recPath, adoptableDurationMs);
+            if (!alive()) return;
             recordedRef = true;
             await refresh();
             if (adoptable.stopReason === STOP_REASON_LOW_SPACE) {
@@ -767,8 +941,14 @@
         }
         try {
           const live = await recordingStatus();
-          recorder = live;
-          if (live.state === "recording" || live.state === "paused") {
+          if (!alive()) return;
+          // T32 S6 (JD-A-005): bind only this interview's own live
+          // recording; another interview's stays untouchable from here.
+          const step = foreignLiveTransition(false, live, recPath);
+          foreignLive = step.foreignLive;
+          if (step.bind) recorder = live;
+          if (step.poll === "status") trackStatusOnly();
+          if (step.poll === "active") {
             recordedRef = true;
             // A restart opens onto the interrupted pause with no
             // transition to observe: sync the session marks once.
@@ -783,13 +963,9 @@
     } catch (failure) {
       if (!isCancelled(failure)) error = failureMessage(failure);
     } finally {
-      loading = false;
+      if (token === initToken && item.id === snapshotId) loading = false;
     }
   }
-
-  onMount(() => {
-    void init();
-  });
 
   onDestroy(() => {
     stopTimers();
@@ -818,6 +994,21 @@
         <Icon name="info" size={18} /><span>{s.consentDowngraded}</span>
       </div>
     {/if}
+    {#if repaired}
+      <div class="banner banner-info" role="status">
+        <Icon name="info" size={18} /><span>{s.audioRepaired}</span>
+      </div>
+    {/if}
+    {#if repairConflict}
+      <div class="banner banner-warning" role="status">
+        <Icon name="warning" size={18} /><span>{s.audioSharedKept}</span>
+      </div>
+    {/if}
+    {#if foreignLive && !hasAudio && !isDenied}
+      <div class="banner banner-warning" role="status">
+        <Icon name="warning" size={18} /><span>{s.recordingLiveElsewhere}</span>
+      </div>
+    {/if}
 
     {#if isDenied}
       <section class="iv-card" aria-label={s.consentTitle}>
@@ -830,6 +1021,17 @@
         </div>
         {#if audioFile}
           <p class="meta">{s.audioLabel}: {formatMarkerMs(audioFile?.durationMs ?? 0)}</p>
+          {#if shouldShowInterviewPlayer(consent?.status, audioFile !== null)}
+            {#if audioSrc}
+              <audio src={audioSrc} controls preload="metadata" aria-label={s.listenRecording}></audio>
+            {:else if audioPending}
+              <p class="hint" role="status">{s.loading}</p>
+            {:else}
+              <div class="banner banner-danger" role="alert">
+                <Icon name="warning" size={18} /><span>{s.audioPlaybackError}</span>
+              </div>
+            {/if}
+          {/if}
         {/if}
         {#if confirmDelete}
           <p><strong>{s.deleteRecordingQuestion}</strong></p>
@@ -1005,7 +1207,7 @@
           </label>
         </section>
         <div class="thumb-zone">
-          <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy}><Icon name="record" size={20} />{s.startRecording}</button>
+          <button type="button" class="btn btn-primary" onclick={() => void beginRecording()} disabled={busy || foreignLive}><Icon name="record" size={20} />{s.startRecording}</button>
         </div>
       {/if}
     {:else}
@@ -1028,6 +1230,8 @@
               </button>
               <p class="elapsed-small">{s.elapsedLabel}: {formatClock(currentPosMs)}</p>
             </div>
+          {:else if audioPending}
+            <p class="hint" role="status">{s.loading}</p>
           {:else}
             <div class="banner banner-danger" role="alert">
               <Icon name="warning" size={18} /><span>{s.audioPlaybackError}</span>
@@ -1071,6 +1275,17 @@
           </p>
           {#if consent?.markedLater && consent?.markedBy}
             <p class="meta">{s.markedByNote}: {consent.markedBy}</p>
+          {/if}
+          {#if shouldShowInterviewPlayer(consent?.status, hasAudio)}
+            {#if audioSrc}
+              <audio src={audioSrc} controls preload="metadata" aria-label={s.listenRecording}></audio>
+            {:else if audioPending}
+              <p class="hint" role="status">{s.loading}</p>
+            {:else}
+              <div class="banner banner-danger" role="alert">
+                <Icon name="warning" size={18} /><span>{s.audioPlaybackError}</span>
+              </div>
+            {/if}
           {/if}
         {/if}
       </section>

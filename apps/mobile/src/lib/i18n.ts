@@ -170,6 +170,7 @@ export const es = {
   markedByLabel: "¿Quién lo marca?",
   markedByPlaceholder: "Nombre",
   audioLabel: "Audio",
+  listenRecording: "Escuchar grabación",
   levelLabel: "Nivel",
   micLabel: "Micrófono",
   micBuiltin: "Micrófono del teléfono",
@@ -184,6 +185,14 @@ export const es = {
   lowSpaceStopped: "Se detuvo la grabación por falta de espacio",
   lowSpaceWarning: "Queda poco espacio: unos {minutes} min de grabación",
   audioPlaybackError: "No se pudo reproducir el audio.",
+  audioRepaired:
+    "El audio pertenecía a otra entrevista y se desvinculó: podés grabar de nuevo.",
+  audioSharedKept:
+    "Este audio también figura en otra entrevista y no se pudo saber cuál lo grabó: se conservó sin cambios. Si esta entrevista no es la que lo grabó, podés eliminarla: el audio se conserva en la otra.",
+  recordingLiveElsewhere:
+    "Otra entrevista está grabando. Detené esa grabación desde su entrevista para grabar esta.",
+  recordingOwnedElsewhere:
+    "Esta grabación la inició otra entrevista: no se registró aquí.",
   fichaNotForType: "Un campo no aplica a este tipo de ítem.",
   tooManySubjects: "Demasiados temas (máximo 100).",
   captureError: "No se pudo capturar. Reintentá.",
@@ -532,6 +541,7 @@ export const en: Strings = {
   markedByLabel: "Who marks it?",
   markedByPlaceholder: "Name",
   audioLabel: "Audio",
+  listenRecording: "Listen to recording",
   levelLabel: "Level",
   micLabel: "Microphone",
   micBuiltin: "Phone microphone",
@@ -546,6 +556,14 @@ export const en: Strings = {
   lowSpaceStopped: "Recording stopped: storage is almost full",
   lowSpaceWarning: "Low storage: about {minutes} min of recording left",
   audioPlaybackError: "Could not play the audio.",
+  audioRepaired:
+    "That audio belonged to another interview and was unlinked: you can record again.",
+  audioSharedKept:
+    "This audio is also listed under another interview and which one recorded it could not be determined: it was kept unchanged. If this interview did not record it, you can delete it: the audio stays with the other one.",
+  recordingLiveElsewhere:
+    "Another interview is recording. Stop that recording from its interview to record this one.",
+  recordingOwnedElsewhere:
+    "That recording was started by another interview: it was not registered here.",
   fichaNotForType: "A field does not apply to this item type.",
   tooManySubjects: "Too many subjects (max 100).",
   captureError: "Could not capture. Try again.",

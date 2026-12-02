@@ -22,6 +22,17 @@ const MAX_FORMULA_CHARS: usize = 2000;
 /// instead of rejecting, so exports never trip `marker_out_of_bounds`.
 const MARKER_OVERRUN_TOLERANCE_MS: i64 = 1_500;
 
+/// T32 S6 per-interview pointer prefixes. The key bodies live in the
+/// frontend (`interviewRecordingKey` / `interview.join.<id>` in
+/// `interview.ts` / `InterviewScreen.svelte`). They are never ownership
+/// proof; the repair only drops a detached item's pointers that name the
+/// shared file.
+const INTERVIEW_RECORDING_SETTING_PREFIX: &str = "interview.recording.";
+const INTERVIEW_JOIN_SETTING_PREFIX: &str = "interview.join.";
+/// T32 S6: a shared-audio holder counts as "created after the recording"
+/// only beyond this margin past the file's last write (clock corrections).
+const REPAIR_CLOCK_MARGIN_SECS: i64 = 120;
+
 /// Clamp `ms` onto `duration_ms` when the excess fits the tolerance.
 /// Returns `None` when the marker stays out of bounds (keeps rejecting).
 fn clamp_marker_ms(ms: i64, duration_ms: i64) -> Option<i64> {
@@ -890,6 +901,18 @@ impl Store {
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
         for rel in &rels {
+            // T32 S6 (JD-A-009): never unlink bytes another item's row
+            // still references (a wrongly shared interview recording).
+            let shared: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM files WHERE rel_path = ?1 AND item_id != ?2",
+                    rusqlite::params![rel, item_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if shared > 0 {
+                continue;
+            }
             let abs = self.files_dir.join(rel);
             if abs.is_file() {
                 let _ = std::fs::remove_file(&abs);
@@ -1371,6 +1394,157 @@ impl Store {
         };
         bump_revision(&conn, item_id)?;
         Ok(row)
+    }
+
+    /// T32 S6 conservative repair for interviews sharing one audio file.
+    ///
+    /// When a stale screen registered interview A's finished file into
+    /// interview B, several live `files` rows reference the same
+    /// `rel_path`. Claim settings (`interview.recording.<id>`) are NOT
+    /// proof of ownership: adoption wrote them too. The only fact used is
+    /// independent of the app's own pointers: an item created after the
+    /// file's last write cannot have recorded it. To survive device clock
+    /// corrections, a holder is excluded only when created more than
+    /// `REPAIR_CLOCK_MARGIN_SECS` after that write, and the kept owner must
+    /// have been created at or before it. When
+    /// exactly ONE row holder could have recorded the file, every other
+    /// holder is detached; otherwise (zero or several plausible holders,
+    /// unreadable mtime) nothing changes and the caller warns.
+    ///
+    /// Detaching deletes that item's audio ROW and only those claim/join
+    /// pointers that name the shared file (a pointer to the item's own
+    /// interrupted recording survives), and bumps its revision. Bytes on
+    /// disk are never touched; consent and markers stay as they were.
+    pub fn repair_interview_audio(&self, item_id: &str) -> StoreResult<AudioRepairReport> {
+        let mut conn = self.conn.lock().map_err(lock_err)?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let untouched = |shared_with: Vec<String>| AudioRepairReport {
+            detached: false,
+            shared_with,
+            kept_by: None,
+        };
+        let own_rel: Option<String> = tx
+            .query_row(
+                "SELECT rel_path FROM files WHERE item_id = ?1 AND role = 'audio'",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let own_rel = match own_rel {
+            Some(rel) => rel,
+            None => return Ok(untouched(Vec::new())),
+        };
+        // Every live holder of the same bytes, with its creation time.
+        let mut holders: Vec<(String, String)> = tx
+            .prepare(
+                "SELECT DISTINCT f.item_id, i.created_at FROM files f
+                 JOIN items i ON i.id = f.item_id
+                 WHERE f.role = 'audio' AND f.rel_path = ?1 AND i.deleted = 0",
+            )
+            .map_err(|e| e.to_string())?
+            .query_map(rusqlite::params![own_rel], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        holders.sort();
+        let others: Vec<String> = holders
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| id != item_id)
+            .collect();
+        if others.is_empty() {
+            return Ok(untouched(Vec::new()));
+        }
+        let last_write_secs: Option<i64> = std::fs::metadata(self.files_dir.join(&own_rel))
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok());
+        let last_write_secs = match last_write_secs {
+            Some(secs) => secs,
+            None => return Ok(untouched(others)),
+        };
+        // A holder is excluded only when created more than the margin
+        // after the last write, so a small backwards clock correction can
+        // never flip ownership (JD-A-006). An unparsable creation time is
+        // never excluded (conservative).
+        let created_secs = |created: &str| {
+            chrono::DateTime::parse_from_rfc3339(created)
+                .ok()
+                .map(|at| at.timestamp())
+        };
+        let plausible: Vec<&(String, String)> = holders
+            .iter()
+            .filter(|(_, created)| match created_secs(created) {
+                Some(at) => at <= last_write_secs + REPAIR_CLOCK_MARGIN_SECS,
+                None => true,
+            })
+            .collect();
+        if plausible.len() != 1 {
+            return Ok(untouched(others));
+        }
+        // The kept owner must itself predate the last write outright.
+        let (owner, owner_created) = plausible[0].clone();
+        match created_secs(&owner_created) {
+            Some(at) if at <= last_write_secs => {}
+            _ => return Ok(untouched(others)),
+        }
+        for (id, _) in &holders {
+            if *id == owner {
+                continue;
+            }
+            tx.execute(
+                "DELETE FROM files WHERE item_id = ?1 AND role = 'audio' AND rel_path = ?2",
+                rusqlite::params![id, own_rel],
+            )
+            .map_err(|e| e.to_string())?;
+            // Drop the pointers only when they name the shared file, so a
+            // later open cannot re-adopt it here; a pointer to this item's
+            // own interrupted recording keeps its resume path (JD-A-008).
+            let rec_key = format!("{INTERVIEW_RECORDING_SETTING_PREFIX}{id}");
+            let pointer: Option<String> = tx
+                .query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    rusqlite::params![rec_key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let names_shared = pointer
+                .as_deref()
+                .and_then(|value| resolve_inside(&self.files_dir, value).ok())
+                .map(|(_, rel)| rel == own_rel)
+                .unwrap_or(false);
+            if names_shared {
+                tx.execute("DELETE FROM settings WHERE key = ?1", rusqlite::params![rec_key])
+                    .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "DELETE FROM settings WHERE key = ?1",
+                    rusqlite::params![format!("{INTERVIEW_JOIN_SETTING_PREFIX}{id}")],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            bump_revision(&tx, id)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(AudioRepairReport {
+            detached: item_id != owner,
+            shared_with: others,
+            kept_by: Some(owner),
+        })
+    }
+
+    /// Test-only: pins an item's creation time (the T32 ownership fact).
+    #[cfg(test)]
+    pub(crate) fn set_created_at_for_test(&self, item_id: &str, created_at: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "UPDATE items SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![created_at, item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// T15 S6 read-only absolute path of a file registered to one item.

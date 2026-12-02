@@ -79,13 +79,14 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun startRecording(invoke: Invoke) {
     try {
-      val current = RecordingController.status()
-      if (current.state == RecordingController.STATE_RECORDING ||
-        current.state == RecordingController.STATE_PAUSED
-      ) {
-        val ret = JSObject()
-        ret.put("path", current.path)
-        invoke.resolve(ret)
+      // T32 S6 (JD-A-004): never hand a live or pending recording's path
+      // to a new caller (it may be another interview); refuse instead.
+      val refusal = RecordingStartGuard.refuseStart(
+        RecordingController.status().state,
+        RecordingController.isStarting()
+      )
+      if (refusal != null) {
+        invoke.reject(refusal)
         return
       }
       val missing = mutableListOf<String>()
@@ -209,20 +210,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         return
       }
     }
-    val current = RecordingController.status()
-    // R3: a second start while the BT wait is in flight reuses the pending
-    // path instead of creating a new file (pure decision, JVM-tested).
-    val pending = ScoWait.pendingPathForStart(
-      RecordingController.isStarting(),
-      current.path
+    // T32 S6 (JD-A-004): re-checked after the permission round-trips. A
+    // live recorder or an in-flight BT wait refuses: the pending path is
+    // the first caller's (already resolved to it) and is never reused for
+    // a second start, which may come from another interview. This replaces
+    // the R3 pending-path reuse; still no second file is created.
+    val refusal = RecordingStartGuard.refuseStart(
+      RecordingController.status().state,
+      RecordingController.isStarting()
     )
-    if (current.state == RecordingController.STATE_RECORDING ||
-      current.state == RecordingController.STATE_PAUSED ||
-      pending != null
-    ) {
-      val ret = JSObject()
-      ret.put("path", pending ?: current.path)
-      invoke.resolve(ret)
+    if (refusal != null) {
+      invoke.reject(refusal)
       return
     }
     RecordingController.resetError()

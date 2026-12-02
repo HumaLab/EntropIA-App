@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { resolveFilePath, unconfirmReceipt } from "./store";
+import { repairInterviewAudio, resolveFilePath, unconfirmReceipt } from "./store";
 
 beforeEach(() => {
   invokeMock.mockReset();
@@ -28,6 +28,23 @@ describe("resolveFilePath (T15 S6)", () => {
     await expect(resolveFilePath("item-1", "recordings/missing.aac")).rejects.toThrow(
       "file is not registered to this item",
     );
+  });
+});
+
+describe("repairInterviewAudio (T32 S6)", () => {
+  it("calls store_repair_interview_audio with snake_case args", async () => {
+    invokeMock.mockResolvedValueOnce({ detached: true, sharedWith: ["a"], keptBy: "a" });
+    const report = await repairInterviewAudio("item-b");
+    expect(invokeMock).toHaveBeenCalledWith("store_repair_interview_audio", {
+      item_id: "item-b",
+    });
+    expect(report.detached).toBe(true);
+    expect(report.keptBy).toBe("a");
+  });
+
+  it("propagates the backend rejection", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("item not found"));
+    await expect(repairInterviewAudio("missing")).rejects.toThrow("item not found");
   });
 });
 

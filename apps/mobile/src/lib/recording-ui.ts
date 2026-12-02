@@ -273,6 +273,81 @@ export function findAdoptableFinished(
   return found;
 }
 
+export type LiveOwnership = "none" | "own" | "foreign";
+
+/**
+ * T32 S6 (JD-A-005): whose live recording is the native recorder holding?
+ * The recorder is process-wide; a screen binds its controls and marker
+ * sync only to a live recording whose path is exactly this interview's
+ * claim. Anything else live (another interview, or a path the native side
+ * did not report) is `foreign`: no pause, stop or marker from here.
+ */
+export function liveRecordingOwnership(
+  status: (RecordingStatus & { resumeOriginalPath?: string | null }) | null | undefined,
+  claimPath: string | null | undefined,
+): LiveOwnership {
+  if (!status || (status.state !== "recording" && status.state !== "paused")) return "none";
+  if (!claimPath) return "foreign";
+  // A resumed interrupted file records into a segment; the claim is the
+  // original (what `resumeInterrupted` returned and the screen saved).
+  if (status.path === claimPath || status.resumeOriginalPath === claimPath) return "own";
+  return "foreign";
+}
+
+export interface ForeignLiveStep {
+  /** Another interview's recording is live (Start stays disabled). */
+  foreignLive: boolean;
+  /** Bind recorder state, controls and marker sync to this status. */
+  bind: boolean;
+  /**
+   * `status`: status-only poll (no level, no markers) to notice the end;
+   * `stop`: the foreign recording ended, stop polling; `active`: this
+   * interview's own live recording, full tracking; `unchanged`: normal.
+   */
+  poll: "status" | "stop" | "active" | "unchanged";
+}
+
+/**
+ * T32 S6 (JD-A-005): one poll step for a screen that may be watching
+ * another interview's live recording. While foreign, keep polling status
+ * only so the screen notices when it ends; once it ends, release the
+ * screen (Start re-enabled) WITHOUT binding the finished status, whose
+ * interruption marks belong to the other interview.
+ */
+export function foreignLiveTransition(
+  wasForeign: boolean,
+  status: (RecordingStatus & { resumeOriginalPath?: string | null }) | null | undefined,
+  claimPath: string | null | undefined,
+): ForeignLiveStep {
+  const ownership = liveRecordingOwnership(status, claimPath);
+  if (ownership === "foreign") return { foreignLive: true, bind: false, poll: "status" };
+  if (ownership === "own") return { foreignLive: false, bind: true, poll: "active" };
+  if (wasForeign) return { foreignLive: false, bind: false, poll: "stop" };
+  return { foreignLive: false, bind: true, poll: "unchanged" };
+}
+
+export interface RegistrationCheck {
+  /** File about to be registered. */
+  path: string;
+  /** The owner item's persisted claim (`interview.recording.<owner>`). */
+  ownerClaim: string | null;
+  /** Whether the screen is still bound to the owner item after the awaits. */
+  ownerIsCurrent: boolean;
+  /** Path this screen started in memory (only meaningful for the owner). */
+  screenRecPath: string | null;
+}
+
+/**
+ * T32 S6 (JD-A-001): a finished file is registered only into the item
+ * whose claim names it, or — while the screen is still bound to that
+ * same item — the path this screen itself started. A screen that swapped
+ * items during an await never authorizes the new item.
+ */
+export function mayRegisterRecording(check: RegistrationCheck): boolean {
+  if (check.ownerClaim === check.path) return true;
+  return check.ownerIsCurrent && check.screenRecPath === check.path;
+}
+
 /** Recovered stop file: the kept path plus its measured audio duration. */
 export interface RecoveredStopFile {
   path: string;
