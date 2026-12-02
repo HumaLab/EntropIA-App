@@ -493,12 +493,14 @@ object AutoCorrect {
        * T27 S5/S6/S7/S8: user-decided presets for DocQuadNet v4
        * ([CORNER_MODEL_V4_VERSION]), L49 verbatim (`1 = 75% 2,5%;
        * 2 = 65% 2,0%; 3 = 62% 0,5% (posición por defecto); 4 = 59%
-       * 0,1%; 5 = 50% -0,5%`) with the follow-up user decision («Tu
-       * tabla, pero la 5 con margen 0 %»): L5 keeps the 0.50 rescue
-       * threshold but carries margin 0,0 % (no inset) for BOTH outsets;
-       * L1-L4 exactly as decided. Per level L1..L5 the model-rescue
-       * confidence threshold is 0.75 / 0.65 / 0.62 / 0.59 / 0.50 (L1
-       * rescue becomes enabled at 0.75), and the margin (outset,
+       * 0,1%; 5 = 50% -0,5%`) with the follow-up user decisions («Tu
+       * tabla, pero la 5 con margen 0 %» then «cambia 59% por 61% y
+       * 50% por 60%»): L5 keeps the 0.60 rescue threshold with margin
+       * 0,0 % (no inset) for BOTH outsets, L4 rescue is 0.61 with its
+       * 0.1 % margin; L1-L3 exactly as decided. Per level L1..L5 the
+       * model-rescue confidence threshold is 0.75 / 0.65 / 0.62 / 0.61
+       * / 0.60 (L1 rescue becomes enabled at 0.75; L5 0.60 == the
+       * accept floor, so no masking gap), and the margin (outset,
        * percent) is 2.5 / 2.0 / 0.5 / 0.1 / 0.0, applied to BOTH the
        * hull/agreement outset and the rescue outset of that level. A
        * negative margin would inset the crop INTO the page (see
@@ -517,8 +519,8 @@ object AutoCorrect {
         CropPolicy(0.80, 0.40, null, 0.75, 2.5, 2.5, null),
         CropPolicy(0.80, 0.40, 0.93, 0.65, 2.0, 2.0, 0.45),
         CropPolicy(0.80, 0.40, 0.90, 0.62, 0.5, 0.5, 0.45),
-        CropPolicy(0.80, 0.40, 0.88, 0.59, 0.1, 0.1, 0.45),
-        CropPolicy(0.80, 0.40, 0.88, 0.50, 0.0, 0.0, 0.45)
+        CropPolicy(0.80, 0.40, 0.88, 0.61, 0.1, 0.1, 0.45),
+        CropPolicy(0.80, 0.40, 0.88, 0.60, 0.0, 0.0, 0.45)
       )
 
       /**

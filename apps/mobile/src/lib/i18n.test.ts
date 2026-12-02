@@ -75,8 +75,14 @@ describe("T27 crop-level help carries the measured costs", () => {
   it("warns that level 5 trims flush with the measured harm", () => {
     expect(es.mlCropLevel5Help).not.toContain("hacia adentro");
     expect(en.mlCropLevel5Help).not.toContain("inside");
+    expect(es.mlCropLevel5Help).toContain("rescata desde 60 %");
+    expect(en.mlCropLevel5Help).toContain("rescues from 60%");
     expect(es.mlCropLevel5Help).toContain("9 fotos");
     expect(en.mlCropLevel5Help).toContain("9 photos");
+  });
+  it("reports the level 4 cost", () => {
+    expect(es.mlCropLevel4Help).toContain("7 fotos");
+    expect(en.mlCropLevel4Help).toContain("7 photos");
   });
   it("reports zero over-3% loss on levels 1 and 2", () => {
     for (const level of [1, 2] as const) {

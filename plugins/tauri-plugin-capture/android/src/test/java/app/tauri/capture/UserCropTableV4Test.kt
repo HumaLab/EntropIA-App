@@ -12,6 +12,8 @@ import org.junit.Test
  * (posición por defecto); 4 = 59% 0,1%; 5 = 50% -0,5%`). Follow-up
  * user decision: L5 keeps the 0.50 rescue threshold but the margin is
  * 0,0 % (no inset into the page) for BOTH outsets; L1-L4 unchanged.
+ * Follow-up user decision («cambia 59% por 61% y 50% por 60%»): L4
+ * rescue 0.61, L5 rescue 0.60 (== the accept floor: no masking gap);
  *
  * The percent is the model-rescue confidence threshold of v4; the
  * margin (outset, percent) applies to BOTH the hull/agreement outset
@@ -46,7 +48,7 @@ class UserCropTableV4Test {
 
   @Test
   fun `user table carries exactly the user-decided rescue thresholds`() {
-    val expected = listOf(0.75, 0.65, 0.62, 0.59, 0.50)
+    val expected = listOf(0.75, 0.65, 0.62, 0.61, 0.60)
     val table = AutoCorrect.CropPolicy.PRESETS_V4_USER
     assertEquals(5, table.size)
     for (level in 1..5) {
@@ -225,11 +227,48 @@ class UserCropTableV4Test {
   }
 
   @Test
-  fun `accept floor dominates the L5 0_50 threshold`() {
-    // The user's L5 rescue threshold (0.50) sits below the unchanged
-    // 0.60 [AutoCorrect.QUAD_MIN_CONFIDENCE] accept floor every rescue
-    // quad must also pass, so the effective L5 rescue gate is 0.60:
-    // a 0.55 vote selects no rescue at any user-table level.
+  fun `L4 rescue needs 0_61 and L5 threshold equals the accept floor`() {
+    // Follow-up decision: L4 0.59 -> 0.61, L5 0.50 -> 0.60.
+    val w = 320
+    val h = 240
+    val blank = IntArray(w * h) { 0xFF808080.toInt() }
+    val quad = insetQuad()
+    val l4 = AutoCorrect.CropPolicy.fromLevel(4, userVersion)
+    assertEquals(0.61, l4.rescueThreshold!!, 1e-9)
+    val at060 = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(quad, 0.60) },
+      cropPolicy = l4
+    )
+    assertNull("user L4 must abstain at 0.60 (below 0.61)", at060.quad)
+    val at061 = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(quad, 0.61) },
+      cropPolicy = l4
+    )
+    assertNotNull("user L4 must rescue at 0.61", at061.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, at061.cornerSource)
+    // L5 0.60 == the accept floor: no masking gap anymore (the 0.50
+    // threshold never fired below 0.60 anyway, so 0.60 behaves
+    // identically while stating the real gate).
+    val l5 = AutoCorrect.CropPolicy.fromLevel(5, userVersion)
+    assertEquals(0.60, l5.rescueThreshold!!, 1e-9)
+    assertEquals(AutoCorrect.QUAD_MIN_CONFIDENCE, l5.rescueThreshold!!, 1e-9)
+    val l5at060 = AutoCorrect.correct(
+      blank, w, h,
+      cornerModel = AutoCorrect.CornerModel { _, _, _ -> guess(quad, 0.60) },
+      cropPolicy = l5
+    )
+    assertNotNull("user L5 must rescue at exactly 0.60", l5at060.quad)
+    assertEquals(AutoCorrect.CORNER_SOURCE_RESCUE, l5at060.cornerSource)
+  }
+
+  @Test
+  fun `below-floor votes abstain at every user level`() {
+    // Every user-table rescue threshold (0.75/0.65/0.62/0.61/0.60)
+    // sits at or above the unchanged 0.60 accept floor
+    // [AutoCorrect.QUAD_MIN_CONFIDENCE], so a 0.55 vote selects no
+    // rescue at any level (L5 0.60 == the floor: no masking gap).
     val w = 320
     val h = 240
     val blank = IntArray(w * h) { 0xFF808080.toInt() }
