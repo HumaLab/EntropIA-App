@@ -89,7 +89,7 @@ Objeto raíz:
 | `batch.id` | texto `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | sí | Id estable del lote. Nunca se reutiliza. |
 | `batch.name` | texto 1–200 | sí | Nombre humano, ej. `Archivo General, caja 12`. |
 | `batch.created_at` | fecha-hora RFC 3339 con zona | sí | Creación del lote, ej. `2026-11-23T10:15:00-03:00`. |
-| `items` | lista 1–100 000 | sí | Documentos, fotos y entrevistas. |
+| `items` | lista 1–100 000 | sí | Documentos, fotos y entrevistas. Un paquete trae siempre el lote entero: todos sus ítems, en su última revisión. No hay exportación parcial en v1. |
 
 Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 
@@ -171,6 +171,11 @@ la ficha: van en `participants` (equivalen a `contributor` como
   decodifica cada imagen entera: así detecta también un JPEG dañado en el
   medio. Con GPS apagado el JPEG tiene que no traer datos de ubicación; los
   píxeles del original no se tocan.
+  El validador de referencia no decodifica: recorre la estructura de
+  marcadores y detecta firma, corte y marcadores inválidos. Un daño que solo
+  altera coeficientes se ve al decodificar, así que el importador puede dar
+  `jpeg_corrupt` en un archivo que el validador acepta. No es una
+  contradicción: el importador es la autoridad.
 - **Audio:** AAC-LC en ADTS (`.aac`), 48 kHz, mono; conviene 128 kbps.
   `duration_ms` = tramas × 1024 × 1000 / 48000, redondeado al milisegundo. Vale
   `|declarado − contado| ≤ 22 ms`: una trama dura 1024/48000 s = 21,333… ms y
@@ -181,6 +186,16 @@ la ficha: van en `participants` (equivalen a `contributor` como
 - **Revisiones:** cada ítem lleva `revision`. Si en una revisión nueva cambian
   el original de un `page_id` o el sha256 del audio, ese ítem da error
   (`original_changed`, `audio_changed`): los originales y el audio no cambian.
+- **Páginas en una revisión nueva:** el documento queda con las páginas de
+  la revisión nueva, en su orden. Una página nueva (`page_id` que no estaba)
+  se agrega. Una página que falta se quita del documento, pero el importador
+  no la borra: la conserva aparte con su original y lo que el escritorio le
+  haya sumado, y lo informa en el resumen. La editada de una página puede
+  cambiar entre revisiones; su original no (`original_changed`).
+- **Revisión anterior:** si el paquete trae un ítem con una `revision`
+  menor que la ya importada, el importador lo saltea sin tocar nada y lo
+  lista como «revisión anterior a la importada». No es un error y no entra en
+  el acuse.
 - **Consentimiento y exportación:** la app solo exporta entrevistas `granted`.
   Si un paquete trae una entrevista `pending` o `denied`, el importador salta
   ese ítem, lo lista en el resumen como «sin consentimiento otorgado» y sigue
@@ -188,6 +203,9 @@ la ficha: van en `participants` (equivalen a `contributor` como
 - **Marca `corte`:** al continuar una grabación tras un corte, el exportador
   conviene que agregue un marcador `{ms: <punto de unión>, text: "corte"}`.
   Es informativo; el importador lo muestra como los demás.
+- **Borrados:** en v1 no viajan. Un ítem que estaba en una importación
+  anterior y falta en el paquete nuevo se conserva en Lite/Pro y se lista en
+  el resumen como «ya no está en el lote». El importador nunca lo borra.
 
 ## Límites
 
@@ -257,7 +275,7 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `extension_role_mismatch` | Extensión que no corresponde al rol (PDF incluido: no entra en v1) | ítem |
 | `content_extension_mismatch` | Contenido que no coincide con la extensión (firma de los primeros bytes) | ítem |
 | `jpeg_truncated` | JPEG cortado (falta el fin o se corta a mitad) | ítem |
-| `jpeg_corrupt` | JPEG con cabecera y fin válidos pero dañado en el medio (solo se ve al decodificar entero) | ítem |
+| `jpeg_corrupt` | JPEG con cabecera y fin válidos pero dañado en el medio: marcador inválido en los datos, o falla al decodificar (esto último solo lo detecta el importador) | ítem |
 | `image_too_large` | Imagen de más de 100 MP | ítem |
 | `not_aac_lc` | Audio que no es AAC-LC en ADTS de 48 kHz mono | ítem |
 | `duration_mismatch` | `duration_ms` con `|declarado − contado| > 22 ms` | ítem |
@@ -307,7 +325,7 @@ el importador/validador, no el schema:
 
 Lo calcula Lite/Pro al terminar una importación, y la app calcula el que espera para el paquete que exportó. Si coinciden, todo lo exportado llegó.
 
-1. Tomar los pares `item.id` y `revision` de los ítems **efectivamente importados** (en la app: los exportados en ese paquete).
+1. Tomar los pares `item.id` y `revision` de los ítems del paquete que, al terminar la importación, están en Lite/Pro en esa misma revisión: los importados ahora y los que ya estaban con la misma `revision` y el mismo digest (en la app: los exportados en ese paquete).
 2. Ordenarlos por `item.id`, comparando bytes UTF-8.
 3. Escribir una línea por par, `<item.id>:<revision>\n`, con la revisión en decimal y sin ceros a la izquierda.
 4. Calcular el sha256 de esas líneas concatenadas.
@@ -315,7 +333,59 @@ Lo calcula Lite/Pro al terminar una importación, y la app calcula el que espera
 
 Vector de prueba: los pares `a`/1 y `b`/2 dan las líneas `a:1\n` y `b:2\n`, y el acuse `6408fdc5`.
 
-Los ítems que se saltean, por ejemplo una entrevista sin `granted`, no entran en la lista de Lite/Pro. Por eso, si se exportó algo que no llegó, el acuse no coincide.
+No entran en la lista de Lite/Pro los ítems salteados (una entrevista sin `granted`, una revisión anterior a la importada) ni los rechazados. Por eso, si se exportó algo que no llegó en esa revisión, el acuse no coincide.
+
+Cada ejemplo válido de `spec/examples/expected.json` trae su acuse (`ack`) y el digest de cada ítem (`digests`); `spec/tools/item-digest.py` los calcula para cualquier paquete.
+
+## Digest del ítem
+
+El digest identifica el contenido de un ítem en una revisión. Lo calcula el
+importador para decidir si una misma `revision` cambió de contenido.
+
+1. Tomar del ítem solo los campos que define esta spec y descartar los
+   demás (los campos que no conoce el importador no forman parte del
+   contenido):
+   - `id`, `revision`, `type`, `captured_at`;
+   - `metadata`, con sus nueve campos de Dublin Core;
+   - documento: `pages`, en su orden, cada una con `page_id` y `files`;
+   - foto y entrevista: `files`;
+   - entrevista: `participants` en su orden, `consent` con sus ocho
+     campos, y `markers` ordenados por `ms` y después por `text` (bytes
+     UTF-8). Si `participants` o `markers` faltan, valen `[]`.
+2. De cada archivo tomar solo `role`, `sha256`, `bytes` y `duration_ms` (si
+   existe). **`path` no entra**: la app puede renumerar los nombres al
+   reordenar páginas sin cambiar el contenido. Dentro de cada lista `files`,
+   ordenar por `role`.
+3. Serializar el resultado como JSON canónico (RFC 8785, JCS): claves
+   ordenadas, sin espacios, UTF-8 sin escapar lo que no sea ASCII. Para los
+   tipos de este schema (texto, enteros, booleanos, sin decimales) equivale a
+   `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
+4. El digest es el sha256 en hexadecimal minúscula (64 caracteres) de esos
+   bytes.
+
+Dos ítems con el mismo `id` y la misma `revision` y distinto digest son un
+`revision_content_conflict`. La implementación de referencia está en
+`spec/tools/item-digest.py`.
+
+Vector de prueba. Para el ítem
+
+```json
+{"id":"v1","revision":1,"type":"photo","captured_at":"2026-11-23T10:20:00-03:00",
+ "metadata":{"title":"Ñandú","subject":["b","a"]},
+ "files":[{"path":"items/v1/photo.jpg","role":"original",
+           "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+           "bytes":1,"extra":true}],
+ "unknown":"ignored"}
+```
+
+la forma canónica es
+
+```text
+{"captured_at":"2026-11-23T10:20:00-03:00","files":[{"bytes":1,"role":"original","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}],"id":"v1","metadata":{"subject":["b","a"],"title":"Ñandú"},"revision":1,"type":"photo"}
+```
+
+y el digest `a40ce8e0b58f8552d95dfdfe9e3ae5e011236587a142a784a06fdcf645da439d`.
+`subject` conserva su orden: es una lista de datos, no un conjunto.
 
 ## Cómo comparar paquetes
 

@@ -233,15 +233,33 @@
       "scope": "package"
     },
     "valid/doc-multipage.entropia.zip": {
+      "ack": "98f9c345",
+      "digests": {
+        "doc01": "b764176487abc4a8f268a20604802ad03174b3270fb117b38b3c27a8495ba830"
+      },
       "result": "valid"
     },
     "valid/doc-revision2.entropia.zip": {
+      "ack": "202bbe34",
+      "digests": {
+        "doc01": "6f2929edd6ebaa1860fb80f38275a731bfca98bff63fcb9538913a31ec651e05"
+      },
       "result": "valid"
     },
     "valid/interview-granted.entropia.zip": {
+      "ack": "b748d4d3",
+      "digests": {
+        "ent01": "ba206e745c9a7785df84b08f1ac72d8cfd7cfdc81bac4c19b97cad52f7083f4d"
+      },
       "result": "valid"
     },
     "valid/mixed-pending.entropia.zip": {
+      "ack": "8288ef11",
+      "digests": {
+        "doc10": "28704320dbf1c2e9e87843d432e50f87f4c972e1bb97a8cf5b471ef36644f471",
+        "ent10": "e9e95e2f05b1d903d5a904b70f35a32414e3ef846e2c566185ddb251dd1578ba",
+        "ent11": "0ba7ac6ce95ff36e7ae852602151b8e5b4639dbbd5bec588dbe69b03aa4ab72f"
+      },
       "result": "valid",
       "skipped": [
         {
@@ -251,6 +269,10 @@
       ]
     },
     "valid/photo.entropia.zip": {
+      "ack": "dff94b51",
+      "digests": {
+        "foto01": "01395ebb2ddf5b59a673242d7335d0763e4ba74a31ba3d824e057bb91dcc8011"
+      },
       "result": "valid"
     }
   },

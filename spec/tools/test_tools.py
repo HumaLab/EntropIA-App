@@ -255,5 +255,108 @@ class TestComparePackage(unittest.TestCase):
             self.assertTrue(proc.stdout.strip(), "comparer should print differences")
 
 
+ITEM_DIGEST = os.path.join(TOOLS_DIR, "item-digest.py")
+
+# Vectors from spec/package-v1.md («Digest del ítem») and the example table.
+SPEC_VECTOR_ITEM = {
+    "id": "v1", "revision": 1, "type": "photo",
+    "captured_at": "2026-11-23T10:20:00-03:00",
+    "metadata": {"title": "Ñandú", "subject": ["b", "a"]},
+    "files": [{"path": "items/v1/photo.jpg", "role": "original",
+               "sha256": "0" * 64, "bytes": 1, "extra": True}],
+    "unknown": "ignored",
+}
+SPEC_VECTOR_CANONICAL = (
+    '{"captured_at":"2026-11-23T10:20:00-03:00","files":[{"bytes":1,'
+    '"role":"original","sha256":"' + "0" * 64 + '"}],"id":"v1",'
+    '"metadata":{"subject":["b","a"],"title":"Ñandú"},'
+    '"revision":1,"type":"photo"}'
+)
+SPEC_VECTOR_DIGEST = "a40ce8e0b58f8552d95dfdfe9e3ae5e011236587a142a784a06fdcf645da439d"
+EXAMPLE_VECTORS = {
+    "valid/doc-multipage.entropia.zip": (
+        "98f9c345",
+        {"doc01": "b764176487abc4a8f268a20604802ad03174b3270fb117b38b3c27a8495ba830"}),
+    "valid/doc-revision2.entropia.zip": (
+        "202bbe34",
+        {"doc01": "6f2929edd6ebaa1860fb80f38275a731bfca98bff63fcb9538913a31ec651e05"}),
+    "valid/interview-granted.entropia.zip": (
+        "b748d4d3",
+        {"ent01": "ba206e745c9a7785df84b08f1ac72d8cfd7cfdc81bac4c19b97cad52f7083f4d"}),
+    "valid/mixed-pending.entropia.zip": (
+        "8288ef11",
+        {"doc10": "28704320dbf1c2e9e87843d432e50f87f4c972e1bb97a8cf5b471ef36644f471",
+         "ent10": "e9e95e2f05b1d903d5a904b70f35a32414e3ef846e2c566185ddb251dd1578ba",
+         "ent11": "0ba7ac6ce95ff36e7ae852602151b8e5b4639dbbd5bec588dbe69b03aa4ab72f"}),
+    "valid/photo.entropia.zip": (
+        "dff94b51",
+        {"foto01": "01395ebb2ddf5b59a673242d7335d0763e4ba74a31ba3d824e057bb91dcc8011"}),
+}
+
+
+def load_item_digest():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("item_digest", ITEM_DIGEST)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestItemDigest(unittest.TestCase):
+    def test_spec_vector_canonical_form_and_digest(self):
+        mod = load_item_digest()
+        self.assertEqual(mod.canonical_bytes(SPEC_VECTOR_ITEM),
+                         SPEC_VECTOR_CANONICAL.encode("utf-8"))
+        self.assertEqual(mod.item_digest(SPEC_VECTOR_ITEM), SPEC_VECTOR_DIGEST)
+
+    def test_path_and_file_order_do_not_change_the_digest(self):
+        mod = load_item_digest()
+        item = json.loads(json.dumps(SPEC_VECTOR_ITEM))
+        item["files"][0]["path"] = "items/v1/renamed.jpg"
+        item["files"].insert(0, {"path": "items/v1/e.jpg", "role": "edited",
+                                 "sha256": "1" * 64, "bytes": 2})
+        reordered = json.loads(json.dumps(item))
+        reordered["files"].reverse()
+        self.assertEqual(mod.item_digest(item), mod.item_digest(reordered))
+
+    def test_marker_order_and_missing_lists(self):
+        mod = load_item_digest()
+        base = {"id": "e", "revision": 1, "type": "interview",
+                "captured_at": "2026-11-23T11:05:00-03:00", "metadata": {},
+                "files": [{"role": "audio", "sha256": "2" * 64, "bytes": 3,
+                           "duration_ms": 4}],
+                "consent": {"status": "pending", "start_ms": 0}}
+        explicit = dict(base, participants=[], markers=[])
+        self.assertEqual(mod.item_digest(base), mod.item_digest(explicit))
+        a = dict(base, markers=[{"ms": 5, "text": "b"}, {"ms": 5, "text": "a"},
+                                {"ms": 1, "text": "z"}])
+        b = dict(base, markers=[{"ms": 1, "text": "z"}, {"ms": 5, "text": "a"},
+                                {"ms": 5, "text": "b"}])
+        self.assertEqual(mod.item_digest(a), mod.item_digest(b))
+
+    def test_ack_vector(self):
+        mod = load_item_digest()
+        self.assertEqual(mod.ack([("b", 2), ("a", 1)]), "6408fdc5")
+
+    def test_expected_json_carries_example_vectors(self):
+        files = load_expected()["files"]
+        for rel, (ack, digests) in EXAMPLE_VECTORS.items():
+            with self.subTest(package=rel):
+                self.assertEqual(files[rel]["ack"], ack)
+                self.assertEqual(files[rel]["digests"], digests)
+
+    def test_cli_matches_expected_json(self):
+        files = load_expected()["files"]
+        for rel in sorted(EXAMPLE_VECTORS):
+            with self.subTest(package=rel):
+                path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+                proc = run([ITEM_DIGEST, path])
+                self.assertEqual(proc.returncode, 0, proc.stderr.decode()[:2000])
+                out = json.loads(proc.stdout.decode("utf-8"))
+                self.assertEqual(out["ack"], files[rel]["ack"])
+                self.assertEqual(out["digests"], files[rel]["digests"])
+
+
 if __name__ == "__main__":
     unittest.main()

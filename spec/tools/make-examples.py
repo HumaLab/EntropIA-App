@@ -36,6 +36,20 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.normpath(os.path.join(HERE, "..", "examples"))
 
+
+def _load_item_digest():
+    # Loaded by path: `python3 -I` keeps the script directory off sys.path.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "item_digest", os.path.join(HERE, "item-digest.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+item_digest = _load_item_digest()
+
 FIXED_DT = (2026, 11, 23, 10, 15, 0)
 BATCH_CREATED = "2026-11-23T10:15:00-03:00"
 CAPTURED_1 = "2026-11-23T10:20:00-03:00"
@@ -329,9 +343,18 @@ def base_manifest(batch_id, batch_name, items):
 # --------------------------------------------------------------------------
 # Example builders: each returns (relative_path, expected_entry) and writes
 # the zip under out_dir. expected_entry follows the test contract:
-# {"result": "valid"} | {"result": "valid", "skipped": [...]} |
+# {"result": "valid", "ack": ..., "digests": {...}} plus optional "skipped" |
 # {"result": "rejected", "code": ..., "scope": ...} plus optional
 # "validator_flags".
+
+
+def valid_entry(manifest, **extra):
+    """Expected entry of a valid example: its acknowledgement and the digest
+    of every item (skipped items carry a digest but stay out of the ack)."""
+    entry = {"result": "valid"}
+    entry.update(item_digest.package_report(manifest))
+    entry.update(extra)
+    return entry
 
 
 def build_valid_doc_multipage(out_dir):
@@ -354,7 +377,7 @@ def build_valid_doc_multipage(out_dir):
     ])
     rel = "valid/doc-multipage.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
-    return rel, {"result": "valid"}
+    return rel, valid_entry(manifest)
 
 
 def build_valid_photo(out_dir):
@@ -366,7 +389,7 @@ def build_valid_photo(out_dir):
     ])
     rel = "valid/photo.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
-    return rel, {"result": "valid"}
+    return rel, valid_entry(manifest)
 
 
 def build_valid_interview(out_dir):
@@ -385,7 +408,7 @@ def build_valid_interview(out_dir):
     ])
     rel = "valid/interview-granted.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
-    return rel, {"result": "valid"}
+    return rel, valid_entry(manifest)
 
 
 def build_valid_mixed_pending(out_dir):
@@ -419,8 +442,8 @@ def build_valid_mixed_pending(out_dir):
     ])
     rel = "valid/mixed-pending.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
-    return rel, {"result": "valid",
-                 "skipped": [{"id": "ent11", "consent": "pending"}]}
+    return rel, valid_entry(manifest,
+                            skipped=[{"id": "ent11", "consent": "pending"}])
 
 
 def build_valid_doc_revision2(out_dir):
@@ -445,7 +468,7 @@ def build_valid_doc_revision2(out_dir):
     ])
     rel = "valid/doc-revision2.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
-    return rel, {"result": "valid"}
+    return rel, valid_entry(manifest)
 
 
 def photo_package(out_dir, rel, item_id="foto01", seed=0x44, mutate=None,
