@@ -275,7 +275,7 @@ export const es = {
   gpsTurnOn: "Prender GPS",
   gpsTurnOff: "Apagar GPS",
   gpsHelp:
-    "Apagado por defecto. Prendido guarda la ubicación precisa (latitud, longitud, altura y hora GPS) en cada foto y página; si no hay señal reciente, la foto se guarda sin ubicación y sin bloquear la captura.",
+    "Apagado por defecto. Prendido guarda la ubicación en cada foto y página: precisa cuando hay señal GPS, o aproximada (hasta 500 m) cuando no; la aproximada queda marcada como tal en la ficha y en la foto. Sin ninguna ubicación reciente, la foto se guarda sin ubicación y sin bloquear la captura.",
   gpsPermissionDenied:
     "No se pudo prender el GPS: permití la ubicación precisa para guardar la ubicación en las fotos.",
   gpsNoFixNotice: "GPS prendido pero sin señal: la foto se guardó sin ubicación.",
@@ -637,7 +637,7 @@ export const en: Strings = {
   gpsTurnOn: "Turn GPS on",
   gpsTurnOff: "Turn GPS off",
   gpsHelp:
-    "Off by default. When on, each photo and page stores the precise location (latitude, longitude, altitude and GPS time); without a recent fix the photo is saved with no location and capture never blocks.",
+    "Off by default. When on, each photo and page stores the location: precise when GPS signal is available, or approximate (up to 500 m) when it is not; the approximate fix is marked as such in the record and in the photo. With no recent location at all, the photo is saved with no location and capture never blocks.",
   gpsPermissionDenied:
     "Couldn't turn GPS on: allow precise location to save it in photos.",
   gpsNoFixNotice: "GPS on but no signal: the photo was saved with no location.",

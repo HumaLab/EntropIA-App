@@ -186,6 +186,16 @@ describe("crop level overview help (T27 honesty)", () => {
   });
 });
 
+/** T29 S6/S7: the GPS help states that approximate fixes reach the EXIF too. */
+describe("T29 approximate GPS in EXIF", () => {
+  it("tells both languages that approximate fixes are written to the photo", () => {
+    expect(es.gpsHelp).toContain("aproximada");
+    expect(en.gpsHelp).toContain("approximate");
+    expect(es.gpsHelp).toContain("500");
+    expect(en.gpsHelp).toContain("500");
+  });
+});
+
 /** T28 S6/S7: the expected receipt is never shown; the code must come from Lite/Pro. */
 describe("T28 receipt safety", () => {
   it("never exposes an expected-receipt string in either language", () => {

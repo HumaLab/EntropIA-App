@@ -498,4 +498,39 @@ class GpsLocationTest {
     cache.offer("network", coarseFix(wall - 61_000L, 200f), elapsedMs = 5_000L, wallMs = wall)
     assertEquals(null, cache.currentFix(elapsedMs = 66_001L, wallMs = wall))
   }
+
+  /**
+   * T29 S6/S7 (user decision): approximate fixes up to the 500 m cap
+   * are written «en la ficha y en la foto» — `shouldWriteLocation`
+   * admits the cap-inclusive boundary while the ficha status stays
+   * `approximate`, and the fix keeps its recorded accuracy (the value
+   * `writeLocation` tags as GPSHPositioningError). Beyond the cap
+   * nothing is written and no accuracy is invented (unknown accuracy
+   * stays unusable, never zero).
+   */
+  @Test
+  fun `t29 approximate fix at the cap writes with its accuracy marked approximate`() {
+    val now = 9_000_000L
+    val atCap = coarseFix(now - 1_000L, 500f)
+    assertTrue(GpsLocation.shouldWriteLocation(true, atCap, now))
+    assertEquals("approximate", GpsLocation.locationStatus(true, atCap, now))
+    assertEquals(500f, atCap.accuracyM)
+  }
+
+  @Test
+  fun `t29 beyond the cap nothing is written and no accuracy is invented`() {
+    val now = 9_000_000L
+    val beyond = coarseFix(now - 1_000L, 500.1f)
+    assertFalse(GpsLocation.shouldWriteLocation(true, beyond, now))
+    assertEquals("none", GpsLocation.locationStatus(true, beyond, now))
+    val unknown = GpsLocation.Fix(
+      latitude = -34.9011,
+      longitude = -56.1645,
+      timestampMs = now - 1_000L,
+      provider = "network",
+      accuracyM = null
+    )
+    assertFalse(GpsLocation.shouldWriteLocation(true, unknown, now))
+    assertEquals("none", GpsLocation.locationStatus(true, unknown, now))
+  }
 }

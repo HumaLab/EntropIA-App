@@ -10,7 +10,7 @@ EntropIA App es una herramienta para registrar fuentes históricas y entrevistas
 |---|---|---|
 | Fotos de documentos y de objetos | Guardar la fuente y su versión corregida | Solo en el teléfono |
 | Grabaciones de audio de entrevistas | Registrar la entrevista y su consentimiento | Solo en el teléfono |
-| Ubicación (opcional, apagada por defecto) | Anotar dónde se tomó cada foto | Solo en el teléfono, dentro de la foto y de su ficha |
+| Ubicación (opcional, apagada por defecto) | Anotar dónde se tomó cada foto, con ubicación precisa o aproximada (hasta ~500 m, marcada como tal) | Solo en el teléfono, dentro de la foto y de su ficha |
 | Fichas descriptivas (título, autor, fecha, procedencia…) | Describir cada fuente | Solo en el teléfono |
 
 La app **no tiene cuentas, no usa publicidad, no incluye analíticas ni rastreadores y no envía tus fotos, grabaciones ni fichas a ningún servidor**.
