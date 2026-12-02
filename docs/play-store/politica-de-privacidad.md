@@ -1,6 +1,6 @@
 # Política de privacidad de EntropIA App
 
-Última actualización: 26 de noviembre de 2026.
+Última actualización: 2 de diciembre de 2026.
 
 EntropIA App es una herramienta para registrar fuentes históricas y entrevistas en el teléfono. Está pensada para trabajar sin conexión y sin cuentas.
 
