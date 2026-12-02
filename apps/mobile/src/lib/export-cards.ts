@@ -6,7 +6,7 @@
  * clears itself once the batch moves on.
  */
 
-import type { ExportPlan } from "./export";
+import type { ExportPlan, ExportPackage } from "./export";
 
 /**
  * Stable key of what a freshly built zip would contain: every exportable
@@ -19,6 +19,37 @@ export function exportContentKey(plan: ExportPlan): string {
     .sort();
   const excluded = plan.excluded.map((entry) => entry.id).sort();
   return JSON.stringify({ toExport, excluded });
+}
+
+/**
+ * T28 S6: the only package shape the Export screen renders. It carries
+ * the fingerprint (meant to be compared with Lite/Pro) but never the
+ * expected receipt: showing it let a user confirm an import that never
+ * happened and then bulk-delete photos that exist nowhere else. The
+ * store keeps computing and keeping the expected code for the
+ * comparison inside `confirm_receipt`.
+ */
+export interface PackageCard {
+  id: string;
+  fileName: string;
+  createdAt: string;
+  fingerprint: string;
+  sizeBytes: number;
+  confirmed: boolean;
+  itemCount: number;
+}
+
+/** Safe display projection of one export row: no expected receipt. */
+export function packageCardView(pkg: ExportPackage): PackageCard {
+  return {
+    id: pkg.id,
+    fileName: pkg.zipRelPath.split("/").pop() ?? pkg.zipRelPath,
+    createdAt: pkg.createdAt,
+    fingerprint: pkg.fingerprint,
+    sizeBytes: pkg.sizeBytes,
+    confirmed: pkg.confirmedAt !== null,
+    itemCount: pkg.itemCount,
+  };
 }
 
 /**

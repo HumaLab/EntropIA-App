@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { resolveFilePath } from "./store";
+import { resolveFilePath, unconfirmReceipt } from "./store";
 
 beforeEach(() => {
   invokeMock.mockReset();
@@ -28,5 +28,21 @@ describe("resolveFilePath (T15 S6)", () => {
     await expect(resolveFilePath("item-1", "recordings/missing.aac")).rejects.toThrow(
       "file is not registered to this item",
     );
+  });
+});
+
+describe("unconfirmReceipt (T28 S7)", () => {
+  it("calls store_unconfirm_receipt with snake_case args", async () => {
+    invokeMock.mockResolvedValueOnce({ id: "e1", confirmedAt: null });
+    const record = await unconfirmReceipt("e1");
+    expect(invokeMock).toHaveBeenCalledWith("store_unconfirm_receipt", {
+      export_id: "e1",
+    });
+    expect(record.confirmedAt).toBeNull();
+  });
+
+  it("propagates the backend rejection for unknown exports", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("export not found"));
+    await expect(unconfirmReceipt("missing")).rejects.toThrow("export not found");
   });
 });

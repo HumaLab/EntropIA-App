@@ -66,6 +66,7 @@ pub fn run() {
             store::commands::store_record_export,
             store::commands::store_get_export,
             store::commands::store_confirm_receipt,
+            store::commands::store_unconfirm_receipt,
             store::commands::store_bulk_delete_candidates,
             store::commands::store_list_exports,
             store::commands::store_bulk_delete,

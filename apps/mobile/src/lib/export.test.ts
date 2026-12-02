@@ -151,25 +151,25 @@ describe("needsTravelWarning", () => {
   });
 });
 
-describe("formatBulkConfirm", () => {
+describe("formatBulkConfirm (T28: delete-from-phone + Lite/Pro gate)", () => {
   it("states the count and the batch in Spanish", () => {
     expect(formatBulkConfirm(6, "Prueba 1")).toBe(
-      'Se van a borrar 6 ítems de "Prueba 1" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.',
+      'Se van a borrar 6 ítems de "Prueba 1" del teléfono, con sus archivos y el paquete. Solo tiene sentido si el paquete se importó en EntropIA Lite o Pro. Esto no se puede deshacer.',
     );
   });
 
   it("uses the singular in Spanish", () => {
     expect(formatBulkConfirm(1, "Prueba 1")).toBe(
-      'Se va a borrar 1 ítem de "Prueba 1" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.',
+      'Se va a borrar 1 ítem de "Prueba 1" del teléfono, con sus archivos y el paquete. Solo tiene sentido si el paquete se importó en EntropIA Lite o Pro. Esto no se puede deshacer.',
     );
   });
 
   it("states the count and the batch in English", () => {
     expect(formatBulkConfirm(6, "Prueba 1", "en")).toBe(
-      '6 items from "Prueba 1" will be deleted from the phone, with their files and the package. This cannot be undone.',
+      '6 items from "Prueba 1" will be deleted from the phone, with their files and the package. Only do this if the package was imported in EntropIA Lite or Pro. This cannot be undone.',
     );
     expect(formatBulkConfirm(1, "Prueba 1", "en")).toBe(
-      '1 item from "Prueba 1" will be deleted from the phone, with its files and the package. This cannot be undone.',
+      '1 item from "Prueba 1" will be deleted from the phone, with its files and the package. Only do this if the package was imported in EntropIA Lite or Pro. This cannot be undone.',
     );
   });
 });

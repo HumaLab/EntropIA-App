@@ -388,6 +388,17 @@ export function confirmReceipt(exportId: string, code: string): Promise<ExportRe
   });
 }
 
+/**
+ * T28 S6/S7 «Anular confirmación»: returns a confirmed package to
+ * unconfirmed so its bulk delete is no longer offered. Never deletes
+ * anything: it only clears the confirmation timestamp.
+ */
+export function unconfirmReceipt(exportId: string): Promise<ExportRecord> {
+  return invoke<ExportRecord>("store_unconfirm_receipt", {
+    export_id: exportId,
+  });
+}
+
 export function bulkDeleteCandidates(exportId: string): Promise<BulkCandidate[]> {
   return invoke<BulkCandidate[]>("store_bulk_delete_candidates", {
     export_id: exportId,

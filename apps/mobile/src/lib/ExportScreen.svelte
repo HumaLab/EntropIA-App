@@ -28,7 +28,7 @@
     type ExportPlan,
     type PcExportDone,
   } from "./export";
-  import { exportContentKey, isPcCardStale, runCardAction } from "./export-cards";
+  import { exportContentKey, isPcCardStale, packageCardView, runCardAction } from "./export-cards";
   import { formatItemDate, itemTypeLabel } from "./items";
   import {
     bulkDelete,
@@ -38,6 +38,7 @@
     getItem,
     listExports,
     setSetting,
+    unconfirmReceipt,
   } from "./store";
   import { saveExport, shareExport } from "./capture";
 
@@ -86,6 +87,8 @@
     bulkDone: boolean;
     deleteArmed: boolean;
     deleteBusy: boolean;
+    unconfirmArmed: boolean;
+    unconfirmBusy: boolean;
   }
 
   let packages = $state<PackageView[]>([]);
@@ -136,6 +139,8 @@
         bulkDone: false,
         deleteArmed: false,
         deleteBusy: false,
+        unconfirmArmed: false,
+        unconfirmBusy: false,
       }));
       for (const view of packages) {
         void loadDetail(view);
@@ -248,6 +253,32 @@
       }
     } finally {
       view.confirmBusy = false;
+      packages = [...packages];
+    }
+  }
+
+  // T28 S7 «Anular confirmación»: one-tap arm like the other danger
+  // actions, then back to «Sin confirmar» so «Borrar lo que viajó» is
+  // no longer offered. Never deletes anything.
+  async function runUnconfirm(view: PackageView): Promise<void> {
+    if (view.unconfirmBusy) return;
+    if (!view.unconfirmArmed) {
+      view.unconfirmArmed = true;
+      packages = [...packages];
+      return;
+    }
+    view.unconfirmBusy = true;
+    try {
+      const record = await unconfirmReceipt(view.pkg.id);
+      view.pkg = { ...view.pkg, confirmedAt: record.confirmedAt };
+      view.unconfirmArmed = false;
+      packages = [...packages];
+      await loadDetail(view);
+    } catch (error) {
+      view.detailError = failureMessage(error);
+      view.unconfirmArmed = false;
+    } finally {
+      view.unconfirmBusy = false;
       packages = [...packages];
     }
   }
@@ -632,10 +663,6 @@
             <dt>{s.exportSize}</dt>
             <dd>{formatSpace(result.sizeBytes)}</dd>
           </div>
-          <div>
-            <dt>{s.exportReceipt}</dt>
-            <dd class="mono">{formatFingerprint(result.expectedReceipt)}</dd>
-          </div>
         </dl>
         <div class="share-row">
           <button
@@ -680,23 +707,20 @@
     {:else}
       <ul class="pkg-list">
         {#each packages as view (view.pkg.id)}
+          {@const card = packageCardView(view.pkg)}
           <li class="card pkg">
-            <p class="mono pkg-name">{exportFileName(view.pkg.zipRelPath)}</p>
+            <p class="mono pkg-name">{card.fileName}</p>
             <p class="meta">
-              {s.packageDate}: {formatItemDate(view.pkg.createdAt)}
+              {s.packageDate}: {formatItemDate(card.createdAt)}
             </p>
             <dl class="facts">
               <div>
                 <dt>{s.exportFingerprint}</dt>
-                <dd class="mono">{formatFingerprint(view.pkg.fingerprint)}</dd>
+                <dd class="mono">{formatFingerprint(card.fingerprint)}</dd>
               </div>
               <div>
                 <dt>{s.exportSize}</dt>
-                <dd>{formatSpace(view.pkg.sizeBytes)}</dd>
-              </div>
-              <div>
-                <dt>{s.exportReceipt}</dt>
-                <dd class="mono">{formatFingerprint(view.pkg.expectedReceipt)}</dd>
+                <dd>{formatSpace(card.sizeBytes)}</dd>
               </div>
             </dl>
             <p>
@@ -747,6 +771,31 @@
             {:else}
               <div class="banner banner-success" role="status">
                 <Icon name="check" size={18} /><span>{s.receiptConfirmedNote}</span>
+              </div>
+              <div class="pkg-actions">
+                <button
+                  type="button"
+                  class="btn {view.unconfirmArmed ? 'btn-danger' : 'btn-ghost'}"
+                  onclick={() => void runUnconfirm(view)}
+                  disabled={view.unconfirmBusy}
+                >
+                  <Icon name="back" size={20} />
+                  {view.unconfirmArmed ? s.unconfirmReceiptArmed : s.unconfirmReceipt}
+                </button>
+                {#if view.unconfirmArmed}
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    onclick={() => {
+                      view.unconfirmArmed = false;
+                      packages = [...packages];
+                    }}
+                    disabled={view.unconfirmBusy}
+                    aria-label={s.cancel}
+                  >
+                    <Icon name="close" />
+                  </button>
+                {/if}
               </div>
               {#if view.detailError}
                 <div class="banner banner-danger" role="alert">

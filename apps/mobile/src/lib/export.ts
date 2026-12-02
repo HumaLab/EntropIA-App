@@ -188,8 +188,10 @@ export function formatBulkDeletedNotice(
 }
 
 /**
- * Final two-tap bulk-delete confirmation: states the count and the batch,
- * e.g. «Se van a borrar 6 ítems de "Prueba 1" del teléfono…».
+ * Final two-tap bulk-delete confirmation: states the count, the batch
+ * and that the files leave the phone — and that it only makes sense
+ * when the package was actually imported in Lite/Pro (T28 S6: without
+ * that import there is nothing to delete from).
  */
 export function formatBulkConfirm(
   count: number,
@@ -200,12 +202,12 @@ export function formatBulkConfirm(
   const name = batchName.trim();
   if (lang === "en") {
     if (safe === 1)
-      return `1 item from "${name}" will be deleted from the phone, with its files and the package. This cannot be undone.`;
-    return `${safe} items from "${name}" will be deleted from the phone, with their files and the package. This cannot be undone.`;
+      return `1 item from "${name}" will be deleted from the phone, with its files and the package. Only do this if the package was imported in EntropIA Lite or Pro. This cannot be undone.`;
+    return `${safe} items from "${name}" will be deleted from the phone, with their files and the package. Only do this if the package was imported in EntropIA Lite or Pro. This cannot be undone.`;
   }
   if (safe === 1)
-    return `Se va a borrar 1 ítem de "${name}" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.`;
-  return `Se van a borrar ${safe} ítems de "${name}" del teléfono, con sus archivos y el paquete. Esto no se puede deshacer.`;
+    return `Se va a borrar 1 ítem de "${name}" del teléfono, con sus archivos y el paquete. Solo tiene sentido si el paquete se importó en EntropIA Lite o Pro. Esto no se puede deshacer.`;
+  return `Se van a borrar ${safe} ítems de "${name}" del teléfono, con sus archivos y el paquete. Solo tiene sentido si el paquete se importó en EntropIA Lite o Pro. Esto no se puede deshacer.`;
 }
 
 /** Stay rows the Export screen builds for the bulk-delete preview. */

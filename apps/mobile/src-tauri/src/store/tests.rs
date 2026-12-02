@@ -910,6 +910,75 @@ fn receipt_confirm_normalizes_case_and_spaces() {
 }
 
 #[test]
+fn confirm_requires_the_exact_expected_code() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let d1 = f.doc(&batch);
+    let zip = f.capture("exports/lote.zip", &[0; 512]);
+    let rel = zip
+        .strip_prefix(f.files_dir.to_str().unwrap())
+        .unwrap()
+        .trim_start_matches('/')
+        .to_string();
+    let export = f.store.record_export(&rel, "01234567", vec![d1]).unwrap();
+    // Another well-formed 8-hex code is rejected with the stable literal.
+    let other = if export.expected_receipt == "00000000" {
+        "ffffffff"
+    } else {
+        "00000000"
+    };
+    let err = f.store.confirm_receipt(&export.id, other).unwrap_err();
+    assert_eq!(err, "receipt code does not match");
+    assert!(f.store.get_export(&export.id).unwrap().confirmed_at.is_none());
+    // Unknown exports keep the stable literal the UI maps.
+    assert_eq!(
+        f.store
+            .confirm_receipt("missing-export", &export.expected_receipt)
+            .unwrap_err(),
+        "export not found"
+    );
+}
+
+#[test]
+fn unconfirm_resets_confirmation_without_deleting_anything() {
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(cache.join("export")).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    std::fs::write(cache.join("export/lote.zip"), vec![7u8; 256]).unwrap();
+    let export = f
+        .store
+        .record_export("export/lote.zip", "89abcdef", vec![doc.clone()])
+        .unwrap();
+    let code = export.expected_receipt.clone();
+    f.store.confirm_receipt(&export.id, &code).unwrap();
+    assert!(f.store.get_export(&export.id).unwrap().confirmed_at.is_some());
+    // Undo: back to unconfirmed, bulk delete no longer offered.
+    let undone = f.store.unconfirm_receipt(&export.id).unwrap();
+    assert!(undone.confirmed_at.is_none());
+    assert!(f.store.bulk_delete_candidates(&export.id).unwrap().is_empty());
+    assert!(f.store.bulk_delete(&export.id).is_err());
+    // Nothing was deleted: the item, its row and the zip all survive.
+    assert!(!f.store.get_item(&doc).unwrap().deleted);
+    assert!(cache.join("export/lote.zip").exists());
+    assert!(f.store.get_export(&export.id).is_ok());
+    // Confirming again with the same expected code still works.
+    f.store.confirm_receipt(&export.id, &code).unwrap();
+    assert!(f.store.get_export(&export.id).unwrap().confirmed_at.is_some());
+}
+
+#[test]
+fn unconfirm_unknown_export_errors() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.store.unconfirm_receipt("missing-export").unwrap_err(),
+        "export not found"
+    );
+}
+
+#[test]
 fn list_exports_shows_batch_packages_with_size_and_confirmation() {
     let f = Fixture::new();
     let cache = f._tmp.join("cache");

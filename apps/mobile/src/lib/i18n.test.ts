@@ -185,3 +185,26 @@ describe("crop level overview help (T27 honesty)", () => {
     }
   });
 });
+
+/** T28 S6/S7: the expected receipt is never shown; the code must come from Lite/Pro. */
+describe("T28 receipt safety", () => {
+  it("never exposes an expected-receipt string in either language", () => {
+    expect(JSON.stringify(es)).not.toContain("Acuse esperado");
+    expect(JSON.stringify(en)).not.toContain("Expected receipt");
+    expect(es).not.toHaveProperty("exportReceipt");
+    expect(en).not.toHaveProperty("exportReceipt");
+  });
+
+  it("points the receipt prompt at Lite/Pro in both languages", () => {
+    expect(es.receiptPrompt).toContain("Lite o Pro");
+    expect(en.receiptPrompt).toContain("Lite or Pro");
+    expect(en.receiptPrompt).not.toBe(es.receiptPrompt);
+  });
+
+  it("labels undoing the confirmation in both languages", () => {
+    expect(es.unconfirmReceipt).toBe("Anular confirmación");
+    expect(en.unconfirmReceipt).toBe("Undo confirmation");
+    expect(es.unconfirmReceiptArmed).toContain("de nuevo");
+    expect(en.unconfirmReceiptArmed).toContain("again");
+  });
+});

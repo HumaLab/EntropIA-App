@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   exportContentKey,
   isPcCardStale,
+  packageCardView,
   runCardAction,
 } from "./export-cards";
 import type { ExportPlan } from "./export";
@@ -183,5 +184,39 @@ describe("runCardAction", () => {
       ),
     ).rejects.toThrow("nope");
     expect(busy).toBe(false);
+  });
+});
+
+describe("packageCardView (T28 S6: never the expected receipt)", () => {
+  const pkg = {
+    id: "e1",
+    createdAt: "2026-11-24T04:00:00-03:00",
+    zipRelPath: "export/caja 12.entropia.zip",
+    fingerprint: "a52dc5eb",
+    expectedReceipt: "6408fdc5",
+    confirmedAt: null as string | null,
+    sizeBytes: 128,
+    itemCount: 2,
+    items: [{ itemId: "item-1", revision: 3 }],
+  };
+
+  it("exposes the fingerprint for the Lite/Pro comparison", () => {
+    const card = packageCardView(pkg);
+    expect(card.fingerprint).toBe("a52dc5eb");
+    expect(card.fileName).toBe("caja 12.entropia.zip");
+    expect(card.confirmed).toBe(false);
+    expect(card.itemCount).toBe(2);
+  });
+
+  it("never carries the expected receipt in any rendered string", () => {
+    const card = packageCardView(pkg);
+    expect(card).not.toHaveProperty("expectedReceipt");
+    expect(JSON.stringify(card)).not.toContain("6408fdc5");
+  });
+
+  it("reflects the confirmation state", () => {
+    expect(
+      packageCardView({ ...pkg, confirmedAt: "2026-11-24T05:00:00-03:00" }).confirmed,
+    ).toBe(true);
   });
 });

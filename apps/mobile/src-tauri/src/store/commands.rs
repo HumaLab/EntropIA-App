@@ -313,6 +313,14 @@ pub fn store_confirm_receipt(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn store_unconfirm_receipt(
+    app: AppHandle<tauri::Wry>,
+    export_id: String,
+) -> Result<ExportRecord, String> {
+    store(&app).map_err(err)?.unconfirm_receipt(&export_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub fn store_bulk_delete_candidates(
     app: AppHandle<tauri::Wry>,
     export_id: String,

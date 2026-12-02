@@ -50,7 +50,7 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 | T25 | 0.1.13 · Integrar esquinas v4 (aceptado por el usuario) con su tabla de umbrales (rescate 0,62, margen 2,0 %), seleccionada por la versión del modelo | S4, S5, S6, S8 | worker | hecha | b756105 |
 | T26 | 0.1.14 · Deformación de la proporción en el recorte con perspectiva (AGN 1921: 00286, 00299, 00295, 00290, 00298) | S5, S6 | worker | hecha | 0a9704f |
 | T27 | 0.1.15 · Tabla de posiciones de «Recorte automático» definida por el usuario para v4 (rescate y margen por posición), medida en 249 fotos y con la ayuda contando el costo de cada posición | S5, S6, S7, S8 | worker | hecha | ver git log |
-| T28 | 0.1.18 · El acuse no se puede confirmar con el código que muestra el propio teléfono: ocultar el acuse esperado, explicar de dónde sale el código y permitir anular una confirmación | S6, S7 | worker | en curso | — |
+| T28 | 0.1.18 · El acuse no se puede confirmar con el código que muestra el propio teléfono: ocultar el acuse esperado, explicar de dónde sale el código y permitir anular una confirmación | S6, S7 | worker | hecha | ver git log |
 | T14 | 0.1.5 · Carrusel del visor de fotos y GPS con marcas de tiempo adelantadas | S7 | worker | hecha | 7c78d70, e988aa0 |
 | T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | en pausa (L13); T8 ya tiene medidas del S22 | — |
 | T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | worker | S22 medido y 17 fotos reales evaluadas; faltan gama baja y media y R3-006 | ver git log |

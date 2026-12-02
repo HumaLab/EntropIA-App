@@ -1781,6 +1781,32 @@ impl Store {
         self.get_export(export_id)
     }
 
+    /// T28 S6/S7 «Anular confirmación»: returns a confirmed package to
+    /// unconfirmed so «Borrar lo que viajó» is no longer offered for it.
+    /// It only clears `confirmed_at`: it never deletes items, files, the
+    /// zip or the export rows themselves.
+    pub fn unconfirm_receipt(&self, export_id: &str) -> StoreResult<ExportRecord> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let exists: Option<String> = conn
+            .query_row(
+                "SELECT id FROM exports WHERE id = ?1",
+                rusqlite::params![export_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Err("export not found".to_string());
+        }
+        conn.execute(
+            "UPDATE exports SET confirmed_at = NULL WHERE id = ?1",
+            rusqlite::params![export_id],
+        )
+        .map_err(|e| e.to_string())?;
+        drop(conn);
+        self.get_export(export_id)
+    }
+
     /// Items that may go in a bulk delete for one export: the export receipt
     /// was confirmed, the item still sits at the exported revision, it is not
     /// deleted, and (for interviews) consent is still `granted`. Anything
