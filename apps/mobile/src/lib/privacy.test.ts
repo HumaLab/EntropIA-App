@@ -48,10 +48,12 @@ describe("privacy policy link (T33 S7)", () => {
 
   it("falls back to window.open when the native bridge is missing (vite dev)", async () => {
     invokeMock.mockRejectedValue(new Error("unsupported on this platform"));
-    const openMock = vi.fn().mockReturnValue({ closed: false });
+    const tab: { closed: boolean; opener: unknown } = { closed: false, opener: {} };
+    const openMock = vi.fn().mockReturnValue(tab);
     (globalThis as Record<string, unknown>).window = { open: openMock };
     await openPrivacyPolicy();
-    expect(openMock).toHaveBeenCalledWith(PRIVACY_POLICY_URL, "_blank", "noopener");
+    expect(openMock).toHaveBeenCalledWith(PRIVACY_POLICY_URL, "_blank");
+    expect(tab.opener).toBeNull();
   });
 
   it("rethrows the native failure when no browser can open (both paths dead)", async () => {

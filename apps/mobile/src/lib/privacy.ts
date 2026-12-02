@@ -26,6 +26,7 @@ export function isHttpsUrl(url: string | null | undefined): boolean {
 
 /** Opens the policy in the system browser (native) or a new tab (dev). */
 export async function openPrivacyPolicy(): Promise<void> {
+  if (!isHttpsUrl(PRIVACY_POLICY_URL)) throw new Error("Enlace no válido");
   try {
     await invoke("plugin:capture|open_url", { url: PRIVACY_POLICY_URL });
     return;
@@ -33,8 +34,13 @@ export async function openPrivacyPolicy(): Promise<void> {
     const opener =
       typeof window !== "undefined" && typeof window.open === "function" ? window.open : null;
     if (opener) {
-      const opened = opener(PRIVACY_POLICY_URL, "_blank", "noopener");
-      if (opened) return;
+      // No "noopener" feature: with it, conforming browsers return null even
+      // when the tab opened. Detach the opener on the returned window instead.
+      const opened = opener(PRIVACY_POLICY_URL, "_blank");
+      if (opened) {
+        opened.opener = null;
+        return;
+      }
     }
     throw nativeFailure;
   }
