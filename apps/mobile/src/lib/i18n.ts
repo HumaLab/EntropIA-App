@@ -314,7 +314,7 @@ export const es = {
     "Bordes de la página: recorta solo cuando dos métodos coinciden; si dudan, conserva la foto entera.",
   mlCropLevelLabel: "Recorte automático",
   mlCropLevelHelp:
-    "De Prudente a Decidido: cuánto recorta y qué tan pegado al papel. En la duda, siempre conserva la foto entera. Medido en 249 fotos reales: el 1 y el 2 no pierden nada; el 3 pierde algo en pocas fotos; el 4 y el 5 pueden cortar bordes.",
+    "De Prudente a Decidido: cuánto recorta y qué tan pegado al papel. En la duda, siempre conserva la foto entera. Medido en 249 fotos reales: en el 1 y el 2 ningún recorte pierde más del 3 %; el 3 pierde algo en pocas fotos; el 4 y el 5 pueden cortar bordes.",
   mlCropLevel1Name: "Prudente",
   mlCropLevel2Name: "Moderado",
   mlCropLevel3Name: "Equilibrado",
@@ -674,7 +674,7 @@ export const en: Strings = {
     "Page borders: crops only when two methods agree; when in doubt, it keeps the whole photo.",
   mlCropLevelLabel: "Automatic cropping",
   mlCropLevelHelp:
-    "From Cautious to Decisive: how much it trims and how tight to the paper. When in doubt, it always keeps the whole photo. Measured on 249 real photos: 1 and 2 lose nothing; 3 loses a little on a few photos; 4 and 5 can clip edges.",
+    "From Cautious to Decisive: how much it trims and how tight to the paper. When in doubt, it always keeps the whole photo. Measured on 249 real photos: at 1 and 2 no crop loses more than 3%; 3 loses a little on a few photos; 4 and 5 can clip edges.",
   mlCropLevel1Name: "Cautious",
   mlCropLevel2Name: "Moderate",
   mlCropLevel3Name: "Balanced",

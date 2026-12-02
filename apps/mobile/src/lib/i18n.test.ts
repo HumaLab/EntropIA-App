@@ -171,3 +171,11 @@ describe("T15 P2 recording and burst strings", () => {
     expect(en.interruptedRecovered).toContain("{time}");
   });
 });
+
+describe("crop level overview help (T27 honesty)", () => {
+  it("never claims levels 1 and 2 lose nothing", () => {
+    for (const table of [es, en]) {
+      expect(JSON.stringify(table)).not.toMatch(/no pierden nada|lose nothing/);
+    }
+  });
+});
