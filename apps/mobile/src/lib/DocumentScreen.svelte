@@ -1,7 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
-  import { missingPreviewRelPaths } from "./photo-viewer-nav";
+  import { editorPreviewToFetch, missingPreviewRelPaths } from "./photo-viewer-nav";
   import { captureDocumentSession, capturePhoto, previewPhoto } from "./capture";
   import type { EditFilter } from "./image-edit";
   import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
@@ -460,6 +460,17 @@
   }
 
   /** Open the editor: the persisted params restore its previous state. */
+  // The page editor edits the original: fetch its preview on open
+  // (pages only fetch the final layer, so it is usually not cached).
+  $effect(() => {
+    const pageId = editingPageId;
+    if (!pageId) return;
+    const page = item.pages.find((candidate) => candidate.pageId === pageId);
+    if (!page) return;
+    const missing = editorPreviewToFetch(page.files, untrack(() => thumbs));
+    if (missing) void fetchRelPaths([missing]);
+  });
+
   async function openEditor(pageId: string): Promise<void> {    if (editingPageId === pageId) {
       editingPageId = null;
       return;

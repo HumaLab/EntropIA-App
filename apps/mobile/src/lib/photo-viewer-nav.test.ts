@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  editorPreviewToFetch,
   isViewerControlTarget,
   siblingNavBase,
   missingPreviewRelPaths,
@@ -287,5 +288,19 @@ describe("only the last processing layer is shown or fetched", () => {
     expect(missingPreviewRelPaths(files, { "e.jpg": "blob:e" })).toEqual([]);
     expect(missingPreviewRelPaths(files, {}, new Set(["e.jpg"]))).toEqual(["o.jpg"]);
     expect(missingPreviewRelPaths([{ role: "original", relPath: "o.jpg" }], {})).toEqual(["o.jpg"]);
+  });
+});
+
+describe("editor needs the unprocessed original preview", () => {
+  const files = [
+    { role: "original", relPath: "o.jpg" },
+    { role: "edited", relPath: "e.jpg" },
+  ];
+  it("asks for the original when only the final layer is cached", () => {
+    expect(editorPreviewToFetch(files, { "e.jpg": "blob:e" })).toBe("o.jpg");
+  });
+  it("asks for nothing once the original is cached or there is no original", () => {
+    expect(editorPreviewToFetch(files, { "o.jpg": "blob:o" })).toBeNull();
+    expect(editorPreviewToFetch([{ role: "edited", relPath: "e.jpg" }], {})).toBeNull();
   });
 });

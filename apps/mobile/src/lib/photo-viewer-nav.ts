@@ -227,3 +227,17 @@ export function isViewerControlTarget(target: EventTarget | null): boolean {
   const el = target as { closest?: (selector: string) => unknown } | null;
   return typeof el?.closest === "function" && el.closest("button") !== null;
 }
+
+/**
+ * The page editor edits the UNPROCESSED original, so it needs the
+ * original's preview even though viewers only fetch the final layer.
+ * Returns the original relPath still missing from the cache, else null.
+ */
+export function editorPreviewToFetch(
+  files: readonly ThumbFileLike[],
+  thumbs: Record<string, string>,
+): string | null {
+  const original = files.find((file) => file.role === "original");
+  if (!original || thumbs[original.relPath]) return null;
+  return original.relPath;
+}

@@ -39,6 +39,7 @@
     resolveViewerSrc,
     shouldEndThumbsLoading,
     siblingNavBase,
+    editorPreviewToFetch,
     type ThumbsLoad,
   } from "./photo-viewer-nav";
   import PageEditor from "./PageEditor.svelte";
@@ -394,6 +395,14 @@
   }
 
   /** Open the editor: the persisted params restore its previous state. */
+  // The editor edits the original: fetch its preview on open (viewers
+  // only fetch the final layer, so it is usually not cached yet).
+  $effect(() => {
+    if (!editing) return;
+    const missing = editorPreviewToFetch(item.files, untrack(() => thumbs));
+    if (missing) void fetchPreviewsFor([missing]);
+  });
+
   async function openEditor(): Promise<void> {
     editing = !editing;
     // S9d: the editor now owns the params; the «corregida» chip goes.
