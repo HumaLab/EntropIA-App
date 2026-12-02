@@ -172,8 +172,28 @@ internal object RecordingController {
   private var resumeGraceUntilMs = 0L
   /** T6 S5b M1 marks of this session (segment-relative audio ms). */
   private var sessionInterruptionMarks = mutableListOf<Long>()
-  private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
-  private var focusRequest: AudioFocusRequest? = null
+  /** T31 S6/S7 logcat tag for device-verifiable session lines (INFO: release-visible). */
+  internal const val RECORD_TAG = "EntropiaRecording"
+  /**
+   * T31 S6/S7 session-bound focus ownership: one request per session, the
+   * SAME handle abandoned on every exit, stale callbacks ignored by token.
+   */
+  private val focusManager = RecordingFocusManager()
+  /** Live focus session token (-1 when no session owns focus). */
+  @Volatile private var focusSession: Long = -1L
+
+  /**
+   * T31 S6/S7 device line (start/pause/resume/stop/focus-change) with the
+   * session token, so a device test can verify the focus lifecycle from
+   * logcat. Plain `Log.i`: [Logger] only logs debug builds.
+   */
+  private fun recordingLog(session: Long, event: String, detail: String = "") {
+    try {
+      val extra = if (detail.isEmpty()) "" else " $detail"
+      android.util.Log.i(RECORD_TAG, "sess=$session $event$extra")
+    } catch (_: Exception) {
+    }
+  }
 
   private var recorder: MediaRecorder? = null
   private var wakeLock: PowerManager.WakeLock? = null
@@ -357,9 +377,28 @@ internal object RecordingController {
    */
   private fun requestRecordingFocus(context: Context) {
     try {
-      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-      val listener = AudioManager.OnAudioFocusChangeListener { change ->
+      // T31 S6/S7: a single AudioManager (the app's) serves both the
+      // request and the matching abandon, and the SAME request object (or
+      // listener pre-O) travels to the abandon. Recording 1 requested
+      // through one wrapper and abandoned through another, so its stack
+      // entry survived; recording 2 then took a TRANSIENT loss dispatched
+      // to the stale listener and auto-paused 1 s after starting (S22).
+      val app = try {
+        context.applicationContext ?: context
+      } catch (_: Exception) {
+        context
+      }
+      val audio = try {
+        app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      } catch (_: Exception) {
+        null
+      }
+      focusManager.backend = if (audio != null) AndroidFocusBackend(audio) else NoopFocusBackend
+      focusManager.onSessionFocusChange = { session, change ->
         try {
+          // T31 S6/S7 device line: every focus change lands here with its
+          // session, so a stale dispatch is visible in logcat.
+          recordingLog(session, "focus-change", "change=$change")
           if (InterruptionDetector.focusChangeInterrupts(change)) {
             focusLost = true
           } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
@@ -368,8 +407,42 @@ internal object RecordingController {
         } catch (_: Exception) {
         }
       }
-      focusListener = listener
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      focusSession = focusManager.startSession()
+      recordingLog(focusSession, "focus-request")
+    } catch (e: Exception) {
+      Logger.error("Audio focus request failed: ${e.message}")
+    }
+  }
+
+  /**
+   * T31 S6/S7: abandons the live request with the SAME object (and the
+   * same AudioManager) that requested it, then drops the session token so
+   * any late callback from the dead listener is ignored. Every exit path
+   * (stop, failure, service destroy, superseded start) funnels here.
+   */
+  private fun releaseFocus(context: Context) {
+    try {
+      focusManager.endSession()
+    } catch (_: Exception) {
+    }
+    focusSession = -1L
+    focusLost = false
+  }
+
+  /**
+   * T31 S6/S7 per-session backend: the SAME AudioManager instance serves
+   * the request and the abandon, and the SAME handle object travels both
+   * ways, so the platform unregisters exactly the live entry.
+   */
+  private class AndroidFocusBackend(private val audio: AudioManager) : FocusBackend {
+    override fun requestFocus(onChange: (Int) -> Unit): Any? {
+      val listener = AudioManager.OnAudioFocusChangeListener { change ->
+        try {
+          onChange(change)
+        } catch (_: Exception) {
+        }
+      }
+      return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val attributes = AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -378,48 +451,43 @@ internal object RecordingController {
           .setAudioAttributes(attributes)
           .setOnAudioFocusChangeListener(listener)
           .build()
-        focusRequest = request
-        audio.requestAudioFocus(request)
+        try {
+          audio.requestAudioFocus(request)
+        } catch (_: Exception) {
+          return null
+        }
+        request
       } else {
         @Suppress("DEPRECATION")
-        audio.requestAudioFocus(
-          listener,
-          AudioManager.STREAM_VOICE_CALL,
-          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-        )
-      }
-    } catch (e: Exception) {
-      Logger.error("Audio focus request failed: ${e.message}")
-    }
-  }
-
-  /** Releases the audio-focus request, if any. */
-  private fun releaseFocus(context: Context) {
-    try {
-      val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-      if (audio != null) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          focusRequest?.let { request ->
-            try {
-              audio.abandonAudioFocusRequest(request)
-            } catch (_: Exception) {
-            }
-          }
-          focusRequest = null
-        } else {
-          focusListener?.let { listener ->
-            try {
-              @Suppress("DEPRECATION")
-              audio.abandonAudioFocus(listener)
-            } catch (_: Exception) {
-            }
-          }
+        try {
+          audio.requestAudioFocus(
+            listener,
+            AudioManager.STREAM_VOICE_CALL,
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+          )
+        } catch (_: Exception) {
+          return null
         }
-        focusListener = null
+        listener
       }
-    } catch (_: Exception) {
     }
-    focusLost = false
+
+    override fun abandonFocus(handle: Any?) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val request = handle as? AudioFocusRequest ?: return
+        try {
+          audio.abandonAudioFocusRequest(request)
+        } catch (_: Exception) {
+        }
+      } else {
+        val listener = handle as? AudioManager.OnAudioFocusChangeListener ?: return
+        try {
+          @Suppress("DEPRECATION")
+          audio.abandonAudioFocus(listener)
+        } catch (_: Exception) {
+        }
+      }
+    }
   }
 
   /**
@@ -674,6 +742,11 @@ internal object RecordingController {
     builtinName: String?
   ): String? {
     val parent = File(outputPath).parentFile
+    // T31 S6: a half-built recorder from a failed start is released in the
+    // catch below: without this it leaked, and the GC finalizer tore it
+    // down at an arbitrary later time (S22 showed `finalize/release` with
+    // no prior stop while recording 1 continued).
+    var failedRecorder: MediaRecorder? = null
     try {
       parent?.mkdirs()
       val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -682,6 +755,7 @@ internal object RecordingController {
         @Suppress("DEPRECATION")
         MediaRecorder()
       }
+      failedRecorder = mr
       mr.setAudioSource(MediaRecorder.AudioSource.MIC)
       mr.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
       mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -742,8 +816,14 @@ internal object RecordingController {
       mr.prepare()
       mr.start()
       recorder = mr
+      failedRecorder = null
     } catch (e: Exception) {
       Logger.error("Recording start failed: ${e.message}")
+      try {
+        failedRecorder?.release()
+      } catch (_: Exception) {
+      }
+      failedRecorder = null
       clearBluetoothRoute(context)
       stopLocked(context, service)
       state = STATE_ERROR
@@ -778,6 +858,7 @@ internal object RecordingController {
         elapsedMs = 0L
       )
     )
+    recordingLog(focusSession, "start", "path=$outputPath")
     appContext?.let { notify(it, buildNotification(it)) }
     tickHandler.removeCallbacks(tick)
     tickHandler.postDelayed(tick, 1000)
@@ -821,6 +902,7 @@ internal object RecordingController {
       }
       updateSessionState(SessionStore.STATE_PAUSED)
       appContext?.let { ctx -> postNotify(ctx, buildNotification(ctx)) }
+      recordingLog(focusSession, "pause", "reason=${reason ?: "user"}")
       null
     } catch (e: Exception) {
       Logger.error("Recording pause failed: ${e.message}")
@@ -875,6 +957,7 @@ internal object RecordingController {
       resumeGraceUntilMs = SystemClock.elapsedRealtime() + RESUME_GRACE_MS
       updateSessionState(SessionStore.STATE_RECORDING)
       appContext?.let { ctx -> postNotify(ctx, buildNotification(ctx)) }
+      recordingLog(focusSession, "resume")
       tickHandler.removeCallbacks(tick)
       tickHandler.postDelayed(tick, 1000)
       null
@@ -1117,6 +1200,7 @@ internal object RecordingController {
    * write itself stays with the caller so resume joins keep their marks.
    */
   private fun finishStopTeardown(context: Context, service: Service?, stopReason: String?) {
+    recordingLog(focusSession, "stop", "reason=${stopReason ?: "user"}")
     stopLocked(context, service)
     pendingResume = null
     // A normal stop clears a previous sticky reason; a space stop sets it.
@@ -1279,6 +1363,8 @@ internal object RecordingController {
       if (state != STATE_RECORDING && state != STATE_PAUSED) return
       // A claimed stop owns the finalize; the error listener stands down.
       if (tickScheduler.isStopping()) return
+      // T31 S6/S7: capture the session before releaseFocus() drops it.
+      val failedSession = focusSession
       try {
         recorder?.stop()
       } catch (_: Exception) {
@@ -1303,6 +1389,7 @@ internal object RecordingController {
       wakeLock = null
       state = STATE_ERROR
       error = message
+      recordingLog(failedSession, "stop", "reason=failure error=$message")
       pauseReason = null
       interruptionAtMs = null
       interruptionActive = null
@@ -1474,6 +1561,13 @@ internal object RecordingController {
     sessionInterruptionMarks.clear()
     resumeGraceUntilMs = 0L
     focusLost = false
+    // T31 S6/S7: a superseding start never inherits focus: abandon any
+    // outstanding request (same handle) before the new session requests.
+    try {
+      focusManager.endSession()
+    } catch (_: Exception) {
+    }
+    focusSession = -1L
     inputType = InputDevices.TYPE_BUILTIN
     inputName = null
     inputFallback = false
