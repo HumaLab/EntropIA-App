@@ -105,7 +105,13 @@ def main(argv=None):
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
         sys.stderr.write("cannot read manifest: %s\n" % exc)
         return 1
-    json.dump(package_report(manifest), sys.stdout, sort_keys=True, indent=2,
+    try:
+        report = package_report(manifest)
+    except (KeyError, TypeError, AttributeError) as exc:
+        # Structurally invalid manifest: run validate-package.py first.
+        sys.stderr.write("invalid manifest (run validate-package.py): %r\n" % (exc,))
+        return 1
+    json.dump(report, sys.stdout, sort_keys=True, indent=2,
               ensure_ascii=False)
     sys.stdout.write("\n")
     return 0

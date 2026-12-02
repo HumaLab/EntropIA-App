@@ -10,10 +10,9 @@ import org.junit.Test
  * T27 S5/S6/S7/S8: the user-defined «Recorte automático» table for v4
  * (L49 verbatim: `1 = 75% 2,5%; 2 = 65% 2,0%; 3 = 62% 0,5%
  * (posición por defecto); 4 = 59% 0,1%; 5 = 50% -0,5%`). Follow-up
- * user decision: L5 keeps the 0.50 rescue threshold but the margin is
- * 0,0 % (no inset into the page) for BOTH outsets; L1-L4 unchanged.
- * Follow-up user decision («cambia 59% por 61% y 50% por 60%»): L4
- * rescue 0.61, L5 rescue 0.60 (== the accept floor: no masking gap);
+ * user decisions: L5 margin 0,0 % (no inset into the page) for BOTH
+ * outsets, then rescue thresholds L4 0.59 -> 0.61 and L5 0.50 -> 0.60.
+ * L5 rescue 0.60 equals the accept floor, so there is no masking gap.
  *
  * The percent is the model-rescue confidence threshold of v4; the
  * margin (outset, percent) applies to BOTH the hull/agreement outset
@@ -60,7 +59,7 @@ class UserCropTableV4Test {
 
   @Test
   fun `user table applies the margin to both hull and rescue outsets`() {
-    // Follow-up decision: L5 margin 0.0 % (no inset); L1-L4 unchanged.
+    // Follow-up decisions: L5 margin 0.0 % (no inset); L4/L5 rescue 0.61/0.60.
     val expected = listOf(2.5, 2.0, 0.5, 0.1, 0.0)
     val table = AutoCorrect.CropPolicy.PRESETS_V4_USER
     for (level in 1..5) {

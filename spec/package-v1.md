@@ -89,7 +89,7 @@ Objeto raíz:
 | `batch.id` | texto `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` | sí | Id estable del lote. Nunca se reutiliza. |
 | `batch.name` | texto 1–200 | sí | Nombre humano, ej. `Archivo General, caja 12`. |
 | `batch.created_at` | fecha-hora RFC 3339 con zona | sí | Creación del lote, ej. `2026-11-23T10:15:00-03:00`. |
-| `items` | lista 1–100 000 | sí | Documentos, fotos y entrevistas. Un paquete trae siempre el lote entero: todos sus ítems, en su última revisión. No hay exportación parcial en v1. |
+| `items` | lista 1–100 000 | sí | Documentos, fotos y entrevistas. Un paquete trae todos los ítems **exportables** del lote, en su última revisión; no hay exportación parcial en v1. La app deja afuera, y los lista en «No se exportan», las entrevistas sin consentimiento otorgado (`pending`, `denied`) y los ítems sin contenido (entrevista sin audio, foto o página sin original, documento sin páginas). Un ítem importado antes que falta en un paquete nuevo (por ejemplo, una entrevista cuyo consentimiento dejó de estar otorgado) se trata como «ya no está en el lote»: se conserva y se informa, no es un error. |
 
 Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 
