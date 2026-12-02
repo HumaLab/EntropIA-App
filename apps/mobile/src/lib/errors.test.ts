@@ -163,6 +163,28 @@ describe("dewarp errors (T12 R3-02)", () => {
   });
 });
 
+/**
+ * T33 S7 open-url rejections: the native side only opens `https:` URLs
+ * and rejects anything else, so both literals need friendly es/en
+ * text. Mirrored by the `OPEN_URL_ERR_*` constants in `OpenUrl.kt` —
+ * rename on both sides, keep them exact.
+ */
+const KOTLIN_OPEN_URL_ERRORS = ["Enlace no válido", "No se pudo abrir el enlace"];
+
+describe("open-url errors (T33 S7)", () => {
+  it("pins every Kotlin open-url literal to a friendly message", () => {
+    for (const message of KOTLIN_OPEN_URL_ERRORS) {
+      expect(friendlyBackendError(message, "es")).not.toMatch(/^Error:/);
+      expect(friendlyBackendError(message, "en")).not.toMatch(/^Error:/);
+    }
+  });
+
+  it("tells the user to copy the address when the browser cannot open", () => {
+    expect(friendlyBackendError("No se pudo abrir el enlace", "es")).toContain("navegador");
+    expect(friendlyBackendError("No se pudo abrir el enlace", "en")).toContain("browser");
+  });
+});
+
 /** T15 P2: the photo-burst total failure is a known backend-style message. */
 describe("burst save failure (T15 P2)", () => {
   it("maps the burst failure in both languages with no raw Error: prefix", () => {
@@ -195,7 +217,7 @@ const KOTLIN_LITERAL_PATTERNS = [
   /\bfail\("([^"$]+)"/g,
   /EditFailure\("([^"]+)"/g,
   /error\s*=\s*"([^"]+)"/g,
-  /const val (?:MODEL_ERR_\w+|DEWARP_ERR_\w+|RESUME_BT_CONNECTING_ES)\s*=\s*"([^"]+)"/g,
+  /const val (?:MODEL_ERR_\w+|DEWARP_ERR_\w+|OPEN_URL_ERR_\w+|RESUME_BT_CONNECTING_ES)\s*=\s*"([^"]+)"/g,
   /emptyMessage\s*=\s*"([^"]+)"/g,
 ];
 

@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "resume_interrupted",
     "share_export",
     "save_export",
+    "open_url",
 ];
 
 fn main() {

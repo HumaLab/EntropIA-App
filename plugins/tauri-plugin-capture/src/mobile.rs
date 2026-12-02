@@ -343,4 +343,13 @@ impl<R: Runtime> Capture<R> {
         self.invoke("saveExport", serde_json::json!({ "fileName": file_name }))
             .await
     }
+
+    /// T33 S7: opens an https URL in the system browser (https-only,
+    /// rejected natively otherwise).
+    pub async fn open_url(&self, url: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("openUrl", serde_json::json!({ "url": url }))
+            .await?;
+        Ok(())
+    }
 }

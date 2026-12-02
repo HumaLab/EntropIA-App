@@ -361,6 +361,10 @@ export const es = {
   languageSaved: "Idioma actualizado.",
   licensesTitle: "Licencias de terceros",
   licensesShowLicense: "Ver texto de la licencia",
+  privacyPolicyTitle: "Política de privacidad",
+  privacyPolicyHelp:
+    "Se abre en el navegador del teléfono. La dirección queda visible por si el navegador no abre.",
+  privacyPolicyOpen: "Abrir en el navegador",
   defaultMarkerText: "Marcador",
   defaultUserName: "Usuario",
   itemDeleted: "Registro borrado.",
@@ -732,6 +736,10 @@ export const en: Strings = {
   languageSaved: "Language updated.",
   licensesTitle: "Third-party licenses",
   licensesShowLicense: "Show license text",
+  privacyPolicyTitle: "Privacy policy",
+  privacyPolicyHelp:
+    "Opens in the phone's browser. The address stays visible in case the browser can't open.",
+  privacyPolicyOpen: "Open in browser",
   defaultMarkerText: "Marker",
   defaultUserName: "User",
   itemDeleted: "Record deleted.",

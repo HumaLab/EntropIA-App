@@ -41,6 +41,7 @@
     ORIENTATION_MODEL_ID,
   } from "./models";
   import { isCornerInstalled, isDewarpInstalled, isOrientationInstalled } from "./models-download";
+  import { PRIVACY_POLICY_URL, openPrivacyPolicy } from "./privacy";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
 
@@ -107,6 +108,8 @@
   let pendingModelDownload = $state<string | null>(null);
 
   let appVersion = $state("…");
+  let privacyBusy = $state(false);
+  let privacyError = $state<string | null>(null);
 
   /**
    * R2-007 re-derives the models probe from the backend. Runs on load
@@ -401,6 +404,24 @@
       void friendlyBackendError(failure, getLang());
     } finally {
       languageBusy = false;
+    }
+  }
+
+  /**
+   * T33 S7: opens the privacy policy in the system browser. The URL
+   * stays visible as selectable text, so a failure still leaves the
+   * address recoverable by hand.
+   */
+  async function openPrivacy(): Promise<void> {
+    if (privacyBusy) return;
+    privacyBusy = true;
+    privacyError = null;
+    try {
+      await openPrivacyPolicy();
+    } catch (failure) {
+      privacyError = friendlyBackendError(failure, getLang());
+    } finally {
+      privacyBusy = false;
     }
   }
 
@@ -754,6 +775,25 @@
       {/each}
     </section>
 
+    <section class="card" aria-label={s.privacyPolicyTitle}>
+      <h3 class="eyebrow">{s.privacyPolicyTitle}</h3>
+      <p class="hint">{s.privacyPolicyHelp}</p>
+      <p class="privacy-url">{PRIVACY_POLICY_URL}</p>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        onclick={() => void openPrivacy()}
+        disabled={privacyBusy}
+      >
+        {s.privacyPolicyOpen}
+      </button>
+      {#if privacyError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{privacyError}</span>
+        </div>
+      {/if}
+    </section>
+
     <footer class="version-footer">
       <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
       <div>
@@ -875,6 +915,16 @@
     padding: var(--sp-3);
     max-height: 12rem;
     overflow: auto;
+  }
+
+  /* T33 S7: the policy URL stays visible (and selectable) even when
+     the browser can't open, so it wraps instead of overflowing. */
+  .privacy-url {
+    user-select: text;
+    -webkit-user-select: text;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-sm);
+    color: var(--secondary);
   }
 
   .version-footer {

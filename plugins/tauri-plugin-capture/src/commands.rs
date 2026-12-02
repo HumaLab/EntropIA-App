@@ -342,6 +342,18 @@ pub(crate) async fn save_export<R: Runtime>(
     app.capture().save_export(&file_name).await
 }
 
+/// T33 S7: opens an https URL in the system browser (privacy policy in
+/// Ajustes). The native side rejects anything but `https:` before
+/// touching the browser; desktop reports unsupported (the TS side
+/// falls back to `window.open`).
+#[command]
+pub(crate) async fn open_url<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+) -> Result<()> {
+    app.capture().open_url(&url).await
+}
+
 #[command]
 pub(crate) async fn list_recordings<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecordingInfo>> {
     app.capture().list_recordings().await

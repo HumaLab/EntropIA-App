@@ -546,6 +546,17 @@ const KNOWN: Record<string, Entry> = {
     es: "No se pudo abrir el destino elegido.",
     en: "Could not open the chosen destination.",
   },
+  // T33 S7 privacy-policy link (`openUrl` rejections in `OpenUrl.kt`):
+  // the URL stays visible as selectable text, so the recovery is to
+  // copy the address into the browser by hand.
+  "Enlace no válido": {
+    es: "El enlace no es válido.",
+    en: "The link is not valid.",
+  },
+  "No se pudo abrir el enlace": {
+    es: "No se pudo abrir el enlace. Copiá la dirección en el navegador.",
+    en: "Could not open the link. Copy the address into your browser.",
+  },
   // T15 P2 recording/location/plugin rejections.
   "No se pudo leer el nivel de audio": {
     es: "No se pudo leer el nivel de audio.",

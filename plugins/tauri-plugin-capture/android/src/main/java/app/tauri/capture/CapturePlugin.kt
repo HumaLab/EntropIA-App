@@ -1544,6 +1544,34 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
   private var pendingExportSave: String? = null
 
+  /**
+   * T33 S7: opens an https URL in the system browser (privacy policy
+   * in Ajustes). Https-only: anything else is rejected before touching
+   * the browser (see `OpenUrl.isAllowedUrl`). `FLAG_ACTIVITY_NEW_TASK`
+   * keeps the launch safe from a non-activity context.
+   */
+  @Command
+  fun openUrl(invoke: Invoke) {
+    try {
+      val url = invoke.getArgs().getString("url", null)
+      if (!OpenUrl.isAllowedUrl(url)) {
+        invoke.reject(OpenUrl.OPEN_URL_ERR_INVALID)
+        return
+      }
+      val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.startActivity(view)
+      invoke.resolve()
+    } catch (e: android.content.ActivityNotFoundException) {
+      Logger.error("openUrl: no browser: ${e.message}")
+      invoke.reject(OpenUrl.OPEN_URL_ERR_FAILED)
+    } catch (e: Exception) {
+      Logger.error("openUrl failed: ${e.message}")
+      invoke.reject(OpenUrl.OPEN_URL_ERR_FAILED)
+    }
+  }
+
   @Command
   fun shareExport(invoke: Invoke) {
     try {

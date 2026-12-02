@@ -196,4 +196,9 @@ impl<R: Runtime> Capture<R> {
     pub async fn save_export(&self, _file_name: &str) -> Result<TestSaveReport> {
         Self::unsupported().await
     }
+
+    /// T33 S7 desktop stub: the TS side falls back to `window.open`.
+    pub async fn open_url(&self, _url: &str) -> Result<()> {
+        Self::unsupported().await
+    }
 }
