@@ -154,6 +154,9 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     expect(kotlinString("CROP_TABLE_LEGACY_ID")).toBe("legacy-v1");
     expect(kotlinString("CROP_TABLE_V3_ID")).toBe("v3-v1");
     expect(kotlinString("CROP_TABLE_V4_ID")).toBe("v4-v1");
+    // T27: the v4 revision serves the user-decided table (new id);
+    // the shipped T24 calibration keeps its id for the measurement.
+    expect(kotlinString("CROP_TABLE_V4_USER_ID")).toBe("v4-user-v1");
     const catalog = readKotlin("ml/ModelCatalog.kt");
     const versions = Array.from(
       catalog.matchAll(/id = "docquadnet-256",\s*\n\s*version = "([^"]+)"/g),

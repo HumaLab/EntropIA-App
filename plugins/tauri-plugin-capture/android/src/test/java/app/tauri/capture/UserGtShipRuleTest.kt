@@ -150,7 +150,10 @@ class UserGtShipRuleTest {
    * user photos (data_v4 folds) + AGN 1919 final: v3_ship baseline vs the
    * v4 candidate (held-out per-fold weights, v4final on AGN 1919 which no
    * fold ever trained on) with the SHIPPED v4 table (an experimental
-   * candidate may still travel in T24_V4_TABLE). Env: T24_V4_OUT (required),
+   * candidate may still travel in T24_V4_TABLE). T27 adds the "v4_ship"
+   * cfg (pinned shipped-T24 rows) beside "v4" (the T27 user table that
+   * backs production); the default selects the user table via
+   * [AutoCorrect.CropPolicy.presetsFor]. Env: T24_V4_OUT (required),
    * T24_V4_SETS, T24_V4_LIMIT, T24_V4_RUNS, T24_FOLDS_DIR, T24_V4_TABLE. */
   @Test
   fun probeV4() {
@@ -211,13 +214,17 @@ class UserGtShipRuleTest {
         val cfgs = listOf(
           Pair("v3_ship", Cached(v3det)),
           Pair("legacy", Cached(legDet)),
-          Pair("v4", Cached(v4m))
+          Pair("v4", Cached(v4m)),
+          // T27: the shipped T24 calibration for the level-by-level
+          // user-table comparison (pinned rows, never the default).
+          Pair("v4_ship", Cached(v4m))
         )
         for ((cfg, model) in cfgs) {
           for (level in 1..5) {
             val policy = when (cfg) {
               "v3_ship" -> AutoCorrect.CropPolicy.fromLevel(level, "3af429a")
               "legacy" -> AutoCorrect.CropPolicy.fromLevel(level, "a72a7cf")
+              "v4_ship" -> AutoCorrect.CropPolicy.PRESETS_V4[level - 1]
               else -> v4table[level - 1]
             }
             val r = AutoCorrect.correct(det.px, det.w, det.h, null, ref.px, ref.w, ref.h, null, model, policy)
@@ -237,14 +244,17 @@ class UserGtShipRuleTest {
     println("T24Probe: wrote $n photos to $outPath")
   }
 
-  /** T25 default candidate table: the shipped v4 values
-   * ([AutoCorrect.CropPolicy.PRESETS_V4]). A recalibrated proposal may
-   * still travel in T24_V4_TABLE (35 comma doubles, "null" for absent
-   * optionals, row-major 5 levels x 7 params) for experiments; an empty
-   * env runs the SHIPPED integration. */
+  /** T27 default candidate table: the T27 user table backing production
+   * ([AutoCorrect.CropPolicy.presetsFor] for the v4 revision). A
+   * recalibrated proposal may still travel in T24_V4_TABLE (35 comma
+   * doubles, "null" for absent optionals, row-major 5 levels x 7
+   * params) for experiments; an empty env runs the SHIPPED user-table
+   * integration. The shipped T24 calibration travels as the explicit
+   * "v4_ship" cfg (pinned [AutoCorrect.CropPolicy.PRESETS_V4] rows).
+   */
   private fun v4TableFromEnv(): List<AutoCorrect.CropPolicy> {
     val raw = (System.getenv("T24_V4_TABLE") ?: "").trim()
-    if (raw.isEmpty()) return AutoCorrect.CropPolicy.PRESETS_V4
+    if (raw.isEmpty()) return AutoCorrect.CropPolicy.presetsFor(AutoCorrect.CORNER_MODEL_V4_VERSION)
     val t = raw.split(",").map { it.trim() }
     require(t.size == 35) { "T24_V4_TABLE needs 35 values" }
     fun opt(s: String): Double? = if (s == "null") null else s.toDouble()

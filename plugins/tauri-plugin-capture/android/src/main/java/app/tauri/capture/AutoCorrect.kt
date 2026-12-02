@@ -325,11 +325,22 @@ object AutoCorrect {
    * `/tmp/entropia-ml/user_gt/recalibration.md`); the v4 table carries
    * the T24 recalibrated gates on v4's confidence scale (rescue 0.62,
    * rescue outset 2.0 %, L2-L5; measured on the 219-photo user GT +
-   * the 30-photo AGN 1919 final set, see `/tmp/entropia-ml/t24`).
+   * the 30-photo AGN 1919 final set, see `/tmp/entropia-ml/t24`); the
+   * v4-user table carries the T27 user-decided gates for the same v4
+   * weights (L49 verbatim), measured on the 249-photo user GT, see
+   * `/tmp/entropia-ml/t27/results.md`.
    */
   const val CROP_TABLE_LEGACY_ID = "legacy-v1"
   const val CROP_TABLE_V3_ID = "v3-v1"
   const val CROP_TABLE_V4_ID = "v4-v1"
+  /**
+   * T27 S5-S8: provenance identity of the user-decided v4 table
+   * ([CropPolicy.PRESETS_V4_USER]). Recorded in
+   * `edit_state.processing.corners.table` whenever the active corner
+   * model is the v4 revision, so a later reader knows the stored crop
+   * came from the user table, not the shipped T24 calibration.
+   */
+  const val CROP_TABLE_V4_USER_ID = "v4-user-v1"
 
   /**
    * T19 S5-S8: corner model version selecting the recalibrated table.
@@ -351,15 +362,18 @@ object AutoCorrect {
 
   /**
    * T25 S5-S8: preset-table identity for [modelVersion] (parallels
-   * `CropPolicy.presetsFor`): [CROP_TABLE_V4_ID] for the calibrated v4
-   * revision, [CROP_TABLE_V3_ID] for the calibrated v3 revision,
-   * [CROP_TABLE_LEGACY_ID] for anything else. Recorded in
-   * `edit_state.processing.corners.table`, so a later reader knows
-   * which calibration produced the stored crop. Never throws.
+   * `CropPolicy.presetsFor`): [CROP_TABLE_V4_USER_ID] for the v4
+   * revision (which now serves the T27 user table), [CROP_TABLE_V3_ID]
+   * for the calibrated v3 revision, [CROP_TABLE_LEGACY_ID] for
+   * anything else. The shipped T24 calibration keeps [CROP_TABLE_V4_ID]
+   * for the measurement comparison (the probe references [PRESETS_V4]
+   * directly). Recorded in `edit_state.processing.corners.table`, so
+   * a later reader knows which calibration produced the stored crop.
+   * Never throws.
    */
   fun tableIdFor(modelVersion: String?): String =
     when (modelVersion) {
-      CORNER_MODEL_V4_VERSION -> CROP_TABLE_V4_ID
+      CORNER_MODEL_V4_VERSION -> CROP_TABLE_V4_USER_ID
       CORNER_MODEL_V3_VERSION -> CROP_TABLE_V3_ID
       else -> CROP_TABLE_LEGACY_ID
     }
@@ -476,17 +490,50 @@ object AutoCorrect {
       )
 
       /**
-       * T25 S4/S5/S6/S8: table backing inference for [modelVersion]
+       * T27 S5/S6/S7/S8: user-decided presets for DocQuadNet v4
+       * ([CORNER_MODEL_V4_VERSION]), L49 verbatim (`1 = 75% 2,5%;
+       * 2 = 65% 2,0%; 3 = 62% 0,5% (posición por defecto); 4 = 59%
+       * 0,1%; 5 = 50% -0,5%`) with the follow-up user decision («Tu
+       * tabla, pero la 5 con margen 0 %»): L5 keeps the 0.50 rescue
+       * threshold but carries margin 0,0 % (no inset) for BOTH outsets;
+       * L1-L4 exactly as decided. Per level L1..L5 the model-rescue
+       * confidence threshold is 0.75 / 0.65 / 0.62 / 0.59 / 0.50 (L1
+       * rescue becomes enabled at 0.75), and the margin (outset,
+       * percent) is 2.5 / 2.0 / 0.5 / 0.1 / 0.0, applied to BOTH the
+       * hull/agreement outset and the rescue outset of that level. A
+       * negative margin would inset the crop INTO the page (see
+       * [rescueQuadFor]): the quad must stay valid/convex/inside the
+       * frame, and the existing outset-only fallback ("only the outset
+       * breaks the gate" keeps the unexpanded quad) applies unchanged.
+       * Every other v4 gate is untouched: classic min, model floor
+       * 0.40, agreement IoU 0.80, HI null/0.93/0.90/0.88/0.88,
+       * containment 0.45 (off at L1), accept floor. Measured on the
+       * 249-photo user GT (held-out per-fold v4 weights, v4final on
+       * AGN 1919) against the shipped [PRESETS_V4]: see
+       * `/tmp/entropia-ml/t27/results.md` for the per-level costs the
+       * Settings help quotes.
+       */
+      val PRESETS_V4_USER: List<CropPolicy> = listOf(
+        CropPolicy(0.80, 0.40, null, 0.75, 2.5, 2.5, null),
+        CropPolicy(0.80, 0.40, 0.93, 0.65, 2.0, 2.0, 0.45),
+        CropPolicy(0.80, 0.40, 0.90, 0.62, 0.5, 0.5, 0.45),
+        CropPolicy(0.80, 0.40, 0.88, 0.59, 0.1, 0.1, 0.45),
+        CropPolicy(0.80, 0.40, 0.88, 0.50, 0.0, 0.0, 0.45)
+      )
+
+      /**
+       * T27 S4/S5/S6/S8: table backing inference for [modelVersion]
        * (the version of the spec that actually runs,
-       * `ModelStore.activeSpec`): the v4 table for the calibrated v4
+       * `ModelStore.activeSpec`): the T27 user table for the v4
        * revision, the v3 table for the calibrated v3 revision, the
        * legacy table for anything else (legacy weights, absent model,
        * unknown revision: highest gates = most prudent, S6-safe).
-       * Never throws.
+       * The shipped T24 v4 table ([PRESETS_V4]) stays in the source
+       * for the level-by-level measurement comparison. Never throws.
        */
       fun presetsFor(modelVersion: String?): List<CropPolicy> =
         when (modelVersion) {
-          CORNER_MODEL_V4_VERSION -> PRESETS_V4
+          CORNER_MODEL_V4_VERSION -> PRESETS_V4_USER
           CORNER_MODEL_V3_VERSION -> PRESETS_V3
           else -> PRESETS
         }
@@ -2179,6 +2226,17 @@ object AutoCorrect {
    * the clamped DQ quad itself. Returns null when the input is not four
    * points or the clamped quad is not valid — the caller then abstains.
    * The caller re-validates the fit with [acceptQuad].
+   *
+   * T27 S5/S6: [outsetPct] may be NEGATIVE (the T27 user table carries
+   * -0.5 % at L5): a negative margin moves each corner TOWARD the
+   * centroid by |outsetPct|% of the diagonal — an inset INTO the page —
+   * before the same clamp. The inset quad is still validated
+   * ([EditMath.isValidQuad]): a collapsed or inverted inset returns
+   * null and the caller abstains (S6), exactly like an invalid outset.
+   * The existing outset-only fallback contract ("only the outset breaks
+   * the gate" keeps the unexpanded quad) is sign-agnostic: with a
+   * negative margin the unexpanded quad is the LARGER one, so the
+   * fallback keeps more page, never less.
    */
   internal fun rescueQuadFor(
     modelQuad: List<EditMath.NPoint>,
@@ -2187,7 +2245,7 @@ object AutoCorrect {
     outsetPct: Double = CORNER_RESCUE_OUTSET_PCT
   ): List<EditMath.NPoint>? {
     if (modelQuad.size != 4 || w <= 0 || h <= 0) return null
-    if (!outsetPct.isFinite() || outsetPct < 0.0) return null
+    if (!outsetPct.isFinite()) return null
     if (outsetPct == 0.0) {
       val clamped = modelQuad.map { p ->
         EditMath.NPoint(p.x.coerceIn(0.0, 1.0), p.y.coerceIn(0.0, 1.0))
@@ -2199,12 +2257,21 @@ object AutoCorrect {
     val cy = px.sumOf { it.second } / 4.0
     val diag = sqrt(w.toDouble() * w + h.toDouble() * h)
     val d = outsetPct / 100.0 * diag
-    if (!d.isFinite() || d < 0.0) return null
+    if (!d.isFinite()) return null
     val outPx = px.map { (x, y) ->
       val vx = x - cx
       val vy = y - cy
       val n = sqrt(vx * vx + vy * vy)
-      if (n < 1e-9) Pair(x, y) else Pair(x + vx / n * d, y + vy / n * d)
+      if (n < 1e-9) Pair(x, y)
+      // T27 S6: an inset larger than the corner's distance to the
+      // centroid would cross it (and, after clamping, could land as a
+      // small valid-looking quad on the wrong side of the page): a
+      // collapsed inset is geometrically meaningless, so there is no
+      // quad — the caller falls back to the unexpanded quad (more page,
+      // S6-safe) or abstains. Outsets only ever grow, so they need no
+      // such guard (the area gate rejects a clamped full frame).
+      else if (d < 0.0 && n + d <= 1e-9) return null
+      else Pair(x + vx / n * d, y + vy / n * d)
     }
     val norm = outPx.map { (x, y) ->
       EditMath.NPoint(

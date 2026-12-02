@@ -64,6 +64,29 @@ describe("i18n key parity", () => {
   });
 });
 
+/** T27 S7: each crop-level help states its measured cost honestly. */
+describe("T27 crop-level help carries the measured costs", () => {
+  it("marks level 3 as the default on 249 photos", () => {
+    expect(es.mlCropLevelHelp).toContain("249");
+    expect(en.mlCropLevelHelp).toContain("249");
+    expect(es.mlCropLevel3Help).toContain("Predeterminado");
+    expect(en.mlCropLevel3Help).toContain("Default");
+  });
+  it("warns that level 5 trims flush with the measured harm", () => {
+    expect(es.mlCropLevel5Help).not.toContain("hacia adentro");
+    expect(en.mlCropLevel5Help).not.toContain("inside");
+    expect(es.mlCropLevel5Help).toContain("9 fotos");
+    expect(en.mlCropLevel5Help).toContain("9 photos");
+  });
+  it("reports zero over-3% loss on levels 1 and 2", () => {
+    for (const level of [1, 2] as const) {
+      const help = `mlCropLevel${level}Help` as const;
+      expect(es[help]).toContain("ningún recorte pierde más del 3 %");
+      expect(en[help]).toContain("no trim loses more than 3%");
+    }
+  });
+});
+
 /** T15 S7: former hard-coded Spanish labels live in i18n. */
 describe("T15 S7 photo and consent strings", () => {
   it("labels the capture method and format in both languages", () => {

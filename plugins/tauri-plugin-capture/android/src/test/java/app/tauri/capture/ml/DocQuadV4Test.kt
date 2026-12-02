@@ -100,7 +100,7 @@ class DocQuadV4Test {
   @Test
   fun `table selection follows the active corner version`() {
     assertTrue(
-      AutoCorrect.CropPolicy.presetsFor("cb76c2f") === AutoCorrect.CropPolicy.PRESETS_V4
+      AutoCorrect.CropPolicy.presetsFor("cb76c2f") === AutoCorrect.CropPolicy.PRESETS_V4_USER
     )
     assertTrue(
       AutoCorrect.CropPolicy.presetsFor("3af429a") === AutoCorrect.CropPolicy.PRESETS_V3
@@ -114,7 +114,7 @@ class DocQuadV4Test {
     assertTrue(
       AutoCorrect.CropPolicy.presetsFor("unknown") === AutoCorrect.CropPolicy.PRESETS
     )
-    assertEquals("v4-v1", AutoCorrect.tableIdFor("cb76c2f"))
+    assertEquals("v4-user-v1", AutoCorrect.tableIdFor("cb76c2f"))
     assertEquals("v3-v1", AutoCorrect.tableIdFor("3af429a"))
     assertEquals("legacy-v1", AutoCorrect.tableIdFor("a72a7cf"))
     assertEquals("legacy-v1", AutoCorrect.tableIdFor(null))

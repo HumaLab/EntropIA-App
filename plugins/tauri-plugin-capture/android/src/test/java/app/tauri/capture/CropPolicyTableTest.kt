@@ -29,11 +29,14 @@ import org.junit.Test
 class CropPolicyTableTest {
 
   private fun levels(table: List<AutoCorrect.CropPolicy>): List<AutoCorrect.CropPolicy> =
-    (1..5).map { AutoCorrect.CropPolicy.fromLevel(it, versionFor(table)) }
+    // The shipped T24 table is no longer reachable by version (v4
+    // selects the T27 user table); pin its own rows directly.
+    if (table === AutoCorrect.CropPolicy.PRESETS_V4) table
+    else (1..5).map { AutoCorrect.CropPolicy.fromLevel(it, versionFor(table)) }
 
   private fun versionFor(table: List<AutoCorrect.CropPolicy>): String? =
     when (table) {
-      AutoCorrect.CropPolicy.PRESETS_V4 -> AutoCorrect.CORNER_MODEL_V4_VERSION
+      AutoCorrect.CropPolicy.PRESETS_V4_USER -> AutoCorrect.CORNER_MODEL_V4_VERSION
       AutoCorrect.CropPolicy.PRESETS_V3 -> AutoCorrect.CORNER_MODEL_V3_VERSION
       else -> "a72a7cf"
     }
@@ -129,7 +132,8 @@ class CropPolicyTableTest {
     for (table in listOf(
       AutoCorrect.CropPolicy.PRESETS,
       AutoCorrect.CropPolicy.PRESETS_V3,
-      AutoCorrect.CropPolicy.PRESETS_V4
+      AutoCorrect.CropPolicy.PRESETS_V4,
+      AutoCorrect.CropPolicy.PRESETS_V4_USER
     )) {
       // Higher gates never tighten with the level: agreement/model
       // floor flat or looser, HI/rescue/containment null (off) only at
