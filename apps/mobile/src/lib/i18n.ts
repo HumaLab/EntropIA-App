@@ -325,7 +325,7 @@ export const es = {
     "Bordes de la página: recorta solo cuando dos métodos coinciden; si dudan, conserva la foto entera.",
   mlFlattenAutoLabel: "Aplanar páginas curvas automáticamente",
   mlFlattenAutoHelp:
-    "Solo en modo Avanzada con el modelo de aplanado instalado: aplana cada página recortada con la variante medida. Juicio ciego en 249 fotos reales: aplanada mejor en 226, igual en 22, peor en 1, sin pérdida de contenido. Suma tiempo por foto (se mide en el teléfono). Se puede deshacer con «Restablecer». Viene activado; «Aplanar página» sigue disponible a mano.",
+    "Solo en modo Avanzada con el modelo de aplanado instalado: aplana cada página recortada con la variante medida. Juicio ciego en 249 fotos reales: aplanada mejor en 226, igual en 22, peor en 1, sin pérdida de contenido. Suma unos 1,2 a 1,7 s por foto en segundo plano (medido en un Samsung S22). Se puede deshacer con «Restablecer». Viene activado; «Aplanar página» sigue disponible a mano.",
   mlCropLevelLabel: "Recorte automático",
   mlCropLevelHelp:
     "De Prudente a Decidido: cuánto recorta y qué tan pegado al papel. En la duda, siempre conserva la foto entera. Medido en 249 fotos reales: en el 1 y el 2 ningún recorte pierde más del 3 %; el 3 pierde algo en pocas fotos; el 4 y el 5 pueden cortar bordes.",
@@ -703,7 +703,7 @@ export const en: Strings = {
     "Page borders: crops only when two methods agree; when in doubt, it keeps the whole photo.",
   mlFlattenAutoLabel: "Automatically flatten curved pages",
   mlFlattenAutoHelp:
-    "Advanced mode only, with the flattening model installed: flattens each cropped page with the measured variant. Blind judgment on 249 real photos: flattened better in 226, equal in 22, worse in 1, with no content lost. Adds time per photo (measured on device). Undo with “Reset”. On by default; “Flatten page” stays available by hand.",
+    "Advanced mode only, with the flattening model installed: flattens each cropped page with the measured variant. Blind judgment on 249 real photos: flattened better in 226, equal in 22, worse in 1, with no content lost. Adds about 1.2–1.7 s per photo in the background (measured on a Samsung S22). Undo with “Reset”. On by default; “Flatten page” stays available by hand.",
   mlCropLevelLabel: "Automatic cropping",
   mlCropLevelHelp:
     "From Cautious to Decisive: how much it trims and how tight to the paper. When in doubt, it always keeps the whole photo. Measured on 249 real photos: at 1 and 2 no crop loses more than 3%; 3 loses a little on a few photos; 4 and 5 can clip edges.",
