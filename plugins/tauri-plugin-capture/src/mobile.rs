@@ -190,7 +190,6 @@ impl<R: Runtime> Capture<R> {
     /// Native page editor: crop, straighten and rotate into a new JPEG.
     /// T8 S6a: `filter` (None = `original`) transforms only the edited output.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub async fn edit_photo(
         &self,
         src_path: &str,
@@ -203,29 +202,23 @@ impl<R: Runtime> Capture<R> {
         filter: Option<EditFilter>,
         dewarp: Option<bool>,
         ml_mode: Option<String>,
+        dewarp_best_effort: Option<bool>,
     ) -> Result<EditedPhoto> {
-        let mut payload = serde_json::json!({
-            "srcPath": src_path,
-            "rotationDegrees": rotation_degrees,
-            "straightenDegrees": straighten_degrees,
-            "crop": crop,
-            "quad": quad,
-            "quality": quality,
-            "gpsEnabled": gps_enabled,
-        });
-        // Omit `filter` when unset so the native side never sees a JSON null
-        // for it: a missing key means `original`, exactly as before T8.
-        if let Some(filter) = filter {
-            payload["filter"] = serde_json::to_value(filter)?;
-        }
-        // T12 B: the dewarp step travels like `filter` (absent = off,
-        // exactly the pre-T12 pipeline); `mlMode` gates it natively.
-        if let Some(dewarp) = dewarp {
-            payload["dewarp"] = serde_json::to_value(dewarp)?;
-        }
-        if let Some(ml_mode) = ml_mode {
-            payload["mlMode"] = serde_json::to_value(ml_mode)?;
-        }
+        // `filter`/`dewarp`/`mlMode`/`dewarpBestEffort` travel only when
+        // set (a missing key keeps the legacy native default).
+        let payload = crate::models::edit_photo_payload(crate::models::EditPhotoArgs {
+            src_path,
+            rotation_degrees,
+            straighten_degrees,
+            crop,
+            quad,
+            quality,
+            gps_enabled,
+            filter,
+            dewarp,
+            ml_mode,
+            dewarp_best_effort,
+        })?;
         self.invoke("editPhoto", payload).await
     }
 
@@ -281,10 +274,19 @@ impl<R: Runtime> Capture<R> {
         ml_doc_orientation: Option<bool>,
         ml_page_corners: Option<bool>,
         ml_crop_level: Option<i32>,
+        ml_flatten_auto: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         self.invoke(
             "autoCorrect",
-            serde_json::json!({ "path": path, "jobKey": job_key, "mlMode": ml_mode, "mlDocOrientation": ml_doc_orientation, "mlPageCorners": ml_page_corners, "mlCropLevel": ml_crop_level }),
+            crate::models::auto_correct_payload(
+                path,
+                job_key,
+                ml_mode,
+                ml_doc_orientation,
+                ml_page_corners,
+                ml_crop_level,
+                ml_flatten_auto,
+            ),
         )
         .await
     }

@@ -116,7 +116,6 @@ impl<R: Runtime> Capture<R> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub async fn edit_photo(
         &self,
         _src_path: &str,
@@ -129,6 +128,7 @@ impl<R: Runtime> Capture<R> {
         _filter: Option<EditFilter>,
         _dewarp: Option<bool>,
         _ml_mode: Option<String>,
+        _dewarp_best_effort: Option<bool>,
     ) -> Result<EditedPhoto> {
         Self::unsupported().await
     }
@@ -161,6 +161,7 @@ impl<R: Runtime> Capture<R> {
         _ml_doc_orientation: Option<bool>,
         _ml_page_corners: Option<bool>,
         _ml_crop_level: Option<i32>,
+        _ml_flatten_auto: Option<bool>,
     ) -> Result<AutoCorrectResult> {
         Self::unsupported().await
     }

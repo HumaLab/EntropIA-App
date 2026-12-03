@@ -19,9 +19,19 @@ import kotlin.math.roundToInt
  *   outline (L70 lesson: following the curved outline undoes the
  *   flattening).
  * - S8 full resolution: the dewarp applies at the photo's working
- *   resolution by upsampling the 45x31 grid (bilinear) instead of the
- *   model's capped size, as T30 originally required; memory is capped
- *   ([WORKING_MAX_PIXELS]).
+ *   resolution by upsampling the 45x31 grid (bilinear, `align_corners`
+ *   exactly like the pinned graph's own `Resize.1`, JD-A-005) instead
+ *   of the model's capped size, as T30 originally required. The remap
+ *   samples with the graph's `GridSample` convention (`align_corners=1`);
+ *   the mask keeps `final2_run.output_mask`'s formula (what L71 judged).
+ * - Memory (JD-A-007/JD-B-001): the cap budgets the PADDED frame
+ *   ([WORKING_MAX_PIXELS]) and the dense grid is never materialized:
+ *   the mask counts and the crop remap stream one interpolated grid row
+ *   at a time, and only the crop box is remapped. See [peakHeapBytes].
+ * - Degenerate grids (JD-A-010): besides the output-box checks, the
+ *   crop must sample a real share of the ORIGINAL page
+ *   ([MIN_SOURCE_COVERAGE]); a grid collapsed to a point or a strip
+ *   is skipped and the readable page is kept.
  *
  * Pure Kotlin on `IntArray`/`DoubleArray` (no Android imports) so every
  * step stays JVM-testable against the golden values produced by
@@ -44,12 +54,15 @@ object PageDewarpA7 {
   const val GRID_GW = 31
 
   /**
-   * Working-resolution memory cap (px): the padded page is downscaled
-   * to fit before the float remap (fmap 8 B/px + source + output).
-   * A 2048-px-long-side page stays full resolution; a 12 MP warp is
-   * scaled (~8 MP peak ~130 MB transient, freed on return).
+   * Working-resolution memory cap (px) of the PADDED frame (page + 10 %
+   * pad per side = 1.44x the page). The page is decoded/downscaled so
+   * the padded frame fits ([sourceWorkingSize]): ~4.17 MP of page, e.g.
+   * 2357x1767 for 4:3, so a 2048-px-long-side page stays full
+   * resolution. Java-heap peak at the cap ~72 MB ([peakHeapBytes]:
+   * input 4 B/px + padded 4 B/px + crop 4 B/px, or the model input
+   * during inference), well under a 256 MiB heap.
    */
-  const val WORKING_MAX_PIXELS = 8_000_000L
+  const val WORKING_MAX_PIXELS = 6_000_000L
 
   /** Paper-colour estimate scale (`paper_color` warps at <= 400 px). */
   const val PAPER_ESTIMATE_LONG_EDGE = 400
@@ -63,6 +76,17 @@ object PageDewarpA7 {
    * empty mask; S6 keeps the original instead of writing it.
    */
   const val MIN_BOX_FRAC = 0.25
+
+  /**
+   * JD-A-010 degenerate-grid guard: share of the ORIGINAL page (the
+   * unexpanded central rect, split into [COVERAGE_CELLS]^2 cells) that
+   * the crop box must actually sample. A real flatten samples ~all of
+   * it; a grid collapsed to a point/strip samples almost none.
+   */
+  const val MIN_SOURCE_COVERAGE = 0.5
+
+  /** Cells per axis of the source-coverage occupancy grid. */
+  const val COVERAGE_CELLS = 32
 
   /** One sampling grid inference (injected; the model call in production). */
   fun interface GridInfer {
@@ -173,8 +197,8 @@ object PageDewarpA7 {
     val (x0, y0, x1, y1) = rect
     val out = BooleanArray(w * h)
     for (i in 0 until w * h) {
-      val sx = (fmap[i * 2] + 1.0) / 2.0 * w - 0.5
-      val sy = (fmap[i * 2 + 1] + 1.0) / 2.0 * h - 0.5
+      val sx = maskCoord(fmap[i * 2], w)
+      val sy = maskCoord(fmap[i * 2 + 1], h)
       out[i] = sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1
     }
     return out
@@ -188,12 +212,25 @@ object PageDewarpA7 {
    */
   fun axisCrop(mask: BooleanArray, w: Int, h: Int, tau: Double = TAU): IntArray? {
     require(w > 0 && h > 0 && mask.size == w * h) { "bad mask $w x $h" }
+    val rowCnt = IntArray(h)
+    val colCnt = IntArray(w)
+    for (y in 0 until h) {
+      for (x in 0 until w) {
+        if (mask[y * w + x]) {
+          rowCnt[y]++
+          colCnt[x]++
+        }
+      }
+    }
+    return axisCropFromCounts(rowCnt, colCnt, w, h, tau)
+  }
+
+  /** [axisCrop] from per-row/per-column mask counts (streaming path). */
+  private fun axisCropFromCounts(rowCnt: IntArray, colCnt: IntArray, w: Int, h: Int, tau: Double): IntArray? {
     var yTop = -1
     var yBot = -1
     for (y in 0 until h) {
-      var n = 0
-      for (x in 0 until w) if (mask[y * w + x]) n++
-      if (n.toDouble() / w >= tau) {
+      if (rowCnt[y].toDouble() / w >= tau) {
         if (yTop < 0) yTop = y
         yBot = y
       }
@@ -201,9 +238,7 @@ object PageDewarpA7 {
     var xLeft = -1
     var xRight = -1
     for (x in 0 until w) {
-      var n = 0
-      for (y in 0 until h) if (mask[y * w + x]) n++
-      if (n.toDouble() / h >= tau) {
+      if (colCnt[x].toDouble() / h >= tau) {
         if (xLeft < 0) xLeft = x
         xRight = x
       }
@@ -227,9 +262,12 @@ object PageDewarpA7 {
   }
 
   /**
-   * Bilinear grid upsample (gh*gw*2 -> h*w*2) with half-pixel centers
-   * (verified bit-close to `cv2.resize(INTER_LINEAR)` in
-   * `scripts/t30/a7_parity.py`: max diff 4.8e-08 on float32).
+   * JD-A-005: bilinear grid upsample (gh*gw*2 -> h*w*2) with
+   * `align_corners` (`x_src = x * (gw - 1) / (w - 1)`), the mapping of
+   * the pinned e09d22de graph's `Resize.1` that produces the dense map
+   * `final2_run.py` reads (golden: ORT Resize node in
+   * `scripts/t30/a7_parity.py`; model parity in `UvDocGridParityTest`).
+   * Dense helper for tests/reference; [flattenPage] streams rows.
    */
   fun upsampleGridBilinear(
     grid: DoubleArray,
@@ -241,40 +279,94 @@ object PageDewarpA7 {
     require(gw > 0 && gh > 0 && w > 0 && h > 0 && grid.size == gw * gh * 2) {
       "bad grid $gw x $gh -> $w x $h"
     }
+    val field = GridField(grid, gw, gh, w, h)
     val out = DoubleArray(w * h * 2)
+    val row = DoubleArray(w * 2)
     for (y in 0 until h) {
-      var fy = (y + 0.5) * gh / h - 0.5
-      fy = fy.coerceIn(0.0, (gh - 1).toDouble())
-      val y0 = fy.toInt().coerceIn(0, gh - 1)
-      val y1 = (y0 + 1).coerceIn(0, gh - 1)
-      val wy = fy - y0
+      field.rowInto(y, row)
+      System.arraycopy(row, 0, out, y * w * 2, w * 2)
+    }
+    return out
+  }
+
+  /**
+   * One align-corners interpolated grid row at a time (x fastest,
+   * channels x, y): per-column/per-row taps are precomputed, so the
+   * dense h*w*2 map never exists (JD-B-001). Bit-identical to
+   * [upsampleGridBilinear], which is built on it.
+   */
+  private class GridField(
+    private val grid: DoubleArray,
+    private val gw: Int,
+    gh: Int,
+    private val w: Int,
+    h: Int
+  ) {
+    private val xi0 = IntArray(w)
+    private val xi1 = IntArray(w)
+    private val xw = DoubleArray(w)
+    private val yi0 = IntArray(h)
+    private val yi1 = IntArray(h)
+    private val yw = DoubleArray(h)
+
+    init {
       for (x in 0 until w) {
-        var fx = (x + 0.5) * gw / w - 0.5
-        fx = fx.coerceIn(0.0, (gw - 1).toDouble())
-        val x0 = fx.toInt().coerceIn(0, gw - 1)
-        val x1 = (x0 + 1).coerceIn(0, gw - 1)
-        val wx = fx - x0
+        val fx = alignCorners(x, w, gw)
+        xi0[x] = fx.toInt().coerceIn(0, gw - 1)
+        xi1[x] = (xi0[x] + 1).coerceIn(0, gw - 1)
+        xw[x] = fx - xi0[x]
+      }
+      for (y in 0 until h) {
+        val fy = alignCorners(y, h, gh)
+        yi0[y] = fy.toInt().coerceIn(0, gh - 1)
+        yi1[y] = (yi0[y] + 1).coerceIn(0, gh - 1)
+        yw[y] = fy - yi0[y]
+      }
+    }
+
+    fun rowInto(y: Int, out: DoubleArray) {
+      val y0 = yi0[y]
+      val y1 = yi1[y]
+      val wy = yw[y]
+      for (x in 0 until w) {
+        val x0 = xi0[x]
+        val x1 = xi1[x]
+        val wx = xw[x]
         for (c in 0 until 2) {
           val v00 = grid[(y0 * gw + x0) * 2 + c]
           val v10 = grid[(y0 * gw + x1) * 2 + c]
           val v01 = grid[(y1 * gw + x0) * 2 + c]
           val v11 = grid[(y1 * gw + x1) * 2 + c]
-          out[(y * w + x) * 2 + c] =
+          out[x * 2 + c] =
             v00 * (1 - wy) * (1 - wx) + v10 * (1 - wy) * wx +
             v01 * wy * (1 - wx) + v11 * wy * wx
         }
       }
     }
-    return out
+
+    private fun alignCorners(i: Int, n: Int, g: Int): Double {
+      if (n <= 1 || g <= 1) return 0.0
+      return (i.toDouble() * (g - 1) / (n - 1)).coerceIn(0.0, (g - 1).toDouble())
+    }
   }
 
-  /** Normalized grid -> pixel source coords (`output_mask` forward map). */
+  /** `GridSample(align_corners=1)` normalized -> pixel coordinate. */
+  private fun sampleCoord(g: Double, n: Int): Double = (g + 1.0) / 2.0 * (n - 1)
+
+  /** `final2_run.output_mask` normalized -> pixel coordinate (judged mask). */
+  private fun maskCoord(g: Double, n: Int): Double = (g + 1.0) / 2.0 * n - 0.5
+
+  /**
+   * Normalized grid -> pixel source coords with the graph's
+   * `GridSample(align_corners=1)` convention (JD-A-005): -1 / +1 are
+   * the first / last pixel centers.
+   */
   fun gridToPixels(fmap: DoubleArray, w: Int, h: Int): DoubleArray {
     require(w > 0 && h > 0 && fmap.size == w * h * 2) { "bad fmap" }
     val out = DoubleArray(w * h * 2)
     for (i in 0 until w * h) {
-      out[i * 2] = (fmap[i * 2] + 1.0) / 2.0 * w - 0.5
-      out[i * 2 + 1] = (fmap[i * 2 + 1] + 1.0) / 2.0 * h - 0.5
+      out[i * 2] = sampleCoord(fmap[i * 2], w)
+      out[i * 2 + 1] = sampleCoord(fmap[i * 2 + 1], h)
     }
     return out
   }
@@ -289,29 +381,32 @@ object PageDewarpA7 {
       "bad remap $w x $h"
     }
     val out = IntArray(w * h)
-    for (i in 0 until w * h) {
-      val fx = mapPx[i * 2].coerceIn(0.0, (w - 1).toDouble())
-      val fy = mapPx[i * 2 + 1].coerceIn(0.0, (h - 1).toDouble())
-      val x0 = fx.toInt().coerceIn(0, w - 1)
-      val y0 = fy.toInt().coerceIn(0, h - 1)
-      val x1 = (x0 + 1).coerceIn(0, w - 1)
-      val y1 = (y0 + 1).coerceIn(0, h - 1)
-      val wx = fx - x0
-      val wy = fy - y0
-      val p00 = src[y0 * w + x0]
-      val p10 = src[y0 * w + x1]
-      val p01 = src[y1 * w + x0]
-      val p11 = src[y1 * w + x1]
-      fun chan(shift: Int): Int {
-        val v = ((p00 shr shift) and 0xFF) * (1 - wx) * (1 - wy) +
-          ((p10 shr shift) and 0xFF) * wx * (1 - wy) +
-          ((p01 shr shift) and 0xFF) * (1 - wx) * wy +
-          ((p11 shr shift) and 0xFF) * wx * wy
-        return v.roundToInt().coerceIn(0, 255)
-      }
-      out[i] = (0xFF shl 24) or (chan(16) shl 16) or (chan(8) shl 8) or chan(0)
-    }
+    for (i in 0 until w * h) out[i] = sampleBilinear(src, w, h, mapPx[i * 2], mapPx[i * 2 + 1])
     return out
+  }
+
+  /** One replicate-border bilinear tap (shared by [remapBilinear] and the crop remap). */
+  private fun sampleBilinear(src: IntArray, w: Int, h: Int, sx: Double, sy: Double): Int {
+    val fx = sx.coerceIn(0.0, (w - 1).toDouble())
+    val fy = sy.coerceIn(0.0, (h - 1).toDouble())
+    val x0 = fx.toInt().coerceIn(0, w - 1)
+    val y0 = fy.toInt().coerceIn(0, h - 1)
+    val x1 = (x0 + 1).coerceIn(0, w - 1)
+    val y1 = (y0 + 1).coerceIn(0, h - 1)
+    val wx = fx - x0
+    val wy = fy - y0
+    val p00 = src[y0 * w + x0]
+    val p10 = src[y0 * w + x1]
+    val p01 = src[y1 * w + x0]
+    val p11 = src[y1 * w + x1]
+    fun chan(shift: Int): Int {
+      val v = ((p00 shr shift) and 0xFF) * (1 - wx) * (1 - wy) +
+        ((p10 shr shift) and 0xFF) * wx * (1 - wy) +
+        ((p01 shr shift) and 0xFF) * (1 - wx) * wy +
+        ((p11 shr shift) and 0xFF) * wx * wy
+      return v.roundToInt().coerceIn(0, 255)
+    }
+    return (0xFF shl 24) or (chan(16) shl 16) or (chan(8) shl 8) or chan(0)
   }
 
   /**
@@ -331,6 +426,68 @@ object PageDewarpA7 {
     )
   }
 
+  /** Padded frame of a [w]x[h] page (`v2_paper10`: 10 % per side, rounded). */
+  fun paddedSize(w: Int, h: Int): Pair<Int, Int> =
+    Pair(w + 2 * (MARGIN_FRAC * w).roundToInt(), h + 2 * (MARGIN_FRAC * h).roundToInt())
+
+  /**
+   * JD-A-007/JD-B-001: page working size whose PADDED frame fits
+   * [maxPaddedPixels] (never upscales, keeps the aspect). The decoder
+   * uses it too, so the page array handed to [flattenPage] is already
+   * bounded.
+   */
+  fun sourceWorkingSize(w: Int, h: Int, maxPaddedPixels: Long = WORKING_MAX_PIXELS): Pair<Int, Int> {
+    if (w <= 0 || h <= 0) return Pair(0, 0)
+    fun fits(a: Int, b: Int): Boolean {
+      val (pw, ph) = paddedSize(a, b)
+      return pw.toLong() * ph <= maxPaddedPixels
+    }
+    if (fits(w, h)) return Pair(w, h)
+    var scale = kotlin.math.sqrt(maxPaddedPixels.toDouble() / (w.toLong() * h * (1 + 2 * MARGIN_FRAC) * (1 + 2 * MARGIN_FRAC)))
+    while (true) {
+      val tw = maxOf(1, (w * scale).toInt())
+      val th = maxOf(1, (h * scale).toInt())
+      if (fits(tw, th) || (tw == 1 && th == 1)) return Pair(tw, th)
+      scale *= 0.995
+    }
+  }
+
+  /**
+   * JD-A-007/JD-B-001 Java-heap allocation budget (bytes) of
+   * [flattenPage] on a [w]x[h] input array (bitmaps and ORT tensors
+   * live in native memory and are not counted). Peak of the stages:
+   * - pad: input (4 B/px) + downscaled working copy (4 B/px, only when
+   *   the caller did not decode at [sourceWorkingSize]) + padded frame
+   *   (4 B/padded px) + the <= 400 px paper estimate;
+   * - infer: input + padded + capped model input ARGB (4 B/px, absent
+   *   when the padded frame is under the cap) + float CHW (12 B/px);
+   * - crop: input + padded + crop output (<= 4 B/padded px) + the
+   *   per-row/column grid taps, the row buffer, counts and occupancy.
+   * No dense grid/map exists (the former two DoubleArray(w*h*2) were
+   * 32 B/padded px).
+   */
+  fun peakHeapBytes(w: Int, h: Int, maxPaddedPixels: Long = WORKING_MAX_PIXELS): Long {
+    if (w <= 0 || h <= 0) return 0L
+    val input = 4L * w * h
+    val (ww, hh) = sourceWorkingSize(w, h, maxPaddedPixels)
+    val work = if (ww == w && hh == h) 0L else 4L * ww * hh
+    val (pw, ph) = paddedSize(ww, hh)
+    val padded = 4L * pw * ph
+    val estScale = minOf(1.0, PAPER_ESTIMATE_LONG_EDGE.toDouble() / maxOf(ww, hh))
+    val est = if (estScale >= 1.0) 0L
+    else 4L * maxOf(1, (ww * estScale).roundToInt()) * maxOf(1, (hh * estScale).roundToInt())
+    val (cw, ch) = UvDocDewarper.cappedSize(pw, ph)
+    val nc = cw.toLong() * ch
+    val modelIn = if (cw == pw && ch == ph) 0L else 4L * nc
+    val floatIn = 12L * nc
+    val gridBytes = GRID_GW.toLong() * GRID_GH * 2 * 8 * 2
+    val side = 16L * (pw + ph) + 16L * pw + 4L * (pw + ph) + COVERAGE_CELLS.toLong() * COVERAGE_CELLS
+    val pad = input + work + padded + est
+    val infer = input + padded + modelIn + floatIn + gridBytes
+    val crop = input + padded + padded + side + gridBytes
+    return maxOf(pad, maxOf(infer, crop))
+  }
+
   /**
    * Full A7 orchestration on one upright page warp ([argb]/[w]/[h],
    * the corrected page like `margin2_fix.build_padded`'s `up0`):
@@ -343,10 +500,11 @@ object PageDewarpA7 {
     argb: IntArray,
     w: Int,
     h: Int,
-    infer: GridInfer
+    infer: GridInfer,
+    maxPaddedPixels: Long = WORKING_MAX_PIXELS
   ): Flattened? {
     return try {
-      flattenPageOrThrow(argb, w, h, infer)
+      flattenPageOrThrow(argb, w, h, infer, maxPaddedPixels)
     } catch (_: Throwable) {
       null
     }
@@ -356,28 +514,27 @@ object PageDewarpA7 {
     argb: IntArray,
     w: Int,
     h: Int,
-    infer: GridInfer
+    infer: GridInfer,
+    maxPaddedPixels: Long
   ): Flattened? {
     if (w <= 0 || h <= 0 || argb.size < w * h) return null
     val t0 = System.nanoTime()
-    // Working copy under the memory cap (usually the input itself).
-    val (ww, hh) = workingSize(w, h)
-    if (ww <= 0 || hh <= 0) return null
-    val work = if (ww == w && hh == h) argb.copyOf(w * h)
-    else UvDocDewarper.downscaleBilinear(argb, w, h, ww, hh)
-    val w0 = ww
-    val h0 = hh
+    // Working page under the PADDED cap (usually the input itself: the
+    // decoder already bounds it; no defensive copy, the input is read-only).
+    val (w0, h0) = sourceWorkingSize(w, h, maxPaddedPixels)
+    if (w0 <= 0 || h0 <= 0) return null
+    var work: IntArray? = if (w0 == w && h0 == h) argb
+    else UvDocDewarper.downscaleBilinear(argb, w, h, w0, h0)
+    val page = work!!
     // Paper colour from the <= 400 px estimate (like `paper_color`).
     val estScale = PAPER_ESTIMATE_LONG_EDGE.toDouble() / maxOf(w0, h0)
-    val est = if (estScale >= 1.0) work
-    else UvDocDewarper.downscaleBilinear(
-      work, w0, h0,
-      maxOf(1, (w0 * estScale).roundToInt()),
-      maxOf(1, (h0 * estScale).roundToInt())
-    )
-    val ew = if (est === work) w0 else maxOf(1, (w0 * estScale).roundToInt())
-    val eh = if (est === work) h0 else maxOf(1, (h0 * estScale).roundToInt())
-    val paper = paperColorRing(est, ew, eh)
+    val paper = if (estScale >= 1.0) {
+      paperColorRing(page, w0, h0)
+    } else {
+      val ew = maxOf(1, (w0 * estScale).roundToInt())
+      val eh = maxOf(1, (h0 * estScale).roundToInt())
+      paperColorRing(UvDocDewarper.downscaleBilinear(page, w0, h0, ew, eh), ew, eh)
+    }
     // v2_paper10 pad: 10 % per side, constant paper fill.
     val px = (MARGIN_FRAC * w0).roundToInt()
     val py = (MARGIN_FRAC * h0).roundToInt()
@@ -387,38 +544,76 @@ object PageDewarpA7 {
     if (paddedW <= 0 || paddedH <= 0) return null
     val padded = IntArray(paddedW * paddedH) { padArgb }
     for (y in 0 until h0) {
-      System.arraycopy(work, y * w0, padded, (y + py) * paddedW + px, w0)
+      System.arraycopy(page, y * w0, padded, (y + py) * paddedW + px, w0)
     }
+    @Suppress("UNUSED_VALUE")
+    work = null
     // Grid inference at the capped size (the grid is resolution-free).
     val (cw, ch) = UvDocDewarper.cappedSize(paddedW, paddedH)
     if (cw <= 0 || ch <= 0) return null
-    val modelIn = if (cw == paddedW && ch == paddedH) padded
-    else UvDocDewarper.downscaleBilinear(padded, paddedW, paddedH, cw, ch)
-    val sample = infer.infer(modelIn, cw, ch) ?: return null
+    val sample = if (cw == paddedW && ch == paddedH) {
+      infer.infer(padded, cw, ch)
+    } else {
+      infer.infer(UvDocDewarper.downscaleBilinear(padded, paddedW, paddedH, cw, ch), cw, ch)
+    } ?: return null
     if (sample.gw < 8 || sample.gh < 8) return null
     if (sample.grid.size != sample.gw * sample.gh * 2) return null
-    // Full resolution: upsample the grid, remap the padded page.
-    val fmapFull = upsampleGridBilinear(sample.grid, sample.gw, sample.gh, paddedW, paddedH)
-    val mapPx = gridToPixels(fmapFull, paddedW, paddedH)
-    val dew = remapBilinear(padded, paddedW, paddedH, mapPx)
-    // Mask in output space (source inside the ORIGINAL unexpanded quad,
-    // the central rect) + the tau rectangle rule. No remap back (L70).
-    val rect = doubleArrayOf(
-      px.toDouble(), py.toDouble(),
-      (px + w0).toDouble(), (py + h0).toDouble()
-    )
-    val mask = outputMask(fmapFull, paddedW, paddedH, rect)
-    var inside = 0
-    for (v in mask) if (v) inside++
-    val maskFrac = inside.toDouble() / mask.size
-    val box = axisCrop(mask, paddedW, paddedH, TAU) ?: return null
+    val field = GridField(sample.grid, sample.gw, sample.gh, paddedW, paddedH)
+    val row = DoubleArray(paddedW * 2)
+    // Pass 1: mask counts in output space (source inside the ORIGINAL
+    // unexpanded quad, the central rect, `output_mask` formula) + the
+    // tau rectangle rule. No remap back (L70).
+    val rx0 = px.toDouble()
+    val ry0 = py.toDouble()
+    val rx1 = (px + w0).toDouble()
+    val ry1 = (py + h0).toDouble()
+    val rowCnt = IntArray(paddedH)
+    val colCnt = IntArray(paddedW)
+    var inside = 0L
+    for (y in 0 until paddedH) {
+      field.rowInto(y, row)
+      for (x in 0 until paddedW) {
+        val sx = maskCoord(row[x * 2], paddedW)
+        val sy = maskCoord(row[x * 2 + 1], paddedH)
+        if (sx >= rx0 && sx <= rx1 && sy >= ry0 && sy <= ry1) {
+          rowCnt[y]++
+          colCnt[x]++
+          inside++
+        }
+      }
+    }
+    val maskFrac = inside.toDouble() / (paddedW.toLong() * paddedH)
+    val box = axisCropFromCounts(rowCnt, colCnt, paddedW, paddedH, TAU) ?: return null
     if (!validCropBox(box, paddedW, paddedH)) return null
+    // Pass 2: remap only the crop box (GridSample align_corners=1 taps)
+    // and measure how much of the original page it samples (JD-A-010).
     val bw = box[2] - box[0]
     val bh = box[3] - box[1]
+    val cellsX = minOf(COVERAGE_CELLS, w0)
+    val cellsY = minOf(COVERAGE_CELLS, h0)
+    val occupied = BooleanArray(cellsX * cellsY)
+    var covered = 0
     val out = IntArray(bw * bh)
     for (y in 0 until bh) {
-      System.arraycopy(dew, (box[1] + y) * paddedW + box[0], out, y * bw, bw)
+      field.rowInto(box[1] + y, row)
+      for (x in 0 until bw) {
+        val gx = row[(box[0] + x) * 2]
+        val gy = row[(box[0] + x) * 2 + 1]
+        val sx = sampleCoord(gx, paddedW)
+        val sy = sampleCoord(gy, paddedH)
+        out[y * bw + x] = sampleBilinear(padded, paddedW, paddedH, sx, sy)
+        if (sx >= rx0 && sx <= rx1 && sy >= ry0 && sy <= ry1) {
+          val cx = ((sx - rx0) * cellsX / w0).toInt().coerceIn(0, cellsX - 1)
+          val cy = ((sy - ry0) * cellsY / h0).toInt().coerceIn(0, cellsY - 1)
+          val k = cy * cellsX + cx
+          if (!occupied[k]) {
+            occupied[k] = true
+            covered++
+          }
+        }
+      }
     }
+    if (covered.toDouble() / occupied.size < MIN_SOURCE_COVERAGE) return null
     val totalMs = (System.nanoTime() - t0) / 1_000_000
     return Flattened(out, bw, bh, box, maskFrac, paper, sample.inferMs, totalMs)
   }

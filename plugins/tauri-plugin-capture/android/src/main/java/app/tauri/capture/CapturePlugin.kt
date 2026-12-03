@@ -1268,8 +1268,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * grid upsample -> full-resolution remap -> tau = 0.90 rectangle
    * crop, no remap back); with the legacy weights it is the plain
    * capped dewarp like before. The derived bitmap is decoded at the
-   * A7 working resolution, dewarped, and re-encoded over the same file
-   * at [quality]. Logs `EntropiaDewarp ms=<total> infer=<ms> w=<w>
+   * A7 working resolution, dewarped, and re-encoded at [quality] over
+   * the same file through a temp file + atomic rename (JD-A-008: a
+   * failed encode never touches the geometric fallback). Logs `EntropiaDewarp ms=<total> infer=<ms> w=<w>
    * h=<h>` (release-visible INFO, no paths). Returns the flattened
    * size plus the provenance, or null on any failure.
    */
@@ -1284,33 +1285,21 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   )
 
   private fun flattenDerived(dest: File, dewarper: UvDocDewarper, quality: Int): FlattenedDerived? {
-    var bitmap: android.graphics.Bitmap? = null
-    var flat: android.graphics.Bitmap? = null
     return try {
-      // A7 working resolution: the quad warp is already page-sized;
-      // cap the long side so the float remap stays memory-sensible.
-      val (capW, capH) = workingDecodeSize(dest)
-      bitmap = decodeDownscaled(dest, maxOf(capW, capH)) ?: return null
-      val w = bitmap.width
-      val h = bitmap.height
-      if (w <= 0 || h <= 0) return null
-      val pixels = IntArray(w * h)
-      bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+      // JD-A-007/JD-B-001: decode at the bounded A7 working size (the
+      // padded frame fits `PageDewarpA7.WORKING_MAX_PIXELS`); the
+      // bitmap is recycled before the flatten allocates.
+      val decoded = decodeWorkingPixels(dest) ?: return null
+      val q = quality.coerceIn(1, 100)
       val t0 = System.nanoTime()
       if (dewarper.modelVersion == UvDocDewarper.GRID_MODEL_VERSION) {
         val flat7 = PageDewarpA7.flattenPage(
-          pixels, w, h,
+          decoded.pixels, decoded.w, decoded.h,
           PageDewarpA7.GridInfer { argb, gw, gh -> dewarper.inferGrid(argb, gw, gh) }
         ) ?: return null
-        flat = android.graphics.Bitmap.createBitmap(
-          flat7.pixels, flat7.w, flat7.h,
-          android.graphics.Bitmap.Config.ARGB_8888
-        ) ?: return null
-        dest.outputStream().use { stream ->
-          if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
-            return null
-          }
-        }
+        // JD-A-008: the geometric fallback is only replaced by a
+        // complete JPEG (temp file + atomic rename).
+        if (!encodeReplacing(dest, flat7.pixels, flat7.w, flat7.h, q)) return null
         Log.i(
           DEWARP_TAG,
           "ms=${(System.nanoTime() - t0) / 1_000_000} infer=${flat7.inferMs} w=${flat7.w} h=${flat7.h}"
@@ -1321,16 +1310,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           PageDewarpA7.TAU, PageDewarpA7.MARGIN_FRAC
         )
       } else {
-        val dewarped = dewarper.dewarp(pixels, w, h) ?: return null
-        flat = android.graphics.Bitmap.createBitmap(
-          dewarped.pixels, dewarped.w, dewarped.h,
-          android.graphics.Bitmap.Config.ARGB_8888
-        ) ?: return null
-        dest.outputStream().use { stream ->
-          if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
-            return null
-          }
-        }
+        val dewarped = dewarper.dewarp(decoded.pixels, decoded.w, decoded.h) ?: return null
+        if (!encodeReplacing(dest, dewarped.pixels, dewarped.w, dewarped.h, q)) return null
         Log.i(
           DEWARP_TAG,
           "ms=${(System.nanoTime() - t0) / 1_000_000} infer=- w=${dewarped.w} h=${dewarped.h}"
@@ -1345,11 +1326,55 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       null
     } catch (_: OutOfMemoryError) {
       null
+    }
+  }
+
+  private class WorkingPixels(val pixels: IntArray, val w: Int, val h: Int)
+
+  /**
+   * JD-A-007/JD-B-001: decodes [src] at the A7 working size
+   * (`PageDewarpA7.sourceWorkingSize`) — power-of-two `inSampleSize`
+   * plus exact density scaling in the decoder, so neither a 12 MP nor
+   * a 108 MP frame inflates beyond the cap — and returns its pixels
+   * with the bitmap already recycled. Null on any failure.
+   */
+  private fun decodeWorkingPixels(src: File): WorkingPixels? {
+    var bitmap: android.graphics.Bitmap? = null
+    return try {
+      bitmap = decodeDownscaled(src, workingDecodeLongEdge(src), exactLongEdge = true) ?: return null
+      val w = bitmap.width
+      val h = bitmap.height
+      if (w <= 0 || h <= 0) return null
+      val pixels = IntArray(w * h)
+      bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+      WorkingPixels(pixels, w, h)
+    } catch (_: Exception) {
+      null
+    } catch (_: OutOfMemoryError) {
+      null
     } finally {
       try {
         if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
       } catch (_: Exception) {
       }
+    }
+  }
+
+  /** JPEG-encodes [pixels] over [dest] only on success (JD-A-008). */
+  private fun encodeReplacing(dest: File, pixels: IntArray, w: Int, h: Int, quality: Int): Boolean {
+    var flat: android.graphics.Bitmap? = null
+    return try {
+      flat = android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        ?: return false
+      val bmp = flat
+      writeReplacing(dest) { stream ->
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, stream)
+      }
+    } catch (_: Exception) {
+      false
+    } catch (_: OutOfMemoryError) {
+      false
+    } finally {
       try {
         if (flat != null && !flat.isRecycled) flat.recycle()
       } catch (_: Exception) {
@@ -1358,27 +1383,20 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * T30-B S5: decode long side for the A7 working resolution from the
-   * file bounds (never throws; falls back to the model cap). The
-   * working pixel cap lives in `PageDewarpA7`; the decode uses the
-   * matching long side so a 12 MP frame never inflates fully.
+   * T30-B S5 / JD-B-001: decode long side for the A7 working resolution
+   * from the file bounds (never throws; falls back to the model cap):
+   * the long side of `PageDewarpA7.sourceWorkingSize`, so the padded
+   * frame fits the pixel cap.
    */
-  private fun workingDecodeSize(src: File): Pair<Int, Int> {
+  private fun workingDecodeLongEdge(src: File): Int {
     return try {
       val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
       android.graphics.BitmapFactory.decodeFile(src.absolutePath, bounds)
-      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-        return Pair(UvDocDewarper.MAX_SIDE, UvDocDewarper.MAX_SIDE)
-      }
-      val pixels = bounds.outWidth.toLong() * bounds.outHeight
-      if (pixels <= PageDewarpA7.WORKING_MAX_PIXELS) {
-        return Pair(maxOf(bounds.outWidth, bounds.outHeight), maxOf(bounds.outWidth, bounds.outHeight))
-      }
-      val scale = sqrt(PageDewarpA7.WORKING_MAX_PIXELS.toDouble() / pixels)
-      val long = (maxOf(bounds.outWidth, bounds.outHeight) * scale).roundToInt().coerceAtLeast(1)
-      Pair(long, long)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return UvDocDewarper.MAX_SIDE
+      val (w, h) = PageDewarpA7.sourceWorkingSize(bounds.outWidth, bounds.outHeight)
+      maxOf(w, h).coerceAtLeast(1)
     } catch (_: Exception) {
-      Pair(UvDocDewarper.MAX_SIDE, UvDocDewarper.MAX_SIDE)
+      UvDocDewarper.MAX_SIDE
     }
   }
 
@@ -1584,7 +1602,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * px via `inSampleSize`, EXIF orientation baked into the pixels exactly
    * like `ImageEdit.apply` (oriented-original consistency for the quad).
    */
-  private fun decodeDownscaled(src: File, longEdge: Int): android.graphics.Bitmap? {
+  private fun decodeDownscaled(
+    src: File,
+    longEdge: Int,
+    exactLongEdge: Boolean = false
+  ): android.graphics.Bitmap? {
     return try {
       val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
       android.graphics.BitmapFactory.decodeFile(src.absolutePath, bounds)
@@ -1592,7 +1614,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       var sampleSize = 1
       val longest = maxOf(bounds.outWidth, bounds.outHeight)
       while (longest / (sampleSize * 2) >= longEdge) sampleSize *= 2
-      val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+      // JD-B-001: `exactLongEdge` finishes the power-of-two sampling
+      // with decoder density scaling, so the result's long side is
+      // [longEdge] (not up to 2x it) without a second full bitmap.
+      val sampledLong = (longest + sampleSize - 1) / sampleSize
+      val opts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        if (exactLongEdge && longEdge > 0 && sampledLong > longEdge) {
+          inScaled = true
+          inDensity = sampledLong
+          inTargetDensity = longEdge
+        }
+      }
       var bitmap = android.graphics.BitmapFactory.decodeFile(src.absolutePath, opts)
         ?: return null
       val orientation = try {
@@ -2907,6 +2940,52 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     fun dewarpUnavailableError(modeRaw: String?): String {
       return if (NeuralSettings.normalizeMode(modeRaw) != NeuralSettings.MODE_ADVANCED) DEWARP_ERR_NEEDS_ADVANCED
       else DEWARP_ERR_MODEL_NOT_INSTALLED
+    }
+
+    /**
+     * JD-A-008: replaces [dest] with the bytes [write] produces only
+     * when it reports success: the bytes go to a hidden temp file in
+     * the same directory (synced) and are renamed over [dest]
+     * atomically. On false, an exception (e.g. a full disk), a failed
+     * sync or close, or OOM the existing [dest] (the geometric
+     * fallback) is untouched and the temp file is removed. [open] and
+     * [sync] are test seams.
+     */
+    fun writeReplacing(
+      dest: File,
+      open: (File) -> java.io.FileOutputStream = { java.io.FileOutputStream(it) },
+      sync: (java.io.FileOutputStream) -> Unit = { it.fd.sync() },
+      write: (java.io.OutputStream) -> Boolean,
+    ): Boolean {
+      val dir = dest.absoluteFile.parentFile ?: return false
+      val tmp = File(dir, ".${dest.name}.flat.tmp")
+      var renamed = false
+      return try {
+        // A sync or close failure propagates (use rethrows a close
+        // failure after a clean block) and counts as a failed write.
+        val ok = open(tmp).use { stream ->
+          val written = write(stream)
+          if (written) {
+            stream.flush()
+            sync(stream)
+          }
+          written
+        }
+        if (!ok) return false
+        renamed = tmp.renameTo(dest)
+        renamed
+      } catch (_: Exception) {
+        false
+      } catch (_: OutOfMemoryError) {
+        false
+      } finally {
+        if (!renamed) {
+          try {
+            tmp.delete()
+          } catch (_: Exception) {
+          }
+        }
+      }
     }
 
     /**

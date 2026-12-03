@@ -18,6 +18,11 @@ import org.junit.Test
  */
 class UvDocGridParityTest {
 
+  private companion object {
+    /** float32 graph vs double port: anything coarser hides a convention shift. */
+    const val GRID_PARITY_TOL = 1e-4
+  }
+
   private fun findGridWeights(): File? {
     val prop = try {
       System.getProperty("entropia.mlModels", "")
@@ -116,8 +121,34 @@ class UvDocGridParityTest {
       val d = kotlin.math.abs(up[i] - fmap.data[i].toDouble())
       if (d > maxDiff) maxDiff = d
     }
-    println("UvDocGridParityTest: upsampled-grid vs fmap maxDiff=$maxDiff")
-    assertTrue("grid upsample must track the fmap ($maxDiff)", maxDiff < 0.05)
+    // JD-A-005: the graph's own Resize.1 is align_corners; the port
+    // must match it to float32 precision (a half-pixel mapping is off
+    // by ~1e-2 near the edges and fails this tolerance, see below).
+    val halfPixel = DoubleArray(w * h * 2)
+    for (y in 0 until h) {
+      val fy = ((y + 0.5) * gh / h - 0.5).coerceIn(0.0, (gh - 1).toDouble())
+      val y0 = fy.toInt()
+      val y1 = minOf(y0 + 1, gh - 1)
+      val wy = fy - y0
+      for (x in 0 until w) {
+        val fx = ((x + 0.5) * gw / w - 0.5).coerceIn(0.0, (gw - 1).toDouble())
+        val x0 = fx.toInt()
+        val x1 = minOf(x0 + 1, gw - 1)
+        val wx = fx - x0
+        for (c in 0 until 2) {
+          halfPixel[(y * w + x) * 2 + c] =
+            g[(y0 * gw + x0) * 2 + c] * (1 - wy) * (1 - wx) + g[(y0 * gw + x1) * 2 + c] * (1 - wy) * wx +
+            g[(y1 * gw + x0) * 2 + c] * wy * (1 - wx) + g[(y1 * gw + x1) * 2 + c] * wy * wx
+        }
+      }
+    }
+    var halfDiff = 0.0
+    for (i in halfPixel.indices) {
+      halfDiff = maxOf(halfDiff, kotlin.math.abs(halfPixel[i] - fmap.data[i].toDouble()))
+    }
+    println("UvDocGridParityTest: upsampled-grid vs fmap maxDiff=$maxDiff (half-pixel would be $halfDiff)")
+    assertTrue("grid upsample must track the fmap ($maxDiff)", maxDiff < GRID_PARITY_TOL)
+    assertTrue("the tolerance must catch a half-pixel mapping ($halfDiff)", halfDiff > GRID_PARITY_TOL)
   }
 
   @Test

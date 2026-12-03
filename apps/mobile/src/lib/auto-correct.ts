@@ -1004,12 +1004,27 @@ export async function enqueueAutoCorrect(
     }
     // T30-B S6: a best-effort flatten that fell back keeps no dewarp
     // step (else the editor would show a stranded «Aplanar página»)
-    // and records no dewarp provenance.
-    const flattenApplied =
-      params.dewarp == null || edited.dewarpApplied !== false;
-    const storedParams = flattenApplied
-      ? params
-      : { ...params, dewarp: undefined };
+    // and records no dewarp provenance. JD-A-004: only the edit
+    // receipt proves the flatten (a missing or incomplete receipt is
+    // NOT flattened), and the stored step/provenance name the weights
+    // that produced this JPEG, never the earlier decision.
+    const receipt =
+      params.dewarp != null &&
+      edited.dewarpApplied === true &&
+      typeof edited.dewarpModelVersion === "string" &&
+      edited.dewarpModelVersion !== "" &&
+      typeof edited.dewarpModelSha256 === "string" &&
+      edited.dewarpModelSha256 !== ""
+        ? {
+            model: edited.dewarpModelId || "uvdoc",
+            version: edited.dewarpModelVersion,
+            sha256: edited.dewarpModelSha256,
+          }
+        : null;
+    const storedParams =
+      receipt != null
+        ? { ...params, dewarp: receipt }
+        : { ...params, dewarp: undefined };
     let storedJson = withTriggerProvenance(
       withCornerProvenance(
         withOrientationProvenance(
@@ -1023,23 +1038,15 @@ export async function enqueueAutoCorrect(
       ),
       "auto",
     );
-    if (
-      flattenApplied &&
-      storedParams.dewarp != null &&
-      native.dewarpAuto === true &&
-      typeof native.dewarpModelVersion === "string" &&
-      typeof native.dewarpModelSha256 === "string"
-    ) {
+    if (receipt != null) {
       storedJson = withDewarpProvenance(storedJson, {
-        model: native.dewarpModelId ?? "uvdoc",
-        version: native.dewarpModelVersion,
-        sha256: native.dewarpModelSha256,
+        ...receipt,
         gateScore: 1,
         tau:
-          typeof native.dewarpTau === "number" ? native.dewarpTau : undefined,
+          typeof edited.dewarpTau === "number" ? edited.dewarpTau : undefined,
         margin:
-          typeof native.dewarpMargin === "number"
-            ? native.dewarpMargin
+          typeof edited.dewarpMargin === "number"
+            ? edited.dewarpMargin
             : undefined,
       });
     }

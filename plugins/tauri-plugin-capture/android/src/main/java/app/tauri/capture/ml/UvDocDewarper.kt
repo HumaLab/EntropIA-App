@@ -81,8 +81,8 @@ class UvDocDewarper(
       if (w <= 0 || h <= 0 || argb.size < w * h) return null
       val (cw, ch) = cappedSize(w, h)
       if (cw <= 0 || ch <= 0) return null
-      val scaled = if (cw == w && ch == h) argb.copyOf(w * h) else downscaleBilinear(argb, w, h, cw, ch)
-      val input = uvdocPre(scaled, cw, ch)
+      // JD-B-001: `uvdocPre` only reads, so no defensive full copy.
+      val input = uvdocPre(if (cw == w && ch == h) argb else downscaleBilinear(argb, w, h, cw, ch), cw, ch)
       val t0 = System.nanoTime()
       when (
         val out = OnnxEngine.infer(
@@ -124,8 +124,9 @@ class UvDocDewarper(
     /**
      * T30-B S5: normalized backward sampling grid of the grid-exposing
      * UVDoc weights (`uvdoc-grid-entropia`, revision `8d5f0e6`): [1,2,45,31]
-     * NCHW, channels x, y in [-1,1] (`align_corners = 0` pixel centers,
-     * like `scripts/t30/grid_feats.py`). The legacy `3bcf535` weights
+     * NCHW, channels x, y in [-1,1]. JD-A-005: the graph upsamples it
+     * with `Resize(align_corners)` and samples with
+     * `GridSample(align_corners=1)` (-1/+1 = first/last pixel centers). The legacy `3bcf535` weights
      * lack this output (manual flatten keeps using `OUTPUT_NAME` alone).
      */
     const val GRID_OUTPUT_NAME = "p2o.pd_op.add.41.0"

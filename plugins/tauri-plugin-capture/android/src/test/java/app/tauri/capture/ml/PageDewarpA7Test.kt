@@ -163,7 +163,10 @@ class PageDewarpA7Test {
   }
 
   @Test
-  fun `upsampleGridBilinear matches cv2 INTER_LINEAR`() {
+  fun `upsampleGridBilinear matches the graph align_corners Resize`() {
+    // JD-A-005: the pinned grid graph upsamples with
+    // coordinate_transformation_mode=align_corners (golden from an ORT
+    // Resize node in a7_parity.py), not half-pixel centers.
     val p = loadParity()
     val gw = 4
     val gh = 3
@@ -174,18 +177,22 @@ class PageDewarpA7Test {
     for (i in want.indices) {
       assertTrue("grid $i: ${up[i]} vs ${want[i]}", abs(up[i] - want[i]) < 2e-6)
     }
+    // Corners map exactly onto the grid corners (align_corners).
+    assertEquals(gridIn[0], up[0], 1e-12)
+    assertEquals(gridIn[(gh * gw - 1) * 2 + 1], up[(6 * 8 - 1) * 2 + 1], 1e-12)
   }
 
   @Test
   fun `remapBilinear identity grid restores pixels`() {
+    // GridSample align_corners=1: g = -1 / +1 are the first / last pixel centers.
     val w = 8
     val h = 6
     val src = IntArray(w * h) { i -> (0xFF shl 24) or ((i * 5 % 256) shl 16) or ((i * 11 % 256) shl 8) or (i * 17 % 256) }
     val fmap = DoubleArray(w * h * 2)
     for (y in 0 until h) {
       for (x in 0 until w) {
-        fmap[(y * w + x) * 2] = (x + 0.5) / w * 2 - 1
-        fmap[(y * w + x) * 2 + 1] = (y + 0.5) / h * 2 - 1
+        fmap[(y * w + x) * 2] = x.toDouble() / (w - 1) * 2 - 1
+        fmap[(y * w + x) * 2 + 1] = y.toDouble() / (h - 1) * 2 - 1
       }
     }
     val mapPx = PageDewarpA7.gridToPixels(fmap, w, h)
@@ -202,22 +209,146 @@ class PageDewarpA7Test {
   }
 
   @Test
-  fun `flattenPage with a constant grid keeps the full frame`() {
-    // A grid sampling the page center everywhere: the whole padded
-    // frame is inside the mask, so the tau crop keeps everything.
-    // Exercises the full orchestration (pad -> infer -> upsample ->
-    // remap -> mask -> crop) deterministically.
-    val w0 = 96
-    val h0 = 72
-    val paper = (0xFF shl 24) or (178 shl 16) or (191 shl 8) or 202
-    val page = IntArray(w0 * h0) { paper }
-    val infer = PageDewarpA7.GridInfer { argb, w, h ->
+  fun `sourceWorkingSize caps the PADDED frame`() {
+    // JD-A-007/JD-B-001: the cap budgets the 1.44x padded frame, not the input.
+    for ((sw, sh) in listOf(4000 to 3000, 12000 to 9000, 3000 to 4000, 20000 to 900, 900 to 20000, 2048 to 1536)) {
+      val (w, h) = PageDewarpA7.sourceWorkingSize(sw, sh)
+      assertTrue("$sw x $sh -> $w x $h upscaled", w <= sw && h <= sh)
+      val (pw, ph) = PageDewarpA7.paddedSize(w, h)
+      assertTrue("$sw x $sh -> padded $pw x $ph", pw.toLong() * ph <= PageDewarpA7.WORKING_MAX_PIXELS)
+      assertEquals(sw.toDouble() / sh, w.toDouble() / h, 0.02 * sw / sh)
+    }
+    // Small pages pass through untouched.
+    assertEquals(Pair(1200, 900), PageDewarpA7.sourceWorkingSize(1200, 900))
+  }
+
+  @Test
+  fun `peak heap at the working cap stays well under 120 MB`() {
+    // JD-A-007/JD-B-001 allocation budget (Java heap; bitmaps and ORT
+    // tensors live in native memory). Worst cases: a 108 MP frame and
+    // a 12 MP frame decoded at the bounded working size, an extreme
+    // strip, and a caller that hands an undecimated 12 MP array.
+    val cases = listOf(12000 to 9000, 4000 to 3000, 3000 to 4000, 20000 to 900)
+    for ((sw, sh) in cases) {
+      val (w, h) = PageDewarpA7.sourceWorkingSize(sw, sh)
+      val peak = PageDewarpA7.peakHeapBytes(w, h)
+      println("PageDewarpA7 budget: $sw x $sh decoded $w x $h peak=${peak / 1_000_000} MB")
+      assertTrue("peak $peak for $sw x $sh", peak <= 90_000_000L)
+    }
+    val raw = PageDewarpA7.peakHeapBytes(4000, 3000)
+    println("PageDewarpA7 budget: undecimated 4000 x 3000 peak=${raw / 1_000_000} MB")
+    assertTrue("undecimated peak $raw", raw <= 120_000_000L)
+  }
+
+  /** Align-corners grid sampling a [w0]x[h0] page with [over] px overscan. */
+  private fun pageGrid(w0: Int, h0: Int, bow: Double = 0.0, over: Double = 2.0): PageDewarpA7.GridInfer {
+    return PageDewarpA7.GridInfer { _, _, _ ->
       val px = (PageDewarpA7.MARGIN_FRAC * w0).roundToInt()
       val py = (PageDewarpA7.MARGIN_FRAC * h0).roundToInt()
       val ww = (w0 + 2 * px).toDouble()
       val hh = (h0 + 2 * py).toDouble()
-      val cx = (px + w0 / 2.0 + 0.5) / ww * 2 - 1
-      val cy = (py + h0 / 2.0 + 0.5) / hh * 2 - 1
+      val gw = PageDewarpA7.GRID_GW
+      val gh = PageDewarpA7.GRID_GH
+      val grid = DoubleArray(gw * gh * 2)
+      for (j in 0 until gh) {
+        for (i in 0 until gw) {
+          val u = i.toDouble() / (gw - 1)
+          val v = j.toDouble() / (gh - 1)
+          val sx = px - over + u * (w0 + 2 * over) + bow * kotlin.math.sin(Math.PI * v)
+          val sy = py - over + v * (h0 + 2 * over)
+          grid[(j * gw + i) * 2] = sx / (ww - 1) * 2 - 1
+          grid[(j * gw + i) * 2 + 1] = sy / (hh - 1) * 2 - 1
+        }
+      }
+      PageDewarpA7.GridSample(grid, gw, gh, 3L)
+    }
+  }
+
+  @Test
+  fun `flattenPage spreading the page keeps nearly the full frame`() {
+    val w0 = 96
+    val h0 = 72
+    val paper = (0xFF shl 24) or (178 shl 16) or (191 shl 8) or 202
+    val page = IntArray(w0 * h0) { paper }
+    val flat = PageDewarpA7.flattenPage(page, w0, h0, pageGrid(w0, h0))
+    assertNotNull(flat!!)
+    assertTrue("box ${flat.box.toList()}", flat.w >= 100 && flat.h >= 75)
+    assertEquals(3L, flat.inferMs)
+    assertTrue("maskFrac ${flat.maskFrac}", flat.maskFrac > 0.85)
+    assertEquals(listOf(202, 191, 178), flat.paperBgr.toList())
+  }
+
+  @Test
+  fun `streaming flatten equals the dense reference pipeline`() {
+    // The memory-bounded orchestration must produce exactly the dense
+    // upsample -> remap -> mask -> tau crop result.
+    val w0 = 90
+    val h0 = 70
+    val page = IntArray(w0 * h0) { i ->
+      val x = i % w0
+      val y = i / w0
+      (0xFF shl 24) or ((x * 3 % 256) shl 16) or ((y * 7 % 256) shl 8) or ((x + y) % 256)
+    }
+    val infer = pageGrid(w0, h0, bow = 3.0)
+    val flat = PageDewarpA7.flattenPage(page, w0, h0, infer)
+    assertNotNull(flat!!)
+    val px = (PageDewarpA7.MARGIN_FRAC * w0).roundToInt()
+    val py = (PageDewarpA7.MARGIN_FRAC * h0).roundToInt()
+    val pw = w0 + 2 * px
+    val ph = h0 + 2 * py
+    val padded = IntArray(pw * ph) { (0xFF shl 24) or (flat.paperBgr[2] shl 16) or (flat.paperBgr[1] shl 8) or flat.paperBgr[0] }
+    for (y in 0 until h0) System.arraycopy(page, y * w0, padded, (y + py) * pw + px, w0)
+    val s = infer.infer(padded, pw, ph)!!
+    val fmap = PageDewarpA7.upsampleGridBilinear(s.grid, s.gw, s.gh, pw, ph)
+    val dew = PageDewarpA7.remapBilinear(padded, pw, ph, PageDewarpA7.gridToPixels(fmap, pw, ph))
+    val mask = PageDewarpA7.outputMask(
+      fmap, pw, ph,
+      doubleArrayOf(px.toDouble(), py.toDouble(), (px + w0).toDouble(), (py + h0).toDouble())
+    )
+    val box = PageDewarpA7.axisCrop(mask, pw, ph)!!
+    assertArrayEquals(box, flat.box)
+    assertEquals(mask.count { it }.toDouble() / mask.size, flat.maskFrac, 1e-12)
+    val bw = box[2] - box[0]
+    for (y in 0 until box[3] - box[1]) {
+      for (x in 0 until bw) {
+        assertEquals("px $x,$y", dew[(box[1] + y) * pw + box[0] + x], flat.pixels[y * bw + x])
+      }
+    }
+  }
+
+  @Test
+  fun `flattenPage downscales an oversized input under the padded cap`() {
+    val w0 = 400
+    val h0 = 300
+    val page = IntArray(w0 * h0) { (0xFF shl 24) or 0xC8C8C8 }
+    val cap = 60_000L
+    val (sw, sh) = PageDewarpA7.sourceWorkingSize(w0, h0, cap)
+    var seen = 0L
+    val grid = pageGrid(sw, sh)
+    val flat = PageDewarpA7.flattenPage(page, w0, h0, PageDewarpA7.GridInfer { a, w, h ->
+      seen = w.toLong() * h
+      grid.infer(a, w, h)
+    }, cap)
+    assertNotNull(flat!!)
+    assertTrue("model saw $seen px", seen <= cap)
+    assertTrue("out ${flat.w} x ${flat.h}", flat.w.toLong() * flat.h <= cap)
+  }
+
+  @Test
+  fun `flattenPage with a collapsed grid keeps the readable page`() {
+    // JD-A-010: a grid sampling the page center everywhere passes the
+    // output-box checks (full frame, maskFrac 1) but samples a single
+    // colour; the source-coverage guard must skip it.
+    val w0 = 96
+    val h0 = 72
+    val page = IntArray(w0 * h0) { i -> (0xFF shl 24) or ((i % 251) shl 8) }
+    val infer = PageDewarpA7.GridInfer { _, _, _ ->
+      val px = (PageDewarpA7.MARGIN_FRAC * w0).roundToInt()
+      val py = (PageDewarpA7.MARGIN_FRAC * h0).roundToInt()
+      val ww = (w0 + 2 * px).toDouble()
+      val hh = (h0 + 2 * py).toDouble()
+      val cx = (px + w0 / 2.0) / (ww - 1) * 2 - 1
+      val cy = (py + h0 / 2.0) / (hh - 1) * 2 - 1
       val grid = DoubleArray(PageDewarpA7.GRID_GW * PageDewarpA7.GRID_GH * 2)
       for (i in grid.indices step 2) {
         grid[i] = cx
@@ -225,16 +356,35 @@ class PageDewarpA7Test {
       }
       PageDewarpA7.GridSample(grid, PageDewarpA7.GRID_GW, PageDewarpA7.GRID_GH, 3L)
     }
-    val flat = PageDewarpA7.flattenPage(page, w0, h0, infer)
-    assertNotNull(flat!!)
-    // 10 % pad on 96x72 -> 116x86, fully kept.
-    assertEquals(intArrayOf(0, 0, 116, 86).toList(), flat.box.toList())
-    assertEquals(116, flat.w)
-    assertEquals(86, flat.h)
-    assertEquals(3L, flat.inferMs)
-    assertEquals(1.0, flat.maskFrac, 1e-9)
-    // BGR of the uniform test page (ARGB 178,191,202).
-    assertEquals(listOf(202, 191, 178), flat.paperBgr.toList())
+    assertNull(PageDewarpA7.flattenPage(page, w0, h0, infer))
+  }
+
+  @Test
+  fun `flattenPage with a grid folded onto one strip skips`() {
+    // JD-A-010: sources squeezed into a thin central band cover a
+    // sliver of the page; the flatten must be skipped.
+    val w0 = 96
+    val h0 = 72
+    val page = IntArray(w0 * h0) { (0xFF shl 24) or 0x808080 }
+    val infer = PageDewarpA7.GridInfer { _, _, _ ->
+      val px = (PageDewarpA7.MARGIN_FRAC * w0).roundToInt()
+      val py = (PageDewarpA7.MARGIN_FRAC * h0).roundToInt()
+      val ww = (w0 + 2 * px).toDouble()
+      val hh = (h0 + 2 * py).toDouble()
+      val gw = PageDewarpA7.GRID_GW
+      val gh = PageDewarpA7.GRID_GH
+      val grid = DoubleArray(gw * gh * 2)
+      for (j in 0 until gh) {
+        for (i in 0 until gw) {
+          val sx = px + w0 * (0.45 + 0.1 * i / (gw - 1))
+          val sy = py + h0 * (0.45 + 0.1 * j / (gh - 1))
+          grid[(j * gw + i) * 2] = sx / (ww - 1) * 2 - 1
+          grid[(j * gw + i) * 2 + 1] = sy / (hh - 1) * 2 - 1
+        }
+      }
+      PageDewarpA7.GridSample(grid, gw, gh, 3L)
+    }
+    assertNull(PageDewarpA7.flattenPage(page, w0, h0, infer))
   }
 
   @Test

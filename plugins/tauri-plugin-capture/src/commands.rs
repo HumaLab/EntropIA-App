@@ -149,6 +149,8 @@ pub(crate) async fn thumbnail_photo<R: Runtime>(
 /// the source location, with GPS off it carries none.
 /// T8 S6a: `filter` (`original | enhanced | bw`, default `original`)
 /// transforms only the edited output, after every geometric step.
+/// T30-B S6: `dewarp_best_effort` (absent = reject on flatten failure)
+/// lets the background auto path keep the geometric edit instead.
 #[allow(clippy::too_many_arguments)]
 #[command]
 pub(crate) async fn edit_photo<R: Runtime>(
@@ -163,6 +165,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
     filter: Option<EditFilter>,
     dewarp: Option<bool>,
     ml_mode: Option<String>,
+    dewarp_best_effort: Option<bool>,
 ) -> Result<EditedPhoto> {
     app.capture()
         .edit_photo(
@@ -176,6 +179,7 @@ pub(crate) async fn edit_photo<R: Runtime>(
             filter,
             dewarp,
             ml_mode,
+            dewarp_best_effort,
         )
         .await
 }
@@ -234,6 +238,8 @@ pub(crate) async fn suggest_corners<R: Runtime>(
 /// D6 step 3: `ml_crop_level` (1..5, 3 when missing) travels the same
 /// way for the «Recorte automático» slider; the native side clamps it
 /// and maps it to the measured preset (default 3 = current gates).
+/// T30-B S7: `ml_flatten_auto` (true when missing) carries the Advanced
+/// «Aplanar páginas curvas» switch; an explicit false disables the flatten.
 #[command]
 pub(crate) async fn auto_correct<R: Runtime>(
     app: AppHandle<R>,
@@ -243,6 +249,7 @@ pub(crate) async fn auto_correct<R: Runtime>(
     ml_doc_orientation: Option<bool>,
     ml_page_corners: Option<bool>,
     ml_crop_level: Option<i32>,
+    ml_flatten_auto: Option<bool>,
 ) -> Result<AutoCorrectResult> {
     app.capture()
         .auto_correct(
@@ -252,6 +259,7 @@ pub(crate) async fn auto_correct<R: Runtime>(
             ml_doc_orientation,
             ml_page_corners,
             ml_crop_level,
+            ml_flatten_auto,
         )
         .await
 }

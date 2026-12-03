@@ -184,6 +184,94 @@ pub struct EditedPhoto {
     pub bytes: u64,
     #[serde(default)]
     pub location: Option<String>,
+    /// T30-B S6 / JD-A-004 edit receipt: true when the requested dewarp
+    /// step produced this JPEG, false when a best-effort flatten fell
+    /// back to the geometric edit. None (old natives) is NOT a flatten.
+    #[serde(default)]
+    pub dewarp_applied: Option<bool>,
+    /// Provenance of the weights that actually produced the JPEG
+    /// (present only when the flatten applied).
+    #[serde(default)]
+    pub dewarp_model_id: Option<String>,
+    #[serde(default)]
+    pub dewarp_model_version: Option<String>,
+    #[serde(default)]
+    pub dewarp_model_sha256: Option<String>,
+    #[serde(default)]
+    pub dewarp_tau: Option<f64>,
+    #[serde(default)]
+    pub dewarp_margin: Option<f64>,
+}
+
+/// Arguments of the native `editPhoto` call (see [`edit_photo_payload`]).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct EditPhotoArgs<'a> {
+    pub src_path: &'a str,
+    pub rotation_degrees: Option<i32>,
+    pub straighten_degrees: Option<f64>,
+    pub crop: Option<EditCrop>,
+    pub quad: Option<EditQuad>,
+    pub quality: Option<u8>,
+    pub gps_enabled: bool,
+    pub filter: Option<EditFilter>,
+    pub dewarp: Option<bool>,
+    pub ml_mode: Option<String>,
+    pub dewarp_best_effort: Option<bool>,
+}
+
+/// Native `editPhoto` payload. `filter`, `dewarp`, `mlMode` and
+/// `dewarpBestEffort` travel only when set, so the native side never
+/// sees a JSON null for them (a missing key keeps the legacy default).
+/// JD-A-003: `dewarpBestEffort` lets the background auto path keep the
+/// geometric edit when the flatten fails instead of deleting it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn edit_photo_payload(args: EditPhotoArgs<'_>) -> serde_json::Result<serde_json::Value> {
+    let mut payload = serde_json::json!({
+        "srcPath": args.src_path,
+        "rotationDegrees": args.rotation_degrees,
+        "straightenDegrees": args.straighten_degrees,
+        "crop": args.crop,
+        "quad": args.quad,
+        "quality": args.quality,
+        "gpsEnabled": args.gps_enabled,
+    });
+    if let Some(filter) = args.filter {
+        payload["filter"] = serde_json::to_value(filter)?;
+    }
+    if let Some(dewarp) = args.dewarp {
+        payload["dewarp"] = serde_json::to_value(dewarp)?;
+    }
+    if let Some(ml_mode) = args.ml_mode {
+        payload["mlMode"] = serde_json::to_value(ml_mode)?;
+    }
+    if let Some(best_effort) = args.dewarp_best_effort {
+        payload["dewarpBestEffort"] = serde_json::to_value(best_effort)?;
+    }
+    Ok(payload)
+}
+
+/// Native `autoCorrect` payload. JD-A-002: `mlFlattenAuto` carries the
+/// Advanced «Aplanar páginas curvas» switch (null = native default ON).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn auto_correct_payload(
+    path: &str,
+    job_key: Option<String>,
+    ml_mode: Option<String>,
+    ml_doc_orientation: Option<bool>,
+    ml_page_corners: Option<bool>,
+    ml_crop_level: Option<i32>,
+    ml_flatten_auto: Option<bool>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "path": path,
+        "jobKey": job_key,
+        "mlMode": ml_mode,
+        "mlDocOrientation": ml_doc_orientation,
+        "mlPageCorners": ml_page_corners,
+        "mlCropLevel": ml_crop_level,
+        "mlFlattenAuto": ml_flatten_auto,
+    })
 }
 
 /// Normalized axis-aligned crop (`[0, 1]` relative to the source image).
@@ -338,6 +426,21 @@ pub struct AutoCorrectResult {
     /// policy keys are; missing (None) on older natives.
     #[serde(default)]
     pub corner_policy_hull_outset_pct: Option<f64>,
+    /// T30-B S5/S6 / JD-A-001: the worker's automatic flatten decision
+    /// (frozen A7 variant) plus the weights it expects to run. Missing
+    /// (None) on older natives and outside Advanced auto mode.
+    #[serde(default)]
+    pub dewarp_auto: Option<bool>,
+    #[serde(default)]
+    pub dewarp_model_id: Option<String>,
+    #[serde(default)]
+    pub dewarp_model_version: Option<String>,
+    #[serde(default)]
+    pub dewarp_model_sha256: Option<String>,
+    #[serde(default)]
+    pub dewarp_tau: Option<f64>,
+    #[serde(default)]
+    pub dewarp_margin: Option<f64>,
 }
 
 /// T6 S7 phase-1c download tier: which capture mode may pull the model
@@ -1441,4 +1544,108 @@ mod tests {
         assert_eq!(value["angvar"], 0.0005);
     }
 
+    #[test]
+    fn auto_correct_result_carries_the_auto_flatten_decision() {
+        // JD-A-001: the Kotlin worker puts the A7 flatten decision on
+        // the autoCorrect result; the typed bridge used to drop it, so
+        // the TS adapter never requested the dewarp step.
+        let result: AutoCorrectResult = serde_json::from_str(
+            r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.9,"dewarpAuto":true,"dewarpModelId":"uvdoc","dewarpModelVersion":"8d5f0e6","dewarpModelSha256":"e09d","dewarpTau":0.9,"dewarpMargin":0.1}"#,
+        )
+        .unwrap();
+        assert_eq!(result.dewarp_auto, Some(true));
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["dewarpAuto"], true);
+        assert_eq!(value["dewarpModelId"], "uvdoc");
+        assert_eq!(value["dewarpModelVersion"], "8d5f0e6");
+        assert_eq!(value["dewarpModelSha256"], "e09d");
+        assert_eq!(value["dewarpTau"], 0.9);
+        assert_eq!(value["dewarpMargin"], 0.1);
+        // Old natives omit the decision: None, never a flatten.
+        let legacy: AutoCorrectResult =
+            serde_json::from_str(r#"{"quad":null,"straightenDegrees":0.0,"confidence":0.2}"#)
+                .unwrap();
+        assert!(legacy.dewarp_auto.is_none());
+        assert!(legacy.dewarp_model_version.is_none());
+    }
+
+    #[test]
+    fn edited_photo_carries_the_dewarp_receipt() {
+        // JD-A-004: the edit receipt (applied flag + the weights that
+        // actually produced the JPEG) must reach the TS side.
+        let edited: EditedPhoto = serde_json::from_str(
+            r#"{"path":"/e.jpg","width":10,"height":12,"bytes":99,"location":"none","dewarpApplied":true,"dewarpModelId":"uvdoc","dewarpModelVersion":"8d5f0e6","dewarpModelSha256":"e09d","dewarpTau":0.9,"dewarpMargin":0.1}"#,
+        )
+        .unwrap();
+        let value = serde_json::to_value(&edited).unwrap();
+        assert_eq!(value["dewarpApplied"], true);
+        assert_eq!(value["dewarpModelId"], "uvdoc");
+        assert_eq!(value["dewarpModelVersion"], "8d5f0e6");
+        assert_eq!(value["dewarpModelSha256"], "e09d");
+        assert_eq!(value["dewarpTau"], 0.9);
+        assert_eq!(value["dewarpMargin"], 0.1);
+        let fallback: EditedPhoto = serde_json::from_str(
+            r#"{"path":"/e.jpg","width":10,"height":12,"bytes":99,"dewarpApplied":false}"#,
+        )
+        .unwrap();
+        assert_eq!(fallback.dewarp_applied, Some(false));
+        assert!(fallback.dewarp_model_version.is_none());
+        // No receipt at all stays None (the TS side reads it as not flattened).
+        let legacy: EditedPhoto =
+            serde_json::from_str(r#"{"path":"/e.jpg","width":1,"height":1,"bytes":1}"#).unwrap();
+        assert!(legacy.dewarp_applied.is_none());
+    }
+
+    #[test]
+    fn auto_correct_payload_carries_the_flatten_switch() {
+        // JD-A-002: an explicit OFF must reach Kotlin (`mlFlattenAuto`
+        // defaults to true natively when the key is missing).
+        let off = auto_correct_payload("/p.jpg", Some("k".into()), Some("advanced".into()), Some(true), Some(true), Some(3), Some(false));
+        assert_eq!(off["mlFlattenAuto"], false);
+        assert_eq!(off["mlMode"], "advanced");
+        assert_eq!(off["mlCropLevel"], 3);
+        let on = auto_correct_payload("/p.jpg", None, None, None, None, None, Some(true));
+        assert_eq!(on["mlFlattenAuto"], true);
+        let missing = auto_correct_payload("/p.jpg", None, None, None, None, None, None);
+        assert!(missing["mlFlattenAuto"].is_null());
+    }
+
+    #[test]
+    fn edit_photo_payload_carries_best_effort_only_when_set() {
+        // JD-A-003: the background auto path's best-effort flag must
+        // reach Kotlin, else a failed flatten deletes the geometric edit.
+        let payload = edit_photo_payload(EditPhotoArgs {
+            src_path: "/p.jpg",
+            rotation_degrees: None,
+            straighten_degrees: None,
+            crop: None,
+            quad: None,
+            quality: None,
+            gps_enabled: false,
+            filter: None,
+            dewarp: Some(true),
+            ml_mode: Some("advanced".into()),
+            dewarp_best_effort: Some(true),
+        })
+        .unwrap();
+        assert_eq!(payload["dewarp"], true);
+        assert_eq!(payload["mlMode"], "advanced");
+        assert_eq!(payload["dewarpBestEffort"], true);
+        let manual = edit_photo_payload(EditPhotoArgs {
+            src_path: "/p.jpg",
+            rotation_degrees: None,
+            straighten_degrees: None,
+            crop: None,
+            quad: None,
+            quality: None,
+            gps_enabled: false,
+            filter: None,
+            dewarp: Some(true),
+            ml_mode: None,
+            dewarp_best_effort: None,
+        })
+        .unwrap();
+        assert!(manual.get("dewarpBestEffort").is_none());
+        assert!(manual.get("filter").is_none());
+    }
 }

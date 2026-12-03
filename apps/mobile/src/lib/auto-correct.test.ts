@@ -1545,10 +1545,90 @@ describe("T30-B automatic flatten (frozen A7)", () => {
     expect("margin" in legacy.processing.dewarp).toBe(false);
   });
 
+  const flattenedReceipt = (src: string, over: Partial<EditedPhoto> = {}): EditedPhoto => ({
+    path: `${src}.edited.jpg`,
+    width: 100,
+    height: 100,
+    bytes: 10,
+    dewarpApplied: true,
+    dewarpModelId: "uvdoc",
+    dewarpModelVersion: "8d5f0e6",
+    dewarpModelSha256:
+      "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    dewarpTau: 0.9,
+    dewarpMargin: 0.1,
+    ...over,
+  });
+  const advancedMl = {
+    mode: "advanced",
+    docOrientation: true,
+    pageCorners: true,
+    cropLevel: 3,
+    flattenAuto: true,
+  } as MlSettings;
+
+  it("JD-A-004: a missing edit receipt is not stored as flattened", async () => {
+    const { enqueueAutoCorrect } = await import("./auto-correct");
+    const { deps, spies } = flowDeps({
+      correctFn: async () => gridNative(),
+      // Old/bridged native: no dewarpApplied at all.
+      ml: advancedMl,
+    });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    const stored = JSON.parse(spies.saveParams.mock.calls[0][1]);
+    expect(stored.dewarp).toBeUndefined();
+    expect(stored.processing.dewarp).toBeUndefined();
+  });
+
+  it("JD-A-004: an applied receipt without its weights is not stored as flattened", async () => {
+    const { enqueueAutoCorrect } = await import("./auto-correct");
+    const { deps, spies } = flowDeps({
+      correctFn: async () => gridNative(),
+      editFn: async (src: string) =>
+        flattenedReceipt(src, { dewarpModelVersion: null, dewarpModelSha256: null }),
+      ml: advancedMl,
+    });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    const stored = JSON.parse(spies.saveParams.mock.calls[0][1]);
+    expect(stored.dewarp).toBeUndefined();
+    expect(stored.processing.dewarp).toBeUndefined();
+  });
+
+  it("JD-A-004: provenance comes from the edit receipt, not the decision", async () => {
+    const { enqueueAutoCorrect } = await import("./auto-correct");
+    const { deps, spies } = flowDeps({
+      // The decision named other weights (swapped before the render).
+      correctFn: async () => ({
+        ...gridNative(),
+        dewarpModelVersion: "old0000",
+        dewarpModelSha256: "decision-sha",
+        dewarpTau: 0.5,
+        dewarpMargin: 0.5,
+      }),
+      editFn: async (src: string) => flattenedReceipt(src),
+      ml: advancedMl,
+    });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    const stored = JSON.parse(spies.saveParams.mock.calls[0][1]);
+    expect(stored.dewarp).toEqual({
+      model: "uvdoc",
+      version: "8d5f0e6",
+      sha256:
+        "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    });
+    expect(stored.processing.dewarp.version).toBe("8d5f0e6");
+    expect(stored.processing.dewarp.sha256).toBe(
+      "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    );
+    expect(stored.processing.dewarp.tau).toBe(0.9);
+    expect(stored.processing.dewarp.margin).toBe(0.1);
+  });
+
   it("the auto job flattens best-effort and stamps auto provenance", async () => {
     const { enqueueAutoCorrect } = await import("./auto-correct");
     const { deps, spies } = flowDeps({
       correctFn: async () => gridNative(),
+      editFn: async (src: string) => flattenedReceipt(src),
       ml: {
         mode: "advanced",
         docOrientation: true,

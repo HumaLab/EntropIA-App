@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { autoCorrectPhoto } from "./capture";
+import { autoCorrectPhoto, editPhoto } from "./capture";
 import { withCornerProvenance, withOrientationProvenance } from "./auto-correct";
 import { emptyEditParams, serializeEditParams } from "./edit-params";
 
@@ -140,5 +140,43 @@ describe("autoCorrectPhoto provenance threading (T15 P2)", () => {
     expect(result.cornerConsulted).toBe(true);
     expect(result.cornerPolicyLevel).toBe(3);
     expect(result.rotationDegrees).toBe(180);
+  });
+});
+
+describe("T30-B auto-flatten wire contract (JD-A-001/002/003)", () => {
+  it("sends the flatten switch, including an explicit OFF", async () => {
+    invokeMock.mockResolvedValue(nativeResult());
+    await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "advanced", flattenAuto: false });
+    expect(invokeMock).toHaveBeenCalledWith(
+      "plugin:capture|auto_correct",
+      expect.objectContaining({ mlFlattenAuto: false, mlMode: "advanced" }),
+    );
+  });
+
+  it("maps the native flatten decision (bridged by Rust AutoCorrectResult)", async () => {
+    invokeMock.mockResolvedValue({
+      ...nativeResult(),
+      dewarpAuto: true,
+      dewarpModelId: "uvdoc",
+      dewarpModelVersion: "8d5f0e6",
+      dewarpModelSha256: "e09d",
+      dewarpTau: 0.9,
+      dewarpMargin: 0.1,
+    });
+    const result = await autoCorrectPhoto("/photos/a.jpg", "job-1", { mode: "advanced" });
+    expect(result.dewarpAuto).toBe(true);
+    expect(result.dewarpModelVersion).toBe("8d5f0e6");
+    expect(result.dewarpModelSha256).toBe("e09d");
+    expect(result.dewarpTau).toBe(0.9);
+    expect(result.dewarpMargin).toBe(0.1);
+  });
+
+  it("sends dewarpBestEffort with the auto dewarp step", async () => {
+    invokeMock.mockResolvedValue({ path: "/e.jpg", width: 1, height: 1, bytes: 1 });
+    await editPhoto("/photos/a.jpg", { dewarp: true, mlMode: "advanced", dewarpBestEffort: true });
+    expect(invokeMock).toHaveBeenCalledWith(
+      "plugin:capture|edit_photo",
+      expect.objectContaining({ dewarp: true, mlMode: "advanced", dewarpBestEffort: true }),
+    );
   });
 });
