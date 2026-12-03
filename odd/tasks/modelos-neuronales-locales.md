@@ -55,8 +55,8 @@ Citas textuales del pedido (L1). Cada sección del pedido es una spec.
 | T30 | 0.1.20 · Aplanado automático (UVDoc) en el modo Avanzado como el recorte y el giro: deformación aplicada en resolución completa, compuerta de curvatura calibrada con fotos del usuario, interruptor en Ajustes, reversible | S5, S6, S7, S8 | worker | hecha | 2281ae5, 42c65a5, cfcf16b (0.1.23) |
 | T31 | 0.1.20 · Grabador: la segunda entrevista de la sesión se pausa sola (foco de audio del primer grabador nunca devuelto) | S6, S7 | worker | en curso | — |
 | T32 | 0.1.21 · Grabador: una entrevista nueva adopta el audio de la anterior y no deja grabar | S6, S7 | worker | en curso | — |
-| T33 | 0.1.22 · Enlace a la política de privacidad dentro de la app (Ajustes) | S7 | worker | en curso | — |
-| T34 | 0.1.24 · Valores por defecto: corrección automática de documentos apagada en instalaciones nuevas; fórmula de consentimiento estándar precargada | S7 | worker | en curso | — |
+| T33 | 0.1.22 · Enlace a la política de privacidad dentro de la app (Ajustes) | S7 | worker | hecha | 6052263 (0.1.24) |
+| T34 | 0.1.24 · Valores por defecto: corrección automática de documentos apagada en instalaciones nuevas; fórmula de consentimiento estándar precargada | S7 | worker | hecha | 6052263 (0.1.24) |
 | T14 | 0.1.5 · Carrusel del visor de fotos y GPS con marcas de tiempo adelantadas | S7 | worker | hecha | 7c78d70, e988aa0 |
 | T7 | Fases 2-6: OCR, layout, calidad/UVDoc, VAD/ruido, transcripción/diarización | S9 | según resultados | en pausa (L13); T8 ya tiene medidas del S22 | — |
 | T8 | Prueba en dispositivos (gama baja/media/alta), reajuste del umbral con fotos reales, variante `entropia.neural=false` (R3-006) | S8 | worker | S22 medido y 17 fotos reales evaluadas; faltan gama baja y media y R3-006 | ver git log |
