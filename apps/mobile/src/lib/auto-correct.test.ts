@@ -314,6 +314,19 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
     expect(autoCorrectStatuses.has("item-9")).toBe(false);
   });
 
+  it("T34 S7: a settings load failure stays OFF (never corrects on a fresh install)", async () => {
+    const { deps, spies } = flowDeps({});
+    const failing = {
+      ...deps,
+      loadSettings: async (): Promise<AutoCorrectSettings> => {
+        throw new Error("no bridge");
+      },
+    };
+    await enqueueAutoCorrect("/data/p.jpg", pageTarget, failing);
+    expect(spies.correctFn).not.toHaveBeenCalled();
+    expect(autoCorrectStatuses.has("page-1")).toBe(false);
+  });
+
   it("leaves the original quietly when the native job fails", async () => {
     const { deps, spies } = flowDeps({
       correctFn: vi.fn(async () => {

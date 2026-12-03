@@ -32,6 +32,7 @@
     type MlMode,
   } from "./settings";
   import { resolveGpsToggleAfterPermission } from "./gps";
+  import { displayConsentFormula, hasUnreplacedBrackets } from "./interview";
   import ModelsScreen from "./ModelsScreen.svelte";
   import {
     CORNER_MODEL_ID,
@@ -73,7 +74,7 @@
   let gpsBusy = $state(false);
   let gpsError = $state<string | null>(null);
 
-  let autoDocs = $state(true);
+  let autoDocs = $state(false);
   let autoPhotos = $state(false);
   let autoBusy = $state(false);
   let autoError = $state<string | null>(null);
@@ -157,7 +158,6 @@
           loadMlSettings(),
           getVersion().catch(() => "dev"),
         ]);
-      formula = storedFormula.formula;
       savedFormula = storedFormula.formula;
       formulaVersion = storedFormula.version;
       defaults = storedDefaults;
@@ -171,6 +171,9 @@
       cropLevel = storedMl.cropLevel;
       savedCropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
+      // T34 S7: prefill the standard formula when none was saved (the
+      // saved text itself is never overwritten here).
+      formula = displayConsentFormula(savedFormula, language);
       appVersion = version;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
@@ -476,6 +479,11 @@
           disabled={formulaBusy}
         ></textarea>
       </div>
+      {#if hasUnreplacedBrackets(formula)}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{s.consentBracketWarning}</span>
+        </div>
+      {/if}
       <p class="meta">{s.formulaVersionLabel}: {formulaVersion}</p>
       <button
         type="button"

@@ -29,9 +29,9 @@ export function interviewRecordingKey(itemId: string): string {
 /** Backwards-compatible alias used by the first screen draft. */
 export const INTERVIEW_RECORDING_KEY = interviewRecordingKey;
 
-/** Fallback consent text when Ajustes has no formula yet (T8 owns the setting). */
+/** T34 S7 standard consent formula (verbatim, {curly} filled by the app). */
 export const DEFAULT_CONSENT_FORMULA =
-  "Del proyecto {proyecto}, hoy {fecha}: ¿vos, {entrevistado}, aceptás que grabe esta entrevista para investigación?";
+  "Hoy es {fecha}. Mi nombre es [tu nombre] y trabajo en [institución], en el proyecto {proyecto}. {entrevistado}, te pido permiso para grabar esta conversación. La grabación se usará solo con fines de investigación y podrá conservarse en un archivo para consulta académica. Tu participación es voluntaria: podés no responder alguna pregunta, pedir que detengamos la grabación en cualquier momento o retirar tu consentimiento más adelante. Si preferís, podemos usar un seudónimo. ¿Aceptás que grabe esta entrevista?";
 
 /** Default consent text in the UI language (`es` default keeps callers working). */
 export function defaultConsentFormula(lang: Lang = "es"): string {
@@ -62,6 +62,30 @@ export function fillConsentFormula(template: string, vars: FormulaVars, lang: La
     .replaceAll("{entrevistado}", interviewee)
     .replaceAll("{proyecto}", project)
     .replaceAll("{fecha}", date);
+}
+
+/**
+ * T34 S7: true when the formula still holds an unreplaced [bracketed]
+ * placeholder (`[tu nombre]`, `[institution]`) the user must complete.
+ * `{curly}` placeholders are filled by the app and never match.
+ */
+export function hasUnreplacedBrackets(template: string): boolean {
+  return /\[[^\[\]]+\]/.test(template);
+}
+
+/**
+ * T34 S7: text the Ajustes field edits — the saved formula when one was
+ * saved, otherwise the standard formula in the UI language (prefilled so
+ * users complete the [brackets] or replace the whole text). Never writes:
+ * saving follows the existing save/version rules, so a saved formula is
+ * never overwritten here.
+ */
+export function displayConsentFormula(
+  saved: string | null | undefined,
+  lang: Lang = "es",
+): string {
+  if (saved != null && saved.trim().length > 0) return saved;
+  return defaultConsentFormula(lang);
 }
 
 /** Marker position as `m:ss` (`h:mm:ss` past one hour). */

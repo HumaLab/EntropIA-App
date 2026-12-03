@@ -21,6 +21,7 @@
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { friendlyBackendError } from "./lib/errors";
   import {
+    ensureAutoCorrectDocumentsDefault,
     loadFichaDefaultsForm,
     loadGpsEnabled,
     loadLanguage,
@@ -668,6 +669,14 @@
         langCur = await loadLanguage();
       } catch {
         langCur = getLang();
+      }
+      // T34 S7: one-time Documents default (fresh installs OFF, existing
+      // installs keep ON). Awaited so the first capture can never read
+      // the unset key; readers additionally treat unset as OFF.
+      try {
+        await ensureAutoCorrectDocumentsDefault();
+      } catch {
+        // The strict parse already defaults OFF; the next load retries.
       }
       syncFromHash();
       // R9b one-time repair: drops edited files left by the bogus

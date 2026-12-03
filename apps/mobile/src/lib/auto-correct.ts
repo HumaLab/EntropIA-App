@@ -926,7 +926,9 @@ export async function enqueueAutoCorrect(
   };
   try {
     const loadSettings = deps.loadSettings ?? loadAutoCorrectSettings;
-    const settings = await loadSettings().catch(() => ({ documents: true, photos: false }));
+    // T34 S7: a load failure (or an unset key) reads OFF — a fresh
+    // install never corrects before the one-time migration ran.
+    const settings = await loadSettings().catch(() => ({ documents: false, photos: false }));
     const enabled = target.kind === "document" ? settings.documents : settings.photos;
     if (deps.manual === true && !enabled) {
       log(`[auto-correct] manual target=${targetId} kind=${target.kind} (settings bypassed)`);

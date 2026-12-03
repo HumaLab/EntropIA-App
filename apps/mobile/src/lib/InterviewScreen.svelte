@@ -26,6 +26,7 @@
     LEVEL_POLL_MS,
     defaultInterviewerName,
     fillConsentFormula,
+    hasUnreplacedBrackets,
     formatMarkerMs,
     interviewRecordingKey,
     markLaterGate,
@@ -1197,6 +1198,9 @@
             <p class="hint">{s.consentFormulaMissing}</p>
           {/if}
           <blockquote class="formula">{filledFormula}</blockquote>
+          {#if hasUnreplacedBrackets(formulaFromSettings && formulaTemplate ? formulaTemplate : defaultConsentFormula(getLang()))}
+            <p class="hint">{s.consentBracketReminder}</p>
+          {/if}
           <label class="switch-row">
             <span>{s.consentAllowTranscription}</span>
             <input type="checkbox" class="switch" bind:checked={allowTranscription} disabled={busy} />

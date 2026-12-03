@@ -5,8 +5,10 @@ import {
   LEVEL_POLL_MS,
   defaultConsentFormula,
   defaultInterviewerName,
+  displayConsentFormula,
   fillConsentFormula,
   formatMarkerMs,
+  hasUnreplacedBrackets,
   markLaterGate,
   matchInterruptedReport,
   normalizeLevel,
@@ -53,13 +55,19 @@ describe("fillConsentFormula", () => {
   });
 });
 
-describe("consent language (T15 S7)", () => {
-  it("keeps the Spanish default formula byte-identical", () => {
+describe("consent language (T34 S7 standard formula)", () => {
+  it("keeps the Spanish standard formula byte-identical to the spec", () => {
     expect(DEFAULT_CONSENT_FORMULA).toBe(
-      "Del proyecto {proyecto}, hoy {fecha}: ¿vos, {entrevistado}, aceptás que grabe esta entrevista para investigación?",
+      "Hoy es {fecha}. Mi nombre es [tu nombre] y trabajo en [institución], en el proyecto {proyecto}. {entrevistado}, te pido permiso para grabar esta conversación. La grabación se usará solo con fines de investigación y podrá conservarse en un archivo para consulta académica. Tu participación es voluntaria: podés no responder alguna pregunta, pedir que detengamos la grabación en cualquier momento o retirar tu consentimiento más adelante. Si preferís, podemos usar un seudónimo. ¿Aceptás que grabe esta entrevista?",
     );
     expect(defaultConsentFormula()).toBe(DEFAULT_CONSENT_FORMULA);
     expect(defaultConsentFormula("es")).toBe(DEFAULT_CONSENT_FORMULA);
+  });
+
+  it("offers the standard formula in English with the same placeholders and brackets", () => {
+    expect(defaultConsentFormula("en")).toBe(
+      "Today is {fecha}. My name is [your name] and I work at [institution], on the project {proyecto}. {entrevistado}, may I have your permission to record this conversation? The recording will be used for research purposes only and may be kept in an archive for academic consultation. Your participation is voluntary: you may skip any question, ask us to stop the recording at any time, or withdraw your consent later. If you prefer, we can use a pseudonym. Do you agree to my recording this interview?",
+    );
   });
 
   it("offers the default formula in English with the same placeholders", () => {
@@ -96,6 +104,37 @@ describe("consent language (T15 S7)", () => {
       date: "",
     });
     expect(out).toBe("Hola la persona entrevistada, el proyecto, hoy.");
+  });
+});
+
+describe("consent bracket placeholders (T34 S7)", () => {
+  it("detects unreplaced [bracketed] placeholders", () => {
+    expect(hasUnreplacedBrackets(DEFAULT_CONSENT_FORMULA)).toBe(true);
+    expect(hasUnreplacedBrackets(defaultConsentFormula("en"))).toBe(true);
+    expect(hasUnreplacedBrackets("Sin corchetes, solo {fecha}.")).toBe(false);
+    expect(hasUnreplacedBrackets("")).toBe(false);
+    expect(hasUnreplacedBrackets("Ya completo: Ana y AGN.")).toBe(false);
+  });
+
+  it("leaves {curly} placeholders working through fillConsentFormula", () => {
+    const out = fillConsentFormula(DEFAULT_CONSENT_FORMULA, {
+      interviewee: "J. G.",
+      project: "caja 12",
+      date: "24/11/2026",
+    });
+    expect(out).not.toContain("{entrevistado}");
+    expect(out).not.toContain("{proyecto}");
+    expect(out).not.toContain("{fecha}");
+    expect(out).toContain("J. G.");
+    // Brackets stay for the user: the app never fills them.
+    expect(out).toContain("[tu nombre]");
+  });
+
+  it("prefills the field with the standard text only when nothing was saved", () => {
+    expect(displayConsentFormula(null, "es")).toBe(defaultConsentFormula("es"));
+    expect(displayConsentFormula("", "es")).toBe(defaultConsentFormula("es"));
+    expect(displayConsentFormula("   ", "en")).toBe(defaultConsentFormula("en"));
+    expect(displayConsentFormula("Mi texto propio.", "es")).toBe("Mi texto propio.");
   });
 });
 

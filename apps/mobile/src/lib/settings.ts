@@ -3,7 +3,7 @@
  * GPS and language. Pure and unit-tested; screens own the store calls.
  */
 
-import { getSetting, setSetting, storeSetConsentFormula } from "./store";
+import { getSetting, listBatches, setSetting, storeSetConsentFormula } from "./store";
 import { setLang, type Lang } from "./i18n";
 import { requestLocationPermission } from "./capture";
 import type { LocationPermissionResult } from "./capture";
@@ -107,9 +107,13 @@ export interface AutoCorrectSettings {
   documents: boolean;
   photos: boolean;
 }
-/** Documents default ON: anything but `"false"` corrects. */
+/**
+ * T34 S7 strict Documents flag: only `"true"` corrects. Unset (a fresh
+ * install before the one-time migration) reads OFF, so a fresh install
+ * can never auto-correct before the migration below runs.
+ */
 export function parseAutoCorrectDocuments(raw: string | null | undefined): boolean {
-  return raw !== "false";
+  return raw === "true";
 }
 
 /** Photos default OFF: only `"true"` corrects. */
@@ -163,13 +167,63 @@ export async function saveGpsEnabled(on: boolean): Promise<void> {
   await setSetting("gps.enabled", on ? "true" : "false");
 }
 
+/** Setting key for the Documents auto-correct switch. */
+export const AUTOCORRECT_DOCUMENTS_KEY = "autocorrect.documents";
+
+export interface AutoCorrectMigrationDeps {
+  getSettingFn?: (key: string) => Promise<string | null>;
+  setSettingFn?: (key: string, value: string) => Promise<void>;
+  /** True when the store already holds user data. */
+  hasUserDataFn?: () => Promise<boolean>;
+}
+
+/**
+ * T34 S7 one-time startup migration for the Documents default (fresh
+ * installs OFF, existing installs keep ON). When the switch was never
+ * touched (key unset), it writes `"true"` if the store already holds
+ * user data, else `"false"`; an already-set switch is never touched.
+ *
+ * User-data signal: any batch (lote) in the store. Batches are the
+ * top-level container created before any capture, so a non-empty list
+ * proves a used phone, while bare settings alone do not. Best-effort:
+ * any failure resolves OFF (the strict parse reads unset as OFF too).
+ */
+export async function ensureAutoCorrectDocumentsDefault(
+  deps: AutoCorrectMigrationDeps = {},
+): Promise<boolean> {
+  const getSettingFn = deps.getSettingFn ?? getSetting;
+  const setSettingFn = deps.setSettingFn ?? setSetting;
+  let raw: string | null;
+  try {
+    raw = await getSettingFn(AUTOCORRECT_DOCUMENTS_KEY);
+  } catch {
+    return false;
+  }
+  if (raw != null) return parseAutoCorrectDocuments(raw);
+  let hasUserData = false;
+  try {
+    hasUserData =
+      deps.hasUserDataFn != null
+        ? await deps.hasUserDataFn()
+        : (await listBatches()).length > 0;
+  } catch {
+    hasUserData = false;
+  }
+  try {
+    await setSettingFn(AUTOCORRECT_DOCUMENTS_KEY, hasUserData ? "true" : "false");
+  } catch {
+    // Storage failure: the strict parse already reads unset as OFF.
+  }
+  return hasUserData;
+}
+
 export async function loadAutoCorrectSettings(): Promise<AutoCorrectSettings> {
   const [documents, photos] = await Promise.all([
-    getSetting("autocorrect.documents").catch(() => null),
+    ensureAutoCorrectDocumentsDefault(),
     getSetting("autocorrect.photos").catch(() => null),
   ]);
   return {
-    documents: parseAutoCorrectDocuments(documents),
+    documents,
     photos: parseAutoCorrectPhotos(photos),
   };
 }

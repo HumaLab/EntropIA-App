@@ -267,10 +267,14 @@ export const es = {
     "Este registro nunca viajó en un paquete confirmado: si lo borrás, se pierde.",
   consentFormulaLabel: "Fórmula de consentimiento",
   consentFormulaHelp:
-    "Se usan {entrevistado}, {proyecto} y {fecha} al leerla en la entrevista.",
+    "La app completa {entrevistado}, {proyecto} y {fecha} al leerla en la entrevista; [tu nombre] e [institución] los completás vos una sola vez.",
   formulaVersionLabel: "Versión de la fórmula",
   formulaSaved: "Fórmula guardada.",
   formulaTooLong: "La fórmula no puede pasar los 2000 caracteres.",
+  consentBracketWarning:
+    "Completá los datos entre corchetes ([tu nombre], [institución]) antes de usarla.",
+  consentBracketReminder:
+    "Recordá completar [tu nombre] e [institución] en Ajustes.",
   defaultsTitle: "Datos por defecto de la ficha",
   defaultName: "Nombre (creador/entrevistador)",
   defaultCoverage: "Lugar",
@@ -296,13 +300,13 @@ export const es = {
   gpsYes: "sí",
   gpsNo: "no",
   consentDefaultFormula:
-    "Del proyecto {proyecto}, hoy {fecha}: ¿vos, {entrevistado}, aceptás que grabe esta entrevista para investigación?",
+    "Hoy es {fecha}. Mi nombre es [tu nombre] y trabajo en [institución], en el proyecto {proyecto}. {entrevistado}, te pido permiso para grabar esta conversación. La grabación se usará solo con fines de investigación y podrá conservarse en un archivo para consulta académica. Tu participación es voluntaria: podés no responder alguna pregunta, pedir que detengamos la grabación en cualquier momento o retirar tu consentimiento más adelante. Si preferís, podemos usar un seudónimo. ¿Aceptás que grabe esta entrevista?",
   consentGenericInterviewee: "la persona entrevistada",
   consentGenericProject: "el proyecto",
   consentGenericToday: "hoy",
   autoCorrectTitle: "Corrección automática al capturar",
   autoCorrectHelp:
-    "Después de cada captura, la app endereza y recorta la página en segundo plano, sin demorar la cámara. El original no cambia: el editor abre con los valores aplicados y «Restablecer» los deshace. Documentos viene activada y Fotos desactivada; cada interruptor guarda su propio estado.",
+    "Después de cada captura, la app endereza y recorta la página en segundo plano, sin demorar la cámara. El original no cambia: el editor abre con los valores aplicados y «Restablecer» los deshace. Documentos viene desactivada en instalaciones nuevas (en teléfonos que ya usaban la app se conserva el valor elegido); Fotos viene desactivada; cada interruptor guarda su propio estado.",
   autoCorrectDocuments: "Documentos",
   autoCorrectPhotos: "Fotos",
   autoCorrecting: "Corrigiendo…",
@@ -645,10 +649,14 @@ export const en: Strings = {
     "This record never travelled in a confirmed package: deleting it loses it.",
   consentFormulaLabel: "Consent formula",
   consentFormulaHelp:
-    "Uses {entrevistado}, {proyecto} and {fecha} when read in the interview.",
+    "The app fills in {entrevistado}, {proyecto} and {fecha} when read in the interview; [your name] and [institution] are completed by you, once.",
   formulaVersionLabel: "Formula version",
   formulaSaved: "Formula saved.",
   formulaTooLong: "The formula cannot exceed 2000 characters.",
+  consentBracketWarning:
+    "Fill in the bracketed details ([your name], [institution]) before using it.",
+  consentBracketReminder:
+    "Remember to fill in [your name] and [institution] in Settings.",
   defaultsTitle: "Default record values",
   defaultName: "Name (creator/interviewer)",
   defaultCoverage: "Place",
@@ -674,13 +682,13 @@ export const en: Strings = {
   gpsYes: "yes",
   gpsNo: "no",
   consentDefaultFormula:
-    "From project {proyecto}, today {fecha}: {entrevistado}, do you consent to my recording this interview for research?",
+    "Today is {fecha}. My name is [your name] and I work at [institution], on the project {proyecto}. {entrevistado}, may I have your permission to record this conversation? The recording will be used for research purposes only and may be kept in an archive for academic consultation. Your participation is voluntary: you may skip any question, ask us to stop the recording at any time, or withdraw your consent later. If you prefer, we can use a pseudonym. Do you agree to my recording this interview?",
   consentGenericInterviewee: "the interviewee",
   consentGenericProject: "the project",
   consentGenericToday: "today",
   autoCorrectTitle: "Automatic correction on capture",
   autoCorrectHelp:
-    "After each capture, the app straightens and trims the page in the background without delaying the camera. The original never changes: the editor opens with the applied values and Reset undoes them. Documents starts on and Photos starts off; each switch keeps its own state.",
+    "After each capture, the app straightens and trims the page in the background without delaying the camera. The original never changes: the editor opens with the applied values and Reset undoes them. Documents starts off on new installs (phones already using the app keep their chosen value); Photos starts off; each switch keeps its own state.",
   autoCorrectDocuments: "Documents",
   autoCorrectPhotos: "Photos",
   autoCorrecting: "Correcting…",

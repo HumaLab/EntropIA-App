@@ -86,12 +86,14 @@ describe("gps and language parsing", () => {
   });
 });
 
-describe("automatic correction settings (S9e)", () => {
-  it("documents default ON, photos default OFF", () => {
-    expect(parseAutoCorrectDocuments(null)).toBe(true);
-    expect(parseAutoCorrectDocuments(undefined)).toBe(true);
+describe("automatic correction settings (T34 S7: documents default OFF)", () => {
+  it("documents default OFF, photos default OFF (strict: only \"true\" corrects)", () => {
+    expect(parseAutoCorrectDocuments(null)).toBe(false);
+    expect(parseAutoCorrectDocuments(undefined)).toBe(false);
     expect(parseAutoCorrectDocuments("true")).toBe(true);
     expect(parseAutoCorrectDocuments("false")).toBe(false);
+    expect(parseAutoCorrectDocuments("sí")).toBe(false);
+    expect(parseAutoCorrectDocuments("")).toBe(false);
     expect(parseAutoCorrectPhotos(null)).toBe(false);
     expect(parseAutoCorrectPhotos(undefined)).toBe(false);
     expect(parseAutoCorrectPhotos("false")).toBe(false);
@@ -104,7 +106,7 @@ describe("automatic correction settings (S9e)", () => {
       return Promise.reject(new Error(`unexpected ${command}`));
     });
     await expect(loadAutoCorrectSettings()).resolves.toEqual({
-      documents: true,
+      documents: false,
       photos: false,
     });
   });
@@ -133,6 +135,74 @@ describe("automatic correction settings (S9e)", () => {
     expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
       key: "autocorrect.photos",
       value: "true",
+    });
+  });
+});
+
+describe("T34 S7 one-time documents migration (fresh OFF, existing keep ON)", () => {
+  async function ensure() {
+    const { ensureAutoCorrectDocumentsDefault } = await import("./settings");
+    return ensureAutoCorrectDocumentsDefault();
+  }
+
+  function mockStore(docs: string | null, batches: unknown) {
+    invokeMock.mockImplementation((command: string, args?: { key: string }) => {
+      if (command === "store_get_setting") {
+        if (args?.key === "autocorrect.documents") return Promise.resolve(docs);
+        return Promise.resolve(null);
+      }
+      if (command === "store_list_batches") {
+        if (batches instanceof Error) return Promise.reject(batches);
+        return Promise.resolve(batches);
+      }
+      if (command === "store_set_setting") return Promise.resolve(undefined);
+      return Promise.reject(new Error(`unexpected ${command}`));
+    });
+  }
+
+  it("fresh install (unset, no batches) migrates to OFF", async () => {
+    mockStore(null, []);
+    await expect(ensure()).resolves.toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "autocorrect.documents",
+      value: "false",
+    });
+  });
+
+  it("existing install (unset, batches present) migrates to ON", async () => {
+    mockStore(null, [{ id: "b1" }]);
+    await expect(ensure()).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "autocorrect.documents",
+      value: "true",
+    });
+  });
+
+  it("leaves an already-set switch untouched", async () => {
+    mockStore("false", [{ id: "b1" }]);
+    await expect(ensure()).resolves.toBe(false);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "store_set_setting",
+      expect.objectContaining({ key: "autocorrect.documents" }),
+    );
+    mockStore("true", []);
+    await expect(ensure()).resolves.toBe(true);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "store_set_setting",
+      expect.objectContaining({ key: "autocorrect.documents" }),
+    );
+  });
+
+  it("a failed user-data probe stays OFF without throwing", async () => {
+    mockStore(null, new Error("no bridge"));
+    await expect(ensure()).resolves.toBe(false);
+  });
+
+  it("loadAutoCorrectSettings migrates an unset switch from stored batches", async () => {
+    mockStore(null, [{ id: "b1" }]);
+    await expect(loadAutoCorrectSettings()).resolves.toEqual({
+      documents: true,
+      photos: false,
     });
   });
 });
