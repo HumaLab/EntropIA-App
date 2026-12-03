@@ -675,6 +675,8 @@ object AutoCorrect {
       "cornerAgreementIoU=${result.cornerAgreementIoU} " +
       "cornerOutsetPct=${result.cornerOutsetPct} " +
       "cornerConsulted=${result.cornerConsulted} " +
+      "dewarpAuto=${result.dewarpAuto} " +
+      "dewarpModelVersion=${result.dewarpModelVersion ?: "-"} " +
       "aspectDecision=${result.aspectDecision} " +
       "aspectProjective=${result.aspectProjective} " +
       "aspectEdge=${result.aspectEdge} " +
@@ -861,7 +863,23 @@ object AutoCorrect {
      */
     val aspectDecision: String = EditMath.ASPECT_PATH_NONE,
     val aspectProjective: Double? = null,
-    val aspectEdge: Double? = null
+    val aspectEdge: Double? = null,
+    /**
+     * T30-B S5/S6: the background worker decided the automatic flatten
+     * (frozen A7 variant, reversible `dewarp` edit param like
+     * crop/rotation). True only in Advanced mode with the Settings
+     * switch on, the grid weights installed and an applied page quad;
+     * the provenance below names the weights that will run in
+     * `edit_photo` (the actual flatten runs there, shared with the
+     * manual path; failures there fall back silently). Recorded in
+     * `edit_state.processing.dewarp` with tau/margin.
+     */
+    val dewarpAuto: Boolean = false,
+    val dewarpModelId: String? = null,
+    val dewarpModelVersion: String? = null,
+    val dewarpModelSha256: String? = null,
+    val dewarpTau: Double? = null,
+    val dewarpMargin: Double? = null
   )
 
   /**

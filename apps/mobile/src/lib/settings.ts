@@ -219,10 +219,28 @@ export function parseMlPageCorners(raw: string | null | undefined): boolean {
   return raw !== "false";
 }
 
+/**
+ * T30-B S7 per-feature toggle for the automatic flatten (default
+ * ON): only meaningful in Advanced mode with the grid weights
+ * installed (the frozen A7 variant); Classic/Smart never flatten
+ * automatically and the manual «Aplanar página» is unaffected.
+ */
+export function parseMlFlattenAuto(raw: string | null | undefined): boolean {
+  return raw !== "false";
+}
+
 export interface MlSettings {
   mode: MlMode;
   docOrientation: boolean;
   pageCorners: boolean;
+  /**
+   * T30-B S7: automatic curved-page flattening in Advanced mode
+   * (default true). Travels to the native `auto_correct` job like
+   * `pageCorners`; the native side additionally requires the grid
+   * weights (without them the job just skips the flatten).
+   * Stored as `ml.flattenAuto`.
+   */
+  flattenAuto: boolean;
   /**
    * D6 step 3: the «Recorte automático» slider level (1..5, default 3).
    * Travels to the native `auto_correct` job like `pageCorners`; the
@@ -259,17 +277,20 @@ export function parseMlCropLevel(raw: string | null | undefined): number {
 }
 
 export async function loadMlSettings(): Promise<MlSettings> {
-  const [mode, docOrientation, pageCorners, cropLevel] = await Promise.all([
-    getSetting("ml.mode").catch(() => null),
-    getSetting("ml.docOrientation").catch(() => null),
-    getSetting("ml.pageCorners").catch(() => null),
-    getSetting("ml.cropLevel").catch(() => null),
-  ]);
+  const [mode, docOrientation, pageCorners, cropLevel, flattenAuto] =
+    await Promise.all([
+      getSetting("ml.mode").catch(() => null),
+      getSetting("ml.docOrientation").catch(() => null),
+      getSetting("ml.pageCorners").catch(() => null),
+      getSetting("ml.cropLevel").catch(() => null),
+      getSetting("ml.flattenAuto").catch(() => null),
+    ]);
   return {
     mode: parseMlMode(mode),
     docOrientation: parseMlDocOrientation(docOrientation),
     pageCorners: parseMlPageCorners(pageCorners),
     cropLevel: parseMlCropLevel(cropLevel),
+    flattenAuto: parseMlFlattenAuto(flattenAuto),
   };
 }
 
@@ -283,6 +304,11 @@ export async function saveMlDocOrientation(on: boolean): Promise<void> {
 
 export async function saveMlPageCorners(on: boolean): Promise<void> {
   await setSetting("ml.pageCorners", on ? "true" : "false");
+}
+
+/** Persist the automatic-flatten switch (default ON). */
+export async function saveMlFlattenAuto(on: boolean): Promise<void> {
+  await setSetting("ml.flattenAuto", on ? "true" : "false");
 }
 
 /** Persist the «Recorte automático» slider level (1..5, clamped). */

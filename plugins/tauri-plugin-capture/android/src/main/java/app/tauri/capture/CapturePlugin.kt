@@ -22,10 +22,13 @@ import app.tauri.capture.ml.ModelJobs
 import app.tauri.capture.ml.ModelStore
 import app.tauri.capture.ml.NeuralSettings
 import app.tauri.capture.ml.OnnxEngine
+import app.tauri.capture.ml.PageDewarpA7
 import app.tauri.capture.ml.UvDocDewarper
 import app.tauri.capture.ml.UvDocGate
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
@@ -1117,6 +1120,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     val filterArg = try { args.getString("filter", null) } catch (_: Exception) { null }
     val dewarpRequested = try { args.optBoolean("dewarp", false) } catch (_: Exception) { false }
     val editMlMode = try { args.getString("mlMode", null) } catch (_: Exception) { null }
+    // T30-B S6: the background auto path keeps the geometric edit
+    // when the flatten fails (silent fallback); the manual path
+    // rejects so the editor can say the flatten failed.
+    val dewarpBestEffort = try { args.optBoolean("dewarpBestEffort", false) } catch (_: Exception) { false }
     // T26 S5/S6: the aspect guard sizes the final warp only for
     // model-path quads (the autosave passes true exactly then);
     // classic, manual and old callers keep the legacy sizing.
@@ -1175,6 +1182,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         var outWidth = result.width
         var outHeight = result.height
         var outBytes = result.bytes
+        var dewarpAppliedOut = false
+        var dewarpProvenanceOut: FlattenedDerived? = null
         if (dewarpRequested) {
           val dewarper = neuralDewarpModel(editMlMode)
           if (dewarper == null) {
@@ -1188,15 +1197,26 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           }
           val flat = flattenDerived(dest, dewarper, quality)
           if (flat == null) {
-            try { dest.delete() } catch (_: Exception) { }
-            // T15 P2: a discarded derived file keeps no preview behind.
-            try { ThumbCache.invalidate(activity.cacheDir, dest.name) } catch (_: Exception) { }
-            invoke.reject(DEWARP_ERR_FAILED)
-            return@Thread
+            // T30-B S6: the background auto path passes
+            // `dewarpBestEffort` and keeps the geometric edit when the
+            // flatten fails (silent fallback, logged); the manual path
+            // rejects so the editor can say the flatten failed.
+            if (dewarpBestEffort) {
+              Log.i(DEWARP_TAG, "best-effort fallback: geometric edit kept")
+            } else {
+              try { dest.delete() } catch (_: Exception) { }
+              // T15 P2: a discarded derived file keeps no preview behind.
+              try { ThumbCache.invalidate(activity.cacheDir, dest.name) } catch (_: Exception) { }
+              invoke.reject(DEWARP_ERR_FAILED)
+              return@Thread
+            }
+          } else {
+            outWidth = flat.w
+            outHeight = flat.h
+            outBytes = dest.length()
+            dewarpAppliedOut = true
+            dewarpProvenanceOut = flat
           }
-          outWidth = flat.first
-          outHeight = flat.second
-          outBytes = dest.length()
           try {
             scheduleNeuralRelease()
           } catch (_: Exception) {
@@ -1217,6 +1237,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         ret.put("height", outHeight)
         ret.put("bytes", outBytes)
         ret.put("location", if (CameraCapture.hasLocation(dest)) "written" else "none")
+        // T30-B S6: the flatten provenance for `processing.dewarp`
+        // (model id/version/sha that actually ran, tau/margin on the
+        // grid path); absent unless the flatten applied.
+        ret.put("dewarpApplied", dewarpAppliedOut)
+        if (dewarpProvenanceOut != null) {
+          ret.put("dewarpModelId", dewarpProvenanceOut.modelId)
+          ret.put("dewarpModelVersion", dewarpProvenanceOut.modelVersion)
+          ret.put("dewarpModelSha256", dewarpProvenanceOut.modelSha256)
+          if (dewarpProvenanceOut.tau != null) ret.put("dewarpTau", dewarpProvenanceOut.tau)
+          if (dewarpProvenanceOut.margin != null) ret.put("dewarpMargin", dewarpProvenanceOut.margin)
+        }
         invoke.resolve(ret)
       } catch (e: ImageEdit.EditFailure) {
         invoke.reject(e.message ?: "No se pudo editar la foto")
@@ -1229,31 +1260,87 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * T12 B: re-encodes a geometric derived file through UVDoc (never
-   * throws into the caller: null means keep/reject upstream). The
-   * derived bitmap is decoded capped at [UvDocDewarper.MAX_SIDE],
-   * dewarped, and re-encoded over the same file at [quality].
+   * throws into the caller: null means keep/reject upstream).
+   *
+   * T30-B S5/S6: with the grid weights (`UvDocDewarper.GRID_MODEL_VERSION`)
+   * the flatten is the frozen A7 variant (`PageDewarpA7.flattenPage`:
+   * 10 % paper pad -> grid inference at the capped size -> bilinear
+   * grid upsample -> full-resolution remap -> tau = 0.90 rectangle
+   * crop, no remap back); with the legacy weights it is the plain
+   * capped dewarp like before. The derived bitmap is decoded at the
+   * A7 working resolution, dewarped, and re-encoded over the same file
+   * at [quality]. Logs `EntropiaDewarp ms=<total> infer=<ms> w=<w>
+   * h=<h>` (release-visible INFO, no paths). Returns the flattened
+   * size plus the provenance, or null on any failure.
    */
-  private fun flattenDerived(dest: File, dewarper: UvDocDewarper, quality: Int): Pair<Int, Int>? {
+  private data class FlattenedDerived(
+    val w: Int,
+    val h: Int,
+    val modelId: String,
+    val modelVersion: String,
+    val modelSha256: String,
+    val tau: Double?,
+    val margin: Double?
+  )
+
+  private fun flattenDerived(dest: File, dewarper: UvDocDewarper, quality: Int): FlattenedDerived? {
     var bitmap: android.graphics.Bitmap? = null
     var flat: android.graphics.Bitmap? = null
     return try {
-      bitmap = decodeDownscaled(dest, UvDocDewarper.MAX_SIDE) ?: return null
+      // A7 working resolution: the quad warp is already page-sized;
+      // cap the long side so the float remap stays memory-sensible.
+      val (capW, capH) = workingDecodeSize(dest)
+      bitmap = decodeDownscaled(dest, maxOf(capW, capH)) ?: return null
       val w = bitmap.width
       val h = bitmap.height
       if (w <= 0 || h <= 0) return null
       val pixels = IntArray(w * h)
       bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-      val dewarped = dewarper.dewarp(pixels, w, h) ?: return null
-      flat = android.graphics.Bitmap.createBitmap(
-        dewarped.pixels, dewarped.w, dewarped.h,
-        android.graphics.Bitmap.Config.ARGB_8888
-      ) ?: return null
-      dest.outputStream().use { stream ->
-        if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
-          return null
+      val t0 = System.nanoTime()
+      if (dewarper.modelVersion == UvDocDewarper.GRID_MODEL_VERSION) {
+        val flat7 = PageDewarpA7.flattenPage(
+          pixels, w, h,
+          PageDewarpA7.GridInfer { argb, gw, gh -> dewarper.inferGrid(argb, gw, gh) }
+        ) ?: return null
+        flat = android.graphics.Bitmap.createBitmap(
+          flat7.pixels, flat7.w, flat7.h,
+          android.graphics.Bitmap.Config.ARGB_8888
+        ) ?: return null
+        dest.outputStream().use { stream ->
+          if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
+            return null
+          }
         }
+        Log.i(
+          DEWARP_TAG,
+          "ms=${(System.nanoTime() - t0) / 1_000_000} infer=${flat7.inferMs} w=${flat7.w} h=${flat7.h}"
+        )
+        FlattenedDerived(
+          flat7.w, flat7.h,
+          dewarper.modelId, dewarper.modelVersion, dewarper.modelSha256,
+          PageDewarpA7.TAU, PageDewarpA7.MARGIN_FRAC
+        )
+      } else {
+        val dewarped = dewarper.dewarp(pixels, w, h) ?: return null
+        flat = android.graphics.Bitmap.createBitmap(
+          dewarped.pixels, dewarped.w, dewarped.h,
+          android.graphics.Bitmap.Config.ARGB_8888
+        ) ?: return null
+        dest.outputStream().use { stream ->
+          if (!flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)) {
+            return null
+          }
+        }
+        Log.i(
+          DEWARP_TAG,
+          "ms=${(System.nanoTime() - t0) / 1_000_000} infer=- w=${dewarped.w} h=${dewarped.h}"
+        )
+        FlattenedDerived(
+          dewarped.w, dewarped.h,
+          dewarper.modelId, dewarper.modelVersion, dewarper.modelSha256,
+          null, null
+        )
       }
-      Pair(dewarped.w, dewarped.h)
     } catch (_: Exception) {
       null
     } catch (_: OutOfMemoryError) {
@@ -1267,6 +1354,31 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         if (flat != null && !flat.isRecycled) flat.recycle()
       } catch (_: Exception) {
       }
+    }
+  }
+
+  /**
+   * T30-B S5: decode long side for the A7 working resolution from the
+   * file bounds (never throws; falls back to the model cap). The
+   * working pixel cap lives in `PageDewarpA7`; the decode uses the
+   * matching long side so a 12 MP frame never inflates fully.
+   */
+  private fun workingDecodeSize(src: File): Pair<Int, Int> {
+    return try {
+      val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      android.graphics.BitmapFactory.decodeFile(src.absolutePath, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return Pair(UvDocDewarper.MAX_SIDE, UvDocDewarper.MAX_SIDE)
+      }
+      val pixels = bounds.outWidth.toLong() * bounds.outHeight
+      if (pixels <= PageDewarpA7.WORKING_MAX_PIXELS) {
+        return Pair(maxOf(bounds.outWidth, bounds.outHeight), maxOf(bounds.outWidth, bounds.outHeight))
+      }
+      val scale = sqrt(PageDewarpA7.WORKING_MAX_PIXELS.toDouble() / pixels)
+      val long = (maxOf(bounds.outWidth, bounds.outHeight) * scale).roundToInt().coerceAtLeast(1)
+      Pair(long, long)
+    } catch (_: Exception) {
+      Pair(UvDocDewarper.MAX_SIDE, UvDocDewarper.MAX_SIDE)
     }
   }
 
@@ -1889,12 +2001,65 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             null
           }
           val cropPolicy = AutoCorrect.CropPolicy.fromLevel(cropLevel, cornerModelVersion)
-          val result = AutoCorrect.correct(
+          var result = AutoCorrect.correct(
             pixels, w, h, focalPx, refPixels, refW, refH,
             orientationModel = orientationModel,
             cornerModel = cornerModel,
             cropPolicy = cropPolicy
           )
+          // T30-B S5/S7: automatic flatten decision (frozen A7 variant,
+          // after the quad + orientation + deskew steps; never in
+          // Simple/Classic/Smart mode). Needs Advanced mode, the
+          // Settings switch, the ORT runtime, the GRID weights and an
+          // applied page quad. The flatten itself runs in `edit_photo`
+          // (shared with the manual path); failures there fall back
+          // to the non-flattened result silently.
+          try {
+            val mlModeRaw = try {
+              invoke.getArgs().getString("mlMode", null)
+            } catch (_: Exception) {
+              null
+            }
+            val flattenAutoOn = try {
+              invoke.getArgs().optBoolean("mlFlattenAuto", true)
+            } catch (_: Exception) {
+              true
+            }
+            val gridSpec = try {
+              modelStore.activeSpec(NeuralSettings.DEWARP_MODEL_ID)
+                ?.takeIf { it.version == UvDocDewarper.GRID_MODEL_VERSION }
+            } catch (_: Exception) {
+              null
+            }
+            val runtimeAvailable = try {
+              OnnxEngine.isRuntimeAvailable()
+            } catch (_: Exception) {
+              false
+            }
+            if (result.quad != null && gridSpec != null &&
+              NeuralSettings.shouldAutoFlatten(mlModeRaw, flattenAutoOn, runtimeAvailable, true)
+            ) {
+              val gridFile = try {
+                modelStore.activeFile(gridSpec.id)
+              } catch (_: Exception) {
+                null
+              }
+              val gridSha = gridFile?.let { f ->
+                gridSpec.files.find { it.name == f.name }?.sha256
+              }
+              if (gridSha != null) {
+                result = result.copy(
+                  dewarpAuto = true,
+                  dewarpModelId = gridSpec.id,
+                  dewarpModelVersion = gridSpec.version,
+                  dewarpModelSha256 = gridSha,
+                  dewarpTau = PageDewarpA7.TAU,
+                  dewarpMargin = PageDewarpA7.MARGIN_FRAC
+                )
+              }
+            }
+          } catch (_: Exception) {
+          }
           try {
             if (orientationModel != null || cornerModel != null) scheduleNeuralRelease()
           } catch (_: Exception) {
@@ -2032,6 +2197,20 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             ret.put("cornerPolicyRescueOutsetPct", cropPolicy.rescueOutsetPct)
             ret.put("cornerPolicyHullOutsetPct", cropPolicy.hullOutsetPct)
           }
+          // T30-B S5/S6: automatic flatten decision for
+          // edit_state.edit_json (`processing.dewarp`, beside
+          // orientation/corners). Absent/false on old callers and
+          // outside Advanced auto mode: TS omits the dewarp step.
+          ret.put("dewarpAuto", result.dewarpAuto)
+          if (result.dewarpModelId != null) ret.put("dewarpModelId", result.dewarpModelId)
+          if (result.dewarpModelVersion != null) {
+            ret.put("dewarpModelVersion", result.dewarpModelVersion)
+          }
+          if (result.dewarpModelSha256 != null) {
+            ret.put("dewarpModelSha256", result.dewarpModelSha256)
+          }
+          if (result.dewarpTau != null) ret.put("dewarpTau", result.dewarpTau)
+          if (result.dewarpMargin != null) ret.put("dewarpMargin", result.dewarpMargin)
           invoke.resolve(ret)
         } finally {
           try {
@@ -2270,6 +2449,14 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * Returns the UVDoc dewarper when Advanced mode, the ORT runtime
    * and the installed file all agree, null (= geometric edit only)
    * otherwise. Never throws: any failure means no dewarp.
+   *
+   * T30-B S4/S6: resolves the weights via `ModelStore.activeSpec` /
+   * `activeFile`, so verified legacy (`3bcf535`) weights keep backing
+   * the manual «Aplanar página» path until the user explicitly
+   * updates; the dewarper (and the provenance) carries the version
+   * that actually runs. The automatic flatten requires the grid
+   * weights (see `UvDocDewarper.GRID_MODEL_VERSION`) and is skipped
+   * without them.
    */
   private fun neuralDewarpModel(mlMode: String?): UvDocDewarper? {
     return try {
@@ -2278,17 +2465,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (_: Exception) {
         false
       }
-      val spec = ModelCatalog.byId(NeuralSettings.DEWARP_MODEL_ID) ?: return null
-      val file = modelStore.installedFile(spec.id)
+      val active = try {
+        modelStore.activeSpec(NeuralSettings.DEWARP_MODEL_ID)
+      } catch (_: Exception) {
+        null
+      } ?: return null
+      val file = try {
+        modelStore.activeFile(active.id)
+      } catch (_: Exception) {
+        null
+      }
       if (!NeuralSettings.shouldUseDewarp(mlMode, runtimeAvailable, file != null)) {
         return null
       }
       val modelFile = file ?: return null
-      val sha = spec.files.find { it.name == modelFile.name }?.sha256 ?: return null
+      val sha = active.files.find { it.name == modelFile.name }?.sha256 ?: return null
       UvDocDewarper(
         modelFile = modelFile,
-        modelId = spec.id,
-        modelVersion = spec.version,
+        modelId = active.id,
+        modelVersion = active.version,
         modelSha256 = sha
       )
     } catch (_: Exception) {
@@ -2666,6 +2861,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   companion object {
     /** R9 field-diagnosis logcat tag: every auto-correct decision lands here. */
     const val AUTO_CORRECT_TAG = "EntropiaAutoCorrect"
+    /**
+     * T30-B S5: release-visible INFO tag for the flatten timing
+     * (`EntropiaDewarp ms=<total> infer=<ms> w=<w> h=<h>`, no paths).
+     */
+    const val DEWARP_TAG = "EntropiaDewarp"
 
     /**
      * R2-009/R2-010 user-facing model errors: single source for the

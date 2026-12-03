@@ -100,4 +100,28 @@ object NeuralSettings {
     if (!runtimeAvailable) return false
     return modelInstalled
   }
+
+  /**
+   * T30-B S5/S7 gate for the AUTOMATIC flatten (the frozen A7 variant
+   * in the background auto-correct worker, after the quad +
+   * orientation + deskew steps; never in Simple/Classic/Smart mode).
+   * Beyond [shouldUseDewarp] it needs the Settings switch
+   * (`ml.flattenAuto`, default ON) and the GRID weights installed
+   * ([gridModelInstalled]: the active spec is the grid revision — with
+   * only the legacy weights the manual «Aplanar página» keeps working
+   * and the automatic flatten is skipped). The worker additionally
+   * requires an applied page quad (no page found means nothing to
+   * flatten); failures fall back to the non-flattened result silently.
+   */
+  fun shouldAutoFlatten(
+    modeRaw: String?,
+    featureOn: Boolean,
+    runtimeAvailable: Boolean,
+    gridModelInstalled: Boolean
+  ): Boolean {
+    if (!featureOn) return false
+    if (normalizeMode(modeRaw) != MODE_ADVANCED) return false
+    if (!runtimeAvailable) return false
+    return gridModelInstalled
+  }
 }

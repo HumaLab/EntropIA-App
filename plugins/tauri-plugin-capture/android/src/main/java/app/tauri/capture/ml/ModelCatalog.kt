@@ -88,6 +88,38 @@ object ModelCatalog {
     )
   )
 
+  /**
+   * T30-B S4/S6/S8 superseded page-dewarp weights (3bcf535
+   * `inference.onnx`, 31 684 150 B). Kept for the manual «Aplanar
+   * página» path: a user with only these weights installed flattens
+   * by hand exactly like before, while the automatic flatten
+   * requires the grid model and is skipped without it.
+   */
+  val legacyDewarp: ModelSpec = ModelSpec(
+    id = "uvdoc",
+    version = "3bcf535",
+    task = "page-dewarp",
+    displayName = "Aplanar páginas curvas",
+    tier = ModelTier.ADVANCED,
+    format = "onnx",
+    license = "Apache-2.0",
+    licenseUrl = "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+    sourceUrl = "https://huggingface.co/PaddlePaddle/UVDoc_onnx",
+    files = listOf(
+      ModelFile(
+        name = "inference.onnx",
+        url = "https://huggingface.co/PaddlePaddle/UVDoc_onnx" +
+          "/resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx",
+        bytes = 31684150L,
+        sha256 = "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6"
+      )
+    ),
+    smoke = SmokeCheck(
+      inputs = listOf(SmokeInput("image", longArrayOf(1L, 3L, 256L, 256L))),
+      outputNames = listOf("fetch_name_0")
+    )
+  )
+
   /** T25 S4/S6 superseded v3 corner weights (3af429a `.onnx`, 13 317 188 B). */
   val v3Corner: ModelSpec = ModelSpec(
     id = "docquadnet-256",
@@ -115,8 +147,8 @@ object ModelCatalog {
     )
   )
 
-  /** T25 S4/S6 superseded specs by id, newest first (today only the corner model). */
-  val legacy: List<ModelSpec> = listOf(v3Corner, legacyCorner)
+  /** T25 S4/S6 superseded specs by id, newest first (corner v3, corner legacy, dewarp legacy). */
+  val legacy: List<ModelSpec> = listOf(v3Corner, legacyCorner, legacyDewarp)
 
   /** T25 S4/S6 superseded specs for [id], newest first (empty when it never rotated). */
   fun legacySpecsFor(id: String): List<ModelSpec> = legacy.filter { it.id == id }
@@ -176,26 +208,27 @@ object ModelCatalog {
     ),
     ModelSpec(
       id = "uvdoc",
-      version = "3bcf535",
+      version = "8d5f0e6",
       task = "page-dewarp",
       displayName = "Aplanar páginas curvas",
       tier = ModelTier.ADVANCED,
       format = "onnx",
       license = "Apache-2.0",
       licenseUrl = "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
-      sourceUrl = "https://huggingface.co/PaddlePaddle/UVDoc_onnx",
+      sourceUrl = "https://huggingface.co/agusnieto77/uvdoc-grid-entropia",
       files = listOf(
         ModelFile(
-          name = "inference.onnx",
-          url = "https://huggingface.co/PaddlePaddle/UVDoc_onnx" +
-            "/resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx",
-          bytes = 31684150L,
-          sha256 = "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6"
+          name = "uvdoc-grid-entropia.onnx",
+          url = "https://huggingface.co/agusnieto77/uvdoc-grid-entropia" +
+            "/resolve/8d5f0e68db86a2acbb825260f0637a05d2cf0226" +
+            "/uvdoc-grid-entropia.onnx",
+          bytes = 31684290L,
+          sha256 = "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872"
         )
       ),
       smoke = SmokeCheck(
         inputs = listOf(SmokeInput("image", longArrayOf(1L, 3L, 256L, 256L))),
-        outputNames = listOf("fetch_name_0")
+        outputNames = listOf("fetch_name_0", "p2o.pd_op.add.41.0")
       )
     )
   )

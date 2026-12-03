@@ -180,10 +180,15 @@ class ModelCatalogTest {
 
   @Test
   fun `t12 ships uvdoc with measured values`() {
+    // T30-B S4/S6/S8: the current uvdoc revision is the grid-exposing
+    // weights (uvdoc-grid-entropia@8d5f0e6, verified without token:
+    // HTTP 200, 31 684 290 B, sha256 e09d22de...); the 3bcf535
+    // weights stay as the newest superseded revision, so legacy
+    // installs keep the manual flatten until they explicitly update.
     val spec = ModelCatalog.byId("uvdoc")
     assertNotNull(spec)
     spec!!
-    assertEquals("3bcf535", spec.version)
+    assertEquals("8d5f0e6", spec.version)
     assertEquals("page-dewarp", spec.task)
     assertEquals("Aplanar p\u00e1ginas curvas", spec.displayName)
     assertEquals(ModelTier.ADVANCED, spec.tier)
@@ -191,18 +196,28 @@ class ModelCatalogTest {
     assertEquals("Apache-2.0", spec.license)
     assertEquals(1, spec.files.size)
     val file = spec.files.single()
-    assertEquals("inference.onnx", file.name)
+    assertEquals("uvdoc-grid-entropia.onnx", file.name)
     assertEquals(
-      "https://huggingface.co/PaddlePaddle/UVDoc_onnx" +
-        "/resolve/3bcf535371727d11e783101f79a504c68848aae3/inference.onnx",
+      "https://huggingface.co/agusnieto77/uvdoc-grid-entropia" +
+        "/resolve/8d5f0e68db86a2acbb825260f0637a05d2cf0226" +
+        "/uvdoc-grid-entropia.onnx",
       file.url
     )
-    assertEquals(31684150L, file.bytes)
+    assertEquals(31684290L, file.bytes)
     assertEquals(
-      "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6",
+      "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
       file.sha256
     )
-    assertEquals(31684150L, spec.totalBytes)
+    assertEquals(31684290L, spec.totalBytes)
+    assertTrue(spec.smoke!!.outputNames.contains("p2o.pd_op.add.41.0"))
+    val legacy = ModelCatalog.legacySpecsFor("uvdoc").single()
+    assertEquals("3bcf535", legacy.version)
+    assertEquals("inference.onnx", legacy.files.single().name)
+    assertEquals(31684150L, legacy.files.single().bytes)
+    assertEquals(
+      "54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6",
+      legacy.files.single().sha256
+    )
   }
 
 }

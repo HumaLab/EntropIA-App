@@ -118,7 +118,7 @@ function flowDeps(
   const cancelFn = vi.fn(overrides.cancelFn ?? (async () => {}));
   const log = vi.fn(overrides.log ?? ((_message: string) => {}));
   const settings = overrides.settings ?? { documents: true, photos: false };
-  const ml = overrides.ml ?? { mode: "classic", docOrientation: true, pageCorners: true, cropLevel: 3 };
+  const ml = overrides.ml ?? { mode: "classic", docOrientation: true, pageCorners: true, cropLevel: 3, flattenAuto: true };
   return {
     deps: {
       loadSettings: async () => settings,
@@ -262,6 +262,7 @@ describe("enqueueAutoCorrect apply flow (S9d)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 3,
+      flattenAuto: true,
     });
     // The edit runs ONCE, from the ORIGINAL file (never re-edits).
     expect(spies.editFn).toHaveBeenCalledTimes(1);
@@ -483,7 +484,7 @@ describe("orientation provenance (T6 S7/D8 phase-1c)", () => {
         orientationModelSha256: "af9a0a4f",
         orientationProbability: 0.91,
       })),
-      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3 },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3, flattenAuto: true },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
@@ -491,6 +492,7 @@ describe("orientation provenance (T6 S7/D8 phase-1c)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 3,
+      flattenAuto: true,
     });
     const [, json] = spies.saveParams.mock.calls[0] as [string, string];
     const stored = JSON.parse(json) as {
@@ -1212,7 +1214,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
         cornerAgreementIoU: 0.92,
         cornerConsulted: true,
       })),
-      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3 },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 3, flattenAuto: true },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     const [, json] = spies.saveParams.mock.calls[0] as [string, string];
@@ -1226,7 +1228,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
 
   it("sends the crop level to the native job", async () => {
     const { deps, spies } = flowDeps({
-      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 5 },
+      ml: { mode: "smart", docOrientation: true, pageCorners: true, cropLevel: 5, flattenAuto: true },
     });
     await enqueueAutoCorrect("/data/p.jpg", pageTarget, deps);
     expect(spies.correctFn).toHaveBeenCalledWith("/data/p.jpg", "page-1", {
@@ -1234,6 +1236,7 @@ describe("withCornerProvenance merge (T5/T6 S5-S6/D8)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 5,
+      flattenAuto: true,
     });
   });
 
@@ -1485,6 +1488,120 @@ describe("withDewarpProvenance + withTriggerProvenance (T12 S6)", () => {
     const both = JSON.parse(withTriggerProvenance(withOri, "manual"));
     expect(both.processing.orientation.source).toBe("classic");
     expect(both.processing.trigger).toBe("manual");
+  });
+});
+
+describe("T30-B automatic flatten (frozen A7)", () => {
+  const gridNative = () => ({
+    ...nativeQuad(),
+    dewarpAuto: true,
+    dewarpModelId: "uvdoc",
+    dewarpModelVersion: "8d5f0e6",
+    dewarpModelSha256:
+      "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    dewarpTau: 0.9,
+    dewarpMargin: 0.1,
+  });
+
+  it("maps a worker auto-flatten decision to the reversible dewarp step", async () => {
+    const { autoCorrectResultToEditParams } = await import("./auto-correct");
+    const params = autoCorrectResultToEditParams(gridNative());
+    expect(params.dewarp).toEqual({
+      model: "uvdoc",
+      version: "8d5f0e6",
+      sha256:
+        "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    });
+    // Without the decision (old natives, classic/smart) no step travels.
+    const plain = autoCorrectResultToEditParams(nativeQuad());
+    expect(plain.dewarp).toBeUndefined();
+  });
+
+  it("records tau/margin beside the auto-flatten provenance", async () => {
+    const { serializeEditParams, emptyEditParams } = await import("./edit-params");
+    const base = serializeEditParams(emptyEditParams());
+    const merged = JSON.parse(
+      withDewarpProvenance(base, {
+        model: "uvdoc",
+        version: "8d5f0e6",
+        sha256: "abc",
+        gateScore: 1,
+        tau: 0.9,
+        margin: 0.1,
+      }),
+    );
+    expect(merged.processing.dewarp.tau).toBe(0.9);
+    expect(merged.processing.dewarp.margin).toBe(0.1);
+    // Legacy manual flattens omit them (byte-identical to before).
+    const legacy = JSON.parse(
+      withDewarpProvenance(base, {
+        model: "uvdoc",
+        version: "3bcf535",
+        sha256: "abc",
+        gateScore: 1,
+      }),
+    );
+    expect("tau" in legacy.processing.dewarp).toBe(false);
+    expect("margin" in legacy.processing.dewarp).toBe(false);
+  });
+
+  it("the auto job flattens best-effort and stamps auto provenance", async () => {
+    const { enqueueAutoCorrect } = await import("./auto-correct");
+    const { deps, spies } = flowDeps({
+      correctFn: async () => gridNative(),
+      ml: {
+        mode: "advanced",
+        docOrientation: true,
+        pageCorners: true,
+        cropLevel: 3,
+        flattenAuto: true,
+      },
+    });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    expect(spies.correctFn).toHaveBeenCalledWith(
+      "/orig.jpg",
+      "page-1",
+      expect.objectContaining({ mode: "advanced", flattenAuto: true }),
+    );
+    expect(spies.editFn).toHaveBeenCalledWith(
+      "/orig.jpg",
+      expect.objectContaining({ dewarp: true, dewarpBestEffort: true, mlMode: "advanced" }),
+      false,
+    );
+    expect(spies.saveParams).toHaveBeenCalled();
+    const stored = JSON.parse(spies.saveParams.mock.calls[0][1]);
+    expect(stored.dewarp.version).toBe("8d5f0e6");
+    expect(stored.processing.dewarp.version).toBe("8d5f0e6");
+    expect(stored.processing.dewarp.tau).toBe(0.9);
+    expect(stored.processing.dewarp.margin).toBe(0.1);
+    expect(stored.processing.trigger).toBe("auto");
+  });
+
+  it("a failed best-effort flatten keeps the geometric edit without dewarp", async () => {
+    const { enqueueAutoCorrect } = await import("./auto-correct");
+    const { deps, spies } = flowDeps({
+      correctFn: async () => gridNative(),
+      editFn: async (src: string) => ({
+        path: `${src}.edited.jpg`,
+        width: 100,
+        height: 100,
+        bytes: 10,
+        dewarpApplied: false,
+      }),
+      ml: {
+        mode: "advanced",
+        docOrientation: true,
+        pageCorners: true,
+        cropLevel: 3,
+        flattenAuto: true,
+      },
+    });
+    await enqueueAutoCorrect("/orig.jpg", pageTarget, deps);
+    expect(spies.saveParams).toHaveBeenCalled();
+    const stored = JSON.parse(spies.saveParams.mock.calls[0][1]);
+    expect(stored.dewarp).toBeUndefined();
+    expect(stored.processing.dewarp).toBeUndefined();
+    expect(stored.processing.trigger).toBe("auto");
   });
 });
 

@@ -155,6 +155,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 3,
+      flattenAuto: true,
     });
   });
 
@@ -195,6 +196,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 3,
+      flattenAuto: true,
     });
   });
 
@@ -212,6 +214,7 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       docOrientation: false,
       pageCorners: false,
       cropLevel: 3,
+      flattenAuto: true,
     });
   });
 
@@ -243,6 +246,35 @@ describe("neural processing settings (T6 S7 phase-1c)", () => {
       docOrientation: true,
       pageCorners: true,
       cropLevel: 4,
+      flattenAuto: true,
+    });
+  });
+
+  it("parses the flatten-auto switch defaulting ON", async () => {
+    const { parseMlFlattenAuto } = await import("./settings");
+    expect(parseMlFlattenAuto(null)).toBe(true);
+    expect(parseMlFlattenAuto(undefined)).toBe(true);
+    expect(parseMlFlattenAuto("true")).toBe(true);
+    expect(parseMlFlattenAuto("false")).toBe(false);
+  });
+
+  it("loads a stored flatten-auto off over the default", async () => {
+    const { loadMlSettings } = await import("./settings");
+    invokeMock.mockImplementation((command: string, args: { key: string }) => {
+      if (command !== "store_get_setting") return Promise.reject(new Error("unexpected"));
+      if (args.key === "ml.flattenAuto") return Promise.resolve("false");
+      return Promise.resolve(null);
+    });
+    await expect(loadMlSettings()).resolves.toMatchObject({ flattenAuto: false });
+  });
+
+  it("saves the flatten-auto switch under its own key", async () => {
+    const { saveMlFlattenAuto } = await import("./settings");
+    invokeMock.mockResolvedValue(undefined);
+    await saveMlFlattenAuto(false);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_setting", {
+      key: "ml.flattenAuto",
+      value: "false",
     });
   });
 

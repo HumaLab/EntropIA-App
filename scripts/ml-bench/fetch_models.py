@@ -28,6 +28,10 @@ HF_MODELS = [
     ("pp-ocrv5-mobile-det", "PaddlePaddle/PP-OCRv5_mobile_det_onnx", ["inference.onnx", "inference.yml"]),
     ("pp-doclayout-s", "PaddlePaddle/PP-DocLayout-S_onnx", ["inference.onnx", "inference.yml"]),
     ("uvdoc", "PaddlePaddle/UVDoc_onnx", ["inference.onnx", "inference.yml"]),
+    # T30-B S4/S8: grid-exposing UVDoc for the automatic flatten
+    # (frozen A7 variant). Pinned by revision in the app catalog
+    # (`ModelCatalog` uvdoc@8d5f0e6, file `uvdoc-grid-entropia.onnx`).
+    ("uvdoc-grid-entropia", "agusnieto77/uvdoc-grid-entropia", ["uvdoc-grid-entropia.onnx"]),
 ]
 
 GH_FILES = [

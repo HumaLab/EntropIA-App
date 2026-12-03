@@ -18,6 +18,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  A7_DEWARP_MARGIN,
+  A7_DEWARP_TAU,
   STRAIGHTEN_METHOD_NONE,
   STRAIGHTEN_METHOD_PROJECTION,
   STRAIGHTEN_METHOD_PROJECTION_FINE,
@@ -74,6 +76,15 @@ function kotlinNumber(name: string): number {
   return Number(match[1]);
 }
 
+/** Extract `const val NAME = "<string>"` from a given Kotlin source text. */
+function kotlinStringIn(source: string, name: string): string {
+  const match = source.match(
+    new RegExp(`const val ${name}\\s*=\\s*"([^"]+)"`),
+  );
+  if (!match) throw new Error(`Kotlin string constant ${name} not found`);
+  return match[1];
+}
+
 /** Extract `const val NAME = "<string>"` from the Kotlin source text. */
 function kotlinString(name: string): string {
   const match = KOTLIN_SOURCE.match(
@@ -127,8 +138,33 @@ describe("ml provenance constants stay in sync with AutoCorrect.kt", () => {
     expect(kotlinString("ORIENTATION_SCOPE_FULL_FRAME")).toBe("full-frame");
   });
 
-  it("T12 dewarp provenance mirrors the catalog and the gate", () => {
-    expect(DEWARP_MODEL_VERSION).toBe("3bcf535");
+  it("T30-B dewarp provenance mirrors the grid catalog entry", () => {
+    expect(DEWARP_MODEL_VERSION).toBe("8d5f0e6");
+    // The grid weights carry the sampling grid next to the image:
+    // the auto flatten requires this revision (legacy installs keep
+    // the manual flatten and skip the automatic one).
+    expect(kotlinStringIn(UVDOC_DEWARPER_SOURCE, "GRID_MODEL_VERSION")).toBe(
+      DEWARP_MODEL_VERSION,
+    );
+    expect(kotlinStringIn(UVDOC_DEWARPER_SOURCE, "GRID_OUTPUT_NAME")).toBe(
+      "p2o.pd_op.add.41.0",
+    );
+    const catalog = readKotlin("ml/ModelCatalog.kt");
+    expect(catalog).toContain('version = "8d5f0e6"');
+    expect(catalog).toContain("uvdoc-grid-entropia.onnx");
+    expect(catalog).toContain(
+      "e09d22debbb763de681e14cbcd1aa96897cbaefa0d029df45bfa8e52142c8872",
+    );
+    // T30-B S5 mirrors of the frozen A7 geometry live beside the
+    // provenance so the stored entry stays self-describing.
+    expect(A7_DEWARP_TAU).toBeCloseTo(
+      kotlinNumberIn(readKotlin("ml/PageDewarpA7.kt"), "TAU"),
+      6,
+    );
+    expect(A7_DEWARP_MARGIN).toBeCloseTo(
+      kotlinNumberIn(readKotlin("ml/PageDewarpA7.kt"), "MARGIN_FRAC"),
+      6,
+    );
     expect(UVDOC_GATE_THRESHOLDS.angleFan).toBeCloseTo(
       kotlinNumberIn(UVDOC_GATE_SOURCE, "T_ANG"),
       6,

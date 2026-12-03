@@ -26,6 +26,7 @@
     saveMlCropLevel,
     saveMlDocOrientation,
     saveMlMode,
+    saveMlFlattenAuto,
     saveMlPageCorners,
     type FichaDefaultsForm,
     type MlMode,
@@ -85,6 +86,8 @@
   let mlMode = $state<MlMode>("classic");
   let mlDocOrientation = $state(true);
   let mlPageCorners = $state(true);
+  // T30-B S7: the automatic-flatten switch (default ON).
+  let mlFlattenAuto = $state(true);
   // D6 step 3: the «Recorte automático» slider level (1..5, default 3).
   let cropLevel = $state(3);
   // R3-002: last level known to be persisted. A failed save reloads
@@ -164,6 +167,7 @@
       mlMode = storedMl.mode;
       mlDocOrientation = storedMl.docOrientation;
       mlPageCorners = storedMl.pageCorners;
+      mlFlattenAuto = storedMl.flattenAuto;
       cropLevel = storedMl.cropLevel;
       savedCropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
@@ -308,6 +312,21 @@
       const next = !mlPageCorners;
       await saveMlPageCorners(next);
       mlPageCorners = next;
+    } catch (failure) {
+      mlError = friendlyBackendError(failure, getLang());
+    } finally {
+      mlBusy = false;
+    }
+  }
+
+  async function toggleMlFlattenAuto(): Promise<void> {
+    if (mlBusy) return;
+    mlBusy = true;
+    mlError = null;
+    try {
+      const next = !mlFlattenAuto;
+      await saveMlFlattenAuto(next);
+      mlFlattenAuto = next;
     } catch (failure) {
       mlError = friendlyBackendError(failure, getLang());
     } finally {
@@ -643,6 +662,22 @@
           aria-label={s.mlCornersLabel}
         />
       </label>
+      {#if mlMode === "advanced"}
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong>{s.mlFlattenAutoLabel}</strong>
+            <small>{s.mlFlattenAutoHelp}</small>
+          </span>
+          <input
+            type="checkbox"
+            class="switch"
+            checked={mlFlattenAuto}
+            disabled={mlBusy}
+            onchange={() => void toggleMlFlattenAuto()}
+            aria-label={s.mlFlattenAutoLabel}
+          />
+        </label>
+      {/if}
       {#if mlMode !== "classic" && mlPageCorners}
         <div class="switch-row">
           <span class="switch-text">

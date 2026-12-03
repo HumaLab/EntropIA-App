@@ -168,6 +168,20 @@ export interface NativeAutoCorrect {
    */
   cornerPolicyHullOutsetPct?: number | null;
   /**
+   * T30-B S5/S6: the background worker decided the automatic flatten
+   * (frozen A7 variant, reversible `dewarp` edit param). Present only
+   * in Advanced auto mode with the grid weights; absent/false on old
+   * natives and outside it.
+   */
+  dewarpAuto?: boolean | null;
+  /** T30-B S6 provenance of the flatten weights that will run. */
+  dewarpModelId?: string | null;
+  dewarpModelVersion?: string | null;
+  dewarpModelSha256?: string | null;
+  /** T30-B S5 rectangle-rule tau and margin of the A7 grid path. */
+  dewarpTau?: number | null;
+  dewarpMargin?: number | null;
+  /**
    * T5/T6 S6/D8: true when a corner model was present and ran on the
    * detection input, even when the vote lost (abstain, S6) or
    * inference failed. Absent on old natives and in classic mode.
@@ -358,6 +372,21 @@ export function autoCorrectResultToEditParams(result: NativeAutoCorrect): EditPa
       mode: "perspective",
       quad: [tl, tr, br, bl],
       auto: true,
+      // T30-B S6: the worker-decided automatic flatten travels as
+      // the reversible `dewarp` step (like the manual editor path);
+      // the best-effort `edit_photo` applies it or keeps the
+      // geometric edit. Absent/false on old natives: no flatten.
+      ...(result.dewarpAuto === true &&
+      typeof result.dewarpModelVersion === "string" &&
+      typeof result.dewarpModelSha256 === "string"
+        ? {
+            dewarp: {
+              model: result.dewarpModelId ?? "uvdoc",
+              version: result.dewarpModelVersion,
+              sha256: result.dewarpModelSha256,
+            },
+          }
+        : {}),
     };
   }
   if (result.crop != null) {
@@ -910,13 +939,21 @@ export async function enqueueAutoCorrect(
     const correctFn = deps.correctFn ?? autoCorrectPhoto;
     const loadMl = deps.loadMlSettings ?? loadMlSettings;
     const ml = await loadMl().catch(
-      () => ({ mode: "classic", docOrientation: true, pageCorners: true, cropLevel: 3 }) as MlSettings,
+      () =>
+        ({
+          mode: "classic",
+          docOrientation: true,
+          pageCorners: true,
+          cropLevel: 3,
+          flattenAuto: true,
+        }) as MlSettings,
     );
     const native = await correctFn(originalPath, targetId, {
       mode: ml.mode,
       docOrientation: ml.docOrientation,
       pageCorners: ml.pageCorners,
       cropLevel: ml.cropLevel,
+      flattenAuto: ml.flattenAuto,
     });
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
@@ -941,6 +978,13 @@ export async function enqueueAutoCorrect(
     if (native.cornerSource != null && native.cornerSource !== "none") {
       options.aspectGuard = true;
     }
+    // T30-B S6: the auto flatten travels with the mode gate and a
+    // best-effort flag, so a failed flatten keeps the geometric edit
+    // (the response reports it) instead of failing the whole job.
+    if (params.dewarp != null) {
+      options.mlMode = ml.mode;
+      options.dewarpBestEffort = true;
+    }
     const loadGps = deps.loadGps ?? loadGpsEnabled;
     const gps = await loadGps().catch(() => false);
     if (currentEpoch(targetId) !== epoch) {
@@ -958,13 +1002,48 @@ export async function enqueueAutoCorrect(
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;
     }
-    await (deps.saveParams ?? setEditState)(
-      targetId,
-      withTriggerProvenance(
-        withCornerProvenance(withOrientationProvenance(withStraightenProvenance(serializeEditParams(params), native), native), native),
-        "auto",
+    // T30-B S6: a best-effort flatten that fell back keeps no dewarp
+    // step (else the editor would show a stranded «Aplanar página»)
+    // and records no dewarp provenance.
+    const flattenApplied =
+      params.dewarp == null || edited.dewarpApplied !== false;
+    const storedParams = flattenApplied
+      ? params
+      : { ...params, dewarp: undefined };
+    let storedJson = withTriggerProvenance(
+      withCornerProvenance(
+        withOrientationProvenance(
+          withStraightenProvenance(
+            serializeEditParams(storedParams),
+            native,
+          ),
+          native,
+        ),
+        native,
       ),
+      "auto",
     );
+    if (
+      flattenApplied &&
+      storedParams.dewarp != null &&
+      native.dewarpAuto === true &&
+      typeof native.dewarpModelVersion === "string" &&
+      typeof native.dewarpModelSha256 === "string"
+    ) {
+      storedJson = withDewarpProvenance(storedJson, {
+        model: native.dewarpModelId ?? "uvdoc",
+        version: native.dewarpModelVersion,
+        sha256: native.dewarpModelSha256,
+        gateScore: 1,
+        tau:
+          typeof native.dewarpTau === "number" ? native.dewarpTau : undefined,
+        margin:
+          typeof native.dewarpMargin === "number"
+            ? native.dewarpMargin
+            : undefined,
+      });
+    }
+    await (deps.saveParams ?? setEditState)(targetId, storedJson);
     if (currentEpoch(targetId) !== epoch) {
       log(`[auto-correct] none target=${targetId} reason=stale`);
       return;
@@ -1206,10 +1285,13 @@ export type CorrectionTrigger = "manual" | "auto";
 /**
  * T12 S6 dewarp provenance stored in `edit_state` under
  * `processing.dewarp` (phone-local, never exported), e.g.
- * `{"processing":{"dewarp":{"model":"uvdoc","version":"3bcf535",
+ * `{"processing":{"dewarp":{"model":"uvdoc","version":"8d5f0e6",
  * "sha256":"…","gateScore":1,"confirmed":true}}}`.
- * `gateScore` is the curvature score (0/1) at apply time;
- * `confirmed` is always true: the gate only suggests, the user taps.
+ * `gateScore` is the curvature score (0/1) at apply time, or 1 for a
+ * setting-confirmed auto flatten; `confirmed` is always true: the
+ * manual gate only suggests and the user taps, the auto path runs on
+ * the explicit Settings switch. `tau`/`margin` travel on the A7 grid
+ * path (absent for legacy manual flattens).
  */
 export interface DewarpProvenance {
   model: string;
@@ -1217,6 +1299,8 @@ export interface DewarpProvenance {
   sha256: string;
   gateScore: number;
   confirmed: boolean;
+  tau?: number;
+  margin?: number;
 }
 
 /** Input for {@link withDewarpProvenance} (confirmed stamps itself). */
@@ -1225,15 +1309,26 @@ export interface DewarpProvenanceInput {
   version: string;
   sha256: string;
   gateScore: number;
+  tau?: number;
+  margin?: number;
 }
 
 /**
- * T12 S5/S7 UVDoc version for provenance (mirrors the catalog:
- * revision `3bcf535`, ADVANCED tier, id `uvdoc`). The sha256 travels
- * from the installed `list_models` entry at apply time, never from a
- * second copy here.
+ * T30-B S5/S7 UVDoc version for provenance (mirrors the catalog:
+ * grid revision `8d5f0e6`, ADVANCED tier, id `uvdoc`). The sha256
+ * travels from the installed `list_models` entry at apply time,
+ * never from a second copy here.
  */
-export const DEWARP_MODEL_VERSION = "3bcf535";
+export const DEWARP_MODEL_VERSION = "8d5f0e6";
+
+/**
+ * T30-B S5 mirrors of the frozen A7 geometry (`PageDewarpA7`): the
+ * axis-aligned rectangle rule tau and the paper-margin fraction.
+ * Recorded beside the auto-flatten provenance so the entry is
+ * self-describing.
+ */
+export const A7_DEWARP_TAU = 0.9;
+export const A7_DEWARP_MARGIN = 0.1;
 
 /**
  * T12 S5/S7 mirrors of the native suggestion gate: `angleFan` reads
@@ -1283,6 +1378,12 @@ export function withDewarpProvenance(
     gateScore: info.gateScore,
     confirmed: true,
   };
+  if (typeof info.tau === "number" && Number.isFinite(info.tau)) {
+    dewarp.tau = info.tau;
+  }
+  if (typeof info.margin === "number" && Number.isFinite(info.margin)) {
+    dewarp.margin = info.margin;
+  }
   const existing = params.processing;
   const processing: Record<string, unknown> =
     typeof existing === "object" && existing !== null

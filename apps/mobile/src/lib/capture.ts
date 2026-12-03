@@ -82,6 +82,20 @@ export interface EditedPhoto {
   bytes: number;
   /** `"written"` when the edit kept the original GPS, else `"none"`. */
   location?: CaptureLocation;
+  /**
+   * T30-B S6: true when the requested dewarp step applied (the
+   * response also carries the model provenance below); false when a
+   * best-effort flatten fell back to the geometric edit. Absent on
+   * old natives: only read when `dewarpBestEffort` was sent.
+   */
+  dewarpApplied?: boolean | null;
+  /** T30-B S6 provenance of the applied flatten (absent unless applied). */
+  dewarpModelId?: string | null;
+  dewarpModelVersion?: string | null;
+  dewarpModelSha256?: string | null;
+  /** T30-B S5 rectangle-rule tau and margin of the A7 grid path. */
+  dewarpTau?: number | null;
+  dewarpMargin?: number | null;
 }
 
 export interface EditCrop {
@@ -135,6 +149,14 @@ export interface EditOptions {
    * keep the legacy sizing. Wire-only, never persisted.
    */
   aspectGuard?: boolean | null;
+  /**
+   * T30-B S6: best-effort flatten for the background auto path. When
+   * true a failed flatten keeps the geometric edit (the response
+   * reports `dewarpApplied: false`) instead of rejecting; false or
+   * absent rejects so the editor can say the flatten failed.
+   * Wire-only, never persisted.
+   */
+  dewarpBestEffort?: boolean | null;
 }
 
 /** T7 S5c one recordable input (`list_input_devices`, built-in first). */
@@ -424,6 +446,9 @@ export function editPhoto(
   // T26 S5/S6: the aspect-guard flag travels only when set (absent
   // keeps the legacy sizing, like `dewarp`).
   if (options?.aspectGuard != null) payload["aspectGuard"] = options.aspectGuard;
+  // T30-B S6: best-effort travels only when set (absent rejects on
+  // flatten failure, like before).
+  if (options?.dewarpBestEffort != null) payload["dewarpBestEffort"] = options.dewarpBestEffort;
   return invoke<EditedPhoto>("plugin:capture|edit_photo", payload);
 }
 
@@ -517,6 +542,20 @@ export interface AutoCorrectResult {
    */
   cornerPolicyHullOutsetPct?: number | null;
   /**
+   * T30-B S5/S6: the background worker decided the automatic flatten
+   * (frozen A7 variant, reversible `dewarp` edit param). Present only
+   * in Advanced auto mode with the grid weights; absent/false on old
+   * natives and outside it.
+   */
+  dewarpAuto?: boolean | null;
+  /** T30-B S6 provenance of the flatten weights that will run. */
+  dewarpModelId?: string | null;
+  dewarpModelVersion?: string | null;
+  dewarpModelSha256?: string | null;
+  /** T30-B S5 rectangle-rule tau and margin of the A7 grid path. */
+  dewarpTau?: number | null;
+  dewarpMargin?: number | null;
+  /**
    * T5/T6 S6/D8: true when a corner model was present and ran on the
    * detection input, even when the vote lost (abstain, S6) or
    * inference failed. Absent on old natives and in classic mode.
@@ -553,6 +592,12 @@ export interface MlOrientationRequest {
    * Missing/null (old callers) means 3 (the current measured gates).
    */
   cropLevel?: number | null;
+  /**
+   * T30-B S7: the «Aplanar páginas curvas automáticamente» switch
+   * travelling to the native `auto_correct` job like `pageCorners`.
+   * Missing/null (old callers) means true (the default ON).
+   */
+  flattenAuto?: boolean | null;
 }
 
 export async function autoCorrectPhoto(
@@ -595,6 +640,12 @@ export async function autoCorrectPhoto(
     cornerPolicyRescueConfidence?: number | null;
     cornerPolicyRescueOutsetPct?: number | null;
     cornerPolicyHullOutsetPct?: number | null;
+    dewarpAuto?: boolean | null;
+    dewarpModelId?: string | null;
+    dewarpModelVersion?: string | null;
+    dewarpModelSha256?: string | null;
+    dewarpTau?: number | null;
+    dewarpMargin?: number | null;
   }>(`plugin:capture|auto_correct`, {
     path,
     jobKey,
@@ -602,6 +653,7 @@ export async function autoCorrectPhoto(
     mlDocOrientation: ml?.docOrientation ?? null,
     mlPageCorners: ml?.pageCorners ?? null,
     mlCropLevel: ml?.cropLevel ?? null,
+    mlFlattenAuto: ml?.flattenAuto ?? null,
   });
   return {
     quad: raw?.quad ?? null,
@@ -638,6 +690,12 @@ export async function autoCorrectPhoto(
     cornerPolicyRescueConfidence: raw?.cornerPolicyRescueConfidence ?? null,
     cornerPolicyRescueOutsetPct: raw?.cornerPolicyRescueOutsetPct ?? null,
     cornerPolicyHullOutsetPct: raw?.cornerPolicyHullOutsetPct ?? null,
+    dewarpAuto: raw?.dewarpAuto ?? null,
+    dewarpModelId: raw?.dewarpModelId ?? null,
+    dewarpModelVersion: raw?.dewarpModelVersion ?? null,
+    dewarpModelSha256: raw?.dewarpModelSha256 ?? null,
+    dewarpTau: raw?.dewarpTau ?? null,
+    dewarpMargin: raw?.dewarpMargin ?? null,
   };
 }
 

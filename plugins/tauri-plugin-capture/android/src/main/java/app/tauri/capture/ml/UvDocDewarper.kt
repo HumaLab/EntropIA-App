@@ -69,9 +69,69 @@ class UvDocDewarper(
     }
   }
 
+  /**
+   * T30-B S5: runs the grid model on one upright page warp and returns
+   * the normalized sampling grid ([GRID_GH] x [GRID_GW], x fastest,
+   * channels x, y) for the full-resolution A7 remap
+   * (`PageDewarpA7.flattenPage`). The input is capped at [MAX_SIDE]
+   * (the grid itself is resolution-free); null on any failure.
+   */
+  fun inferGrid(argb: IntArray, w: Int, h: Int): PageDewarpA7.GridSample? {
+    return try {
+      if (w <= 0 || h <= 0 || argb.size < w * h) return null
+      val (cw, ch) = cappedSize(w, h)
+      if (cw <= 0 || ch <= 0) return null
+      val scaled = if (cw == w && ch == h) argb.copyOf(w * h) else downscaleBilinear(argb, w, h, cw, ch)
+      val input = uvdocPre(scaled, cw, ch)
+      val t0 = System.nanoTime()
+      when (
+        val out = OnnxEngine.infer(
+          modelId = modelId,
+          modelFile = modelFile,
+          expectedSha256 = modelSha256,
+          inputs = listOf(OnnxEngine.TensorInput(INPUT_NAME, input, longArrayOf(1L, 3L, ch.toLong(), cw.toLong()))),
+          outputNames = listOf(GRID_OUTPUT_NAME)
+        )
+      ) {
+        is OnnxEngine.Outcome.Err -> null
+        is OnnxEngine.Outcome.Ok -> {
+          val tensor = out.value.firstOrNull() ?: return null
+          val shape = tensor.shape
+          if (shape.size != 4 || shape[0] != 1L || shape[1] != 2L) return null
+          val gh = shape[2].toInt()
+          val gw = shape[3].toInt()
+          if (gh < 8 || gw < 8) return null
+          if (tensor.data.size != 2 * gh * gw) return null
+          val grid = DoubleArray(2 * gh * gw)
+          val plane = gh * gw
+          for (y in 0 until gh) {
+            for (x in 0 until gw) {
+              grid[(y * gw + x) * 2] = tensor.data[y * gw + x].toDouble()
+              grid[(y * gw + x) * 2 + 1] = tensor.data[plane + y * gw + x].toDouble()
+            }
+          }
+          PageDewarpA7.GridSample(grid, gw, gh, (System.nanoTime() - t0) / 1_000_000)
+        }
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   companion object {
     const val INPUT_NAME = "image"
     const val OUTPUT_NAME = "fetch_name_0"
+    /**
+     * T30-B S5: normalized backward sampling grid of the grid-exposing
+     * UVDoc weights (`uvdoc-grid-entropia`, revision `8d5f0e6`): [1,2,45,31]
+     * NCHW, channels x, y in [-1,1] (`align_corners = 0` pixel centers,
+     * like `scripts/t30/grid_feats.py`). The legacy `3bcf535` weights
+     * lack this output (manual flatten keeps using `OUTPUT_NAME` alone).
+     */
+    const val GRID_OUTPUT_NAME = "p2o.pd_op.add.41.0"
+
+    /** T30-B: revision of the grid-exposing weights (mirrors the catalog). */
+    const val GRID_MODEL_VERSION = "8d5f0e6"
 
     /**
      * Long-side cap for the dewarp input (px, `results.md` §3: ~2 MP

@@ -78,7 +78,7 @@ export const es = {
   noPageFound: "No se encontró la página: ajustá las esquinas a mano",
   flattenPage: "Aplanar página",
   flattenPageHelp:
-    "Endereza la página curva con el modelo instalado. El aplanado guarda la página a hasta 1600 px de lado. Se puede deshacer con «Restablecer».",
+    "Endereza la página curva con el modelo instalado (variante medida: margen de papel del 10 % y recorte rectangular, sin pérdida de contenido en 249 fotos). Se guarda a resolución de trabajo y se puede deshacer con «Restablecer».",
   flattenUnavailable: "Aplanado no disponible: {reason}",
   flattenNeedAdvanced: "necesita el modo Avanzada",
   flattenModelMissing: "el modelo no está instalado",
@@ -323,6 +323,9 @@ export const es = {
   mlCornersLabel: "Bordes de la página",
   mlCornersHelp:
     "Bordes de la página: recorta solo cuando dos métodos coinciden; si dudan, conserva la foto entera.",
+  mlFlattenAutoLabel: "Aplanar páginas curvas automáticamente",
+  mlFlattenAutoHelp:
+    "Solo en modo Avanzada con el modelo de aplanado instalado: aplana cada página recortada con la variante medida. Juicio ciego en 249 fotos reales: aplanada mejor en 226, igual en 22, peor en 1, sin pérdida de contenido. Suma tiempo por foto (se mide en el teléfono). Se puede deshacer con «Restablecer». Viene activado; «Aplanar página» sigue disponible a mano.",
   mlCropLevelLabel: "Recorte automático",
   mlCropLevelHelp:
     "De Prudente a Decidido: cuánto recorta y qué tan pegado al papel. En la duda, siempre conserva la foto entera. Medido en 249 fotos reales: en el 1 y el 2 ningún recorte pierde más del 3 %; el 3 pierde algo en pocas fotos; el 4 y el 5 pueden cortar bordes.",
@@ -453,7 +456,7 @@ export const en: Strings = {
   noPageFound: "No page found: adjust the corners by hand",
   flattenPage: "Flatten page",
   flattenPageHelp:
-    "Straightens the curved page with the installed model. Flattening saves the page at up to 1600 px on a side. Undo with “Reset”.",
+    "Straightens the curved page with the installed model (measured variant: 10 % paper margin and rectangular crop, no content lost on 249 photos). Saved at working resolution; undo with “Reset”.",
   flattenUnavailable: "Flatten unavailable: {reason}",
   flattenNeedAdvanced: "needs Advanced mode",
   flattenModelMissing: "the model is not installed",
@@ -698,6 +701,9 @@ export const en: Strings = {
   mlCornersLabel: "Page borders",
   mlCornersHelp:
     "Page borders: crops only when two methods agree; when in doubt, it keeps the whole photo.",
+  mlFlattenAutoLabel: "Automatically flatten curved pages",
+  mlFlattenAutoHelp:
+    "Advanced mode only, with the flattening model installed: flattens each cropped page with the measured variant. Blind judgment on 249 real photos: flattened better in 226, equal in 22, worse in 1, with no content lost. Adds time per photo (measured on device). Undo with “Reset”. On by default; “Flatten page” stays available by hand.",
   mlCropLevelLabel: "Automatic cropping",
   mlCropLevelHelp:
     "From Cautious to Decisive: how much it trims and how tight to the paper. When in doubt, it always keeps the whole photo. Measured on 249 real photos: at 1 and 2 no crop loses more than 3%; 3 loses a little on a few photos; 4 and 5 can clip edges.",
