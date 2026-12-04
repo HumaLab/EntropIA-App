@@ -1,0 +1,12 @@
+# Cold restart WITHOUT clearing state: persistence flows assert data here.
+# The WebView reloads at the cover (hash is not restored), so callers must
+# navigate again (Lotes -> batch -> item).
+appId: com.entropia.app
+---
+- stopApp:
+    appId: com.entropia.app
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "EntropIA"
+    timeout: 20000

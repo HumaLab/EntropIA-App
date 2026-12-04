@@ -1,0 +1,59 @@
+# (j) Receipts: build an EntropIA package (local zip, no desktop import) and
+# enter an invalid code: the 8-hex-chars error must appear without any import.
+appId: com.entropia.app
+tags:
+  - export
+  - regression
+  - errors
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: 'Listo \(1\)'
+- extendedWaitUntil:
+    visible: "Volver a Lotes"
+    timeout: 20000
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- tapOn: "Exportar"
+- scrollUntilVisible:
+    element: "Generar paquete"
+    direction: DOWN
+- tapOn: "Generar paquete"
+- extendedWaitUntil:
+    visible: 'Lote E2E-.*\.zip'
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Sin confirmar"
+    direction: DOWN
+- takeScreenshot: 10_package_built.png
+- scrollUntilVisible:
+    element: "Confirmar acuse"
+    direction: DOWN
+- tapOn: "Ingresá el código de 8 caracteres que muestra EntropIA Lite o Pro al terminar de importar este paquete."
+- inputText: "xyz"
+- hideKeyboard
+- takeScreenshot: 10_code_entered.png
+- scrollUntilVisible:
+    element: "Confirmar acuse"
+    direction: DOWN
+# Nudge the button fully into view: a partially visible match taps empty space.
+- scroll
+- takeScreenshot: 10_before_confirm.png
+# Confirming an invalid code is idempotent (same error, no state change),
+# so tap twice: the second lands if the first raced a layout shift.
+- tapOn: "Confirmar acuse"
+- tapOn: "Confirmar acuse"
+- extendedWaitUntil:
+    visible: "El código tiene que tener 8 caracteres hexadecimales."
+    timeout: 15000
+- takeScreenshot: 10_receipt_invalid.png

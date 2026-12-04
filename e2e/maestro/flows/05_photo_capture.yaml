@@ -1,0 +1,35 @@
+# (e) Photo capture: one shot, item appears in the batch and survives restart.
+appId: com.entropia.app
+tags:
+  - smoke
+  - capture
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- takeScreenshot: 05_camera.png
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: 'Listo \(1\)'
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+- takeScreenshot: 05_photo_created.png
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- takeScreenshot: 05_item_in_batch.png
+- runFlow: ../subflows/restart_app.yaml
+- tapOn: "Lotes"
+- tapOn: "Lote E2E"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- takeScreenshot: 05_photo_persists.png

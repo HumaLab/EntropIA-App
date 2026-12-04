@@ -1,0 +1,95 @@
+# (d) Document capture with the emulator CameraX activity: grant camera via
+# install-time permission (no system dialog), shoot 2 pages, finish, ficha
+# validation + save, title persists across restart.
+appId: com.entropia.app
+tags:
+  - capture
+  - regression
+  - errors
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Documento Varias páginas"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- takeScreenshot: 04_camera.png
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(2\)'
+    timeout: 30000
+- takeScreenshot: 04_camera_two_pages.png
+- tapOn: 'Listo \(2\)'
+# Back in the app on the document screen: both pages listed.
+- extendedWaitUntil:
+    visible: "Página 1 de 2 · Ver en grande"
+    timeout: 20000
+- assertVisible: "Página 2 de 2 · Ver en grande"
+- takeScreenshot: 04_document_pages.png
+# Ficha: fill the title on this fresh screen, then save.
+# (Focus taps only happen on freshly loaded screens: tapping static text
+# hides the keyboard without side effects; hideKeyboard would send back =
+# navigate away. Each edit below runs on a fresh load for determinism.)
+- scrollUntilVisible:
+    element: "Título"
+    direction: DOWN
+- tapOn: "Título"
+- extendedWaitUntil:
+    visible: "q"
+    timeout: 10000
+- takeScreenshot: 04_title_focused.png
+- eraseText
+- inputText: "FichaE2E"
+# The keyboard is certainly open after the edit: hide it (back closes the
+# IME, no navigation), then let the layout settle before touching Guardar.
+- hideKeyboard
+- takeScreenshot: 04_title_entered.png
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+- tapOn: "Guardar ficha"
+# The banner renders just below the button and may sit below the fold:
+# scroll to it (also covers the async save).
+- scrollUntilVisible:
+    element: "Ficha guardada."
+    direction: DOWN
+- takeScreenshot: 04_ficha_saved.png
+# Reload the screen, then clear the title: empty title is rejected.
+- tapOn: "Volver a Lotes"
+- tapOn: "FichaE2E"
+- extendedWaitUntil:
+    visible: "Página 1 de 2 · Ver en grande"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Título"
+    direction: DOWN
+- tapOn: "Título"
+- extendedWaitUntil:
+    visible: "q"
+    timeout: 10000
+- takeScreenshot: 04_title_refocused.png
+- eraseText
+- hideKeyboard
+- takeScreenshot: 04_title_cleared.png
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+- tapOn: "Guardar ficha"
+- scrollUntilVisible:
+    element: "El título es obligatorio."
+    direction: DOWN
+- takeScreenshot: 04_title_required.png
+# The rejected save changed nothing: the saved title persists across restart.
+- runFlow: ../subflows/restart_app.yaml
+- tapOn: "Lotes"
+- tapOn: "Lote E2E"
+- tapOn: "FichaE2E"
+- extendedWaitUntil:
+    visible: "Página 1 de 2 · Ver en grande"
+    timeout: 15000
+- assertVisible: "FichaE2E"
+- takeScreenshot: 04_title_persists.png

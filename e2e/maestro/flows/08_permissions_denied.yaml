@@ -1,0 +1,55 @@
+# (h) Permissions denied: Maestro auto-grants permissions on launch, so the
+# deny preset forces the system dialog; tapping «Don't allow» there drives the
+# app into its own denied message while the app stays usable.
+appId: com.entropia.app
+tags:
+  - permissions
+  - regression
+  - errors
+---
+- runFlow: ../subflows/launch_fresh_deny.yaml
+- runFlow: ../subflows/create_batch.yaml
+# Camera denied: system dialog -> Don't allow -> in-app banner, still usable.
+- tapOn: "Documento Varias páginas"
+- extendedWaitUntil:
+    visible: "Allow EntropIA to take pictures and record video?"
+    timeout: 15000
+- takeScreenshot: 08_camera_dialog.png
+- tapOn: "Don’t allow"
+- extendedWaitUntil:
+    visible: "Permiso de cámara denegado."
+    timeout: 20000
+- takeScreenshot: 08_camera_denied.png
+# Capture errors take over the batch view; Reintentar reloads it (usable).
+- tapOn: "Reintentar"
+- extendedWaitUntil:
+    visible: "CAPTURAR"
+    timeout: 15000
+# Mic denied: the interview is created but cannot record. Deny twice so the
+# denial becomes permanent: the asserted attempt then fails synchronously
+# with no dialog in the path (the dialog-dismissal race swallowed the banner).
+- tapOn: "Entrevista Audio y consentimiento"
+- extendedWaitUntil:
+    visible: "Empezar a grabar"
+    timeout: 15000
+- tapOn: "Empezar a grabar"
+- extendedWaitUntil:
+    visible: "Allow EntropIA to record audio?"
+    timeout: 15000
+- takeScreenshot: 08_mic_dialog.png
+- tapOn: "Don’t allow"
+- tapOn: "Empezar a grabar"
+- extendedWaitUntil:
+    visible: "Allow EntropIA to record audio?"
+    timeout: 15000
+- tapOn: "Don’t allow"
+# Notifications are pre-granted (subflow), so the mic denial surfaces alone.
+- tapOn: "Empezar a grabar"
+- extendedWaitUntil:
+    visible: "Permiso de micrófono denegado."
+    timeout: 20000
+- takeScreenshot: 08_mic_denied.png
+# App stays usable: back to the batch, capture buttons still there.
+- tapOn: "Volver a Lotes"
+- assertVisible: "CAPTURAR"
+- assertVisible: "Documento Varias páginas"

@@ -1,0 +1,47 @@
+# (a) First-run defaults on a fresh install. No permissions are preset and
+# nothing is captured, so no system dialog can appear.
+appId: com.entropia.app
+tags:
+  - smoke
+  - settings
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_pristine.yaml
+- takeScreenshot: 01_cover.png
+# Cover: app title + shortcuts.
+- assertVisible: "EntropIA"
+- assertVisible: "Foto"
+- assertVisible: "Grabar"
+- assertVisible: "Lotes"
+- runFlow: ../subflows/goto_ajustes.yaml
+# Consent formula prefilled with the standard text + bracket warning.
+- scrollUntilVisible:
+    element: "Fórmula de consentimiento"
+    direction: DOWN
+- assertVisible: "La app completa {entrevistado}, {proyecto} y {fecha} al leerla en la entrevista; [tu nombre] e [institución] los completás vos una sola vez."
+- assertVisible: "Completá los datos entre corchetes ([tu nombre], [institución]) antes de usarla."
+- takeScreenshot: 01_formula_prefill.png
+# Defaults: GPS off, auto-correct off, Classic mode.
+- scrollUntilVisible:
+    element: "GPS · Apagado"
+    direction: DOWN
+- assertVisible: "GPS · Apagado"
+- scrollUntilVisible:
+    element: "Fotos"
+    direction: DOWN
+- assertVisible: "Documentos"
+- assertVisible: "Fotos"
+- takeScreenshot: 01_gps_autocorrect.png
+- scrollUntilVisible:
+    element: "Sin modelos: funciona como siempre."
+    direction: DOWN
+- assertVisible: "Clásica"
+- assertVisible: "Sin modelos: funciona como siempre."
+- takeScreenshot: 01_classic_mode.png
+# Privacy policy card with the visible URL.
+- scrollUntilVisible:
+    element: "Abrir en el navegador"
+    direction: DOWN
+- assertVisible: "https://humalab.github.io/EntropIA-App/privacidad/"
+- assertVisible: "Abrir en el navegador"
+- takeScreenshot: 01_privacy.png

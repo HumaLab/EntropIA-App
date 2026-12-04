@@ -1,0 +1,47 @@
+# (g) Export: empty batch shows the no-content message; a batch with one photo
+# builds the PC zip. The share sheet / SAF picker leave the app, so the
+# in-app proof is the result card (not «Archivos guardados.»).
+appId: com.entropia.app
+tags:
+  - export
+  - regression
+  - errors
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+# Empty batch: deterministic no-content message, nothing to build.
+- tapOn: "Exportar"
+- extendedWaitUntil:
+    visible: "No hay contenido para exportar: agregá páginas, fotos o entrevistas con consentimiento otorgado."
+    timeout: 15000
+- takeScreenshot: 07_export_empty.png
+# Back to the batch, add one photo, export the PC zip.
+- tapOn: "Volver a Lotes"
+- tapOn: "Lote E2E"
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: 'Listo \(1\)'
+- extendedWaitUntil:
+    visible: "Volver a Lotes"
+    timeout: 20000
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- tapOn: "Exportar"
+- scrollUntilVisible:
+    element: "Generar archivos para la PC"
+    direction: DOWN
+- tapOn: "Generar archivos para la PC"
+- extendedWaitUntil:
+    visible: "Tamaño del paquete"
+    timeout: 60000
+- assertVisible: "Compartir"
+- assertVisible: "Guardar en carpeta"
+- takeScreenshot: 07_pc_built.png

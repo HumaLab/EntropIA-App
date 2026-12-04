@@ -1,0 +1,7 @@
+# Opens Ajustes from any screen showing the gear (cover, Lotes, batch).
+appId: com.entropia.app
+---
+- tapOn: "Ajustes"
+- extendedWaitUntil:
+    visible: "Fórmula de consentimiento"
+    timeout: 15000

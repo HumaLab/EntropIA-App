@@ -17,3 +17,6 @@ local.properties
 .atl/
 __pycache__/
 *.pyc
+
+# E2E run outputs (screenshots, junit, logcat)
+e2e/.out/

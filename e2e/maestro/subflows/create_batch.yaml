@@ -1,0 +1,13 @@
+# Creates the shared batch "Lote E2E" from the cover and leaves the batch
+# detail open. Expects the app freshly launched (cover visible).
+appId: com.entropia.app
+---
+- tapOn: "Lotes"
+- assertVisible: "Nombre del lote"
+- tapOn: "Nombre del lote"
+- inputText: "Lote E2E"
+- hideKeyboard
+- tapOn: "Nuevo lote"
+- extendedWaitUntil:
+    visible: "CAPTURAR"
+    timeout: 15000

@@ -1,0 +1,61 @@
+# (f) Interview: mic + notifications pre-granted, record, pause/resume, grant
+# consent while recording, stop, player visible. Then a SECOND interview
+# must start empty (T32 regression: no leaked previous audio). The taps and
+# screenshots between start and stop keep the recording to several seconds.
+appId: com.entropia.app
+tags:
+  - interview
+  - permissions
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Entrevista Audio y consentimiento"
+- extendedWaitUntil:
+    visible: "Empezar a grabar"
+    timeout: 15000
+- takeScreenshot: 06_pre_recording.png
+- tapOn: "Empezar a grabar"
+- extendedWaitUntil:
+    visible: "Detener"
+    timeout: 30000
+- takeScreenshot: 06_recording.png
+# Consent granted while recording (deterministic path).
+- tapOn: "Consentimiento registrado"
+- extendedWaitUntil:
+    visible: '.*Otorgado hasta.*'
+    timeout: 15000
+- takeScreenshot: 06_consent_granted.png
+- tapOn: "Pausar"
+- extendedWaitUntil:
+    visible: "Reanudar"
+    timeout: 15000
+- takeScreenshot: 06_paused.png
+- tapOn: "Reanudar"
+- extendedWaitUntil:
+    visible: "Pausar"
+    timeout: 15000
+- tapOn: "Detener"
+- extendedWaitUntil:
+    visible: "Escuchar grabación"
+    timeout: 30000
+- takeScreenshot: 06_player.png
+- scrollUntilVisible:
+    element: "Ficha final"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+- takeScreenshot: 06_final_ficha.png
+# T32: a second interview starts empty, with no trace of the first audio.
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Entrevista 0000[0-9]'
+    timeout: 15000
+- tapOn: "Entrevista Audio y consentimiento"
+- extendedWaitUntil:
+    visible: "Empezar a grabar"
+    timeout: 15000
+- assertNotVisible: "Escuchar desde el inicio"
+- assertNotVisible: "Escuchar grabación"
+- takeScreenshot: 06_second_empty.png

@@ -1,0 +1,99 @@
+# (b) Batches: empty-name error, create, rename, non-empty delete guard,
+# persistence across restart, delete empty batch.
+appId: com.entropia.app
+tags:
+  - smoke
+  - batches
+  - regression
+  - errors
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- tapOn: "Lotes"
+- assertVisible: "Todavía no hay lotes."
+# Empty name is rejected inline.
+- tapOn: "Nuevo lote"
+- assertVisible: "El nombre no puede estar vacío."
+- takeScreenshot: 02_empty_name_error.png
+# Create.
+- tapOn: "Nombre del lote"
+- inputText: "Lote E2E"
+- hideKeyboard
+- tapOn: "Nuevo lote"
+- extendedWaitUntil:
+    visible: "CAPTURAR"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Todavía no hay capturas en este lote."
+    timeout: 15000
+- assertVisible: "0 ítems · Espacio usado: 0.0 MB"
+- takeScreenshot: 02_batch_created.png
+# Back to the list, rename via the row menu.
+- tapOn: "Volver a Lotes"
+- assertVisible: "Lote E2E"
+- tapOn: "Más opciones"
+- tapOn: "Renombrar"
+- tapOn: "Nombre del lote"
+- eraseText
+- inputText: "Lote E2E B"
+- hideKeyboard
+- tapOn: "Guardar"
+- assertVisible: "Lote E2E B"
+- takeScreenshot: 02_batch_renamed.png
+# List persists across a cold restart (empty batch).
+- runFlow: ../subflows/restart_app.yaml
+- tapOn: "Lotes"
+- assertVisible: "Lote E2E B"
+- takeScreenshot: 02_persist_after_restart.png
+# Non-empty guard: a photo survives navigation (unrecorded interviews are
+# deleted on exit by design, L5), so the guard is reachable with one shot.
+- tapOn: "Lote E2E B"
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- takeScreenshot: 02_camera.png
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- takeScreenshot: 02_camera_shot.png
+- tapOn: 'Listo \(1\)'
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+- takeScreenshot: 02_photo_created.png
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: '1 ítems · Espacio usado: .*'
+    timeout: 15000
+- tapOn: "Más opciones"
+- tapOn: "Borrar"
+- assertVisible: "Solo se puede borrar un lote vacío."
+- takeScreenshot: 02_delete_guard.png
+# Delete needs an empty batch: drop the photo first, then the batch.
+- tapOn: "Lote E2E B"
+- tapOn: 'Foto 0000[0-9]'
+- scrollUntilVisible:
+    element: "Borrar foto"
+    direction: DOWN
+- scroll
+- tapOn: "Borrar foto"
+- extendedWaitUntil:
+    visible: "Tocá de nuevo para borrar"
+    timeout: 10000
+- tapOn: "Tocá de nuevo para borrar"
+- extendedWaitUntil:
+    visible: "Todavía no hay capturas en este lote."
+    timeout: 15000
+- tapOn: "Volver a Lotes"
+# The row menu is still open (rename form) from the guard test: close it,
+# then reopen it fresh so the enabled Borrar button is tappable.
+- tapOn: "Más opciones"
+- tapOn: "Más opciones"
+- tapOn: "Borrar"
+- assertVisible: "Todavía no hay lotes."
+- takeScreenshot: 02_batch_deleted.png

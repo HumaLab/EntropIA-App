@@ -1,0 +1,35 @@
+# (c) Navigation: cover <-> Lotes <-> batch <-> back, Ajustes return paths,
+# Android system back. Unknown hashes always land on the cover (unit-tested
+# in apps/mobile/src/lib/router.test.ts; not reachable from the UI).
+appId: com.entropia.app
+tags:
+  - navigation
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+# Batch -> Lotes via the in-app back link.
+- tapOn: "Volver a Lotes"
+- assertVisible: "Nombre del lote"
+# Lotes -> batch -> Android system back returns to the list (WebView history).
+- tapOn: "Lote E2E"
+- extendedWaitUntil:
+    visible: "CAPTURAR"
+    timeout: 15000
+- back
+- assertVisible: "Nombre del lote"
+- takeScreenshot: 03_system_back_to_list.png
+# In-app back from Lotes returns to the cover.
+- tapOn: "Volver a la portada"
+- assertVisible: "Accesos directos"
+- takeScreenshot: 03_back_to_cover.png
+# Ajustes opened from the cover returns to the cover.
+- runFlow: ../subflows/goto_ajustes.yaml
+- tapOn: "Volver a la portada"
+- assertVisible: "Accesos directos"
+# Ajustes opened from Lotes returns to Lotes.
+- tapOn: "Lotes"
+- runFlow: ../subflows/goto_ajustes.yaml
+- tapOn: "Volver a Lotes"
+- assertVisible: "Lote E2E"
+- takeScreenshot: 03_ajustes_return.png

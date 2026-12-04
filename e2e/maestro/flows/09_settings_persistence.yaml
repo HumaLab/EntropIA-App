@@ -1,0 +1,96 @@
+# (i) Settings persistence: consent-formula edit, language switch to English
+# and back, processing-mode change — each surviving a cold restart.
+appId: com.entropia.app
+tags:
+  - settings
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_pristine.yaml
+- runFlow: ../subflows/goto_ajustes.yaml
+# Custom formula (index 1 = the field wrapper; index 0 is the section card).
+- tapOn:
+    text: "Fórmula de consentimiento"
+    index: 1
+# Focus is async: the open keyboard (its `q` key) proves the field is ready.
+# eraseText is a no-op on this textarea, so append a marker instead of
+# replacing (the save + persistence path under test is identical).
+- extendedWaitUntil:
+    visible: "q"
+    timeout: 10000
+- takeScreenshot: 09_field_focused.png
+- inputText: " Fórmula E2E"
+- hideKeyboard
+- takeScreenshot: 09_formula_entered.png
+- scrollUntilVisible:
+    element: "Guardar"
+    direction: DOWN
+- tapOn: "Guardar"
+- extendedWaitUntil:
+    visible: "Fórmula guardada."
+    timeout: 10000
+- takeScreenshot: 09_formula_saved.png
+# Formula survives restart.
+- runFlow: ../subflows/restart_app.yaml
+- runFlow: ../subflows/goto_ajustes.yaml
+# The textarea only exposes its value once focused: focus, then assert.
+- tapOn:
+    text: "Fórmula de consentimiento"
+    index: 1
+- extendedWaitUntil:
+    visible: "q"
+    timeout: 10000
+- takeScreenshot: 09_field_refocused.png
+- extendedWaitUntil:
+    visible: '.*Fórmula E2E.*'
+    timeout: 10000
+- assertVisible: "Versión de la fórmula: 2"
+- hideKeyboard
+- takeScreenshot: 09_formula_persists.png
+# Switch to English.
+- scrollUntilVisible:
+    element: "English"
+    direction: DOWN
+- tapOn: "English"
+# NOTE: the `Language updated.` banner never survives the App remount that a
+# language switch triggers (minor app bug, reported): the switched UI itself
+# is the observable proof here.
+- extendedWaitUntil:
+    visible: "Consent formula"
+    timeout: 15000
+- assertVisible: "Save"
+- takeScreenshot: 09_english.png
+# English labels survive restart.
+- runFlow: ../subflows/restart_app.yaml
+- tapOn: "Batches"
+- assertVisible: "New batch"
+- takeScreenshot: 09_english_restart.png
+# Back to Spanish.
+- tapOn: "Back to cover"
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Consent formula"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Español"
+    direction: DOWN
+- tapOn: "Español"
+- extendedWaitUntil:
+    visible: "Fórmula de consentimiento"
+    timeout: 15000
+- assertVisible: "Guardar"
+- takeScreenshot: 09_spanish.png
+# Processing mode to Avanzada; persists across restart.
+- scrollUntilVisible:
+    element: "Avanzada"
+    direction: DOWN
+- tapOn: "Avanzada"
+- extendedWaitUntil:
+    visible: "Modelos adicionales: aplanado de páginas curvas (UVDoc) cuando está instalado."
+    timeout: 10000
+- takeScreenshot: 09_advanced.png
+- runFlow: ../subflows/restart_app.yaml
+- runFlow: ../subflows/goto_ajustes.yaml
+- scrollUntilVisible:
+    element: "Modelos adicionales: aplanado de páginas curvas (UVDoc) cuando está instalado."
+    direction: DOWN
+- takeScreenshot: 09_advanced_persists.png

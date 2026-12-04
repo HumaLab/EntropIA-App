@@ -1,0 +1,29 @@
+# E2E suite metadata (NOT a Maestro flow: run via scripts/e2e/android-e2e.sh
+# or `maestro test e2e/maestro/flows`). Order = file number prefix.
+# Every flow starts from a fresh install (clearState) unless its name says
+# `restart`. The batch name is always "Lote E2E" so restart flows can find it.
+appId: com.entropia.app
+serialDefault: emulator-5554
+apkDefault: /tmp/entropia-ml/e2e/entropia-x86_64.apk
+order:
+  - flows/01_first_run.yaml
+  - flows/02_batches.yaml
+  - flows/03_navigation.yaml
+  - flows/04_document_capture.yaml
+  - flows/05_photo_capture.yaml
+  - flows/06_interview.yaml
+  - flows/07_export.yaml
+  - flows/08_permissions_denied.yaml
+  - flows/09_settings_persistence.yaml
+  - flows/10_receipts.yaml
+tags:
+  smoke: [01_first_run, 02_batches, 05_photo_capture]
+  regression-area:
+    batches: [02_batches]
+    capture: [04_document_capture, 05_photo_capture]
+    interview: [06_interview]
+    export: [07_export, 10_receipts]
+    settings: [01_first_run, 09_settings_persistence]
+    permissions: [06_interview, 08_permissions_denied]
+    navigation: [03_navigation]
+    errors: [02_batches, 04_document_capture, 07_export, 08_permissions_denied, 10_receipts]

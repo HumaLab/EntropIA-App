@@ -1,0 +1,11 @@
+# Fresh install launch with camera/mic/notifications pre-granted.
+# Used by every flow that captures or records (no system dialogs mid-flow).
+appId: com.entropia.app
+---
+- launchApp:
+    clearState: true
+    permissions:
+      android.permission.CAMERA: allow
+      android.permission.RECORD_AUDIO: allow
+      android.permission.POST_NOTIFICATIONS: allow
+- assertVisible: "EntropIA"

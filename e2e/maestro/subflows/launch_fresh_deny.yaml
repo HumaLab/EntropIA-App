@@ -1,0 +1,13 @@
+# Fresh install launch with camera + mic pre-DENIED. Notifications stay
+# pre-granted so the mic flow tests exactly one denial (a second runtime
+# denial can swallow the first message): the expected system dialogs for
+# camera/mic still appear and must be refused in the flow.
+appId: com.entropia.app
+---
+- launchApp:
+    clearState: true
+    permissions:
+      android.permission.CAMERA: deny
+      android.permission.RECORD_AUDIO: deny
+      android.permission.POST_NOTIFICATIONS: allow
+- assertVisible: "EntropIA"

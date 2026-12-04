@@ -1,0 +1,7 @@
+# Pristine fresh install: no permission presets (first-run assertions must
+# see factory defaults; this flow never captures so no dialog can appear).
+appId: com.entropia.app
+---
+- launchApp:
+    clearState: true
+- assertVisible: "EntropIA"
