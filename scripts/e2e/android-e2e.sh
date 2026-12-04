@@ -64,6 +64,10 @@ mkdir -p "$OUT"
 export MAESTRO_CLI_NO_ANALYTICS=1
 export MAESTRO_CLI_NO_UPDATE_NOTIFICATION=1
 
+# Convention: in pipelines use `grep ... >/dev/null`, never `grep -q`.
+# Under pipefail, -q exits early and the writer dies with SIGPIPE (141),
+# turning a successful match into a failure. Do not "tidy" these back.
+
 # 1. Optional build (documented project command, run as written).
 if [ "$BUILD" -eq 1 ]; then
   echo "== building x86_64 APK =="
@@ -123,10 +127,12 @@ adb -s "$SERIAL" logcat -c
 # Prefer agent-device from PATH; fall back to the newest toolchain copy.
 AGENT_DEVICE="$(command -v agent-device 2>/dev/null || true)"
 if [ -z "$AGENT_DEVICE" ]; then
-  # Newest toolchain copy wins (version sort, like the JDK lookup above:
-  # the glob itself expands in lexicographic order, which is not newest).
-  AGENT_DEVICE="$(ls -d "$HOME"/.local/share/gentle-shell-gpui/toolchain/devices/agent-device-*/node_modules/.bin/agent-device 2>/dev/null | sort -V | tail -1)"
-  [ -n "$AGENT_DEVICE" ] && [ -x "$AGENT_DEVICE" ] || AGENT_DEVICE=""
+  # Newest executable toolchain copy wins (version sort, like the JDK
+  # lookup above: the glob itself expands lexicographically, not by
+  # version). A broken newest copy falls back to the next executable one.
+  while IFS= read -r cand; do
+    [ -x "$cand" ] && AGENT_DEVICE="$cand"
+  done < <(ls -d "$HOME"/.local/share/gentle-shell-gpui/toolchain/devices/agent-device-*/node_modules/.bin/agent-device 2>/dev/null | sort -V)
 fi
 if [ -n "$AGENT_DEVICE" ] && [ -x "$AGENT_DEVICE" ]; then
   echo "== closing agent-device sessions =="

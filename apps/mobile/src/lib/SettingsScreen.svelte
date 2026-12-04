@@ -90,8 +90,8 @@
   // One-shot banner: the App remount ({#key langCur}) drops local state,
   // so the switch arms this module flag and the next mount consumes it.
   // The flag stores the target language and the mount shows the banner
-  // only when the runtime language actually matches it, so a failed
-  // switch can never show success. Consumed once per mount (const): the
+  // only when the runtime language matches it, i.e. when the language
+  // really changed. Consumed once per mount (const): the
   // banner renders and the language card scrolls into view after the
   // load below — later visits stay put.
   const languageNotice = consumeLanguageSavedNotice(getLang());
@@ -455,9 +455,11 @@
       language = next;
       languageSaved = true;
     } catch (failure) {
-      // The switch failed: disarm, and even a surviving flag could not
-      // show success — the mount only shows the banner when the runtime
-      // language matches the stored target.
+      // applyLanguage swallows storage errors (the runtime switch is the
+      // session's source of truth), so this only runs on an unexpected
+      // error. Disarm so no later mount shows a stale banner; if the
+      // runtime language had already flipped, the remounted screen may
+      // still confirm it, which is accurate: the language did change.
       clearLanguageSavedNotice();
       languageSaved = false;
       void friendlyBackendError(failure, getLang());
