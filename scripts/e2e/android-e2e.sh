@@ -48,7 +48,7 @@ case "$SERIAL" in
   *) echo "refusing non-emulator serial: $SERIAL" >&2; exit 2 ;;
 esac
 
-for cmd in adb maestro; do
+for cmd in adb maestro python3; do
   command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 2; }
 done
 
@@ -63,9 +63,12 @@ export MAESTRO_CLI_NO_UPDATE_NOTIFICATION=1
 # 1. Optional build (documented project command, run as written).
 if [ "$BUILD" -eq 1 ]; then
   echo "== building x86_64 APK =="
-  (cd "$REPO/apps/mobile" && pnpm tauri android build --target x86_64 --apk) 2>&1 | tail -5
-  APK="$(find "$REPO/apps/mobile/src-tauri/gen/android" -name "*x86_64*.apk" -newer "$REPO/apps/mobile/package.json" 2>/dev/null | head -1)"
-  [ -n "$APK" ] || { echo "build produced no x86_64 APK" >&2; exit 1; }
+  # A failed build must never fall back to an APK left by an earlier build.
+  STAMP="$OUT/.build-start"; : >"$STAMP"
+  (cd "$REPO/apps/mobile" && pnpm tauri android build --target x86_64 --apk) >"$OUT/build.log" 2>&1 \
+    || { tail -20 "$OUT/build.log" >&2; echo "build failed (log: $OUT/build.log)" >&2; exit 1; }
+  APK="$REPO/apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+  [ "$APK" -nt "$STAMP" ] || { echo "build did not produce a fresh APK: $APK" >&2; exit 1; }
   echo "built: $APK"
 fi
 
@@ -114,12 +117,15 @@ fi
 # per flow: this keeps flow order deterministic, isolates failures, and
 # gives per-flow junit. (--include-tags filters by each flow's tags:.)
 mkdir -p "$OUT/junit" "$OUT/debug"
-mapfile -t ORDER < <(python3 -c "
-import re
-text = open('$REPO/e2e/maestro/config.yaml').read()
+ORDER_TEXT="$(python3 - "$REPO/e2e/maestro/config.yaml" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
 order = re.search(r'order:(.*?)(?:\ntags:|\Z)', text, re.S).group(1)
 print('\n'.join(re.findall(r'-\s*(\S+)', order)))
-")
+PY
+)" || { echo "could not read the flow order from e2e/maestro/config.yaml" >&2; exit 2; }
+mapfile -t ORDER <<< "$ORDER_TEXT"
+[ -n "${ORDER[0]:-}" ] || { echo "e2e/maestro/config.yaml lists no flows" >&2; exit 2; }
 PASS=0; FAIL=0; FAILED_FLOWS=()
 : >"$OUT/summary.txt"
 for rel in "${ORDER[@]}"; do
@@ -158,4 +164,9 @@ echo "== results: $PASS passed, $FAIL failed ==" | tee -a "$OUT/summary.txt"
 [ "$FAIL" -gt 0 ] && echo "failed: ${FAILED_FLOWS[*]}" | tee -a "$OUT/summary.txt"
 
 echo "out: $OUT"
+# Zero flows run (e.g. a mistyped tag) is a failure, never a green gate.
+if [ $((PASS + FAIL)) -eq 0 ]; then
+  echo "no flow ran${TAGS:+ for tags: $TAGS}" | tee -a "$OUT/summary.txt" >&2
+  exit 1
+fi
 [ "$FAIL" -eq 0 ]
