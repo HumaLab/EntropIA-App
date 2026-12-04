@@ -2,6 +2,7 @@
 # Used by every flow that captures or records (no system dialogs mid-flow).
 appId: com.entropia.app
 ---
+- assertTrue: ${ENTROPIA_E2E_EMULATOR_GUARD == '1'}
 - launchApp:
     clearState: true
     permissions:

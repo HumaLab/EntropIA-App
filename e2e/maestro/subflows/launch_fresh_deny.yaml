@@ -4,6 +4,7 @@
 # camera/mic still appear and must be refused in the flow.
 appId: com.entropia.app
 ---
+- assertTrue: ${ENTROPIA_E2E_EMULATOR_GUARD == '1'}
 - launchApp:
     clearState: true
     permissions:

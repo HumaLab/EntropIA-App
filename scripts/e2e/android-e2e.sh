@@ -144,6 +144,7 @@ for rel in "${ORDER[@]}"; do
   start=$SECONDS
   # Screenshots land in Maestro's debug output; copy them flat into OUT.
   (cd "$OUT" && maestro test "$flow" --device "$SERIAL" \
+    -e ENTROPIA_E2E_EMULATOR_GUARD=1 \
     --format junit --output "$OUT/junit/$name.xml" \
     --debug-output "$OUT/debug/$name" >"$OUT/debug/$name.log" 2>&1)
   st=$?

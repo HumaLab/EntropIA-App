@@ -2,6 +2,7 @@
 # see factory defaults; this flow never captures so no dialog can appear).
 appId: com.entropia.app
 ---
+- assertTrue: ${ENTROPIA_E2E_EMULATOR_GUARD == '1'}
 - launchApp:
     clearState: true
 - assertVisible: "EntropIA"

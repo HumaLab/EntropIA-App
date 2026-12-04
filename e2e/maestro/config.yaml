@@ -1,5 +1,4 @@
-# E2E suite metadata (NOT a Maestro flow: run via scripts/e2e/android-e2e.sh
-# or `maestro test e2e/maestro/flows`). Order = file number prefix.
+# E2E suite metadata (NOT a Maestro flow: run ONLY via scripts/e2e/android-e2e.sh). Order = file number prefix.
 # Every flow starts from a fresh install (clearState) unless its name says
 # `restart`. The batch name is always "Lote E2E" so restart flows can find it.
 appId: com.entropia.app
