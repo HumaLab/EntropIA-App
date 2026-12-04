@@ -1,0 +1,18 @@
+# Single-photo capture from an open batch: opens the camera, takes one shot,
+# confirms, and lands on the photo screen («Volver a Lotes» visible).
+# Item titles are auto-numbered («Foto» + zero-padded counter), so callers
+# match a new item with the 'Foto 0000[0-9]' pattern.
+appId: com.entropia.app
+---
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: 'Listo \(1\)'
+- extendedWaitUntil:
+    visible: "Volver a Lotes"
+    timeout: 20000

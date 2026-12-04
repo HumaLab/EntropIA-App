@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -43,6 +44,7 @@
     ORIENTATION_MODEL_ID,
   } from "./models";
   import { isCornerInstalled, isDewarpInstalled, isOrientationInstalled } from "./models-download";
+  import { consumeLanguageSavedNotice, markLanguageSavedNotice } from "./language-notice";
   import { PRIVACY_POLICY_URL, openPrivacyPolicy } from "./privacy";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
@@ -81,7 +83,13 @@
 
   let language = $state<Lang>("es");
   let languageBusy = $state(false);
-  let languageSaved = $state(false);
+  // One-shot banner: the App remount ({#key langCur}) drops local state,
+  // so the switch arms this module flag and the next mount consumes it.
+  // Consumed once per mount (const): the banner renders and the language
+  // card scrolls into view after the load below — later visits stay put.
+  const languageNotice = consumeLanguageSavedNotice();
+  let languageSaved = $state(languageNotice);
+  let languageCard = $state<HTMLElement | null>(null);
 
   // T6 S7 phase-1c neural processing: mode + per-feature toggle.
   let mlMode = $state<MlMode>("classic");
@@ -181,6 +189,18 @@
       loading = false;
     }
     await refreshModelsProbe();
+    if (languageNotice) {
+      // One-shot UX: the language remount lands at the top while the
+      // banner lives in the language card far below, so bring that card
+      // into view. After tick the loaded DOM (and the banner) is mounted;
+      // without a DOM (unit tests) or on load error this is a no-op.
+      await tick();
+      try {
+        languageCard?.scrollIntoView?.({ block: "center" });
+      } catch {
+        // The banner still renders; only the scroll is lost.
+      }
+    }
   }
 
   async function saveFormula(): Promise<void> {
@@ -418,11 +438,17 @@
   async function switchLanguage(next: Lang): Promise<void> {
     if (languageBusy || next === language) return;
     languageBusy = true;
+    // Arm first: applyLanguage flips the runtime language synchronously
+    // and the App remount can outrun anything armed after the await.
+    markLanguageSavedNotice();
     try {
       await applyLanguage(next);
       language = next;
       languageSaved = true;
     } catch (failure) {
+      // The switch failed: disarm so no phantom banner appears later.
+      consumeLanguageSavedNotice();
+      languageSaved = false;
       void friendlyBackendError(failure, getLang());
     } finally {
       languageBusy = false;
@@ -775,7 +801,7 @@
       {/if}
     </section>
 
-    <section class="card" aria-label={s.languageLabel}>
+    <section class="card" aria-label={s.languageLabel} bind:this={languageCard}>
       <h3 class="eyebrow">{s.languageLabel}</h3>
       <div class="seg" role="group" aria-label={s.languageLabel}>
         <button

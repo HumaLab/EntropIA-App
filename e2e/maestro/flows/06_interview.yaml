@@ -1,7 +1,8 @@
 # (f) Interview: mic + notifications pre-granted, record, pause/resume, grant
-# consent while recording, stop, player visible. Then a SECOND interview
-# must start empty (T32 regression: no leaked previous audio). The taps and
-# screenshots between start and stop keep the recording to several seconds.
+# consent while recording, stop, player visible. Then a second interview
+# recorded right after another must start empty (regression: no leaked
+# previous audio; fixed in app 0.1.21). The taps and screenshots between
+# start and stop keep the recording to several seconds.
 appId: com.entropia.app
 tags:
   - interview
@@ -36,8 +37,11 @@ tags:
     visible: "Pausar"
     timeout: 15000
 - tapOn: "Detener"
+# The <audio> internals (accessible label, time text) are not reliably
+# exposed right after stop; the app-rendered player heading proves the
+# same stopped-with-audio state.
 - extendedWaitUntil:
-    visible: "Escuchar grabación"
+    visible: 'Audio · 0:[0-9]{2}'
     timeout: 30000
 - takeScreenshot: 06_player.png
 - scrollUntilVisible:
@@ -47,7 +51,7 @@ tags:
     element: "Guardar ficha"
     direction: DOWN
 - takeScreenshot: 06_final_ficha.png
-# T32: a second interview starts empty, with no trace of the first audio.
+# Second interview starts empty, with no trace of the first audio.
 - tapOn: "Volver a Lotes"
 - extendedWaitUntil:
     visible: 'Entrevista 0000[0-9]'

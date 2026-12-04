@@ -51,12 +51,15 @@ tags:
     element: "English"
     direction: DOWN
 - tapOn: "English"
-# NOTE: the `Language updated.` banner never survives the App remount that a
-# language switch triggers (minor app bug, reported): the switched UI itself
-# is the observable proof here.
+# The one-shot banner survives the App remount in the NEW language.
 - extendedWaitUntil:
-    visible: "Consent formula"
+    visible: "Language updated."
     timeout: 15000
+# The remount scrolls the language card into view, so scroll back up to
+# the English labels (this also brings «Save» into view for the assert).
+- scrollUntilVisible:
+    element: "Consent formula"
+    direction: UP
 - assertVisible: "Save"
 - takeScreenshot: 09_english.png
 # English labels survive restart.
@@ -75,8 +78,11 @@ tags:
     direction: DOWN
 - tapOn: "Español"
 - extendedWaitUntil:
-    visible: "Fórmula de consentimiento"
+    visible: "Idioma actualizado."
     timeout: 15000
+- scrollUntilVisible:
+    element: "Fórmula de consentimiento"
+    direction: UP
 - assertVisible: "Guardar"
 - takeScreenshot: 09_spanish.png
 # Processing mode to Avanzada; persists across restart.

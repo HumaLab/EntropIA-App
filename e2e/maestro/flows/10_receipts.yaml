@@ -8,18 +8,7 @@ tags:
 ---
 - runFlow: ../subflows/launch_fresh_allow.yaml
 - runFlow: ../subflows/create_batch.yaml
-- tapOn: "Foto Una imagen"
-- extendedWaitUntil:
-    visible: "Sacar foto"
-    timeout: 20000
-- tapOn: "Sacar foto"
-- extendedWaitUntil:
-    visible: 'Listo \(1\)'
-    timeout: 30000
-- tapOn: 'Listo \(1\)'
-- extendedWaitUntil:
-    visible: "Volver a Lotes"
-    timeout: 20000
+- runFlow: ../subflows/capture_photo.yaml
 - tapOn: "Volver a Lotes"
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'

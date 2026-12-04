@@ -44,20 +44,11 @@ tags:
 - tapOn: "Lotes"
 - assertVisible: "Lote E2E B"
 - takeScreenshot: 02_persist_after_restart.png
-# Non-empty guard: a photo survives navigation (unrecorded interviews are
-# deleted on exit by design, L5), so the guard is reachable with one shot.
+# Non-empty guard: a photo survives navigation (an unrecorded interview is
+# discarded on exit, so a photo is the reliable way to make the batch
+# non-empty here).
 - tapOn: "Lote E2E B"
-- tapOn: "Foto Una imagen"
-- extendedWaitUntil:
-    visible: "Sacar foto"
-    timeout: 20000
-- takeScreenshot: 02_camera.png
-- tapOn: "Sacar foto"
-- extendedWaitUntil:
-    visible: 'Listo \(1\)'
-    timeout: 30000
-- takeScreenshot: 02_camera_shot.png
-- tapOn: 'Listo \(1\)'
+- runFlow: ../subflows/capture_photo.yaml
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
@@ -90,10 +81,13 @@ tags:
     visible: "Todavía no hay capturas en este lote."
     timeout: 15000
 - tapOn: "Volver a Lotes"
-# The row menu is still open (rename form) from the guard test: close it,
-# then reopen it fresh so the enabled Borrar button is tappable.
-- tapOn: "Más opciones"
-- tapOn: "Más opciones"
+# The row menu is still open from the delete-guard test: «Renombrar»
+# visible proves it (and waits for the list reload). The batch is empty
+# now, so «Borrar» is enabled — tap it directly, no blind toggle on
+# hidden menu state.
+- extendedWaitUntil:
+    visible: "Renombrar"
+    timeout: 15000
 - tapOn: "Borrar"
 - assertVisible: "Todavía no hay lotes."
 - takeScreenshot: 02_batch_deleted.png

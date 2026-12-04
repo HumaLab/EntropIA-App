@@ -28,7 +28,7 @@ Cada flujo arranca con la app recién instalada (sin datos), salvo los pasos que
 | `04_document_capture` | captura, errores | 2 páginas con la cámara; ficha con título vacío («El título es obligatorio.»); «Ficha guardada.»; el título persiste tras reiniciar |
 | `05_photo_capture` | captura, smoke | Una foto con la cámara; aparece en el lote |
 | `06_interview` | entrevista, permisos | Grabar, pausar, reanudar, detener; reproductor; consentimiento; **una segunda entrevista empieza vacía** (regresión de la 0.1.20) |
-| `07_export` | exportación, errores | Lote vacío → «No hay contenido para exportar…»; lote con foto → «Archivos guardados.» |
+| `07_export` | exportación, errores | Lote vacío → «No hay contenido para exportar…»; lote con foto → tarjeta de resultado («Tamaño del paquete», «Compartir», «Guardar en carpeta») |
 | `08_permissions_denied` | permisos, errores | Cámara y micrófono denegados → mensaje claro y la app sigue usable |
 | `09_settings_persistence` | ajustes | Idioma inglés y vuelta a español, fórmula de consentimiento guardada y modo de procesamiento persisten tras reiniciar |
 | `10_receipts` | exportación, errores | Código de acuse inválido → «El código tiene que tener 8 caracteres hexadecimales.» |

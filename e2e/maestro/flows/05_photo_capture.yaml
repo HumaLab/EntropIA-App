@@ -7,16 +7,7 @@ tags:
 ---
 - runFlow: ../subflows/launch_fresh_allow.yaml
 - runFlow: ../subflows/create_batch.yaml
-- tapOn: "Foto Una imagen"
-- extendedWaitUntil:
-    visible: "Sacar foto"
-    timeout: 20000
-- takeScreenshot: 05_camera.png
-- tapOn: "Sacar foto"
-- extendedWaitUntil:
-    visible: 'Listo \(1\)'
-    timeout: 30000
-- tapOn: 'Listo \(1\)'
+- runFlow: ../subflows/capture_photo.yaml
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
