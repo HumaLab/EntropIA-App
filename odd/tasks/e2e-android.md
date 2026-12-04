@@ -19,8 +19,8 @@ Rama: feat/local-neural-models. Herramientas: Maestro 2.13.0 y agent-device 0.21
 | E2 | Auditoría de funcionalidades y plan de pruebas (flujos, persistencia, permisos, navegación, UI, errores) | S2, S3 | explore | hecha | — |
 | E3 | Suite Maestro en el repo + script de ejecución (build → instalar → correr → reporte) | S1, S2, S3, S4 | worker | hecha | (este commit) |
 | E4 | Correr la suite en el emulador, estabilizar y corregir fallas reales | S3, S5 | inline/worker | hecha | (este commit) |
-| E6 | Pulido final: aviso «Idioma actualizado.» que nunca se ve, y los 12 avisos no bloqueantes de la revisión (docs, config.yaml, script) | S3, S4, S5 | worker | en curso | — |
 | E5 | Documentación de ejecución y regla de cierre (AGENTS.md del proyecto) | S4, S5 | inline | hecha | (este commit) |
+| E6 | Pulido final: aviso «Idioma actualizado.» que nunca se ve, y los 12 avisos no bloqueantes de la revisión (docs, config.yaml, script) | S3, S4, S5 | worker | hecha | c66bf96, (este commit) |
 
 ## Log
 

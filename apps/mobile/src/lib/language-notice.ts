@@ -1,27 +1,34 @@
 /**
- * One-shot «language saved» notice for Ajustes (S3 regression: the banner
- * never showed).
- *
- * `App.svelte` wraps its screens in `{#key langCur}`, so switching the
- * language remounts `SettingsScreen` and its local `languageSaved` state
- * is lost with the old instance. This module-level flag is armed before
- * the switch and consumed once by the next mount, so the banner shows in
- * the NEW language after the remount and never reappears on later visits.
+ * One-shot «language saved» notice for Ajustes: the banner never showed
+ * because `App.svelte` wraps its screens in `{#key langCur}`, so
+ * switching the language remounts `SettingsScreen` and its local
+ * `languageSaved` state is lost with the old instance. This module-level
+ * flag is armed with the target language before the switch and consumed
+ * once by the next mount, so the banner shows in the NEW language after
+ * the remount and never reappears on later visits.
  */
 
-let pending = false;
+import type { Lang } from "./i18n";
 
-/** Arm the notice: call before the language switch remounts the app. */
-export function markLanguageSavedNotice(): void {
-  pending = true;
+let pendingFor: Lang | null = null;
+
+/** Arm the notice for the target language. */
+export function markLanguageSavedNotice(next: Lang): void {
+  pendingFor = next;
+}
+
+/** Disarm a notice that must not show (e.g. a failed switch). */
+export function clearLanguageSavedNotice(): void {
+  pendingFor = null;
 }
 
 /**
- * Consume the notice once: the first mount after the switch gets `true`
- * (show the banner), every later mount gets `false`.
+ * Consume the notice once for a mount in `current`: the banner shows
+ * only when the runtime language actually matches the armed target, so
+ * a failed switch can never show success. Always one-shot, match or not.
  */
-export function consumeLanguageSavedNotice(): boolean {
-  if (!pending) return false;
-  pending = false;
-  return true;
+export function consumeLanguageSavedNotice(current: Lang): boolean {
+  const show = pendingFor !== null && pendingFor === current;
+  pendingFor = null;
+  return show;
 }

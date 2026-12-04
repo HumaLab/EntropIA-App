@@ -44,7 +44,11 @@
     ORIENTATION_MODEL_ID,
   } from "./models";
   import { isCornerInstalled, isDewarpInstalled, isOrientationInstalled } from "./models-download";
-  import { consumeLanguageSavedNotice, markLanguageSavedNotice } from "./language-notice";
+  import {
+    clearLanguageSavedNotice,
+    consumeLanguageSavedNotice,
+    markLanguageSavedNotice,
+  } from "./language-notice";
   import { PRIVACY_POLICY_URL, openPrivacyPolicy } from "./privacy";
   import { APACHE_2_0_TEXT, THIRD_PARTY_LICENSES } from "./licenses";
   import type { Lang } from "./i18n";
@@ -85,9 +89,12 @@
   let languageBusy = $state(false);
   // One-shot banner: the App remount ({#key langCur}) drops local state,
   // so the switch arms this module flag and the next mount consumes it.
-  // Consumed once per mount (const): the banner renders and the language
-  // card scrolls into view after the load below — later visits stay put.
-  const languageNotice = consumeLanguageSavedNotice();
+  // The flag stores the target language and the mount shows the banner
+  // only when the runtime language actually matches it, so a failed
+  // switch can never show success. Consumed once per mount (const): the
+  // banner renders and the language card scrolls into view after the
+  // load below — later visits stay put.
+  const languageNotice = consumeLanguageSavedNotice(getLang());
   let languageSaved = $state(languageNotice);
   let languageCard = $state<HTMLElement | null>(null);
 
@@ -439,15 +446,19 @@
     if (languageBusy || next === language) return;
     languageBusy = true;
     // Arm first: applyLanguage flips the runtime language synchronously
-    // and the App remount can outrun anything armed after the await.
-    markLanguageSavedNotice();
+    // and the App remount can outrun anything armed after the await, so
+    // the flag carries the target language and the next mount re-checks
+    // it against the runtime language instead of trusting the arm.
+    markLanguageSavedNotice(next);
     try {
       await applyLanguage(next);
       language = next;
       languageSaved = true;
     } catch (failure) {
-      // The switch failed: disarm so no phantom banner appears later.
-      consumeLanguageSavedNotice();
+      // The switch failed: disarm, and even a surviving flag could not
+      // show success — the mount only shows the banner when the runtime
+      // language matches the stored target.
+      clearLanguageSavedNotice();
       languageSaved = false;
       void friendlyBackendError(failure, getLang());
     } finally {

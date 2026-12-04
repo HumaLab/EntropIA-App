@@ -69,7 +69,7 @@ if [ "$BUILD" -eq 1 ]; then
   echo "== building x86_64 APK =="
   # The Android release lint crashes on Java 17: build with JDK 21
   # (JAVA21_HOME, else the newest ~/.jdks/jdk-21*).
-  if ! java -version 2>&1 | grep -qE 'version "(2[1-9]|[3-9][0-9])'; then
+  if ! java -version 2>&1 | grep -E 'version "(2[1-9]|[3-9][0-9])' >/dev/null; then
     J21="${JAVA21_HOME:-$(ls -d "$HOME"/.jdks/jdk-21* 2>/dev/null | sort -V | tail -1)}"
     [ -n "$J21" ] && [ -x "$J21/bin/java" ] || { echo "JDK 21 required for --build (set JAVA21_HOME)" >&2; exit 2; }
     export JAVA_HOME="$J21" PATH="$J21/bin:$PATH"
@@ -88,7 +88,7 @@ fi
 
 # 2. Boot the AVD headless when the serial is not already up.
 booted() {
-  adb devices 2>/dev/null | grep -q "^${SERIAL}[[:space:]]*device$" &&
+  adb devices 2>/dev/null | grep "^${SERIAL}[[:space:]]*device$" >/dev/null &&
     [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]
 }
 if booted; then
@@ -96,7 +96,7 @@ if booted; then
 else
   echo "== booting $AVD headless =="
   command -v emulator >/dev/null || { echo "missing: emulator" >&2; exit 2; }
-  emulator -list-avds 2>/dev/null | grep -qx "$AVD" || { echo "no such AVD: $AVD" >&2; exit 2; }
+  emulator -list-avds 2>/dev/null | grep -x "$AVD" >/dev/null || { echo "no such AVD: $AVD" >&2; exit 2; }
   nohup emulator -avd "$AVD" -no-window -no-audio -no-snapshot-save \
     -no-boot-anim -camera-back virtualscene >"$OUT/emulator.log" 2>&1 &
   echo "emulator pid: $!"
@@ -123,10 +123,10 @@ adb -s "$SERIAL" logcat -c
 # Prefer agent-device from PATH; fall back to the newest toolchain copy.
 AGENT_DEVICE="$(command -v agent-device 2>/dev/null || true)"
 if [ -z "$AGENT_DEVICE" ]; then
-  # Newest toolchain copy wins (the glob expands in sorted order).
-  for candidate in "$HOME"/.local/share/gentle-shell-gpui/toolchain/devices/agent-device-*/node_modules/.bin/agent-device; do
-    [ -x "$candidate" ] && AGENT_DEVICE="$candidate"
-  done
+  # Newest toolchain copy wins (version sort, like the JDK lookup above:
+  # the glob itself expands in lexicographic order, which is not newest).
+  AGENT_DEVICE="$(ls -d "$HOME"/.local/share/gentle-shell-gpui/toolchain/devices/agent-device-*/node_modules/.bin/agent-device 2>/dev/null | sort -V | tail -1)"
+  [ -n "$AGENT_DEVICE" ] && [ -x "$AGENT_DEVICE" ] || AGENT_DEVICE=""
 fi
 if [ -n "$AGENT_DEVICE" ] && [ -x "$AGENT_DEVICE" ]; then
   echo "== closing agent-device sessions =="
@@ -143,17 +143,25 @@ mkdir -p "$OUT/junit" "$OUT/debug"
 ORDER_TEXT="$(python3 - "$REPO/e2e/maestro/config.yaml" <<'PY'
 import re, sys
 in_order = False
+seen_order = False
 flows = []
 for line in open(sys.argv[1]):
     if re.match(r'^order:\s*$', line):
         in_order = True
+        seen_order = True
         continue
     if in_order:
+        if re.match(r'\s*(?:#|$)', line):
+            continue
         m = re.match(r'\s*-\s*(\S+)', line)
         if m:
             flows.append(m.group(1))
         else:
             break
+if not seen_order:
+    sys.exit('e2e/maestro/config.yaml has no order: section')
+if not flows:
+    sys.exit('e2e/maestro/config.yaml lists no flows')
 print('\n'.join(flows))
 PY
 )" || { echo "could not read the flow order from e2e/maestro/config.yaml" >&2; exit 2; }
