@@ -1950,6 +1950,15 @@ internal object RecordingController {
    */
   fun isStarting(): Boolean = btStarting
 
+  /**
+   * T14: `state` and the BT-wait flag read together under the controller
+   * monitor, for [StartReservation.tryReserve]. The BT wait clears
+   * `btStarting` and sets the final state in one monitor block, so two
+   * separate reads could see `idle` and then `false` while recording.
+   */
+  @Synchronized
+  fun startSnapshot(): Pair<String, Boolean> = state to btStarting
+
   /** True on the main thread: a BT wait must never block it (B2). */
   private fun isMainThread(): Boolean {
     return try {

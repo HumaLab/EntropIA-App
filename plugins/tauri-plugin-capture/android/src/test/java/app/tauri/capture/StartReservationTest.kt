@@ -67,6 +67,15 @@ class StartReservationTest {
   }
 
   @Test
+  fun `does not read the snapshot while a reservation is held`() {
+    val r = StartReservation()
+    assertNull(r.tryReserve { "idle" to false })
+    var calls = 0
+    r.tryReserve { calls++; "idle" to false }
+    assertEquals(0, calls)
+  }
+
+  @Test
   fun `concurrent starts get exactly one reservation`() {
     val r = StartReservation()
     val threads = 16

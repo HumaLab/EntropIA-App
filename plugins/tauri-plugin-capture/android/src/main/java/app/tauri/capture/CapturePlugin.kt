@@ -218,9 +218,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     // queued; the service releases it after start() fixed the state, so a
     // second start/resume in between is refused instead of arming a BT wait
     // behind an already-resolved success.
-    val refusal = RecordingController.startReservation.tryReserve {
-      RecordingController.status().state to RecordingController.isStarting()
-    }
+    val refusal = RecordingController.startReservation.tryReserve(RecordingController::startSnapshot)
     if (refusal != null) {
       invoke.reject(refusal)
       return
@@ -519,9 +517,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       // queue, released by the service after start()). The messages stay
       // the same: BT wait refuses with RESUME_BT_CONNECTING_ES, a live
       // recorder with ACTIVE_START_ES. Pure decision in ScoWait.
-      val refusal = RecordingController.startReservation.tryReserve {
-        RecordingController.status().state to RecordingController.isStarting()
-      }
+      val refusal = RecordingController.startReservation.tryReserve(RecordingController::startSnapshot)
       if (refusal != null) {
         invoke.reject(refusal)
         return
