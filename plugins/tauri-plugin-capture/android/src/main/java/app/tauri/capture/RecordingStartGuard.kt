@@ -32,3 +32,43 @@ object RecordingStartGuard {
     else -> null
   }
 }
+
+/**
+ * L20 R3-002: the plugin used to check the recorder with two loose reads
+ * (`status().state` + `isStarting()`) and resolve success right after
+ * queueing the start intent, so a second start/resume with a Bluetooth mic
+ * in between could arm `btStarting` while the UI was already told it
+ * continued. A start is now reserved in one synchronized step: [tryReserve]
+ * takes the reservation only when [RecordingStartGuard.refuseStart] allows
+ * the start, and the service [releases][release] it after `start()` fixed
+ * the state. Pure JVM, no Android imports.
+ */
+class StartReservation {
+  private var held = false
+
+  /**
+   * Reserves the start in one synchronized step: null when taken, the
+   * existing [RecordingStartGuard] rejection otherwise (live recorder or
+   * in-flight BT wait). A refusal never takes the reservation; an already
+   * held reservation refuses with [RecordingStartGuard.ACTIVE_START_ES].
+   *
+   * [snapshot] returns the recorder's `state` and whether a BT wait is in
+   * flight. It is read under this lock, only once no reservation is held,
+   * so it always sees what the previous holder's `start()` fixed before
+   * the service released (never a stale pre-lock read).
+   */
+  @Synchronized
+  fun tryReserve(snapshot: () -> Pair<String, Boolean>): String? {
+    if (held) return RecordingStartGuard.ACTIVE_START_ES
+    val (state, isStarting) = snapshot()
+    RecordingStartGuard.refuseStart(state, isStarting)?.let { return it }
+    held = true
+    return null
+  }
+
+  /** Frees the reservation (idempotent): the service calls it after `start()`. */
+  @Synchronized
+  fun release() {
+    held = false
+  }
+}

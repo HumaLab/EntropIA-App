@@ -167,6 +167,12 @@ internal object RecordingController {
   @Volatile private var btStarting: Boolean = false
   /** Generation bumped on every reset: a stale BT wait stands down. */
   @Volatile private var startGen: Long = 0L
+  /**
+   * L20 R3-002: single start reservation shared with the plugin. The plugin
+   * takes it in one synchronized step instead of the two loose reads, and
+   * the service releases it after `start()` fixed the state.
+   */
+  val startReservation = StartReservation()
   private var deviceCallback: AudioDeviceCallback? = null
   /** T6 S5b B2 grace window end (uptime ms) after a user resume. */
   private var resumeGraceUntilMs = 0L
@@ -2249,77 +2255,86 @@ class RecordingService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
       ACTION_START -> {
-        val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
-        if (outputPath == null) {
-          // Satisfy the foreground-service contract before stopping: on
-          // Android 12+ a startForegroundService() call that is never
-          // followed by startForeground() can crash the app.
-          try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-              startForeground(
-                RecordingController.NOTIFICATION_ID,
-                RecordingController.buildNotification(this),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-              )
-            } else {
-              @Suppress("DEPRECATION")
-              startForeground(
-                RecordingController.NOTIFICATION_ID,
-                RecordingController.buildNotification(this)
-              )
-            }
-          } catch (_: Exception) {
-          }
-          stopSelf()
-        } else {
-          val resumeOriginal = intent.getStringExtra(EXTRA_RESUME_ORIGINAL)
-          val resumeJoinMs = intent.getLongExtra(EXTRA_RESUME_JOIN_MS, 0L)
-          val inputDeviceId = intent.getStringExtra(EXTRA_INPUT_DEVICE_ID)
-          // T13 S5c race: the plugin guard missed the BT wait (or the wait
-          // started between guard and intent). A resume ignored here must
-          // not be treated as continued: clean the orphan segment + sidecar
-          // and keep the owning start's service alive (never stopSelf for
-          // the ignored resume).
-          if (resumeOriginal != null &&
-            !ScoWait.canBeginResume(RecordingController.isStarting(), RecordingController.state)
-          ) {
+        // L20 R3-002: the plugin reserved this start in one synchronized
+        // step; release it when the branch finishes, AFTER start() fixed
+        // the state, so another caller can only reserve once state (or the
+        // BT wait) already reflects this start. Orphan cleanup and
+        // START_NOT_STICKY behavior unchanged.
+        try {
+          val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
+          if (outputPath == null) {
+            // Satisfy the foreground-service contract before stopping: on
+            // Android 12+ a startForegroundService() call that is never
+            // followed by startForeground() can crash the app.
             try {
-              File(outputPath).delete()
-            } catch (_: Exception) {
-            }
-            try {
-              SessionStore.read(resumeOriginal)?.let { prev ->
-                if (prev.resumeSegment == outputPath) {
-                  SessionStore.write(prev.copy(resumeSegment = null))
-                }
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                  RecordingController.NOTIFICATION_ID,
+                  RecordingController.buildNotification(this),
+                  ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+              } else {
+                @Suppress("DEPRECATION")
+                startForeground(
+                  RecordingController.NOTIFICATION_ID,
+                  RecordingController.buildNotification(this)
+                )
               }
             } catch (_: Exception) {
             }
-            return START_NOT_STICKY
-          }
-          val failure = RecordingController.start(this, outputPath, resumeOriginal, resumeJoinMs, inputDeviceId)
-          if (failure != null) {
-            if (failure == ScoWait.RESUME_BT_CONNECTING_ES) {
-              // Same race via start() itself (btStarting flipped after the
-              // pre-check): same orphan cleanup, same no-stopSelf contract.
+            stopSelf()
+          } else {
+            val resumeOriginal = intent.getStringExtra(EXTRA_RESUME_ORIGINAL)
+            val resumeJoinMs = intent.getLongExtra(EXTRA_RESUME_JOIN_MS, 0L)
+            val inputDeviceId = intent.getStringExtra(EXTRA_INPUT_DEVICE_ID)
+            // T13 S5c race: the plugin guard missed the BT wait (or the wait
+            // started between guard and intent). A resume ignored here must
+            // not be treated as continued: clean the orphan segment + sidecar
+            // and keep the owning start's service alive (never stopSelf for
+            // the ignored resume).
+            if (resumeOriginal != null &&
+              !ScoWait.canBeginResume(RecordingController.isStarting(), RecordingController.state)
+            ) {
               try {
                 File(outputPath).delete()
               } catch (_: Exception) {
               }
               try {
-                if (resumeOriginal != null) {
-                  SessionStore.read(resumeOriginal)?.let { prev ->
-                    if (prev.resumeSegment == outputPath) {
-                      SessionStore.write(prev.copy(resumeSegment = null))
-                    }
+                SessionStore.read(resumeOriginal)?.let { prev ->
+                  if (prev.resumeSegment == outputPath) {
+                    SessionStore.write(prev.copy(resumeSegment = null))
                   }
                 }
               } catch (_: Exception) {
               }
               return START_NOT_STICKY
             }
-            stopSelf()
+            val failure = RecordingController.start(this, outputPath, resumeOriginal, resumeJoinMs, inputDeviceId)
+            if (failure != null) {
+              if (failure == ScoWait.RESUME_BT_CONNECTING_ES) {
+                // Same race via start() itself (btStarting flipped after the
+                // pre-check): same orphan cleanup, same no-stopSelf contract.
+                try {
+                  File(outputPath).delete()
+                } catch (_: Exception) {
+                }
+                try {
+                  if (resumeOriginal != null) {
+                    SessionStore.read(resumeOriginal)?.let { prev ->
+                      if (prev.resumeSegment == outputPath) {
+                        SessionStore.write(prev.copy(resumeSegment = null))
+                      }
+                    }
+                  }
+                } catch (_: Exception) {
+                }
+                return START_NOT_STICKY
+              }
+              stopSelf()
+            }
           }
+        } finally {
+          RecordingController.startReservation.release()
         }
       }
       ACTION_STOP -> {

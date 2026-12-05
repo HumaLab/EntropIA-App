@@ -213,46 +213,51 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         return
       }
     }
-    // T32 S6 (JD-A-004): re-checked after the permission round-trips. A
-    // live recorder or an in-flight BT wait refuses: the pending path is
-    // the first caller's (already resolved to it) and is never reused for
-    // a second start, which may come from another interview. This replaces
-    // the R3 pending-path reuse; still no second file is created.
-    val refusal = RecordingStartGuard.refuseStart(
-      RecordingController.status().state,
-      RecordingController.isStarting()
-    )
+    // L20 R3-002: reserve the start in one synchronized step instead of
+    // the two loose reads. The reservation stays held while the intent is
+    // queued; the service releases it after start() fixed the state, so a
+    // second start/resume in between is refused instead of arming a BT wait
+    // behind an already-resolved success.
+    val refusal = RecordingController.startReservation.tryReserve {
+      RecordingController.status().state to RecordingController.isStarting()
+    }
     if (refusal != null) {
       invoke.reject(refusal)
       return
     }
-    RecordingController.resetError()
-    if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para grabar")) return
-    val file = newOutputFile()
-    val intent = Intent(activity, RecordingService::class.java)
-      .setAction(RecordingService.ACTION_START)
-      .putExtra(RecordingService.EXTRA_OUTPUT_PATH, file.absolutePath)
-      .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, pendingInput)
+    var sent = false
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        activity.startForegroundService(intent)
-      } else {
-        activity.startService(intent)
+      RecordingController.resetError()
+      if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para grabar")) return
+      val file = newOutputFile()
+      val intent = Intent(activity, RecordingService::class.java)
+        .setAction(RecordingService.ACTION_START)
+        .putExtra(RecordingService.EXTRA_OUTPUT_PATH, file.absolutePath)
+        .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, pendingInput)
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          activity.startForegroundService(intent)
+        } else {
+          activity.startService(intent)
+        }
+      } catch (e: Exception) {
+        Logger.error("startForegroundService failed: ${e.message}")
+        invoke.reject("No se pudo iniciar la grabación")
+        return
       }
-    } catch (e: Exception) {
-      Logger.error("startForegroundService failed: ${e.message}")
-      invoke.reject("No se pudo iniciar la grabación")
-      return
+      sent = true
+      // Resolve optimistically: the service reports STATE_RECORDING or
+      // STATE_ERROR through getStatus, which the UI polls. Never block this
+      // thread waiting: on some devices it is the main thread, and sleeping
+      // here delays onStartCommand past the foreground-service timeout (the
+      // system kills the app) or past any deadline (an orphan recorder keeps
+      // running behind a rejection).
+      val ret = JSObject()
+      ret.put("path", file.absolutePath)
+      invoke.resolve(ret)
+    } finally {
+      if (!sent) RecordingController.startReservation.release()
     }
-    // Resolve optimistically: the service reports STATE_RECORDING or
-    // STATE_ERROR through getStatus, which the UI polls. Never block this
-    // thread waiting: on some devices it is the main thread, and sleeping
-    // here delays onStartCommand past the foreground-service timeout (the
-    // system kills the app) or past any deadline (an orphan recorder keeps
-    // running behind a rejection).
-    val ret = JSObject()
-    ret.put("path", file.absolutePath)
-    invoke.resolve(ret)
   }
 
   @Command
@@ -508,61 +513,65 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("Falta la ruta de la grabación")
         return
       }
-      val live = RecordingController.status()
-      // T13 S5c: refuse BEFORE any segment file or start intent. While the
-      // 3–5 s BT wait is in flight the controller is idle with btStarting
-      // set: without this gate the resume would create a segment, send a
-      // start intent that start() ignores (null = success), and resolve
-      // success with no audio ever appended. Pure decision in ScoWait.
-      val starting = RecordingController.isStarting()
-      if (!ScoWait.canBeginResume(starting, live.state)) {
-        if (starting) {
-          invoke.reject(ScoWait.RESUME_BT_CONNECTING_ES)
-        } else {
-          invoke.reject("Ya hay una grabación activa")
-        }
+      // L20 R3-002: reserve the resume in one synchronized step instead of
+      // the two loose reads (T13 S5c refused BEFORE any segment file or
+      // start intent; the reservation extends that gate across the intent
+      // queue, released by the service after start()). The messages stay
+      // the same: BT wait refuses with RESUME_BT_CONNECTING_ES, a live
+      // recorder with ACTIVE_START_ES. Pure decision in ScoWait.
+      val refusal = RecordingController.startReservation.tryReserve {
+        RecordingController.status().state to RecordingController.isStarting()
+      }
+      if (refusal != null) {
+        invoke.reject(refusal)
         return
       }
-      if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para continuar la grabación")) return
-      val original = resolveInRecordings(arg)
-      if (original == null || !original.exists()) {
-        invoke.reject("No se encontró la grabación")
-        return
-      }
-      // Re-scan at the join: the file on disk wins over any sidecar.
-      val session = recoverOne(original.absolutePath)
-      if (session == null) {
-        invoke.reject("No se puede continuar esa grabación")
-        return
-      }
-      val segment = File(recordingsDir(), original.nameWithoutExtension + ".segment.aac")
+      var sent = false
       try {
-        if (segment.exists()) segment.delete()
-      } catch (_: Exception) {
-      }
-      RecordingController.resetError()
-      SessionStore.write(session.copy(resumeSegment = segment.absolutePath))
-      val intent = Intent(activity, RecordingService::class.java)
-        .setAction(RecordingService.ACTION_START)
-        .putExtra(RecordingService.EXTRA_OUTPUT_PATH, segment.absolutePath)
-        .putExtra(RecordingService.EXTRA_RESUME_ORIGINAL, original.absolutePath)
-        .putExtra(RecordingService.EXTRA_RESUME_JOIN_MS, session.durationMs)
-        .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, resumeInput)
-      try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          activity.startForegroundService(intent)
-        } else {
-          activity.startService(intent)
+        if (rejectWhenNoRoom(invoke, "No hay espacio suficiente para continuar la grabación")) return
+        val original = resolveInRecordings(arg)
+        if (original == null || !original.exists()) {
+          invoke.reject("No se encontró la grabación")
+          return
         }
-      } catch (e: Exception) {
-        Logger.error("resumeInterrupted failed: ${e.message}")
-        SessionStore.write(session.copy(resumeSegment = null))
-        invoke.reject("No se pudo continuar la grabación")
-        return
+        // Re-scan at the join: the file on disk wins over any sidecar.
+        val session = recoverOne(original.absolutePath)
+        if (session == null) {
+          invoke.reject("No se puede continuar esa grabación")
+          return
+        }
+        val segment = File(recordingsDir(), original.nameWithoutExtension + ".segment.aac")
+        try {
+          if (segment.exists()) segment.delete()
+        } catch (_: Exception) {
+        }
+        RecordingController.resetError()
+        SessionStore.write(session.copy(resumeSegment = segment.absolutePath))
+        val intent = Intent(activity, RecordingService::class.java)
+          .setAction(RecordingService.ACTION_START)
+          .putExtra(RecordingService.EXTRA_OUTPUT_PATH, segment.absolutePath)
+          .putExtra(RecordingService.EXTRA_RESUME_ORIGINAL, original.absolutePath)
+          .putExtra(RecordingService.EXTRA_RESUME_JOIN_MS, session.durationMs)
+          .putExtra(RecordingService.EXTRA_INPUT_DEVICE_ID, resumeInput)
+        try {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activity.startForegroundService(intent)
+          } else {
+            activity.startService(intent)
+          }
+        } catch (e: Exception) {
+          Logger.error("resumeInterrupted failed: ${e.message}")
+          SessionStore.write(session.copy(resumeSegment = null))
+          invoke.reject("No se pudo continuar la grabación")
+          return
+        }
+        sent = true
+        val ret = JSObject()
+        ret.put("path", original.absolutePath)
+        invoke.resolve(ret)
+      } finally {
+        if (!sent) RecordingController.startReservation.release()
       }
-      val ret = JSObject()
-      ret.put("path", original.absolutePath)
-      invoke.resolve(ret)
     } catch (e: Exception) {
       Logger.error("resumeInterrupted failed: ${e.message}")
       invoke.reject("No se pudo continuar la grabación")
