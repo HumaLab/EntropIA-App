@@ -34,8 +34,12 @@ class UvDocDewarper(
   val modelSha256: String
 ) {
 
-  /** Rectified pixels (ARGB, row-major) at the capped warp size. */
-  data class Dewarped(val pixels: IntArray, val w: Int, val h: Int)
+  /**
+   * Rectified pixels (ARGB, row-major) at the capped warp size.
+   * [inferMs] times the `OnnxEngine.infer` call only (T36 S8: the
+   * legacy-weights flatten logs it like the grid path does).
+   */
+  data class Dewarped(val pixels: IntArray, val w: Int, val h: Int, val inferMs: Long)
 
   /**
    * Dewarps one page warp ([argb]/[w]/[h], e.g. the current derived
@@ -48,6 +52,9 @@ class UvDocDewarper(
       if (cw <= 0 || ch <= 0) return null
       val scaled = if (cw == w && ch == h) argb.copyOf(w * h) else downscaleBilinear(argb, w, h, cw, ch)
       val input = uvdocPre(scaled, cw, ch)
+      // T36 S8: time the inference itself (like `inferGrid`), so the
+      // legacy-weights flatten logs a real inference ms.
+      val t0 = System.nanoTime()
       when (
         val out = OnnxEngine.infer(
           modelId = modelId,
@@ -61,7 +68,7 @@ class UvDocDewarper(
         is OnnxEngine.Outcome.Ok -> {
           val tensor = out.value.firstOrNull() ?: return null
           if (tensor.data.size != 3 * cw * ch) return null
-          Dewarped(uvdocPost(tensor.data, cw, ch), cw, ch)
+          Dewarped(uvdocPost(tensor.data, cw, ch), cw, ch, (System.nanoTime() - t0) / 1_000_000)
         }
       }
     } catch (_: Throwable) {

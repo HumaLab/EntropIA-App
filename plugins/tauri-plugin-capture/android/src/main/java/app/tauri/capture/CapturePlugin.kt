@@ -1262,8 +1262,9 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
    * capped dewarp like before. The derived bitmap is decoded at the
    * A7 working resolution, dewarped, and re-encoded at [quality] over
    * the same file through a temp file + atomic rename (JD-A-008: a
-   * failed encode never touches the geometric fallback). Logs `EntropiaDewarp ms=<total> infer=<ms> w=<w>
-   * h=<h>` (release-visible INFO, no paths). Returns the flattened
+   * failed encode never touches the geometric fallback). Logs one
+   * `EntropiaDewarp` timing line per run via [dewarpLogLine]
+   * (release-visible INFO, no paths). Returns the flattened
    * size plus the provenance, or null on any failure.
    */
   private data class FlattenedDerived(
@@ -1292,10 +1293,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         // JD-A-008: the geometric fallback is only replaced by a
         // complete JPEG (temp file + atomic rename).
         if (!encodeReplacing(dest, flat7.pixels, flat7.w, flat7.h, q)) return null
-        Log.i(
-          DEWARP_TAG,
-          "ms=${(System.nanoTime() - t0) / 1_000_000} infer=${flat7.inferMs} w=${flat7.w} h=${flat7.h}"
-        )
+        Log.i(DEWARP_TAG, dewarpLogLine((System.nanoTime() - t0) / 1_000_000, flat7.inferMs, flat7.w, flat7.h))
         FlattenedDerived(
           flat7.w, flat7.h,
           dewarper.modelId, dewarper.modelVersion, dewarper.modelSha256,
@@ -1304,10 +1302,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       } else {
         val dewarped = dewarper.dewarp(decoded.pixels, decoded.w, decoded.h) ?: return null
         if (!encodeReplacing(dest, dewarped.pixels, dewarped.w, dewarped.h, q)) return null
-        Log.i(
-          DEWARP_TAG,
-          "ms=${(System.nanoTime() - t0) / 1_000_000} infer=- w=${dewarped.w} h=${dewarped.h}"
-        )
+        Log.i(DEWARP_TAG, dewarpLogLine((System.nanoTime() - t0) / 1_000_000, dewarped.inferMs, dewarped.w, dewarped.h))
         FlattenedDerived(
           dewarped.w, dewarped.h,
           dewarper.modelId, dewarper.modelVersion, dewarper.modelSha256,
@@ -2891,6 +2886,15 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
      * (`EntropiaDewarp ms=<total> infer=<ms> w=<w> h=<h>`, no paths).
      */
     const val DEWARP_TAG = "EntropiaDewarp"
+
+    /**
+     * T36 S8: one logcat line per UVDoc flatten run (total ms plus
+     * inference ms, same `Entropia*` tag convention as the other
+     * models). Pure and JVM-tested: both `flattenDerived` branches
+     * (grid and legacy weights) share it.
+     */
+    fun dewarpLogLine(totalMs: Long, inferMs: Long, w: Int, h: Int): String =
+      "ms=$totalMs infer=$inferMs w=$w h=$h"
 
     /**
      * R2-009/R2-010 user-facing model errors: single source for the
