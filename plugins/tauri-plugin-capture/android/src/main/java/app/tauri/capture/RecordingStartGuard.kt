@@ -108,9 +108,10 @@ class StartReservation {
  * wiring protocol both `doStartRecording` and `doResumeInterrupted` share:
  * reserve with the joint snapshot, run the pre-intent work while holding
  * the reservation, and release unless the intent was handed to the system
- * (the service releases after `start()` fixed the state). A regression
- * reverting either call site to loose reads, or dropping the release,
- * must fail `StartGateTest` instead of shipping silently.
+ * (the service releases after `start()` fixed the state). `StartGateTest`
+ * pins this protocol (refusals, release on failure, held on hand-off); it
+ * cannot see the plugin call sites, which need an Android Activity, so a
+ * call site that stops using the gate is caught only by review and E2E.
  *
  * `body` returns true only once the start intent was handed to the system;
  * every earlier return (room check, missing original, recover failure,
