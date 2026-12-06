@@ -1699,8 +1699,36 @@ fn edit_state_sweep_never_touches_other_batches() {
 
 // R7c R3-006: rows commit first, files unlink after; an unlink failure
 // must never fail the reset nor leave rows pointing at missing files.
+//
+// R7c R3-002: the read-only-dir injection below only makes the unlink
+// fail for unprivileged uids — root (or CAP_DAC_OVERRIDE) sails through
+// permission bits, so as root the leftover would be unlinked and the
+// assertion would fail for the wrong reason. Probe that privilege
+// directly (no new dependencies): if a file can be created inside a
+// 0o555 dir, the injection cannot inject, and the caller must skip
+// loudly — never a silent pass.
+fn unlink_in_readonly_dir_succeeds() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = std::env::temp_dir().join(format!(
+        "entropia-unlink-probe-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&probe).unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let succeeds = std::fs::write(probe.join("p"), b"p").is_ok();
+    let _ = std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755));
+    let _ = std::fs::remove_dir_all(&probe);
+    succeeds
+}
+
 #[test]
 fn remove_page_edited_survives_unlink_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    if unlink_in_readonly_dir_succeeds() {
+        eprintln!("SKIP remove_page_edited_survives_unlink_failures: unlinking in a 0o555 dir succeeds here (root/CAP_DAC_OVERRIDE), so the read-only-dir injection cannot fail; nothing to assert");
+        return;
+    }
     let f = Fixture::new();
     let batch = f.batch("caja 12");
     let doc = f.doc(&batch);
@@ -1709,15 +1737,13 @@ fn remove_page_edited_survives_unlink_failures() {
     f.store.add_edited(&page.page_id, &ed, Some("bw".to_string())).unwrap();
     f.store.set_edit_state(&page.page_id, r#"{"quarterTurns":1}"#).unwrap();
     let rev = f.store.get_item(&doc).unwrap().revision;
-    // R12: a read-only files dir no longer injects the unlink failure —
-    // root bypasses permission bits (CAP_DAC_OVERRIDE), so the old
-    // `0o555` setup passes the unlink and the test fails as root.
-    // Instead the edited file becomes a directory: `remove_file` can
-    // never take it (and the `is_file` guard skips it), on any uid, so
-    // the reset must still commit its rows and leave the leftover.
-    std::fs::remove_file(&ed).unwrap();
-    std::fs::create_dir(&ed).unwrap();
+    // Read-only files dir: the production `remove_file` call itself
+    // fails, while `is_file` still sees the edited file — so the
+    // unlink-error branch (`eprintln!` + ignore) is the one driven.
+    // The rows must still commit and the leftover must remain.
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let result = f.store.remove_page_edited(&page.page_id);
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(result.unwrap());
     let files = f.store.get_item(&doc).unwrap().pages.into_iter()
         .find(|p| p.page_id == page.page_id).unwrap().files;
@@ -1731,6 +1757,11 @@ fn remove_page_edited_survives_unlink_failures() {
 
 #[test]
 fn remove_photo_edited_survives_unlink_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    if unlink_in_readonly_dir_succeeds() {
+        eprintln!("SKIP remove_photo_edited_survives_unlink_failures: unlinking in a 0o555 dir succeeds here (root/CAP_DAC_OVERRIDE), so the read-only-dir injection cannot fail; nothing to assert");
+        return;
+    }
     let f = Fixture::new();
     let batch = f.batch("caja 12");
     let photo_id = f.store.create_item(
@@ -1743,12 +1774,12 @@ fn remove_photo_edited_survives_unlink_failures() {
     f.store.register_file(&photo_id, None, "edited", &ed, None).unwrap();
     f.store.set_edit_state(&photo_id, r#"{"quarterTurns":2}"#).unwrap();
     let rev = f.store.get_item(&photo_id).unwrap().revision;
-    // R12: same root-proof injection as the page reset above: the
-    // edited path becomes a directory, so no permission trick decides
-    // whether the leftover survives — the rows must commit anyway.
-    std::fs::remove_file(&ed).unwrap();
-    std::fs::create_dir(&ed).unwrap();
+    // Read-only files dir: the production `remove_file` call itself
+    // fails, while `is_file` still sees the edited file — so the
+    // unlink-error branch (`eprintln!` + ignore) is the one driven.
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let result = f.store.remove_photo_edited(&photo_id);
+    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(result.unwrap());
     let files = f.store.get_item(&photo_id).unwrap().files;
     assert_eq!(files.len(), 1);
