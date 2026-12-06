@@ -102,3 +102,44 @@ class StartReservation {
     held = false
   }
 }
+
+/**
+ * T16 S5c start gate (JVM-testable, no Android imports). Owns the plugin
+ * wiring protocol both `doStartRecording` and `doResumeInterrupted` share:
+ * reserve with the joint snapshot, run the pre-intent work while holding
+ * the reservation, and release unless the intent was handed to the system
+ * (the service releases after `start()` fixed the state). A regression
+ * reverting either call site to loose reads, or dropping the release,
+ * must fail `StartGateTest` instead of shipping silently.
+ *
+ * `body` returns true only once the start intent was handed to the system;
+ * every earlier return (room check, missing original, recover failure,
+ * intent exception) rejects inside `body` and returns false so the gate
+ * releases. A throwing `body` releases and rethrows for the caller's
+ * catch to report. `body` must return true right after the hand-off,
+ * with nothing that can throw in between: answering the caller
+ * (`invoke.resolve`) happens after `run` returns, so a failing answer
+ * can never free the reservation while the intent is still queued.
+ * The snapshot is read only inside the reservation lock
+ * via [StartReservation.tryReserve].
+ */
+object StartGate {
+  fun run(
+    reservation: StartReservation,
+    snapshot: () -> StartSnapshot,
+    reject: (String) -> Unit,
+    body: () -> Boolean
+  ) {
+    val refusal = reservation.tryReserve(snapshot)
+    if (refusal != null) {
+      reject(refusal)
+      return
+    }
+    var sent = false
+    try {
+      sent = body()
+    } finally {
+      if (!sent) reservation.release()
+    }
+  }
+}
