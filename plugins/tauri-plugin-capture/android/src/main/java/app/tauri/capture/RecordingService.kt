@@ -594,9 +594,10 @@ internal object RecordingController {
   ): String? {
     // T15 S6: a claimed stop owns the finalize; starting now would race
     // the truncation of the previous file, so refuse fast instead of
-    // interleaving.
+    // interleaving. T15 S5c: single source in RecordingStartGuard, also
+    // used by the plugin guard before reserving (last-line defense here).
     if (tickScheduler.isStopping()) {
-      return "Se está cerrando la grabación; probá de nuevo en unos segundos"
+      return RecordingStartGuard.STOPPING_ES
     }
     if (state == STATE_RECORDING || state == STATE_PAUSED || btStarting) {
       // T13 S5c: a resume ignored during the BT wait must never look like
@@ -1955,9 +1956,13 @@ internal object RecordingController {
    * monitor, for [StartReservation.tryReserve]. The BT wait clears
    * `btStarting` and sets the final state in one monitor block, so two
    * separate reads could see `idle` and then `false` while recording.
+   *
+   * T15 S5c: also reads the finalizing-stop flag (`tickScheduler` is an
+   * `AtomicBoolean`, so no lock-order inversion: the monitor never waits
+   * on the scheduler, it only reads the atomic).
    */
   @Synchronized
-  fun startSnapshot(): Pair<String, Boolean> = state to btStarting
+  fun startSnapshot(): StartSnapshot = StartSnapshot(state, btStarting, tickScheduler.isStopping())
 
   /** True on the main thread: a BT wait must never block it (B2). */
   private fun isMainThread(): Boolean {

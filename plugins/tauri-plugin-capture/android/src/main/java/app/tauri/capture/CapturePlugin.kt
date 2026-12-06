@@ -84,10 +84,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     try {
       // T32 S6 (JD-A-004): never hand a live or pending recording's path
       // to a new caller (it may be another interview); refuse instead.
-      val refusal = RecordingStartGuard.refuseStart(
-        RecordingController.status().state,
-        RecordingController.isStarting()
-      )
+      // T15 S5c: single joint read (state + BT wait + finalizing stop)
+      // so a start during the close is refused here too, not only at the
+      // reservation in doStartRecording.
+      val refusal = RecordingStartGuard.refuseStart(RecordingController.startSnapshot())
       if (refusal != null) {
         invoke.reject(refusal)
         return

@@ -217,7 +217,7 @@ const KOTLIN_LITERAL_PATTERNS = [
   /\bfail\("([^"$]+)"/g,
   /EditFailure\("([^"]+)"/g,
   /error\s*=\s*"([^"]+)"/g,
-  /const val (?:MODEL_ERR_\w+|DEWARP_ERR_\w+|OPEN_URL_ERR_\w+|RESUME_BT_CONNECTING_ES)\s*=\s*"([^"]+)"/g,
+  /const val (?:MODEL_ERR_\w+|DEWARP_ERR_\w+|OPEN_URL_ERR_\w+|RESUME_BT_CONNECTING_ES|STOPPING_ES)\s*=\s*"([^"]+)"/g,
   /emptyMessage\s*=\s*"([^"]+)"/g,
 ];
 

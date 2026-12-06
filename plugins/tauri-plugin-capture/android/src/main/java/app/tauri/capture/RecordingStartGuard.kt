@@ -1,6 +1,18 @@
 package app.tauri.capture
 
 /**
+ * T15 S5c snapshot for the start decision: `state` and the BT-wait flag
+ * plus whether a stop still finalizes the previous file. Read together
+ * under the controller monitor (see `RecordingController.startSnapshot`)
+ * so the plugin never reserves while `start()` would reject.
+ */
+data class StartSnapshot(
+  val state: String,
+  val isStarting: Boolean,
+  val isStopping: Boolean
+)
+
+/**
  * T32 S6 start guard (JVM-testable, no Android imports).
  *
  * A finished recording must be adopted ONLY by the interview that started
@@ -21,16 +33,29 @@ object RecordingStartGuard {
   const val ACTIVE_START_ES = "Ya hay una grabación activa"
 
   /**
+   * T15 S5c exact Spanish rejection while a stop still finalizes.
+   * Single source for the plugin guard and `RecordingController.start()`
+   * (also mapped in `errors.ts`).
+   */
+  const val STOPPING_ES = "Se está cerrando la grabación; probá de nuevo en unos segundos"
+
+  /**
    * Spanish rejection when a start must not proceed, null when it may.
    * A live recorder refuses with [ACTIVE_START_ES]; an in-flight BT wait
-   * refuses with [ScoWait.RESUME_BT_CONNECTING_ES] (also mapped). `error`
-   * and `idle` with no wait may proceed, like `start()`.
+   * refuses with [ScoWait.RESUME_BT_CONNECTING_ES] (also mapped); a
+   * finalizing stop refuses with [STOPPING_ES]. `error` and `idle` with
+   * no wait and no finalizing stop may proceed, like `start()`.
    */
-  fun refuseStart(state: String, isStarting: Boolean): String? = when {
+  fun refuseStart(state: String, isStarting: Boolean, isStopping: Boolean): String? = when {
     state == "recording" || state == "paused" -> ACTIVE_START_ES
     isStarting -> ScoWait.RESUME_BT_CONNECTING_ES
+    isStopping -> STOPPING_ES
     else -> null
   }
+
+  /** Snapshot overload for [StartReservation.tryReserve] callers. */
+  fun refuseStart(snapshot: StartSnapshot): String? =
+    refuseStart(snapshot.state, snapshot.isStarting, snapshot.isStopping)
 }
 
 /**
@@ -42,26 +67,31 @@ object RecordingStartGuard {
  * takes the reservation only when [RecordingStartGuard.refuseStart] allows
  * the start, and the service [releases][release] it after `start()` fixed
  * the state. Pure JVM, no Android imports.
+ *
+ * T15 S5c: the snapshot also carries the finalizing-stop flag, so a start
+ * arriving while `start()` would reject with [RecordingStartGuard.STOPPING_ES]
+ * is refused before reserving and before any intent is queued.
  */
 class StartReservation {
   private var held = false
 
   /**
    * Reserves the start in one synchronized step: null when taken, the
-   * existing [RecordingStartGuard] rejection otherwise (live recorder or
-   * in-flight BT wait). A refusal never takes the reservation; an already
-   * held reservation refuses with [RecordingStartGuard.ACTIVE_START_ES].
+   * existing [RecordingStartGuard] rejection otherwise (live recorder,
+   * in-flight BT wait, or finalizing stop). A refusal never takes the
+   * reservation; an already held reservation refuses with
+   * [RecordingStartGuard.ACTIVE_START_ES].
    *
-   * [snapshot] returns the recorder's `state` and whether a BT wait is in
-   * flight. It is read under this lock, only once no reservation is held,
-   * so it always sees what the previous holder's `start()` fixed before
-   * the service released (never a stale pre-lock read).
+   * [snapshot] returns the recorder's [StartSnapshot]. It is read under
+   * this lock, only once no reservation is held, so it always sees what
+   * the previous holder's `start()` fixed before the service released
+   * (never a stale pre-lock read).
    */
   @Synchronized
-  fun tryReserve(snapshot: () -> Pair<String, Boolean>): String? {
+  fun tryReserve(snapshot: () -> StartSnapshot): String? {
     if (held) return RecordingStartGuard.ACTIVE_START_ES
-    val (state, isStarting) = snapshot()
-    RecordingStartGuard.refuseStart(state, isStarting)?.let { return it }
+    val snap = snapshot()
+    RecordingStartGuard.refuseStart(snap)?.let { return it }
     held = true
     return null
   }
