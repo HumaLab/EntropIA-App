@@ -6,6 +6,7 @@ import {
   normalizeFicha,
   parseProvisionalFields,
   parseSubjects,
+  resolveClearProvisional,
   validateFicha,
 } from "./ficha";
 
@@ -84,6 +85,52 @@ describe("provisional fields (R6 S6c)", () => {
     expect(
       editedProvisionalFields(initial, { ...initial, title: "Otra" }, ["date"]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveClearProvisional (R6 S6c Confirmar wiring)", () => {
+  const initial = {
+    title: "Carta",
+    date: "2026-11-24 17:05",
+    coverage: "Montevideo",
+  };
+
+  it("sends a confirmed field even when its value never changed", () => {
+    // «Confirmar» keeps the value: nothing is edited, yet the mark
+    // must clear. Dropping `confirmed` from the union regresses this.
+    expect(
+      resolveClearProvisional(initial, { ...initial }, ["date", "coverage"], ["date"]),
+    ).toEqual(["date"]);
+  });
+
+  it("unions edited and confirmed fields, edited first, without duplicates", () => {
+    const current = { ...initial, date: "1923?", coverage: "Montevideo" };
+    expect(
+      resolveClearProvisional(initial, current, ["date", "coverage"], [
+        "coverage",
+        "date",
+      ]),
+    ).toEqual(["date", "coverage"]);
+  });
+
+  it("keeps a whitespace-only touch marked unless confirmed", () => {
+    const touched = { ...initial, date: "  2026-11-24 17:05  " };
+    expect(resolveClearProvisional(initial, touched, ["date", "coverage"], [])).toEqual([]);
+    expect(
+      resolveClearProvisional(initial, touched, ["date", "coverage"], ["coverage"]),
+    ).toEqual(["coverage"]);
+  });
+
+  it("sends nothing when nothing changed and nothing was confirmed", () => {
+    expect(resolveClearProvisional(initial, { ...initial }, ["date"], [])).toEqual([]);
+    expect(resolveClearProvisional(initial, { ...initial }, [], [])).toEqual([]);
+  });
+
+  it("an edited field needs no explicit confirm", () => {
+    const current = { ...initial, coverage: "Canelones" };
+    expect(
+      resolveClearProvisional(initial, current, ["date", "coverage"], []),
+    ).toEqual(["coverage"]);
   });
 });
 

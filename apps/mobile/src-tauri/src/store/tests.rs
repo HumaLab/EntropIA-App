@@ -1594,11 +1594,113 @@ fn delete_batch_purges_edit_states_of_its_tombstones() {
     assert_eq!(f.store.get_edit_state(&doc).unwrap(), None);
 }
 
+// R12 R7c R3-003: sweeping one batch's edit_state rows must not touch
+// another batch's rows — for page, item and batch deletes alike. Every
+// row below belongs to a live page/item, so the batch purge's dangling
+// sweep has no excuse to take them either.
+#[test]
+fn edit_state_sweep_never_touches_other_batches() {
+    let f = Fixture::new();
+    let batch_a = f.batch("caja A");
+    let batch_b = f.batch("caja B");
+    let doc_a = f.doc(&batch_a);
+    let page_a = f
+        .store
+        .add_page(&doc_a, &f.capture("a.jpg", &[1]))
+        .unwrap();
+    // Documents keep at least one page: a second one survives the delete.
+    let page_a2 = f
+        .store
+        .add_page(&doc_a, &f.capture("a2.jpg", &[7]))
+        .unwrap();
+    let doc_b = f.doc(&batch_b);
+    let page_b = f
+        .store
+        .add_page(&doc_b, &f.capture("b.jpg", &[2]))
+        .unwrap();
+    let photo_b = f
+        .store
+        .create_item(
+            &batch_b,
+            "photo",
+            "2026-11-23T12:00:00-03:00",
+            r#"{"title":"Mesa de trabajo"}"#,
+            None,
+            None,
+        )
+        .unwrap()
+        .id;
+    let orig_b = f.capture("foto-b.jpg", &[3]);
+    f.store
+        .register_file(&photo_b, None, "original", &orig_b, None)
+        .unwrap();
+    f.store
+        .set_edit_state(&page_a.page_id, r#"{"quarterTurns":1}"#)
+        .unwrap();
+    f.store
+        .set_edit_state(&page_a2.page_id, r#"{"quarterTurns":1}"#)
+        .unwrap();
+    f.store.set_edit_state(&doc_a, r#"{"quarterTurns":1}"#).unwrap();
+    f.store
+        .set_edit_state(&page_b.page_id, r#"{"quarterTurns":2}"#)
+        .unwrap();
+    f.store.set_edit_state(&doc_b, r#"{"quarterTurns":2}"#).unwrap();
+    f.store
+        .set_edit_state(&photo_b, r#"{"quarterTurns":3}"#)
+        .unwrap();
+    let batch_b_rows = || {
+        [
+            f.store.get_edit_state(&page_b.page_id).unwrap(),
+            f.store.get_edit_state(&doc_b).unwrap(),
+            f.store.get_edit_state(&photo_b).unwrap(),
+        ]
+    };
+    // Deleting a page in A drops only that page's row.
+    f.store.delete_page(&page_a.page_id).unwrap();
+    assert_eq!(f.store.get_edit_state(&page_a.page_id).unwrap(), None);
+    assert_eq!(
+        f.store.get_edit_state(&page_a2.page_id).unwrap().as_deref(),
+        Some(r#"{"quarterTurns":1}"#)
+    );
+    assert_eq!(
+        f.store.get_edit_state(&doc_a).unwrap().as_deref(),
+        Some(r#"{"quarterTurns":1}"#)
+    );
+    assert_eq!(
+        batch_b_rows(),
+        [
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":3}"#.to_string()),
+        ]
+    );
+    // Deleting A's item drops A's rows, keeps B's.
+    f.store.delete_item(&doc_a).unwrap();
+    assert_eq!(f.store.get_edit_state(&doc_a).unwrap(), None);
+    assert_eq!(
+        batch_b_rows(),
+        [
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":3}"#.to_string()),
+        ]
+    );
+    // Deleting the emptied batch A purges its tombstones, keeps B's rows.
+    f.store.delete_batch(&batch_a).unwrap();
+    assert_eq!(
+        batch_b_rows(),
+        [
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":2}"#.to_string()),
+            Some(r#"{"quarterTurns":3}"#.to_string()),
+        ]
+    );
+}
+
 // R7c R3-006: rows commit first, files unlink after; an unlink failure
 // must never fail the reset nor leave rows pointing at missing files.
 #[test]
 fn remove_page_edited_survives_unlink_failures() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let batch = f.batch("caja 12");
     let doc = f.doc(&batch);
@@ -1607,10 +1709,15 @@ fn remove_page_edited_survives_unlink_failures() {
     f.store.add_edited(&page.page_id, &ed, Some("bw".to_string())).unwrap();
     f.store.set_edit_state(&page.page_id, r#"{"quarterTurns":1}"#).unwrap();
     let rev = f.store.get_item(&doc).unwrap().revision;
-    // Read-only files dir: the unlink fails, the rows must still go.
-    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // R12: a read-only files dir no longer injects the unlink failure —
+    // root bypasses permission bits (CAP_DAC_OVERRIDE), so the old
+    // `0o555` setup passes the unlink and the test fails as root.
+    // Instead the edited file becomes a directory: `remove_file` can
+    // never take it (and the `is_file` guard skips it), on any uid, so
+    // the reset must still commit its rows and leave the leftover.
+    std::fs::remove_file(&ed).unwrap();
+    std::fs::create_dir(&ed).unwrap();
     let result = f.store.remove_page_edited(&page.page_id);
-    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(result.unwrap());
     let files = f.store.get_item(&doc).unwrap().pages.into_iter()
         .find(|p| p.page_id == page.page_id).unwrap().files;
@@ -1624,7 +1731,6 @@ fn remove_page_edited_survives_unlink_failures() {
 
 #[test]
 fn remove_photo_edited_survives_unlink_failures() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let batch = f.batch("caja 12");
     let photo_id = f.store.create_item(
@@ -1637,9 +1743,12 @@ fn remove_photo_edited_survives_unlink_failures() {
     f.store.register_file(&photo_id, None, "edited", &ed, None).unwrap();
     f.store.set_edit_state(&photo_id, r#"{"quarterTurns":2}"#).unwrap();
     let rev = f.store.get_item(&photo_id).unwrap().revision;
-    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // R12: same root-proof injection as the page reset above: the
+    // edited path becomes a directory, so no permission trick decides
+    // whether the leftover survives — the rows must commit anyway.
+    std::fs::remove_file(&ed).unwrap();
+    std::fs::create_dir(&ed).unwrap();
     let result = f.store.remove_photo_edited(&photo_id);
-    std::fs::set_permissions(&f.files_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(result.unwrap());
     let files = f.store.get_item(&photo_id).unwrap().files;
     assert_eq!(files.len(), 1);

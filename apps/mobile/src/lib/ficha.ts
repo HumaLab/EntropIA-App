@@ -143,6 +143,23 @@ export function editedProvisionalFields(
   return out;
 }
 
+/**
+ * R6 S6c «Confirmar» wiring: the store clears exactly the edited marked
+ * fields plus the explicitly confirmed ones. Confirming keeps the value,
+ * so the edited set alone would miss it; the union (edited first, then
+ * confirmed, duplicates collapsed) is what `updateFicha` receives as
+ * `clearProvisional`. Kept beside `FichaForm.confirmField` so the tap
+ * wiring is pinned by `ficha.test.ts` without component tooling.
+ */
+export function resolveClearProvisional(
+  initial: FichaInput,
+  current: FichaInput,
+  marked: readonly string[],
+  confirmed: readonly string[],
+): string[] {
+  return [...new Set([...editedProvisionalFields(initial, current, marked), ...confirmed])];
+}
+
 export type FichaError =
   | "titleMissing"
   | "titleTooLong"

@@ -5,9 +5,9 @@
   import {
     FICHA_FIELDS,
     applyFichaDefaults,
-    editedProvisionalFields,
     normalizeFicha,
     parseProvisionalFields,
+    resolveClearProvisional,
     validateFicha,
     type FichaInput,
     type ItemType,
@@ -198,8 +198,7 @@
       // Editing a marked field clears its mark; «Confirmar» without
       // editing stages the field explicitly. The store also clears on
       // value change, so the mark cannot survive a forgotten confirm.
-      const edited = editedProvisionalFields(initialValues(), { ...values }, marked);
-      const clearList = [...new Set([...edited, ...confirmed])];
+      const clearList = resolveClearProvisional(initialValues(), { ...values }, marked, confirmed);
       const detail = await updateFicha(
         item.id,
         JSON.stringify(metadata),
