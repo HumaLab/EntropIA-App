@@ -125,16 +125,27 @@ def main() -> int:
     stay = [(g, c) for g, c in rows
             if c.get("prod_both_orientation_source") in ("neural", "neural-alone")
             and c["prod_both_rotation"] == 0]
+    stay_ok = sum(1 for g, _ in stay if expected(g) == 0)
+    stay_bad = len(stay) - stay_ok
+    if stay:
+        stay_min_prob = f"{min(c['prod_both_neural_probability'] for _, c in stay):.3f}"
+    else:
+        stay_min_prob = "n/a (no confident stay-upright votes)"
     out.append("## Confident stay-upright votes (production path, applied 0)\n")
     out.append(f"{len(stay)} images: the model confidently voted upright (0) and "
-               "nothing moved. All are present-0, so all are correct. "
-               "Min probability: "
-               f"{min(c['prod_both_neural_probability'] for _, c in stay):.3f}.\n")
+               f"nothing moved. {stay_ok} are present-0 (correct); {stay_bad} are "
+               f"present-rotated (incorrect: applied 0 != expected). "
+               f"Min probability: {stay_min_prob}.\n")
     out.append("| id | neural_prob | source |")
     out.append("|---|---|---|")
     for g, c in sorted(stay, key=lambda t: t[0]["id"]):
         out.append(f"| {g['id']} | {c['prod_both_neural_probability']:.3f} | "
                    f"{c.get('prod_both_orientation_source')} |")
+    if not stay:
+        out.append("(none)")
+    elif stay_bad:
+        bad_ids = sorted(g["id"] for g, _ in stay if expected(g) != 0)
+        out.append(f"Incorrect stay-upright votes (present != 0): {', '.join(bad_ids)}.")
     out.append("")
     held = []
     for g, c in rows:
@@ -162,17 +173,27 @@ def main() -> int:
         if v is not None and v != expected(g):
             wrong_votes.append((p, g, c))
     wrong_votes.sort(reverse=True, key=lambda t: t[0])
+    classic_rotated = sum(1 for _, c in rows if c.get("rotation") != 0)
+    applied_wrong = sum(1 for g, c in rows
+                        if c["prod_both_rotation"] != 0
+                        and c["prod_both_rotation"] != expected(g))
+    if wrong_votes:
+        max_wrong_prob = f"{wrong_votes[0][0]:.3f}"
+    else:
+        max_wrong_prob = "n/a (no wrong model votes)"
     out.append("## Raw wrong model votes vs applied rotations (production path)\n")
     out.append(f"The model voted a wrong correction on {len(wrong_votes)} images, "
-               "but NONE was applied: wrong votes need the classic vote to agree "
-               "(it always abstained here: classic rotated 0/160) or reach the "
-               "0.85 alone-gate. Max wrong-vote probability: "
-               f"{wrong_votes[0][0]:.3f}.\n")
+               f"of which {applied_wrong} were applied as wrong rotations "
+               f"(classic rotated {classic_rotated}/{len(rows)}; wrong votes need "
+               "the classic vote to agree or reach the 0.85 alone-gate). "
+               f"Max wrong-vote probability: {max_wrong_prob}.\n")
     out.append("| id | present | vote | prob | expected |")
     out.append("|---|---|---|---|---|")
     for p, g, c in wrong_votes:
         out.append(f"| {g['id']} | {g['orientation']} | "
                    f"{c.get('prod_both_neural_rotation')} | {p:.3f} | {expected(g)} |")
+    if not wrong_votes:
+        out.append("(none)")
     out.append("")
     out.append("## Wrong rotations detail (production path)\n")
     out.append("| id | present | applied | expected | source | scope | "

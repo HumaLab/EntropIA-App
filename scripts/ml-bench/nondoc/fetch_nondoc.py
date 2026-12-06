@@ -23,7 +23,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) entropia-ml-bench/1.0"
 LICENSE = "Unsplash License"
 LICENSE_URL = "https://unsplash.com/license"
 
-# 56 candidates across people / landscapes / animals / objects / indoor / street.
+# 62 candidates across people / landscapes / animals / objects / indoor / street.
 # Final 40 are picked after the contact-sheet review (see README in this dir).
 CANDIDATE_IDS = [
     0, 10, 12, 15, 16, 26, 28, 29, 30, 42, 60, 64, 65, 96, 102, 106,
@@ -89,6 +89,10 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001
                 print(f"info {pid}: FAILED {type(e).__name__}: {e}")
     rows = []
+    # Rule: any failed download -> non-zero exit, listing the failed IDs
+    # (partial success still fails so a short probe never runs silently
+    # on incomplete data; an empty result fails before touching rows[0]).
+    failed: list[int] = []
     for pid in CANDIDATE_IDS:
         base = f"picsum-{pid}"
         out = ORIG / f"{base}.jpg"
@@ -103,11 +107,13 @@ def main() -> int:
                     data = r.read()
                 if len(data) < 20_000:
                     print(f"download {pid}: suspiciously small ({len(data)} B), skipped")
+                    failed.append(pid)
                     continue
                 out.write_bytes(data)
                 print(f"download {pid}: {len(data)} B -> {out.name} (by {author})")
             except Exception as e:  # noqa: BLE001
                 print(f"download {pid}: FAILED {type(e).__name__}: {e}")
+                failed.append(pid)
                 continue
         else:
             print(f"download {pid}: cached {out.name} (by {author})")
@@ -124,11 +130,18 @@ def main() -> int:
             "notes": "",
         })
         time.sleep(0.2)
+    if not rows:
+        print(f"ERROR: no downloads succeeded ({len(failed)} failed: {failed}); "
+              f"not writing {ROOT / 'sources.csv'}", file=sys.stderr)
+        return 1
     with open(ROOT / "sources.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
     print(f"wrote {ROOT / 'sources.csv'} with {len(rows)} rows")
+    if failed:
+        print(f"ERROR: {len(failed)} download(s) failed: {failed}", file=sys.stderr)
+        return 1
     return 0
 
 
