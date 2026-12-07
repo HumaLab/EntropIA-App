@@ -204,16 +204,22 @@ pub(crate) async fn evaluate_curvature<R: Runtime>(
 
 /// T40 S6/S7: on-demand text recognition over one absolute image path
 /// (the same file the editor reads). No mode gate (D1): only the
-/// installed `ocr` model and the ORT runtime gate it, and the native
+/// installed model and the ORT runtime gate it, and the native
 /// side rejects naming the missing model. Returns the page text (lines
 /// joined with `"\n"` in reading order) with per-line geometry and
 /// the weights provenance.
+///
+/// T50 S4/S6: the optional `model` picks the weights (`"ocr"`
+/// default | `"ocr-fast"`); `None` omits the key so old natives keep
+/// the legacy default. Unknown values are rejected natively with the
+/// `OCR_ERR_FAILED` literal.
 #[command]
 pub(crate) async fn recognize_text<R: Runtime>(
     app: AppHandle<R>,
     path: String,
+    model: Option<String>,
 ) -> Result<RecognizeTextResult> {
-    app.capture().recognize_text(&path).await
+    app.capture().recognize_text(&path, model).await
 }
 
 #[command]

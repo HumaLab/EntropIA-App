@@ -263,6 +263,17 @@ class OcrEngine(
     const val DICT_FILE_NAME = "pp-ocrv6-small-rec-inference.yml"
 
     /**
+     * T50 S4: file roles inside the `ocr-fast` catalog entry (candidate
+     * B of T38: same tiny det weights as `ocr`, the tiny rec net with
+     * its own dictionary — the tiny dict holds 6904 entries vs 18708
+     * for small, parsed from its own yml, never assumed). The det name
+     * is shared on purpose (byte-identical weights); the rec/dict names
+     * differ so the two installs never mix provenances.
+     */
+    const val FAST_REC_FILE_NAME = "pp-ocrv6-tiny-rec.onnx"
+    const val FAST_DICT_FILE_NAME = "pp-ocrv6-tiny-rec-inference.yml"
+
+    /**
      * T47 S4: max lines per rec inference. Desktop T47 measurement on
      * the 3 XFUND parity pages (2 and 4 threads, N in 4/6/8/16): no N
      * beats one-line-per-inference reliably there — the width spread
@@ -280,12 +291,22 @@ class OcrEngine(
 
     /**
      * T47 S4: engine ids that may run with more intra-op threads (see
-     * [OnnxEngine.intraOpThreadsFor]). The base id is the catalog id
-     * ([NeuralSettings.OCR_MODEL_ID]); the det/rec nets run under the
-     * derived ids. Anything else keeps the default 2 threads.
+     * [OnnxEngine.intraOpThreadsFor]). The base ids are the catalog ids
+     * ([NeuralSettings.OCR_MODEL_ID] and [NeuralSettings.OCR_FAST_MODEL_ID]);
+     * the det/rec nets run under the derived ids. Anything else keeps
+     * the default 2 threads.
+     *
+     * T50 S4: both OCR families share the thread budget. The det/rec
+     * sessions stay distinct per model (`ocr-det` vs `ocr-fast-det`)
+     * so the two models never evict each other; see [engineIdFor].
      */
-    fun isOcrEngineId(engineId: String, baseModelId: String = NeuralSettings.OCR_MODEL_ID): Boolean =
-      engineId == baseModelId || engineId == detEngineId(baseModelId) || engineId == recEngineId(baseModelId)
+    fun isOcrEngineId(engineId: String, baseModelId: String = NeuralSettings.OCR_MODEL_ID): Boolean {
+      if (engineId == baseModelId || engineId == detEngineId(baseModelId) || engineId == recEngineId(baseModelId)) {
+        return true
+      }
+      val fast = NeuralSettings.OCR_FAST_MODEL_ID
+      return engineId == fast || engineId == detEngineId(fast) || engineId == recEngineId(fast)
+    }
 
     /**
      * One rec batch: [order] maps batch positions back to the reading
@@ -396,15 +417,34 @@ class OcrEngine(
     fun recEngineId(modelId: String): String = "$modelId-rec"
 
     /**
-     * Engine id for one catalog file: the det/rec net ids for the two
-     * weight files, the bare model id for anything else (the yml dict
-     * never runs; other models have a single net).
+     * Engine id for one catalog file: the det/rec net ids for the
+     * weight files of either OCR model, the bare model id for anything
+     * else (the yml dicts never run; other models have a single net).
+     *
+     * T50 S4: the fast rec weights map to the fast rec session id, so
+     * `ocr-rec` and `ocr-fast-rec` cache independently and neither
+     * evicts the other; the two dict names both map to the bare id.
      */
     fun engineIdFor(modelId: String, fileName: String): String = when (fileName) {
       DET_FILE_NAME -> detEngineId(modelId)
-      REC_FILE_NAME -> recEngineId(modelId)
+      REC_FILE_NAME, FAST_REC_FILE_NAME -> recEngineId(modelId)
       else -> modelId
     }
+
+    /**
+     * T50 S4: rec/dict file names for one OCR model id (`ocr-fast`
+     * uses the tiny rec weights with their own dictionary; every other
+     * id — including `ocr` and unknown ids, which resolve to `ocr`
+     * upstream — uses the small rec pair). Pure, JVM-tested; the only
+     * place that maps model -> file roles, so the command and the tests
+     * share it.
+     */
+    fun recFileNameFor(modelId: String): String =
+      if (modelId == NeuralSettings.OCR_FAST_MODEL_ID) FAST_REC_FILE_NAME else REC_FILE_NAME
+
+    /** T50 S4: dict file name for one OCR model id (see [recFileNameFor]). */
+    fun dictFileNameFor(modelId: String): String =
+      if (modelId == NeuralSettings.OCR_FAST_MODEL_ID) FAST_DICT_FILE_NAME else DICT_FILE_NAME
 
     /**
      * Releases both OCR sessions cached under the derived ids. Every

@@ -295,6 +295,60 @@ object ModelCatalog {
             listOf(SmokeInput("x", longArrayOf(1L, 3L, 48L, 320L)))
         )
       )
+    ),
+    ModelSpec(
+      // T50 S4/S6/S8: fast OCR (candidate B of T38: PP-OCRv6 tiny det +
+      // tiny rec, pinned to the T38 bench revisions, verified 2026-12-07
+      // by downloading into /tmp/ocr-fast-verify: sizes and sha256
+      // byte-identical to `scripts/ml-bench/ocr/fetch_ocr_models.py` +
+      // models.json). Same tiny det weights as `ocr` (same URL, revision
+      // and sha, separate install dir); the rec head needs its own
+      // dictionary: the tiny rec `inference.yml` holds 6904 entries vs
+      // 18708 for the small rec (parsed from each yml, never assumed).
+      // Task id `text-recognition-fast` so the Models screen lists it as
+      // the fast OCR (the TS label lands with the parent).
+      id = "ocr-fast",
+      version = "2ba1506+2612ab3",
+      task = "text-recognition-fast",
+      displayName = "Reconocimiento r\u00e1pido de texto",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      sourceUrl = "https://github.com/PaddlePaddle/PaddleOCR",
+      files = listOf(
+        ModelFile(
+          name = OcrEngine.DET_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx" +
+            "/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+          bytes = 1780590L,
+          sha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+        ),
+        ModelFile(
+          name = OcrEngine.FAST_REC_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx" +
+            "/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.onnx",
+          bytes = 4462639L,
+          sha256 = "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+        ),
+        ModelFile(
+          name = OcrEngine.FAST_DICT_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx" +
+            "/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.yml",
+          bytes = 55571L,
+          sha256 = "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1"
+        )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("x", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("fetch_name_0"),
+        // Same split as `ocr`: the det net rejects tiny heights, so the
+        // tiny rec net smokes at its own 48x320 shape; the yml never runs.
+        perFileInputs = mapOf(
+          OcrEngine.FAST_REC_FILE_NAME to
+            listOf(SmokeInput("x", longArrayOf(1L, 3L, 48L, 320L)))
+        )
+      )
     )
   )
 

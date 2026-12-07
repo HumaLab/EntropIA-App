@@ -3,6 +3,7 @@ package app.tauri.capture.ml
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,6 +79,37 @@ class NeuralSettingsTest {
     assertNotNull(spec)
     assertEquals("text-recognition", spec!!.task)
     assertEquals(ModelTier.INTELLIGENT, spec.tier)
+  }
+
+  @Test
+  fun `fast ocr model id matches the catalog entry`() {
+    // T50 S4/S6: the fast model is a second optional entry (same tiny
+    // det, tiny rec with its own dict), same tier, no mode gate.
+    assertEquals("ocr-fast", NeuralSettings.OCR_FAST_MODEL_ID)
+    val spec = ModelCatalog.byId(NeuralSettings.OCR_FAST_MODEL_ID)
+    assertNotNull(spec)
+    spec!!
+    assertEquals("text-recognition-fast", spec.task)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+    assertEquals("2ba1506+2612ab3", spec.version)
+  }
+
+  @Test
+  fun `resolve ocr model id defaults to ocr and rejects unknown values`() {
+    // T50 S4/S6: missing/blank means the full model; the two catalog
+    // ids pass through; anything else is null (the command rejects
+    // with OCR_ERR_FAILED, never a guess).
+    assertEquals(NeuralSettings.OCR_MODEL_ID, NeuralSettings.resolveOcrModelId(null))
+    assertEquals(NeuralSettings.OCR_MODEL_ID, NeuralSettings.resolveOcrModelId(""))
+    assertEquals(NeuralSettings.OCR_MODEL_ID, NeuralSettings.resolveOcrModelId("   "))
+    assertEquals(NeuralSettings.OCR_MODEL_ID, NeuralSettings.resolveOcrModelId("ocr"))
+    assertEquals(NeuralSettings.OCR_MODEL_ID, NeuralSettings.resolveOcrModelId("  ocr  "))
+    assertEquals(NeuralSettings.OCR_FAST_MODEL_ID, NeuralSettings.resolveOcrModelId("ocr-fast"))
+    assertEquals(NeuralSettings.OCR_FAST_MODEL_ID, NeuralSettings.resolveOcrModelId("  ocr-fast  "))
+    assertNull(NeuralSettings.resolveOcrModelId("fast"))
+    assertNull(NeuralSettings.resolveOcrModelId("OCR"))
+    assertNull(NeuralSettings.resolveOcrModelId("ocr-fast-2"))
+    assertNull(NeuralSettings.resolveOcrModelId("uvdoc"))
   }
 
   @Test

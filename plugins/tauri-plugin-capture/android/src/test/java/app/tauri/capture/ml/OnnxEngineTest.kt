@@ -118,6 +118,11 @@ class OnnxEngineTest {
     assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr"))
     assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-det"))
     assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-rec"))
+    // T50 S4: the fast family joins the same thread budget (same
+    // per-line cost shape, same 4-thread win as the full model).
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-fast"))
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-fast-det"))
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-fast-rec"))
     // Item 2 S4: the thread setting for the existing models is
     // untouched — uvdoc, docquad and orientation behavior stays bit
     // identical to before (same session options as always).

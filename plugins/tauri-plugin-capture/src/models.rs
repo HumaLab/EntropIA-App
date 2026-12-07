@@ -583,6 +583,18 @@ pub struct RecognizeTextResult {
     pub model_sha256: String,
     pub ms: u64,
 }
+/// T50 S4/S6: `recognize_text` payload: the image `path` plus the
+/// optional `model` (`"ocr"` default | `"ocr-fast"`). `None` omits
+/// the key so old natives keep the legacy default; unknown values are
+/// rejected natively with the `OCR_ERR_FAILED` literal, never guessed.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn recognize_text_payload(path: &str, model: Option<String>) -> serde_json::Value {
+    let mut payload = serde_json::json!({ "path": path });
+    if let Some(m) = model.as_deref() {
+        payload["model"] = serde_json::to_value(m).unwrap_or(serde_json::Value::Null);
+    }
+    payload
+}
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
 /// `quad` is null when no page-like quad clears the confidence floor —
@@ -1656,6 +1668,20 @@ mod tests {
         assert_eq!(on["mlFlattenAuto"], true);
         let missing = auto_correct_payload("/p.jpg", None, None, None, None, None, None);
         assert!(missing["mlFlattenAuto"].is_null());
+    }
+
+    #[test]
+    fn recognize_text_payload_carries_model_only_when_set() {
+        // T50 S4/S6: the `model` pick travels only when set (missing
+        // keeps the native `ocr` default); unknown values travel too
+        // and are rejected natively, never guessed here.
+        let default = recognize_text_payload("/p.jpg", None);
+        assert_eq!(default["path"], "/p.jpg");
+        assert!(default.get("model").is_none());
+        let fast = recognize_text_payload("/p.jpg", Some("ocr-fast".to_string()));
+        assert_eq!(fast["model"], "ocr-fast");
+        let full = recognize_text_payload("/p.jpg", Some("ocr".to_string()));
+        assert_eq!(full["model"], "ocr");
     }
 
     #[test]

@@ -154,7 +154,9 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// T40 S6/S7: on-demand text recognition (desktop stub).
-    pub async fn recognize_text(&self, _path: &str) -> Result<RecognizeTextResult> {
+    ///
+    /// T50 S4: the optional `model` mirrors the Android pick.
+    pub async fn recognize_text(&self, _path: &str, _model: Option<String>) -> Result<RecognizeTextResult> {
         Self::unsupported().await
     }
 

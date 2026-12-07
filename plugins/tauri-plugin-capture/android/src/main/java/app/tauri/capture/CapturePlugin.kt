@@ -1512,12 +1512,19 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   // ------------------------------------------------------------------
   // T40 S6/S7: on-demand text recognition over one absolute image path
   // (the same file the editor reads). No mode gate (D1): only the ORT
-  // runtime and the installed `ocr` model gate it. Runs on a background
-  // thread like `edit_photo` (never the plugin thread), releases its
-  // session through the idle-release mechanism, and logs one
-  // `EntropiaOcr` line per run. Rejects exactly
+  // T50 S6/S7: on-demand text recognition over one absolute image path
+  // (the same file the editor reads). No mode gate (D1): only the ORT
+  // runtime and the installed model gate it. The optional `model` arg
+  // picks the weights (`"ocr"` default | `"ocr-fast"`); an unknown
+  // value rejects with OCR_ERR_FAILED, a model that is not installed
+  // with OCR_ERR_NOT_INSTALLED (same literals as today). Runs on a
+  // background thread like `edit_photo` (never the plugin thread),
+  // releases its session through the idle-release mechanism, and logs
+  // one `EntropiaOcr` line per run (with the model id). Rejects exactly
   // `OCR_ERR_NOT_INSTALLED` (model missing or runtime unavailable) and
-  // `OCR_ERR_FAILED` (inference failure or unreadable image).
+  // `OCR_ERR_FAILED` (bad model value, inference failure or unreadable
+  // image). The receipt modelId/modelVersion/modelSha256 reflect the
+  // model that ran (`"<det-sha>+<rec-sha>"`).
   // ------------------------------------------------------------------
 
   @Command
@@ -1528,6 +1535,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       null
     }
     if (arg.isNullOrEmpty()) {
+      invoke.reject(OCR_ERR_FAILED)
+      return
+    }
+    // T50 S4: optional model pick; unknown values reject as failures,
+    // never a guess (pure resolution, JVM-tested).
+    val modelId = try {
+      NeuralSettings.resolveOcrModelId(invoke.getArgs().getString("model", null))
+    } catch (_: Exception) {
+      NeuralSettings.OCR_MODEL_ID
+    }
+    if (modelId == null) {
       invoke.reject(OCR_ERR_FAILED)
       return
     }
@@ -1545,22 +1563,24 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           false
         }
         val spec = try {
-          modelStore.activeSpec(NeuralSettings.OCR_MODEL_ID)
+          modelStore.activeSpec(modelId)
         } catch (_: Exception) {
           null
         }
+        val recName = OcrEngine.recFileNameFor(modelId)
+        val dictName = OcrEngine.dictFileNameFor(modelId)
         val detFile = try {
-          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.DET_FILE_NAME)
+          modelStore.activeFile(modelId, OcrEngine.DET_FILE_NAME)
         } catch (_: Exception) {
           null
         }
         val recFile = try {
-          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.REC_FILE_NAME)
+          modelStore.activeFile(modelId, recName)
         } catch (_: Exception) {
           null
         }
         val vocab = try {
-          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.DICT_FILE_NAME)
+          modelStore.activeFile(modelId, dictName)
             ?.let { OcrEngine.loadVocab(it) }
         } catch (_: Exception) {
           null
@@ -1628,7 +1648,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           scheduleNeuralRelease()
         } catch (_: Exception) {
         }
-        Log.i(OCR_TAG, ocrLogLine(result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height))
+        Log.i(OCR_TAG, ocrLogLine(spec.id, result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height))
         val ret = JSObject()
         ret.put("text", result.text)
         val lines = JSArray()
@@ -2506,6 +2526,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             OcrEngine.releaseSessions(NeuralSettings.OCR_MODEL_ID)
           } catch (_: Exception) {
           }
+          // T50 S4: the fast sessions join the same idle release (the
+          // tiny det/rec nets run under distinct engine ids).
+          try {
+            OcrEngine.releaseSessions(NeuralSettings.OCR_FAST_MODEL_ID)
+          } catch (_: Exception) {
+          }
         },
         neuralIdleMs,
         java.util.concurrent.TimeUnit.MILLISECONDS
@@ -3057,18 +3083,21 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * T40 S6: release-visible INFO tag for the recognition timing
-     * (`EntropiaOcr ms=<total> det=<det> rec=<rec> lines=<n>` +
-     * ` w=<w> h=<h>`, no paths).
+     * (`EntropiaOcr model=<id> ms=<total> det=<det> rec=<rec>` +
+     * ` lines=<n> w=<w> h=<h>`, no paths).
      */
     const val OCR_TAG = "EntropiaOcr"
 
     /**
-     * T40 S6: one logcat line per recognition run (total ms,
-     * detection ms, recognition ms, line count, image size). Pure and
-     * JVM-tested, like the dewarp line.
+     * T40 S6: one logcat line per recognition run (model id, total ms,
+     * detection ms, recognition ms, line count, image size; no paths).
+     * Pure and JVM-tested, like the dewarp line.
+     *
+     * T50 S6: carries the model id that ran (`ocr` | `ocr-fast`), so
+     * the S22 log tells manual (full) and automatic (fast) runs apart.
      */
-    fun ocrLogLine(totalMs: Long, detMs: Long, recMs: Long, lines: Int, w: Int, h: Int): String =
-      "ms=$totalMs det=$detMs rec=$recMs lines=$lines w=$w h=$h"
+    fun ocrLogLine(modelId: String, totalMs: Long, detMs: Long, recMs: Long, lines: Int, w: Int, h: Int): String =
+      "model=$modelId ms=$totalMs det=$detMs rec=$recMs lines=$lines w=$w h=$h"
 
     /** T40 S6/S7 user-facing recognition errors (es, mirrored by the UI). */
     const val OCR_ERR_NOT_INSTALLED = "El modelo de reconocimiento de texto no está instalado"

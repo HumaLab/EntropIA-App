@@ -258,10 +258,14 @@ impl<R: Runtime> Capture<R> {
 
     /// T40 S6/S7: on-demand text recognition over one absolute image
     /// path (the same file the editor reads). No mode gate (D1).
-    pub async fn recognize_text(&self, path: &str) -> Result<RecognizeTextResult> {
+    ///
+    /// T50 S4/S6: the optional `model` picks the weights (`"ocr"`
+    /// default | `"ocr-fast"`); `None` omits the key so old natives
+    /// keep the legacy default.
+    pub async fn recognize_text(&self, path: &str, model: Option<String>) -> Result<RecognizeTextResult> {
         self.invoke(
             "recognizeText",
-            serde_json::json!({ "path": path }),
+            crate::models::recognize_text_payload(path, model),
         )
         .await
     }

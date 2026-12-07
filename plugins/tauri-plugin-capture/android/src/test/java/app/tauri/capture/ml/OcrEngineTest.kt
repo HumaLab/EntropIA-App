@@ -1,6 +1,7 @@
 package app.tauri.capture.ml
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -419,6 +420,54 @@ class OcrEngineTest {
     assertEquals("other", OcrEngine.engineIdFor("other", "weights.onnx"))
   }
 
+  @Test
+  fun `fast engine ids stay distinct from the full model sessions`() {
+    // T50 S4: the two models never evict each other — every session id
+    // is distinct per model (the det weights are byte-identical but
+    // install to separate dirs, so sharing one det id would thrash the
+    // cache on every model switch; see OnnxEngine.loadSessionLocked).
+    assertEquals("ocr-fast-det", OcrEngine.detEngineId("ocr-fast"))
+    assertEquals("ocr-fast-rec", OcrEngine.recEngineId("ocr-fast"))
+    assertEquals("ocr-fast-det", OcrEngine.engineIdFor("ocr-fast", OcrEngine.DET_FILE_NAME))
+    assertEquals("ocr-fast-rec", OcrEngine.engineIdFor("ocr-fast", OcrEngine.FAST_REC_FILE_NAME))
+    assertEquals("ocr-fast", OcrEngine.engineIdFor("ocr-fast", OcrEngine.FAST_DICT_FILE_NAME))
+    // Cross-model: no id collides with the full model family.
+    val full = setOf("ocr", "ocr-det", "ocr-rec")
+    val fast = setOf("ocr-fast", "ocr-fast-det", "ocr-fast-rec")
+    assertTrue(full.intersect(fast).isEmpty())
+    // Both families run with more threads; anything else stays at 2.
+    for (id in full + fast) assertTrue("isOcrEngineId($id)", OcrEngine.isOcrEngineId(id))
+    assertFalse(OcrEngine.isOcrEngineId("uvdoc"))
+    assertFalse(OcrEngine.isOcrEngineId("ocr-fast-rec-extra"))
+  }
+
+  @Test
+  fun `rec and dict file names follow the model id`() {
+    // T50 S4: single place mapping model -> file roles (the command
+    // and the tests share it); unknown ids resolve to `ocr` upstream,
+    // so the default branch keeps the full-model pair.
+    assertEquals(OcrEngine.REC_FILE_NAME, OcrEngine.recFileNameFor("ocr"))
+    assertEquals(OcrEngine.DICT_FILE_NAME, OcrEngine.dictFileNameFor("ocr"))
+    assertEquals(OcrEngine.FAST_REC_FILE_NAME, OcrEngine.recFileNameFor("ocr-fast"))
+    assertEquals(OcrEngine.FAST_DICT_FILE_NAME, OcrEngine.dictFileNameFor("ocr-fast"))
+    assertEquals(OcrEngine.REC_FILE_NAME, OcrEngine.recFileNameFor("something-else"))
+    assertEquals(OcrEngine.DICT_FILE_NAME, OcrEngine.dictFileNameFor(""))
+    assertTrue(OcrEngine.REC_FILE_NAME != OcrEngine.FAST_REC_FILE_NAME)
+    assertTrue(OcrEngine.DICT_FILE_NAME != OcrEngine.FAST_DICT_FILE_NAME)
+  }
+
+  @Test
+  fun `release sessions never throws and covers derived ids`() {
+    // T50 S4: every release site (idle release, version cleanup,
+    // delete) must drop both nets of the model it names — releasing an
+    // id with nothing cached is a harmless no-op, never a throw.
+    OnnxEngine.releaseAll()
+    OcrEngine.releaseSessions("ocr")
+    OcrEngine.releaseSessions("ocr-fast")
+    OcrEngine.releaseSessions("no-such-model")
+    assertEquals(0, OnnxEngine.cachedCount())
+  }
+
   // ---- character_dict loader ----
 
   @Test
@@ -449,6 +498,35 @@ class OcrEngineTest {
     }
     assertNull(OcrEngine.loadVocab(yml))
     assertNull(OcrEngine.loadVocab(File("/nonexistent/dict.yml")))
+  }
+
+  @Test
+  fun `load vocab parses tiny-style multibyte dict entries`() {
+    // T50 S4: the tiny rec dict (6904 entries vs 18708 for small) holds
+    // the same multibyte ranges the small one does (latin `ƒ`/`ƀ` where
+    // the two dicts first diverge at index 315, CJK/fullwidth tail
+    // `｜`/`～`/`￥`, emoji); the loader must keep every entry verbatim.
+    val yml = File.createTempFile("ocr-tiny-dict", ".yml").apply {
+      // A double-quoted YAML escape (backslash-u): built with
+      // Char(92) so no source-level backslash escapes are involved.
+      val bs = 92.toChar()
+      writeText(
+        "PostProcess:\n" +
+          "  name: CTCLabelDecode\n" +
+          "  character_dict:\n" +
+          "  - '\u0192'\n" +
+          "  - '\u0180'\n" +
+          "  - '\uff5c'\n" +
+          "  - '\uff5e'\n" +
+          "  - '\uffe5'\n" +
+          "  - \"" + bs + "uD83D" + bs + "uDE81\"\n"
+      )
+      deleteOnExit()
+    }
+    val vocab = OcrEngine.loadVocab(yml)
+    assertNotNull(vocab)
+    vocab!!
+    assertEquals(listOf("", "\u0192", "\u0180", "\uff5c", "\uff5e", "\uffe5", "\uD83D\uDE81"), vocab)
   }
 
   // ---- never throws ----
@@ -1031,6 +1109,250 @@ class OcrEngineTest {
       assertEquals("second run must reuse both sessions, not reload", 2, OnnxEngine.cachedCount())
       OcrEngine.releaseSessions("ocr")
       assertEquals("both sessions must be released", 0, OnnxEngine.cachedCount())
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+  }
+
+  /**
+   * T50 S4/S6/S8 (gated): Kotlin-vs-Python parity for `ocr-fast`
+   * (candidate B of T38: tiny det + tiny rec) on the same 3 XFUND
+   * pages as the `ocr` parity test above — CER parity with the Python
+   * bench candidate-B predictions
+   * (`/tmp/entropia-ml/ocr/pred_B_noori.jsonl` vs `gt.jsonl`) within
+   * the same tolerance (gap <= 0.06). The tiny rec head exposes
+   * 6904+2 classes (blank + dict + the trailing space class, verified
+   * against the ORT output shape) and the recognized text keeps its
+   * spaces, like the small rec. Needs `ENTROPIA_ML_MODELS`.
+   */
+  @Test
+  fun `parity with the python bench for ocr-fast on xfund pages`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-tiny-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-tiny-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse tiny character_dict", vocab)
+    vocab!!
+    // The tiny rec head exposes dict+2 classes (blank + dict +
+    // trailing space): the shipped tiny dict has 6904 entries (vs
+    // 18708 for small) — parsed from its own yml, never assumed.
+    assertEquals(6904 + 1, vocab.size)
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val predLines = try {
+      File("/tmp/entropia-ml/ocr/pred_B_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val gtLines = try {
+      File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    Assume.assumeTrue("needs pred_B_noori.jsonl", !predLines.isNullOrEmpty())
+    Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
+    val benchById = predLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      id to text
+    }.toMap()
+    val gtById = gtLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val image = readJsonText(line, "image") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      Triple(id, image, text)
+    }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
+    Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
+    val engine = OcrEngine(
+      detFile = det,
+      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      recFile = rec,
+      recSha256 = "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+      vocab = vocab,
+      modelId = "ocr-fast",
+      modelVersion = "2ba1506+2612ab3",
+      modelSha256 = OcrEngine.combinedSha256(
+        "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+        "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+      )
+    )
+    var worst = 0.0
+    for ((id, image, gt) in gtById) {
+      val pngName = image.substringBeforeLast('.') + ".png"
+      val img = File(pagesDir, pngName)
+      Assume.assumeTrue("missing page $pngName", img.isFile)
+      val decoded = Png.readArgb(img)
+      assertNotNull("cannot decode $pngName", decoded)
+      decoded!!
+      val t0 = System.nanoTime()
+      val got = engine.recognize(decoded.first, decoded.second, decoded.third)
+      val totalMs = (System.nanoTime() - t0) / 1e6
+      assertNotNull("fast recognize failed for $id", got)
+      got!!
+      val bench = benchById[id] ?: throw AssertionError("no bench prediction for $id")
+      val cerKt = cer(normText(got.text), normText(gt))
+      val cerPy = cer(normText(bench), normText(gt))
+      val gap = kotlin.math.abs(cerKt - cerPy)
+      worst = maxOf(worst, gap)
+      println(
+        "Ocr fastParity $id w=${got.width} h=${got.height} lines=${got.lines.size} " +
+          "cerKt=${"%.3f".format(cerKt)} cerPy=${"%.3f".format(cerPy)} " +
+          "gap=${"%.3f".format(gap)} total=${"%.0f".format(totalMs)}ms " +
+          "det=${got.detMs}ms rec=${got.recMs}ms"
+      )
+      // Trailing class = space, as in small: the form title reads
+      // with word gaps, never glued.
+      assertTrue("fast text of $id has no spaces", got.text.contains(" "))
+    }
+    println("Ocr fastParity worst CER gap=$worst")
+    assertTrue("CER gap too large: $worst", worst <= 0.06)
+    OnnxEngine.releaseAll()
+  }
+
+  /**
+   * T50 S4/S8 (gated): desktop timing small vs tiny rec on the same 3
+   * XFUND pages (same tiny det, same PNG twins of the bench input).
+   * Prints per-page total/det/rec plus totals and the rec speedup, so
+   * the report carries a like-for-like desktop table. Both engines keep
+   * bench CER parity (gap <= 0.06 against their own candidate) and find
+   * the same line count (same detector). The four sessions
+   * (`ocr-det`, `ocr-rec`, `ocr-fast-det`, `ocr-fast-rec`) coexist —
+   * neither model evicts the other — and each `releaseSessions` drops
+   * exactly its own pair. Needs `ENTROPIA_ML_MODELS`.
+   */
+  @Test
+  fun `tiny vs small desktop timing on xfund pages`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val smallRec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val smallDict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    val tinyRec = File(modelsDir, "pp-ocrv6-tiny-rec/inference.onnx")
+    val tinyDict = File(modelsDir, "pp-ocrv6-tiny-rec/inference.yml")
+    for (f in listOf(det, smallRec, smallDict, tinyRec, tinyDict)) {
+      Assume.assumeTrue("missing $f", f.isFile)
+    }
+    val smallVocab = OcrEngine.loadVocab(smallDict)
+    val tinyVocab = OcrEngine.loadVocab(tinyDict)
+    assertNotNull("cannot parse small dict", smallVocab)
+    assertNotNull("cannot parse tiny dict", tinyVocab)
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val predA = try {
+      File("/tmp/entropia-ml/ocr/pred_A_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val predB = try {
+      File("/tmp/entropia-ml/ocr/pred_B_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val gtLines = try {
+      File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    Assume.assumeTrue("needs pred jsonl", !predA.isNullOrEmpty() && !predB.isNullOrEmpty())
+    Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
+    fun byId(lines: List<String>): Map<String, String> = lines.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      id to text
+    }.toMap()
+    val benchA = byId(predA!!)
+    val benchB = byId(predB!!)
+    val gtById = gtLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val image = readJsonText(line, "image") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      Triple(id, image, text)
+    }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
+    Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
+    val detSha = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+    val small = OcrEngine(
+      detFile = det,
+      detSha256 = detSha,
+      recFile = smallRec,
+      recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      vocab = smallVocab!!,
+      modelId = "ocr",
+      modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = "probe"
+    )
+    val tiny = OcrEngine(
+      detFile = det,
+      detSha256 = detSha,
+      recFile = tinyRec,
+      recSha256 = "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+      vocab = tinyVocab!!,
+      modelId = "ocr-fast",
+      modelVersion = "2ba1506+2612ab3",
+      modelSha256 = "probe"
+    )
+    OnnxEngine.releaseAll()
+    try {
+      var smallTotal = 0L
+      var tinyTotal = 0L
+      var smallRecMs = 0L
+      var tinyRecMs = 0L
+      for ((id, image, gt) in gtById) {
+        val pngName = image.substringBeforeLast('.') + ".png"
+        val decoded = Png.readArgb(File(pagesDir, pngName))
+        assertNotNull("cannot decode $pngName", decoded)
+        decoded!!
+        val tSmall = System.nanoTime()
+        val gotSmall = small.recognize(decoded.first, decoded.second, decoded.third)
+        val smallMs = (System.nanoTime() - tSmall) / 1_000_000
+        val tTiny = System.nanoTime()
+        val gotTiny = tiny.recognize(decoded.first, decoded.second, decoded.third)
+        val tinyMs = (System.nanoTime() - tTiny) / 1_000_000
+        assertNotNull("small recognize failed for $id", gotSmall)
+        assertNotNull("tiny recognize failed for $id", gotTiny)
+        gotSmall!!
+        gotTiny!!
+        assertEquals("line count must match for $id", gotSmall.lines.size, gotTiny.lines.size)
+        val cerSmall = cer(normText(gotSmall.text), normText(gt))
+        val cerTiny = cer(normText(gotTiny.text), normText(gt))
+        val benchCerSmall = cer(normText(benchA[id] ?: ""), normText(gt))
+        val benchCerTiny = cer(normText(benchB[id] ?: ""), normText(gt))
+        println(
+          "Ocr timing $id lines=${gotSmall.lines.size} " +
+            "small=${smallMs}ms (det=${gotSmall.detMs} rec=${gotSmall.recMs}) " +
+            "cer=${"%.3f".format(cerSmall)} bench=${"%.3f".format(benchCerSmall)} " +
+            "tiny=${tinyMs}ms (det=${gotTiny.detMs} rec=${gotTiny.recMs}) " +
+            "cer=${"%.3f".format(cerTiny)} bench=${"%.3f".format(benchCerTiny)}"
+        )
+        assertTrue(
+          "small CER drifted from bench on $id",
+          kotlin.math.abs(cerSmall - benchCerSmall) <= 0.06
+        )
+        assertTrue(
+          "tiny CER drifted from bench on $id",
+          kotlin.math.abs(cerTiny - benchCerTiny) <= 0.06
+        )
+        smallTotal += smallMs
+        tinyTotal += tinyMs
+        smallRecMs += gotSmall.recMs
+        tinyRecMs += gotTiny.recMs
+      }
+      // Same det weights, distinct session ids: all four sessions
+      // coexist (no eviction either way).
+      assertEquals(4, OnnxEngine.cachedCount())
+      OcrEngine.releaseSessions("ocr")
+      assertEquals(2, OnnxEngine.cachedCount())
+      OcrEngine.releaseSessions("ocr-fast")
+      assertEquals(0, OnnxEngine.cachedCount())
+      val speedup = if (tinyTotal > 0) smallTotal.toDouble() / tinyTotal else Double.NaN
+      val recSpeedup = if (tinyRecMs > 0) smallRecMs.toDouble() / tinyRecMs else Double.NaN
+      println(
+        "Ocr timing totals small=${smallTotal}ms (rec=${smallRecMs}ms) " +
+          "tiny=${tinyTotal}ms (rec=${tinyRecMs}ms) " +
+          "speedup=${"%.2f".format(speedup)}x rec=${"%.2f".format(recSpeedup)}x"
+      )
     } finally {
       OnnxEngine.releaseAll()
     }

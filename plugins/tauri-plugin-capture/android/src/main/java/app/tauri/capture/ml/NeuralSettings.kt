@@ -34,13 +34,36 @@ object NeuralSettings {
   const val OCR_MODEL_ID = "ocr"
 
   /**
+   * T50 S4 catalog id of the fast text-recognition model (candidate B
+   * of T38: same tiny detector, tiny recognizer with its own dict).
+   * Same gate as [OCR_MODEL_ID] (D1: every mode, installed + runtime).
+   */
+  const val OCR_FAST_MODEL_ID = "ocr-fast"
+
+  /**
    * T39/T40 S4/S7 gate for text recognition: the ORT runtime packaged
    * and the ocr model installed and verified. No mode gate (D1): OCR
    * runs on demand from any mode once its model is downloaded, and
    * without it the command rejects naming the missing model.
+   *
+   * T50 S4: the gate is per model id — the caller passes the resolved
+   * id (`ocr` or `ocr-fast`) and its own installed flag.
    */
   fun shouldUseOcr(runtimeAvailable: Boolean, modelInstalled: Boolean): Boolean =
     runtimeAvailable && modelInstalled
+
+  /**
+   * T50 S4/S6: resolves the `recognize_text` model arg: missing/blank
+   * means the full model (`ocr`); the two catalog ids pass through;
+   * anything else is null (the caller rejects with OCR_ERR_FAILED,
+   * never a guess). Pure and JVM-tested.
+   */
+  fun resolveOcrModelId(raw: String?): String? {
+    val id = raw?.trim().orEmpty()
+    if (id.isEmpty()) return OCR_MODEL_ID
+    if (id == OCR_MODEL_ID || id == OCR_FAST_MODEL_ID) return id
+    return null
+  }
 
   /**
    * D6 step 3: the «Recorte automático» slider level (1..5, default 3).

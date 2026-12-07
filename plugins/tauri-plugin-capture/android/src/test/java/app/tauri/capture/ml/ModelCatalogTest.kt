@@ -288,4 +288,70 @@ class ModelCatalogTest {
     assertEquals(listOf(1L, 3L, 48L, 320L), recSmoke.single().shape.toList())
   }
 
+  @Test
+  fun `t50 ships ocr-fast with the tiny rec weights and its own dict`() {
+    // T50 S4/S6/S8: PP-OCRv6 tiny det (same weights as `ocr`) + tiny
+    // rec + the tiny rec dict yml, pinned to the T38 bench revisions
+    // (verified 2026-12-07 by downloading into /tmp/ocr-fast-verify:
+    // sizes and sha256 byte-identical to models.json). The tiny dict
+    // holds 6904 entries vs 18708 for small (parsed, never assumed).
+    val spec = ModelCatalog.byId("ocr-fast")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("2ba1506+2612ab3", spec.version)
+    assertEquals("text-recognition-fast", spec.task)
+    assertEquals("Reconocimiento r\u00e1pido de texto", spec.displayName)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("Apache-2.0", spec.license)
+    assertEquals(3, spec.files.size)
+    val det = spec.files[0]
+    assertEquals(OcrEngine.DET_FILE_NAME, det.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx" +
+        "/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+      det.url
+    )
+    assertEquals(1780590L, det.bytes)
+    assertEquals(
+      "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      det.sha256
+    )
+    val rec = spec.files[1]
+    assertEquals(OcrEngine.FAST_REC_FILE_NAME, rec.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx" +
+        "/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.onnx",
+      rec.url
+    )
+    assertEquals(4462639L, rec.bytes)
+    assertEquals(
+      "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+      rec.sha256
+    )
+    val dict = spec.files[2]
+    assertEquals(OcrEngine.FAST_DICT_FILE_NAME, dict.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx" +
+        "/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.yml",
+      dict.url
+    )
+    assertEquals(55571L, dict.bytes)
+    assertEquals(
+      "66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f3034ea1",
+      dict.sha256
+    )
+    assertEquals(1780590L + 4462639L + 55571L, spec.totalBytes)
+    val smoke = spec.smoke!!
+    assertEquals(listOf("fetch_name_0"), smoke.outputNames)
+    assertEquals(1, smoke.inputs.size)
+    assertEquals("x", smoke.inputs.single().name)
+    assertEquals(listOf(1L, 3L, 256L, 256L), smoke.inputs.single().shape.toList())
+    assertEquals(setOf(OcrEngine.FAST_REC_FILE_NAME), smoke.perFileInputs.keys)
+    val fastRecSmoke = smoke.perFileInputs[OcrEngine.FAST_REC_FILE_NAME]!!
+    assertEquals(1, fastRecSmoke.size)
+    assertEquals("x", fastRecSmoke.single().name)
+    assertEquals(listOf(1L, 3L, 48L, 320L), fastRecSmoke.single().shape.toList())
+  }
+
 }
