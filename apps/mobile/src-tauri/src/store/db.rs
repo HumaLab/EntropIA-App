@@ -373,7 +373,8 @@ mod tests {
         // A v4 database (with edit_state rows) migrates to v5: every row
         // survives and the new table starts empty.
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        stored_version(&conn).unwrap();
+        // A fresh database has no schema rows yet (stored_version creates the table).
+        assert_eq!(stored_version(&conn).unwrap(), 0);
         conn.execute_batch(MIGRATION_V1).unwrap();
         conn.execute_batch(MIGRATION_V4).unwrap();
         conn.execute("INSERT INTO batches (id, name, created_at) VALUES ('b1', 'caja', '2026-11-24T10:00:00-03:00')", []).unwrap();
