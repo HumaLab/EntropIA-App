@@ -2358,3 +2358,187 @@ fn repair_interview_audio_never_keeps_an_owner_created_after_the_write() {
     assert_eq!(f.store.get_item(&iv_a).unwrap().files.len(), 1);
     assert_eq!(f.store.get_item(&iv_b).unwrap().files.len(), 1);
 }
+
+// T41 S6: OCR text lives in the additive v5 table, keyed like edit_state
+// (page id for document pages, item id for photos). Phone-local: no
+// revision bump, never exported, swept with its page/item/batch.
+#[test]
+fn ocr_text_round_trips_without_touching_the_revision() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let orig = f.capture("p.jpg", &[1, 2, 3, 4]);
+    let page = f.store.add_page(&doc, &orig).unwrap();
+    let rev = f.store.get_item(&doc).unwrap().revision;
+
+    assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
+    f.store
+        .set_ocr_text(&page.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &"a".repeat(64))
+        .unwrap();
+    let got = f.store.get_ocr_text(&page.page_id).unwrap().expect("stored");
+    assert_eq!(got.target_id, page.page_id);
+    assert_eq!(got.text, "hola mundo");
+    assert_eq!(got.model_id, "ocr");
+    assert_eq!(got.model_version, "v6-tiny-det-small-rec-1");
+    assert_eq!(got.model_sha256, "a".repeat(64));
+    assert!(!got.updated_at.is_empty());
+    // Contract for the UI worker: serde camelCase.
+    let json = serde_json::to_value(&got).unwrap();
+    assert_eq!(json["targetId"], serde_json::Value::String(page.page_id.clone()));
+    assert_eq!(json["modelId"], serde_json::Value::String("ocr".to_string()));
+    assert_eq!(
+        json["modelVersion"],
+        serde_json::Value::String("v6-tiny-det-small-rec-1".to_string())
+    );
+    assert_eq!(json["modelSha256"], serde_json::Value::String("a".repeat(64)));
+    assert!(json.get("updatedAt").and_then(|v| v.as_str()).is_some());
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
+    // Upsert replaces the row.
+    f.store
+        .set_ocr_text(&page.page_id, "segundo", "ocr", "v6-tiny-det-small-rec-2", &"b".repeat(64))
+        .unwrap();
+    let got2 = f.store.get_ocr_text(&page.page_id).unwrap().expect("upserted");
+    assert_eq!(got2.text, "segundo");
+    assert_eq!(got2.model_version, "v6-tiny-det-small-rec-2");
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
+    f.store.clear_ocr_text(&page.page_id).unwrap();
+    assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
+    // Clearing a missing row is a no-op success.
+    f.store.clear_ocr_text(&page.page_id).unwrap();
+}
+
+#[test]
+fn ocr_text_rejects_garbage() {
+    let f = Fixture::new();
+    assert!(f.store.set_ocr_text("", "t", "ocr", "v1", &"a".repeat(64)).is_err());
+    assert!(f.store.set_ocr_text("   ", "t", "ocr", "v1", &"a".repeat(64)).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "", "v1", &"a".repeat(64)).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "", &"a".repeat(64)).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "").is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "   ").is_err());
+    assert!(f.store.get_ocr_text("pg1").unwrap().is_none());
+}
+
+#[test]
+fn delete_page_drops_its_ocr_text() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page1 = f.store.add_page(&doc, &f.capture("p1.jpg", &[1])).unwrap();
+    let page2 = f.store.add_page(&doc, &f.capture("p2.jpg", &[2])).unwrap();
+    f.store.set_ocr_text(&page1.page_id, "uno", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page2.page_id, "dos", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.delete_page(&page1.page_id).unwrap();
+    assert!(f.store.get_ocr_text(&page1.page_id).unwrap().is_none());
+    assert_eq!(
+        f.store.get_ocr_text(&page2.page_id).unwrap().map(|o| o.text),
+        Some("dos".to_string())
+    );
+}
+
+#[test]
+fn delete_item_drops_item_and_page_ocr_texts() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.delete_item(&doc).unwrap();
+    assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
+    assert!(f.store.get_ocr_text(&doc).unwrap().is_none());
+}
+
+#[test]
+fn delete_batch_purges_ocr_texts_of_its_tombstones() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    f.store.delete_item(&doc).unwrap();
+    // A stale row as left behind by pre-T41 builds (orphaned by
+    // delete_item): purging the batch must take it with the tombstone.
+    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.delete_batch(&batch).unwrap();
+    assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
+    assert!(f.store.get_ocr_text(&doc).unwrap().is_none());
+}
+
+#[test]
+fn ocr_text_sweep_never_touches_other_batches() {
+    let f = Fixture::new();
+    let batch_a = f.batch("caja A");
+    let batch_b = f.batch("caja B");
+    let doc_a = f.doc(&batch_a);
+    let page_a = f.store.add_page(&doc_a, &f.capture("a.jpg", &[1])).unwrap();
+    let page_a2 = f.store.add_page(&doc_a, &f.capture("a2.jpg", &[7])).unwrap();
+    let doc_b = f.doc(&batch_b);
+    let page_b = f.store.add_page(&doc_b, &f.capture("b.jpg", &[2])).unwrap();
+    let photo_b = f
+        .store
+        .create_item(&batch_b, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Mesa"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig_b = f.capture("foto-b.jpg", &[3]);
+    f.store.register_file(&photo_b, None, "original", &orig_b, None).unwrap();
+    f.store.set_ocr_text(&page_a.page_id, "a1", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page_a2.page_id, "a2", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&doc_a, "da", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page_b.page_id, "b1", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&doc_b, "db", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&photo_b, "pb", "ocr", "v1", &"a".repeat(64)).unwrap();
+    let batch_b_rows = || {
+        [
+            f.store.get_ocr_text(&page_b.page_id).unwrap().map(|o| o.text),
+            f.store.get_ocr_text(&doc_b).unwrap().map(|o| o.text),
+            f.store.get_ocr_text(&photo_b).unwrap().map(|o| o.text),
+        ]
+    };
+    f.store.delete_page(&page_a.page_id).unwrap();
+    assert!(f.store.get_ocr_text(&page_a.page_id).unwrap().is_none());
+    assert_eq!(
+        f.store.get_ocr_text(&page_a2.page_id).unwrap().map(|o| o.text),
+        Some("a2".to_string())
+    );
+    assert_eq!(batch_b_rows(), [Some("b1".to_string()), Some("db".to_string()), Some("pb".to_string())]);
+    f.store.delete_item(&doc_a).unwrap();
+    assert!(f.store.get_ocr_text(&doc_a).unwrap().is_none());
+    assert_eq!(batch_b_rows(), [Some("b1".to_string()), Some("db".to_string()), Some("pb".to_string())]);
+    f.store.delete_batch(&batch_a).unwrap();
+    assert_eq!(batch_b_rows(), [Some("b1".to_string()), Some("db".to_string()), Some("pb".to_string())]);
+}
+
+#[test]
+fn ocr_text_never_reaches_the_export_manifest() {
+    use crate::export::build_package;
+    use std::io::Read;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
+    let read_manifest = |zip_rel: &str| -> serde_json::Value {
+        let file = std::fs::File::open(cache.join(zip_rel)).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut entry = zip.by_name("data/entropia-package.json").unwrap();
+        let mut text = String::new();
+        entry.read_to_string(&mut text).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let before = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_before = read_manifest(&before.zip_rel);
+    // D4: the recognized text is stored for the page and the item alike.
+    f.store.set_ocr_text(&page.page_id, "hola mundo", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&doc, "hola mundo", "ocr", "v1", &"a".repeat(64)).unwrap();
+    let after = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_after = read_manifest(&after.zip_rel);
+    // D5: the export contract is unchanged — same manifest bytes.
+    assert_eq!(manifest_before, manifest_after);
+    assert_eq!(before.fingerprint, after.fingerprint);
+    let flat = serde_json::to_string(&manifest_after).unwrap().to_lowercase();
+    assert!(!flat.contains("ocr"), "manifest must not mention OCR: {flat}");
+}

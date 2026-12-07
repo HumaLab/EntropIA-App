@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 /// v4 adds `edit_state`: the phone-local edit params (rotation,
 /// straighten, crop/quad, filter) per page or photo item, so reopening
 /// the editor restores its state (R7a S7). Never exported.
-pub const SCHEMA_VERSION: i64 = 4;
+/// v5 adds `ocr_text`: the phone-local recognized text per page
+/// (documents) or per item (photos) with the recognizing model
+/// (T41 S6). Never exported.
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted
 /// `item.id` + `revision` list. Serialization (contract): one line per item,
@@ -140,6 +143,21 @@ pub struct AudioRepairReport {
     pub detached: bool,
     pub shared_with: Vec<String>,
     pub kept_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+/// Phone-local OCR result for one page (documents) or one photo item
+/// (T41 S6): the recognized text plus the model that produced it, so the
+/// UI can show what was recognized with which model and re-recognize on
+/// demand. Never enters the export manifest.
+pub struct OcrText {
+    pub target_id: String,
+    pub text: String,
+    pub model_id: String,
+    pub model_version: String,
+    pub model_sha256: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

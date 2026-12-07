@@ -203,10 +203,10 @@ fn v1_file_database_migrates_with_every_row_intact() {
     let before = dump_all(&db.db_path);
 
     let store = Store::open(&db.db_path, &db.files_dir).unwrap();
-    // Store opens at the current schema (v3): the v1 database gains both
-    // the v2 `filter` column and the v3 `provisional_json` column, with
-    // every seeded row intact.
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    // Store opens at the current schema (v5): the v1 database gains the
+    // v2 `filter` and v3 `provisional_json` columns plus the v4
+    // `edit_state` and v5 `ocr_text` tables, with every seeded row intact.
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
     // Old rows read back as `original` through the column default.
     assert_eq!(filters_of(&db), vec!["original", "original", "original"]);
     // Old rows carry no provisional marks: nothing pending review.
@@ -226,6 +226,7 @@ fn v1_file_database_migrates_with_every_row_intact() {
             "Integer(2)".to_string(),
             "Integer(3)".to_string(),
             "Integer(4)".to_string(),
+            "Integer(5)".to_string(),
         ],
     );
     assert_eq!(dump_all(&db.db_path), expected);
@@ -233,7 +234,7 @@ fn v1_file_database_migrates_with_every_row_intact() {
     // Reopening is idempotent: same rows, same versions.
     drop(store);
     let again = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
     assert_eq!(dump_all(&db.db_path), expected);
 
     // New edits persist their filter with the usual single revision bump.
@@ -286,7 +287,7 @@ fn half_applied_v2_migration_resumes_instead_of_failing() {
     assert_eq!(db.versions(), vec![1]);
 
     let store = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
     assert_eq!(filters_of(&db), vec!["original", "original", "original"]);
     // Every seeded row survived the resumed migration.
     assert_eq!(store.get_item("d1").unwrap().revision, 1);

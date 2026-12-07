@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS edit_state (
 );
 "#;
 
+// T41 S6: `ocr_text`, the phone-local recognized text per page (documents)
+// or per item (photos), with the model that produced it. Additive only:
+// no existing table is touched. Never read by the export manifest.
+const MIGRATION_V5: &str = r#"
+CREATE TABLE IF NOT EXISTS ocr_text (
+    target_id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    model_sha256 TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"#;
+
 const SEED_SETTINGS: &[(&str, &str)] = &[
     ("language", "es"),
     ("gps.enabled", "false"),
@@ -195,6 +209,18 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    // v5 (T41 S6): `ocr_text`, the phone-local OCR text per page or photo
+    // item plus the recognizing model (id, version, sha256). Same
+    // `CREATE TABLE IF NOT EXISTS` resume pattern as v4; existing data is
+    // untouched and the table is never read by the export manifest.
+    if version < 5 {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(MIGRATION_V5)
+            .map_err(|e| e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (5)", [])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -224,11 +250,11 @@ mod tests {
     }
 
     #[test]
-    fn fresh_migrate_reaches_schema_v4_with_filter_provisional_and_edit_state() {
+    fn fresh_migrate_reaches_schema_v5_with_filter_provisional_edit_state_and_ocr() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, 5);
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(files)")
             .unwrap()
@@ -256,6 +282,8 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(tables.contains(&"edit_state".to_string()), "tables: {tables:?}");
+        // The v5 table exists on a fresh database too.
+        assert!(tables.contains(&"ocr_text".to_string()), "tables: {tables:?}");
     }
 
     #[test]
@@ -281,7 +309,7 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 4);
+        assert_eq!(stored_version(&conn).unwrap(), 5);
         let filter: String = conn
             .query_row("SELECT filter FROM files WHERE id = 'f1'", [], |row| {
                 row.get(0)
@@ -304,8 +332,86 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(tables.contains(&"edit_state".to_string()), "tables: {tables:?}");
+        // The v5 table exists even when migrating from v1.
+        assert!(tables.contains(&"ocr_text".to_string()), "tables: {tables:?}");
         // migrate() stays idempotent on the migrated database.
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 4);
+        assert_eq!(stored_version(&conn).unwrap(), 5);
+    }
+
+    #[test]
+    fn fresh_migrate_creates_ocr_text_table() {
+        // T41 S6: fresh databases land on v5 with the additive ocr_text table.
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 5);
+        assert_eq!(SCHEMA_VERSION, 5);
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(ocr_text)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            cols,
+            vec![
+                "target_id".to_string(),
+                "text".to_string(),
+                "model_id".to_string(),
+                "model_version".to_string(),
+                "model_sha256".to_string(),
+                "updated_at".to_string(),
+            ],
+            "ocr_text cols: {cols:?}"
+        );
+    }
+
+    #[test]
+    fn v4_database_gains_ocr_text_keeping_all_data() {
+        // A v4 database (with edit_state rows) migrates to v5: every row
+        // survives and the new table starts empty.
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        stored_version(&conn).unwrap();
+        conn.execute_batch(MIGRATION_V1).unwrap();
+        conn.execute_batch(MIGRATION_V4).unwrap();
+        conn.execute("INSERT INTO batches (id, name, created_at) VALUES ('b1', 'caja', '2026-11-24T10:00:00-03:00')", []).unwrap();
+        conn.execute(
+            "INSERT INTO items (id, batch_id, type, revision, captured_at, created_at)
+             VALUES ('i1', 'b1', 'document', 7, '2026-11-24T10:00:00-03:00', '2026-11-24T10:00:00-03:00')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO pages (page_id, item_id, position, created_at)
+             VALUES ('p1', 'i1', 0, '2026-11-24T10:00:00-03:00')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO edit_state (target_id, edit_json, updated_at)
+             VALUES ('p1', '{\"quarterTurns\":1}', '2026-11-24T10:00:00-03:00')",
+            [],
+        ).unwrap();
+        conn.execute("INSERT INTO schema_version (version) VALUES (4)", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 5);
+        let title: String = conn
+            .query_row("SELECT name FROM batches WHERE id = 'b1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "caja");
+        let revision: i64 = conn
+            .query_row("SELECT revision FROM items WHERE id = 'i1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(revision, 7);
+        let edit: String = conn
+            .query_row("SELECT edit_json FROM edit_state WHERE target_id = 'p1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(edit, "{\"quarterTurns\":1}");
+        let ocr_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ocr_text", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ocr_count, 0);
+        // migrate() stays idempotent on the migrated database.
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 5);
     }
 }

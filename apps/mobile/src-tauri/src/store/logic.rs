@@ -518,7 +518,7 @@ impl Store {
 
     pub fn delete_batch(&self, id: &str) -> StoreResult<()> {
         // R7c R3-007: the tombstones go in one transaction, edit_state
-        // rows included, so none outlive their batch.
+        // and ocr_text rows included, so none outlive their batch.
         let mut conn = self.conn.lock().map_err(lock_err)?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let exists: Option<String> = tx
@@ -557,8 +557,17 @@ impl Store {
         // tombstoned items are unattributable — delete_item removed their
         // pages — so dangling pre-R7c rows are swept by reference: a
         // target named by no item and no page is garbage by definition.
+        // T41 S6: the ocr_text sweep mirrors the edit_state sweep exactly.
         tx.execute(
             "DELETE FROM edit_state
+             WHERE target_id IN (SELECT id FROM items WHERE batch_id = ?1)
+             OR (target_id NOT IN (SELECT id FROM items)
+                 AND target_id NOT IN (SELECT page_id FROM pages))",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM ocr_text
              WHERE target_id IN (SELECT id FROM items WHERE batch_id = ?1)
              OR (target_id NOT IN (SELECT id FROM items)
                  AND target_id NOT IN (SELECT page_id FROM pages))",
@@ -876,9 +885,9 @@ impl Store {
     }
 
     pub fn delete_item(&self, item_id: &str) -> StoreResult<()> {
-        // R7c R3-007: files, pages and every edit_state row of the item
-        // (its own plus its pages') go in one transaction, so no
-        // edit_state row ever outlives its item.
+        // R7c R3-007: files, pages and every edit_state and ocr_text row of
+        // the item (their own plus their pages') go in one transaction, so
+        // no edit_state or ocr_text row ever outlives its item.
         let mut conn = self.conn.lock().map_err(lock_err)?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let deleted: Option<i64> = tx
@@ -921,8 +930,15 @@ impl Store {
         tx.execute("DELETE FROM files WHERE item_id = ?1", rusqlite::params![item_id])
             .map_err(|e| e.to_string())?;
         // Before the pages go: the item-level row plus every page row.
+        // T41 S6: the ocr_text sweep mirrors the edit_state sweep exactly.
         tx.execute(
             "DELETE FROM edit_state WHERE target_id = ?1
+             OR target_id IN (SELECT page_id FROM pages WHERE item_id = ?1)",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM ocr_text WHERE target_id = ?1
              OR target_id IN (SELECT page_id FROM pages WHERE item_id = ?1)",
             rusqlite::params![item_id],
         )
@@ -1105,8 +1121,9 @@ impl Store {
     }
 
     pub fn delete_page(&self, page_id: &str) -> StoreResult<()> {
-        // R7c R3-007: the page, its files and its edit_state row go in one
-        // transaction, so no edit_state row ever outlives its page.
+        // R7c R3-007: the page, its files and its edit_state and ocr_text
+        // rows go in one transaction, so no edit_state or ocr_text row
+        // ever outlives its page.
         let mut conn = self.conn.lock().map_err(lock_err)?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let (item_id, deleted): (String, i64) = tx
@@ -1133,8 +1150,14 @@ impl Store {
             return Err("a document keeps at least one page".to_string());
         }
         self.remove_page_files_locked(&tx, page_id)?;
+        // T41 S6: the ocr_text row dies with its page, like edit_state.
         tx.execute(
             "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![page_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM ocr_text WHERE target_id = ?1",
             rusqlite::params![page_id],
         )
         .map_err(|e| e.to_string())?;
@@ -1186,6 +1209,80 @@ impl Store {
         let conn = self.conn.lock().map_err(lock_err)?;
         conn.execute(
             "DELETE FROM edit_state WHERE target_id = ?1",
+            rusqlite::params![target_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // -- OCR text (T41 S6) --------------------------------------------
+    // Phone-local recognized text for one page (documents) or one photo
+    // item: the text plus the model that produced it, so the UI can show
+    // the text with its model and re-recognize on demand. Like edit_state:
+    // never enters the export manifest, so storing or clearing it never
+    // bumps the item revision, and the row dies with its page/item/batch.
+    // Boundary validation mirrors the existing commands: an empty
+    // target or model field is rejected. The text itself has no length
+    // cap (a page holds arbitrary content — the edit_json precedent has
+    // none either) and may be empty (a blank page recognizes nothing).
+    pub fn set_ocr_text(
+        &self,
+        target_id: &str,
+        text: &str,
+        model_id: &str,
+        model_version: &str,
+        model_sha256: &str,
+    ) -> StoreResult<()> {
+        if target_id.trim().is_empty() {
+            return Err("ocr text needs its target".to_string());
+        }
+        if model_id.trim().is_empty() {
+            return Err("ocr model id is required".to_string());
+        }
+        if model_version.trim().is_empty() {
+            return Err("ocr model version is required".to_string());
+        }
+        if model_sha256.trim().is_empty() {
+            return Err("ocr model sha256 is required".to_string());
+        }
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "INSERT INTO ocr_text (target_id, text, model_id, model_version, model_sha256, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(target_id) DO UPDATE SET text = excluded.text,
+             model_id = excluded.model_id, model_version = excluded.model_version,
+             model_sha256 = excluded.model_sha256, updated_at = excluded.updated_at",
+            rusqlite::params![target_id, text, model_id, model_version, model_sha256, now_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_ocr_text(&self, target_id: &str) -> StoreResult<Option<OcrText>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.query_row(
+            "SELECT target_id, text, model_id, model_version, model_sha256, updated_at
+             FROM ocr_text WHERE target_id = ?1",
+            rusqlite::params![target_id],
+            |row| {
+                Ok(OcrText {
+                    target_id: row.get(0)?,
+                    text: row.get(1)?,
+                    model_id: row.get(2)?,
+                    model_version: row.get(3)?,
+                    model_sha256: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn clear_ocr_text(&self, target_id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "DELETE FROM ocr_text WHERE target_id = ?1",
             rusqlite::params![target_id],
         )
         .map_err(|e| e.to_string())?;

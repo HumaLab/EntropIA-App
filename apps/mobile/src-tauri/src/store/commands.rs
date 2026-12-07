@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::store::logic::{ConsentUpdate, Store};
 use crate::store::models::{
     Batch, BatchSummary, BulkCandidate, ConsentFormula, ConsentState, ExportListEntry, ExportRecord,
-    FileRow, ItemDetail, ItemSummary, Marker, PageDetail,
+    FileRow, ItemDetail, ItemSummary, Marker, OcrText, PageDetail,
 };
 
 fn store(app: &AppHandle<tauri::Wry>) -> Result<State<'_, Store>, String> {
@@ -166,6 +166,40 @@ pub fn store_clear_edit_state(
     target_id: String,
 ) -> Result<(), String> {
     store(&app).map_err(err)?.clear_edit_state(&target_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_set_ocr_text(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+    text: String,
+    model_id: String,
+    model_version: String,
+    model_sha256: String,
+) -> Result<(), String> {
+    store(&app).map_err(err)?.set_ocr_text(
+        &target_id,
+        &text,
+        &model_id,
+        &model_version,
+        &model_sha256,
+    )
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_get_ocr_text(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+) -> Result<Option<OcrText>, String> {
+    store(&app).map_err(err)?.get_ocr_text(&target_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_clear_ocr_text(
+    app: AppHandle<tauri::Wry>,
+    target_id: String,
+) -> Result<(), String> {
+    store(&app).map_err(err)?.clear_ocr_text(&target_id)
 }
 
 #[tauri::command(rename_all = "snake_case")]

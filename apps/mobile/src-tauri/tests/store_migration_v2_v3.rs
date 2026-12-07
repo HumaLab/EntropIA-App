@@ -203,7 +203,7 @@ fn v2_file_database_migrates_with_every_row_intact() {
     let before = dump_all(&db.db_path);
 
     let store = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
 
     // Every v2 row survived: metadata, filters (incl. the v2 `bw` edit),
     // revisions, consent, markers, exports and settings.
@@ -237,6 +237,7 @@ fn v2_file_database_migrates_with_every_row_intact() {
             "Integer(2)".to_string(),
             "Integer(3)".to_string(),
             "Integer(4)".to_string(),
+            "Integer(5)".to_string(),
         ],
     );
     assert_eq!(dump_all(&db.db_path), expected);
@@ -244,7 +245,7 @@ fn v2_file_database_migrates_with_every_row_intact() {
     // Reopening is idempotent: same rows, same versions.
     drop(store);
     let again = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
     assert_eq!(dump_all(&db.db_path), expected);
 
     // New captures on the migrated phone start numbering at 00001 with
@@ -272,14 +273,14 @@ fn v2_file_database_migrates_with_every_row_intact() {
 
 #[test]
 fn newer_schema_version_is_refused_without_touching_the_file() {
-    // A database migrated by a newer build (version row 5) must not
+    // A database migrated by a newer build (version row 6) must not
     // open here, and the failed open must leave every byte untouched.
     let db = Db::new("newer");
     db.seed_v2();
     db.conn()
-        .execute("INSERT INTO schema_version (version) VALUES (5)", [])
+        .execute("INSERT INTO schema_version (version) VALUES (6)", [])
         .unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 5]);
+    assert_eq!(db.versions(), vec![1, 2, 6]);
     let before = std::fs::read(&db.db_path).unwrap();
     let err = match Store::open(&db.db_path, &db.files_dir) {
         Ok(_) => panic!("a newer schema version must be refused"),
@@ -307,7 +308,7 @@ fn half_applied_v3_migration_resumes_instead_of_failing() {
     assert_eq!(db.versions(), vec![1, 2]);
 
     let store = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
     // Every seeded row survived the resumed migration.
     assert_eq!(store.get_item("d1").unwrap().revision, 2);
     assert_eq!(store.get_item("i1").unwrap().revision, 3);
@@ -316,5 +317,5 @@ fn half_applied_v3_migration_resumes_instead_of_failing() {
     // Reopening stays idempotent.
     drop(store);
     let _ = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
 }
