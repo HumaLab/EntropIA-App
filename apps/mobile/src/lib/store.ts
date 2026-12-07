@@ -450,3 +450,49 @@ export function storeSetConsentFormula(formula: string): Promise<ConsentFormula>
     formula,
   });
 }
+
+/**
+ * T42 S7 locally recognized text of one target (page id for
+ * documents, item id for photos) with the model provenance behind
+ * it. Phone-local, never exported; the native side drops it with
+ * its page/item/batch.
+ */
+export interface OcrText {
+  targetId: string;
+  text: string;
+  modelId: string;
+  modelVersion: string;
+  modelSha256: string;
+  updatedAt: string;
+}
+
+/** Saves the recognized text of one target (overwrites any previous). */
+export function setOcrText(
+  targetId: string,
+  text: string,
+  modelId: string,
+  modelVersion: string,
+  modelSha256: string,
+): Promise<void> {
+  return invoke<void>("store_set_ocr_text", {
+    target_id: targetId,
+    text,
+    model_id: modelId,
+    model_version: modelVersion,
+    model_sha256: modelSha256,
+  });
+}
+
+/** Reads the saved text of one target (null when never recognized). */
+export function getOcrText(targetId: string): Promise<OcrText | null> {
+  return invoke<OcrText | null>("store_get_ocr_text", {
+    target_id: targetId,
+  });
+}
+
+/** Drops the saved text of one target (best-effort, never throws). */
+export function clearOcrText(targetId: string): Promise<void> {
+  return invoke<void>("store_clear_ocr_text", {
+    target_id: targetId,
+  });
+}

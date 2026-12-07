@@ -14,6 +14,7 @@
     isModelUsable,
     listModels,
     modelsUsage,
+    modelTaskLabel,
     type ModelInfo,
   } from "./models";
   import { deletionSucceeded, isDownloadActive, isUpdateOffer, showUpdateBanner } from "./models-download";
@@ -247,7 +248,7 @@
       {@const pct = progressPercent(model)}
       <section class="card" aria-label={model.displayName}>
         <h4 class="model-name">{model.displayName}</h4>
-        <p class="meta">{model.task} · {tierLabel(model)} · {formatModelBytes(model.totalBytes)}</p>
+        <p class="meta">{modelTaskLabel(model.task, getLang())} · {tierLabel(model)} · {formatModelBytes(model.totalBytes)}</p>
         <p class="meta">{s.modelLicenseLabel}: {model.license}</p>
         <p class="model-status" role="status">
           {#if model.status === "installed"}

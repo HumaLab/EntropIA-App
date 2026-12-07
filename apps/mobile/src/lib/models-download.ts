@@ -10,7 +10,7 @@
  * the Settings hint re-derives from the same entries on return.
  */
 
-import { CORNER_MODEL_ID, DEWARP_MODEL_ID, isModelUsable, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+import { CORNER_MODEL_ID, DEWARP_MODEL_ID, isModelUsable, OCR_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
 /**
  * R2-007 single source for the Settings hint: true only when the
@@ -39,6 +39,16 @@ export function isCornerInstalled(entries: ModelInfo[]): boolean {
 export function isDewarpInstalled(entries: ModelInfo[]): boolean {
   return entries.some(
     (entry) => entry.id === DEWARP_MODEL_ID && isModelUsable(entry),
+  );
+}
+
+/**
+ * T42 S7 single source for the OCR hint: true only when the
+ * text-recognition entry is installed (usable for inference).
+ */
+export function isOcrInstalled(entries: ModelInfo[]): boolean {
+  return entries.some(
+    (entry) => entry.id === OCR_MODEL_ID && isModelUsable(entry),
   );
 }
 

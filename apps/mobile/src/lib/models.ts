@@ -6,6 +6,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { stringsFor, type Lang } from "./i18n";
 
 /** Catalog id of the page-orientation model (mirrors NeuralSettings). */
 export const ORIENTATION_MODEL_ID = "pp-lcnet-doc-ori";
@@ -15,6 +16,9 @@ export const CORNER_MODEL_ID = "docquadnet-256";
 
 /** T12 B: catalog id of the page-dewarp model (mirrors NeuralSettings). */
 export const DEWARP_MODEL_ID = "uvdoc";
+
+/** T42 S7: catalog id of the text-recognition model (mirrors NeuralSettings). */
+export const OCR_MODEL_ID = "ocr";
 
 /** Integrity state of one catalog model on disk (mirrors ModelStatus). */
 export type ModelStatus = "installed" | "partial" | "notInstalled" | "corrupt";
@@ -69,6 +73,28 @@ export interface DeleteOutcome {
 
 export interface ModelsUsage {
   bytes: number;
+}
+
+/**
+ * T42 S7 friendly catalog task names in the app language. Every entry
+ * renders through the same path (no per-model special case); unknown
+ * task ids fall back to the raw string so future catalog additions
+ * keep showing.
+ */
+export function modelTaskLabel(task: string, lang: Lang): string {
+  const s = stringsFor(lang);
+  switch (task) {
+    case "doc-orientation":
+      return s.modelTaskDocOrientation;
+    case "page-corners":
+      return s.modelTaskPageCorners;
+    case "page-dewarp":
+      return s.modelTaskPageDewarp;
+    case "text-recognition":
+      return s.modelTaskTextRecognition;
+    default:
+      return task;
+  }
 }
 
 /** Human size: `512 B`, `2.0 KB`, `6.5 MB`. Never negative or NaN. */

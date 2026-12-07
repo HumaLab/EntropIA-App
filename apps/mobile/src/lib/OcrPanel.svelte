@@ -1,0 +1,221 @@
+<!-- T42 S7 on-demand «Reconocer texto» panel (D2/D3).
+
+  Runs `recognize_text` on the target's current image (the edited file
+  when it exists, else the original — resolved by the caller with
+  `resolveOcrSourcePath`, the same image the viewer shows), saves the
+  result with `setOcrText`, and shows the saved text on reopen without
+  re-running. Everything injectable for tests; the screens own only
+  the open state. -->
+<script lang="ts">
+  import { currentStrings, getLang } from "./i18n";
+  import { friendlyBackendError } from "./errors";
+  import Icon from "./ui/Icon.svelte";
+  import { recognizeText, type OcrResult } from "./capture";
+  import { getOcrText, setOcrText, type OcrText } from "./store";
+  import { listModels, type ModelInfo } from "./models";
+  import { isOcrInstalled } from "./models-download";
+
+  interface Props {
+    /** Page id (documents) or item id (photos): the OCR store key. */
+    targetId: string;
+    /** Current image native path (edited wins, else original). */
+    srcPath: string;
+    onClose: () => void;
+    /** Injectable for tests; defaults to the native `recognizeText`. */
+    recognizeFn?: (path: string) => Promise<OcrResult>;
+    /** Injectable for tests; defaults to the native `getOcrText`. */
+    getFn?: (targetId: string) => Promise<OcrText | null>;
+    /** Injectable for tests; defaults to the native `setOcrText`. */
+    setFn?: (
+      targetId: string,
+      text: string,
+      modelId: string,
+      modelVersion: string,
+      modelSha256: string,
+    ) => Promise<void>;
+    /** Injectable for tests; defaults to the native `listModels`. */
+    modelsFn?: () => Promise<ModelInfo[]>;
+  }
+
+  let {
+    targetId,
+    srcPath,
+    onClose,
+    recognizeFn = recognizeText,
+    getFn = getOcrText,
+    setFn = setOcrText,
+    modelsFn = listModels,
+  }: Props = $props();
+  const s = currentStrings();
+
+  let installed = $state(false);
+  let text = $state<string | null>(null);
+  let busy = $state(false);
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let copied = $state(false);
+  let textEl: HTMLTextAreaElement | null = $state(null);
+
+  // Saved text (if any) shows on open without re-running; a missing
+  // model only gates the recognize action, never the saved text.
+  $effect(() => {
+    void (async () => {
+      loading = true;
+      error = null;
+      try {
+        const [entries, saved] = await Promise.all([
+          modelsFn().catch(() => [] as ModelInfo[]),
+          getFn(targetId).catch(() => null),
+        ]);
+        installed = isOcrInstalled(entries);
+        text = saved?.text ?? null;
+      } catch (failure) {
+        error = friendlyBackendError(failure, getLang());
+        installed = false;
+      } finally {
+        loading = false;
+      }
+    })();
+  });
+
+  async function runRecognize(): Promise<void> {
+    if (busy || !installed) return;
+    busy = true;
+    error = null;
+    copied = false;
+    try {
+      const result = await recognizeFn(srcPath);
+      await setFn(targetId, result.text, result.modelId, result.modelVersion, result.modelSha256);
+      text = result.text;
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function copyText(): Promise<void> {
+    if (text == null || busy) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // No clipboard in this webview: leave the text selected so the
+      // user copies it by hand instead of showing «Copiado».
+      copied = false;
+      textEl?.focus();
+      textEl?.select();
+    }
+  }
+</script>
+
+<div class="ocr-panel">
+  <div class="ocr-head">
+    <strong>{s.recognizeText}</strong>
+    <button type="button" class="btn btn-ghost ocr-close" onclick={onClose}>
+      {s.ocrClose}
+    </button>
+  </div>
+  {#if loading}
+    <p class="loading" role="status">{s.loading}</p>
+  {:else}
+    {#if !installed}
+      <p class="meta" role="note">{s.ocrModelMissing}</p>
+    {/if}
+    {#if busy}
+      <p class="loading" role="status">{s.recognizingText}</p>
+    {/if}
+    {#if text != null}
+      <p class="meta ocr-label">{s.ocrTextLabel}</p>
+      <textarea
+        class="ocr-text"
+        readonly
+        rows={8}
+        value={text}
+        aria-label={s.ocrTextLabel}
+        bind:this={textEl}
+      ></textarea>
+    {/if}
+    {#if installed}
+      <div class="row-actions">
+        {#if text == null}
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => void runRecognize()}
+            disabled={busy}
+          >
+            {s.recognizeText}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => void copyText()}
+            disabled={busy}
+          >
+            {copied ? s.ocrCopied : s.ocrCopy}
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void runRecognize()}
+            disabled={busy}
+          >
+            {s.ocrRecognizeAgain}
+          </button>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+  {#if error}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+      <button type="button" class="btn btn-ghost ocr-retry" onclick={() => void runRecognize()}>
+        {s.retry}
+      </button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .ocr-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-2);
+    border: 1px solid var(--hair);
+    border-radius: var(--r10);
+    background: var(--elevated);
+  }
+
+  .ocr-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+
+  .ocr-close {
+    flex: none;
+  }
+
+  .ocr-label {
+    margin: 0;
+  }
+
+  /* Selectable + scrollable recognized text (D3). */
+  .ocr-text {
+    width: 100%;
+    max-height: 12rem;
+    overflow-y: auto;
+    resize: vertical;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .ocr-retry {
+    flex: none;
+    margin-left: auto;
+  }
+</style>

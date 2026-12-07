@@ -43,6 +43,7 @@
     type ThumbsLoad,
   } from "./photo-viewer-nav";
   import PageEditor from "./PageEditor.svelte";
+  import OcrPanel from "./OcrPanel.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import {
     EDITOR_MARKER,
@@ -59,6 +60,7 @@
     type FileRow,
     type ItemDetail,
   } from "./store";
+  import { resolveOcrSourcePath } from "./ocr";
 
   interface Props {
     item: ItemDetail;
@@ -99,6 +101,8 @@
   /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
   let photoMenuOpen = $state(false);
   let armedRecorrect = $state(false);
+  /** T42 S7: open «Reconocer texto» panel (targetId = item id). */
+  let ocrOpen = $state(false);
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
   let siblingPhotoIds = $state<string[]>([]);
   /**
@@ -603,6 +607,17 @@
           >
             <Icon name="perspective" size={18} />{s.recorrect}
           </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => {
+              ocrOpen = !ocrOpen;
+            }}
+            disabled={busy}
+            aria-expanded={ocrOpen}
+          >
+            <Icon name="document" size={18} />{s.recognizeText}
+          </button>
         </div>
         {#if armedRecorrect}
           <div class="row-actions">
@@ -625,6 +640,12 @@
           </div>
         {/if}
       </div>
+    {/if}
+    {#if ocrOpen}
+      {@const ocrSrc = resolveOcrSourcePath(item.files)}
+      {#if ocrSrc}
+        <OcrPanel targetId={item.id} srcPath={ocrSrc} onClose={() => (ocrOpen = false)} />
+      {/if}
     {/if}
   {/if}
   <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />

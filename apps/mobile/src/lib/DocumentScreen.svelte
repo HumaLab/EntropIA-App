@@ -38,6 +38,7 @@
   import { loadGpsEnabled } from "./settings";
   import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
+  import OcrPanel from "./OcrPanel.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import { resolveHeroPreviewUrl } from "./item-thumbs";
   import {
@@ -50,6 +51,7 @@
     type ItemDetail,
     type PageDetail,
   } from "./store";
+  import { resolveOcrSourcePath } from "./ocr";
 
   interface Props {
     item: ItemDetail;
@@ -119,6 +121,8 @@
   /** R9b: one open per-page «Más» menu at a time (mirrors the batch
    * row overflow): the row itself stays clean, every action is labeled. */
   let openMenuPageId = $state<string | null>(null);
+  /** T42 S7: one open «Reconocer texto» panel at a time. */
+  let ocrOpenPageId = $state<string | null>(null);
   let viewer = $state<{ src: string | null; alt: string; pageId: string } | null>(
     null,
   );
@@ -382,6 +386,7 @@
       if (editingPageId === pageId) editingPageId = null;
       armedDeletePageId = null;
       armedRecorrectPageId = null;
+      if (ocrOpenPageId === pageId) ocrOpenPageId = null;
       if (openMenuPageId === pageId) openMenuPageId = null;
       // Drop its cached edit params so a reopened editor for another
       // page never reads the gone page's stored state.
@@ -634,6 +639,17 @@
                 type="button"
                 class="btn btn-ghost"
                 onclick={() => {
+                  ocrOpenPageId = ocrOpenPageId === page.pageId ? null : page.pageId;
+                }}
+                disabled={busy}
+                aria-expanded={ocrOpenPageId === page.pageId}
+              >
+                <Icon name="document" size={18} />{s.recognizeText}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => {
                   armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
                 }}
                 disabled={busy || item.pages.length <= 1}
@@ -684,6 +700,16 @@
               </div>
             {/if}
           </div>
+        {/if}
+        {#if ocrOpenPageId === page.pageId}
+          {@const ocrSrc = resolveOcrSourcePath(page.files)}
+          {#if ocrSrc}
+            <OcrPanel
+              targetId={page.pageId}
+              srcPath={ocrSrc}
+              onClose={() => (ocrOpenPageId = null)}
+            />
+          {/if}
         {/if}
         {#if editingPageId === page.pageId}
           {@const original = page.files.find((file) => file.role === "original")}

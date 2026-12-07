@@ -84,6 +84,19 @@ export const es = {
   flattenModelMissing: "el modelo no está instalado",
   curvedPageDetected: "Página curva detectada",
   dewarpFailed: "No se pudo aplanar la página.",
+  recognizeText: "Reconocer texto",
+  recognizingText: "Reconociendo texto…",
+  ocrTextLabel: "Texto reconocido",
+  ocrCopy: "Copiar",
+  ocrCopied: "Copiado",
+  ocrRecognizeAgain: "Volver a reconocer",
+  ocrClose: "Cerrar",
+  ocrModelMissing:
+    "El modelo no está instalado. Instalalo desde Modelos para activar el reconocimiento de texto.",
+  modelTaskDocOrientation: "Orientación de páginas",
+  modelTaskPageCorners: "Bordes de la página",
+  modelTaskPageDewarp: "Aplanado de páginas",
+  modelTaskTextRecognition: "Reconocimiento de texto",
   modelsHintAdvanced:
     "En modo Avanzada el aplanado usa el modelo «Aplanar páginas curvas». Descargalo para activar la mejora; sin él, la app corrige como siempre.",
   legacyEditBanner:
@@ -466,6 +479,19 @@ export const en: Strings = {
   flattenModelMissing: "the model is not installed",
   curvedPageDetected: "Curved page detected",
   dewarpFailed: "Could not flatten the page.",
+  recognizeText: "Recognize text",
+  recognizingText: "Recognizing text…",
+  ocrTextLabel: "Recognized text",
+  ocrCopy: "Copy",
+  ocrCopied: "Copied",
+  ocrRecognizeAgain: "Recognize again",
+  ocrClose: "Close",
+  ocrModelMissing:
+    "The model is not installed. Install it from Models to enable text recognition.",
+  modelTaskDocOrientation: "Page orientation",
+  modelTaskPageCorners: "Page borders",
+  modelTaskPageDewarp: "Page flattening",
+  modelTaskTextRecognition: "Text recognition",
   modelsHintAdvanced:
     "In Advanced mode flattening uses the “Flatten page” model. Download it to enable the improvement; without it, the app corrects as always.",
   legacyEditBanner:

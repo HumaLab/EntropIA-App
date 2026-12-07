@@ -381,6 +381,17 @@ const KNOWN: Record<string, Entry> = {
     es: "No se pudo aplanar la página. Probá de nuevo.",
     en: "Could not flatten the page. Try again.",
   },
+  // T42 S7 OCR rejections (`recognize_text` in CapturePlugin): the
+  // native side tells the missing model apart from a failed
+  // recognition so the panel can name the recovery (install vs retry).
+  "El modelo de reconocimiento de texto no está instalado": {
+    es: "El modelo de reconocimiento de texto no está instalado. Instalalo desde Modelos para activar el reconocimiento de texto.",
+    en: "The text-recognition model is not installed. Install it from Models to enable text recognition.",
+  },
+  "No se pudo reconocer el texto": {
+    es: "No se pudo reconocer el texto. Probá de nuevo.",
+    en: "Could not recognize the text. Try again.",
+  },
   // T6 S7 phase-1c model management (Spanish backend).
   "No se encontró el modelo": {
     es: "No se encontró el modelo.",

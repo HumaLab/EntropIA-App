@@ -791,3 +791,37 @@ export function shareExport(fileName: string): Promise<void> {
 export function saveExport(fileName: string): Promise<ExportSaveReport> {
   return invoke<ExportSaveReport>("plugin:capture|save_export", { fileName });
 }
+
+/**
+ * T42 S7 one recognized text line with its confidence and quad box.
+ */
+export interface OcrLine {
+  text: string;
+  score: number;
+  /** Four corner points (x1,y1,…,x4,y4) in image pixels. */
+  box: number[];
+}
+
+/** T42 S7 `recognize_text` result: full text plus per-line detail. */
+export interface OcrResult {
+  text: string;
+  lines: OcrLine[];
+  width: number;
+  height: number;
+  modelId: string;
+  modelVersion: string;
+  modelSha256: string;
+  ms: number;
+}
+
+/**
+ * T42 S7 on-demand text recognition over one page image (D2: never
+ * automatic). `path` is the page's current image — the edited file
+ * when it exists, else the original — and follows the capture
+ * convention (camelCase arg, like `thumbnailPhoto`). Rejects with
+ * the Kotlin `OCR_ERR_*` literals when the model is missing or the
+ * recognition fails.
+ */
+export function recognizeText(path: string): Promise<OcrResult> {
+  return invoke<OcrResult>("plugin:capture|recognize_text", { path });
+}

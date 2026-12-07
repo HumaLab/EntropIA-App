@@ -164,6 +164,45 @@ describe("dewarp errors (T12 R3-02)", () => {
 });
 
 /**
+ * T42 S7 OCR rejections: the native side distinguishes the missing
+ * model from a failed recognition, so both literals need friendly
+ * es/en text. Mirrored by the `OCR_ERR_*` constants in
+ * `CapturePlugin.kt` — rename on both sides, keep them exact.
+ */
+const KOTLIN_OCR_ERRORS = [
+  "El modelo de reconocimiento de texto no está instalado",
+  "No se pudo reconocer el texto",
+];
+
+describe("ocr errors (T42 S7)", () => {
+  it("pins every Kotlin OCR literal to a friendly message", () => {
+    for (const message of KOTLIN_OCR_ERRORS) {
+      expect(friendlyBackendError(message, "es")).not.toMatch(/^Error:/);
+      expect(friendlyBackendError(message, "en")).not.toMatch(/^Error:/);
+    }
+  });
+
+  it("distinguishes model-not-installed from recognition failure in both languages", () => {
+    const missingEs = friendlyBackendError(
+      "El modelo de reconocimiento de texto no está instalado",
+      "es",
+    );
+    const failedEs = friendlyBackendError("No se pudo reconocer el texto", "es");
+    expect(missingEs).toContain("Modelos");
+    expect(failedEs).toContain("de nuevo");
+    expect(missingEs).not.toBe(failedEs);
+    const missingEn = friendlyBackendError(
+      "El modelo de reconocimiento de texto no está instalado",
+      "en",
+    );
+    const failedEn = friendlyBackendError("No se pudo reconocer el texto", "en");
+    expect(missingEn).toContain("Models");
+    expect(failedEn).toContain("again");
+    expect(missingEn).not.toBe(failedEn);
+  });
+});
+
+/**
  * T33 S7 open-url rejections: the native side only opens `https:` URLs
  * and rejects anything else, so both literals need friendly es/en
  * text. Mirrored by the `OPEN_URL_ERR_*` constants in `OpenUrl.kt` —
