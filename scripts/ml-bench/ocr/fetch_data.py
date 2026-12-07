@@ -155,18 +155,19 @@ def catmus() -> list[dict]:
 def main() -> int:
     PAGES.mkdir(parents=True, exist_ok=True)
     entries: list[dict] = []
+    failed: list[str] = []
     try:
         entries += xfund()
     except Exception as e:  # noqa: BLE001
-        print(f"XFUND FAILED: {e}")
+        failed.append(f"XFUND: {e}")
     try:
         entries += germana()
     except Exception as e:  # noqa: BLE001
-        print(f"GERMANA FAILED: {e}")
+        failed.append(f"GERMANA: {e}")
     try:
         entries += catmus()
     except Exception as e:  # noqa: BLE001
-        print(f"CATMUS FAILED: {e}")
+        failed.append(f"CATMUS: {e}")
     with (OCR / "gt.jsonl").open("w", encoding="utf-8") as f:
         for e in entries:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -189,6 +190,10 @@ def main() -> int:
                     "https://github.com/egdels/makeacopy",
                     "Apache-2.0", "same source recorded in the research doc"])
     print(f"wrote {len(entries)} entries")
+    if failed:
+        # Any failed dataset fails the run: a reduced sample must never score silently.
+        print("ERROR: dataset fetch failed: " + "; ".join(failed), file=sys.stderr)
+        return 1
     return 0
 
 
