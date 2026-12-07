@@ -7,10 +7,12 @@
  * that already have text where appropriate, collects per-item failures
  * without stopping, dedupes the same target, and reports progress.
  * Resumable by design: rerunning the batch picks up the remaining
- * targets because done ones have text (batch skips any saved text).
+ * targets because done ones have text (batch skips good-model text and
+ * upgrades fast text with the full model).
  *
  * Skip rules (kept here so T51 reuses them):
- * - `batch`: skip any saved text;
+ * - `batch`: skip only text whose `modelId` is the good model (`"ocr"`);
+ *   fast text (`"ocr-fast"`) is upgraded by the batch with the full model;
  * - `auto`: never overwrite text whose `modelId` is the good model
  *   (`"ocr"`); fast text may be replaced;
  * - `manual`: never skips (manual always replaces auto).
@@ -39,27 +41,33 @@ export interface OcrQueueTarget {
 
 /**
  * True when the saved text exempts the target (pure, pinned in
- * `ocr-queue.test.ts`). `batch` skips anything saved; `auto` keeps
- * good-model text; `manual` always re-runs.
+ * `ocr-queue.test.ts`). `batch` skips only good-model text (fast text is
+ * upgraded with the full model); `auto` keeps good-model text; `manual`
+ * always re-runs.
  */
 export function shouldSkipSavedText(
   saved: OcrText | null,
   source: OcrQueueSource,
 ): boolean {
   if (saved == null) return false;
-  if (source === "batch") return true;
+  if (source === "batch") return saved.modelId === OCR_MODEL_ID;
   if (source === "auto") return saved.modelId === OCR_MODEL_ID;
   return false;
 }
 
-/** Keep the first occurrence per `targetId` (never recognize twice). */
+/** Keep the latest occurrence per `targetId` (edit-after-capture wins:
+ * a re-enqueue while still pending replaces the stale image path). */
 export function dedupeOcrTargets(targets: readonly OcrQueueTarget[]): OcrQueueTarget[] {
-  const seen = new Set<string>();
+  const indexById = new Map<string, number>();
   const out: OcrQueueTarget[] = [];
   for (const target of targets) {
-    if (seen.has(target.targetId)) continue;
-    seen.add(target.targetId);
-    out.push(target);
+    const at = indexById.get(target.targetId);
+    if (at == null) {
+      indexById.set(target.targetId, out.length);
+      out.push(target);
+    } else {
+      out[at] = target;
+    }
   }
   return out;
 }
@@ -95,9 +103,16 @@ export interface OcrQueueDeps {
     modelId: string,
     modelVersion: string,
     modelSha256: string,
-  ) => Promise<void>;
+    opts?: { keepModelId?: string },
+  ) => Promise<boolean | void>;
   onProgress?: (progress: OcrQueueProgress) => void;
 }
+
+/** Per-item outcome broadcast to subscribers (W1: batch UI across runs). */
+export type OcrQueueEvent =
+  | { targetId: string; kind: "recognized" }
+  | { targetId: string; kind: "skipped" }
+  | { targetId: string; kind: "failed"; error: unknown };
 
 async function defaultRecognize(path: string, opts?: { model: string }): Promise<OcrResult> {
   return recognizeText(path, opts);
@@ -116,12 +131,41 @@ export class OcrQueue {
   private seen = new Set<string>();
   private cancelledFlag = false;
   private running = false;
+  private listeners = new Set<(event: OcrQueueEvent) => void>();
 
   constructor(private readonly deps: OcrQueueDeps = {}) {}
 
-  /** Enqueue one target; false when its `targetId` is already queued. */
+  /**
+   * Subscribe to per-item outcomes (W1 S7: the batch UI accumulates its
+   * own targets regardless of which run processes them). Returns an
+   * unsubscribe function. Listener errors never break the run.
+   */
+  subscribe(listener: (event: OcrQueueEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(event: OcrQueueEvent): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch {
+        // Subscriber bugs never fail a recognition run.
+      }
+    }
+  }
+
+  /** Enqueue one target; false when its `targetId` is already queued
+   * (the pending entry keeps the latest image path, so an edit after
+   * capture wins over the stale path). */
   enqueue(target: OcrQueueTarget): boolean {
-    if (this.seen.has(target.targetId)) return false;
+    if (this.seen.has(target.targetId)) {
+      const at = this.pending.findIndex((p) => p.targetId === target.targetId);
+      if (at >= 0) this.pending[at] = target;
+      return false;
+    }
     this.seen.add(target.targetId);
     this.pending.push(target);
     return true;
@@ -194,21 +238,50 @@ export class OcrQueue {
           if (shouldSkipSavedText(saved, target.source)) {
             skipped.push(target.targetId);
             done += 1;
+            this.emit({ targetId: target.targetId, kind: "skipped" });
             continue;
           }
           const result = await recognizeFn(target.imagePath, { model: target.model });
-          await setFn(
-            target.targetId,
-            result.text,
-            result.modelId,
-            result.modelVersion,
-            result.modelSha256,
-          );
+          if (target.source === "auto") {
+            // B1 S6: a manual full-model save may have landed while the
+            // recognition was in flight — re-check before writing.
+            const fresh = await getFn(target.targetId);
+            if (shouldSkipSavedText(fresh, "auto")) {
+              skipped.push(target.targetId);
+              done += 1;
+              this.emit({ targetId: target.targetId, kind: "skipped" });
+              continue;
+            }
+            const written = await setFn(
+              target.targetId,
+              result.text,
+              result.modelId,
+              result.modelVersion,
+              result.modelSha256,
+              { keepModelId: OCR_MODEL_ID },
+            );
+            if (written === false) {
+              skipped.push(target.targetId);
+              done += 1;
+              this.emit({ targetId: target.targetId, kind: "skipped" });
+              continue;
+            }
+          } else {
+            await setFn(
+              target.targetId,
+              result.text,
+              result.modelId,
+              result.modelVersion,
+              result.modelSha256,
+            );
+          }
           recognized.push(target.targetId);
           done += 1;
+          this.emit({ targetId: target.targetId, kind: "recognized" });
         } catch (error) {
           failed.push({ targetId: target.targetId, error });
           done += 1;
+          this.emit({ targetId: target.targetId, kind: "failed", error });
         }
       }
     } finally {

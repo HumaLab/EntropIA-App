@@ -2374,7 +2374,7 @@ fn ocr_text_round_trips_without_touching_the_revision() {
 
     assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
     f.store
-        .set_ocr_text(&page.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &"a".repeat(64))
+        .set_ocr_text(&page.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &"a".repeat(64), None)
         .unwrap();
     let got = f.store.get_ocr_text(&page.page_id).unwrap().expect("stored");
     assert_eq!(got.target_id, page.page_id);
@@ -2396,7 +2396,7 @@ fn ocr_text_round_trips_without_touching_the_revision() {
     assert_eq!(f.store.get_item(&doc).unwrap().revision, rev);
     // Upsert replaces the row.
     f.store
-        .set_ocr_text(&page.page_id, "segundo", "ocr", "v6-tiny-det-small-rec-2", &"b".repeat(64))
+        .set_ocr_text(&page.page_id, "segundo", "ocr", "v6-tiny-det-small-rec-2", &"b".repeat(64), None)
         .unwrap();
     let got2 = f.store.get_ocr_text(&page.page_id).unwrap().expect("upserted");
     assert_eq!(got2.text, "segundo");
@@ -2412,12 +2412,12 @@ fn ocr_text_round_trips_without_touching_the_revision() {
 #[test]
 fn ocr_text_rejects_garbage() {
     let f = Fixture::new();
-    assert!(f.store.set_ocr_text("", "t", "ocr", "v1", &"a".repeat(64)).is_err());
-    assert!(f.store.set_ocr_text("   ", "t", "ocr", "v1", &"a".repeat(64)).is_err());
-    assert!(f.store.set_ocr_text("pg1", "t", "", "v1", &"a".repeat(64)).is_err());
-    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "", &"a".repeat(64)).is_err());
-    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "").is_err());
-    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "   ").is_err());
+    assert!(f.store.set_ocr_text("", "t", "ocr", "v1", &"a".repeat(64), None).is_err());
+    assert!(f.store.set_ocr_text("   ", "t", "ocr", "v1", &"a".repeat(64), None).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "", "v1", &"a".repeat(64), None).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "", &"a".repeat(64), None).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "", None).is_err());
+    assert!(f.store.set_ocr_text("pg1", "t", "ocr", "v1", "   ", None).is_err());
     assert!(f.store.get_ocr_text("pg1").unwrap().is_none());
 }
 
@@ -2428,8 +2428,8 @@ fn delete_page_drops_its_ocr_text() {
     let doc = f.doc(&batch);
     let page1 = f.store.add_page(&doc, &f.capture("p1.jpg", &[1])).unwrap();
     let page2 = f.store.add_page(&doc, &f.capture("p2.jpg", &[2])).unwrap();
-    f.store.set_ocr_text(&page1.page_id, "uno", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&page2.page_id, "dos", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page1.page_id, "uno", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&page2.page_id, "dos", "ocr", "v1", &"a".repeat(64), None).unwrap();
     f.store.delete_page(&page1.page_id).unwrap();
     assert!(f.store.get_ocr_text(&page1.page_id).unwrap().is_none());
     assert_eq!(
@@ -2444,8 +2444,8 @@ fn delete_item_drops_item_and_page_ocr_texts() {
     let batch = f.batch("caja 12");
     let doc = f.doc(&batch);
     let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
-    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64), None).unwrap();
     f.store.delete_item(&doc).unwrap();
     assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
     assert!(f.store.get_ocr_text(&doc).unwrap().is_none());
@@ -2460,8 +2460,8 @@ fn delete_batch_purges_ocr_texts_of_its_tombstones() {
     f.store.delete_item(&doc).unwrap();
     // A stale row as left behind by pre-T41 builds (orphaned by
     // delete_item): purging the batch must take it with the tombstone.
-    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page.page_id, "pagina", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&doc, "item", "ocr", "v1", &"a".repeat(64), None).unwrap();
     f.store.delete_batch(&batch).unwrap();
     assert!(f.store.get_ocr_text(&page.page_id).unwrap().is_none());
     assert!(f.store.get_ocr_text(&doc).unwrap().is_none());
@@ -2484,12 +2484,12 @@ fn ocr_text_sweep_never_touches_other_batches() {
         .id;
     let orig_b = f.capture("foto-b.jpg", &[3]);
     f.store.register_file(&photo_b, None, "original", &orig_b, None).unwrap();
-    f.store.set_ocr_text(&page_a.page_id, "a1", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&page_a2.page_id, "a2", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&doc_a, "da", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&page_b.page_id, "b1", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&doc_b, "db", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&photo_b, "pb", "ocr", "v1", &"a".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page_a.page_id, "a1", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&page_a2.page_id, "a2", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&doc_a, "da", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&page_b.page_id, "b1", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&doc_b, "db", "ocr", "v1", &"a".repeat(64), None).unwrap();
+    f.store.set_ocr_text(&photo_b, "pb", "ocr", "v1", &"a".repeat(64), None).unwrap();
     let batch_b_rows = || {
         [
             f.store.get_ocr_text(&page_b.page_id).unwrap().map(|o| o.text),
@@ -2561,12 +2561,12 @@ fn ocr_text_appears_in_the_right_page_and_photo_with_exact_provenance() {
     let orig2 = f.capture("foto2.jpg", &[11, 12]);
     f.store.register_file(&photo_plain, None, "original", &orig2, None).unwrap();
     let sha = "a".repeat(64);
-    f.store.set_ocr_text(&page1.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    f.store.set_ocr_text(&page1.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &sha, None).unwrap();
     let stored = f.store.get_ocr_text(&page1.page_id).unwrap().expect("stored");
     // A stray item-level row on a document must NOT leak into the manifest:
     // documents carry text per page only (target = page id).
-    f.store.set_ocr_text(&doc, "hola item", "ocr", "v1", &sha).unwrap();
-    f.store.set_ocr_text(&photo, "texto foto", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    f.store.set_ocr_text(&doc, "hola item", "ocr", "v1", &sha, None).unwrap();
+    f.store.set_ocr_text(&photo, "texto foto", "ocr", "v6-tiny-det-small-rec-1", &sha, None).unwrap();
     let rev_doc = f.store.get_item(&doc).unwrap().revision;
     let rev_photo = f.store.get_item(&photo).unwrap().revision;
     let built = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
@@ -2622,7 +2622,7 @@ fn ocr_empty_text_is_exported_as_empty_string() {
     let batch = f.batch("caja 12");
     let doc = f.doc(&batch);
     let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
-    f.store.set_ocr_text(&page.page_id, "", "ocr", "v1", &"b".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page.page_id, "", "ocr", "v1", &"b".repeat(64), None).unwrap();
     let built = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
     let manifest = read_export_manifest(&cache, &built.zip_rel);
     let item = manifest["items"].as_array().unwrap().iter().find(|i| i["id"] == doc).unwrap().clone();
@@ -2645,7 +2645,7 @@ fn ocr_fingerprint_changes_only_when_text_exists_and_receipt_is_stable() {
     let manifest_before = read_export_manifest(&cache, &before.zip_rel);
     assert!(serde_json::to_string(&manifest_before).unwrap().find("recognized_text").is_none());
     // Saving text changes the manifest and the fingerprint, never the receipt.
-    f.store.set_ocr_text(&page.page_id, "hola", "ocr", "v1", &"c".repeat(64)).unwrap();
+    f.store.set_ocr_text(&page.page_id, "hola", "ocr", "v1", &"c".repeat(64), None).unwrap();
     let after = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
     let manifest_after = read_export_manifest(&cache, &after.zip_rel);
     assert!(manifest_after["items"][0]["pages"][0].get("recognized_text").is_some());
@@ -2697,4 +2697,28 @@ fn package_without_ocr_is_byte_identical_to_before() {
     let found = m_prov["items"].as_array().unwrap().iter().find(|i| i["id"] == prov_doc).unwrap();
     assert!(found["metadata"].get("date").is_none(), "provisional date stays stripped: {found}");
     assert!(!serde_json::to_string(&m_prov).unwrap().contains("recognized_text"), "manifest without OCR rows carries no recognized_text: {m_prov}");
+}
+
+// B1 S6 conditional + atomic OCR write (RED: keep_model_id + bool).
+#[test]
+fn ocr_conditional_write_respects_keep_model() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    let sha = &"a".repeat(64);
+    // No row: conditional write inserts and reports true.
+    assert_eq!(f.store.set_ocr_text(&page.page_id, "auto", "ocr-fast", "v1", sha, Some("ocr")).unwrap(), true);
+    // Existing fast text: conditional write with keep="ocr" overwrites and reports true.
+    assert_eq!(f.store.set_ocr_text(&page.page_id, "auto2", "ocr-fast", "v2", sha, Some("ocr")).unwrap(), true);
+    // Manual full-model text lands.
+    assert_eq!(f.store.set_ocr_text(&page.page_id, "manual", "ocr", "v9", sha, None).unwrap(), true);
+    // Conditional write over an "ocr" row is a no-op and reports false.
+    assert_eq!(f.store.set_ocr_text(&page.page_id, "auto3", "ocr-fast", "v3", sha, Some("ocr")).unwrap(), false);
+    let kept = f.store.get_ocr_text(&page.page_id).unwrap().expect("kept");
+    assert_eq!(kept.text, "manual");
+    assert_eq!(kept.model_id, "ocr");
+    // Unconditional write still replaces anything and reports true.
+    assert_eq!(f.store.set_ocr_text(&page.page_id, "manual2", "ocr", "v10", sha, None).unwrap(), true);
+    assert_eq!(f.store.get_ocr_text(&page.page_id).unwrap().map(|o| o.text), Some("manual2".to_string()));
 }

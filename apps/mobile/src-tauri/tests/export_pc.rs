@@ -552,8 +552,8 @@ fn pc_writes_recognized_text_next_to_the_image() {
     let ph2 = f.capture("ph2.jpg", &jpeg_bytes(8, 8, 0x44));
     f.store.register_file(&photo_plain.id, None, "original", &ph2, None).unwrap();
     let sha = "d".repeat(64);
-    f.store.set_ocr_text(&page1.page_id, "hola mundo pa\u{e1}gina 1", "ocr", "v1", &sha).unwrap();
-    f.store.set_ocr_text(&photo.id, "texto foto", "ocr", "v1", &sha).unwrap();
+    f.store.set_ocr_text(&page1.page_id, "hola mundo pa\u{e1}gina 1", "ocr", "v1", &sha, None).unwrap();
+    f.store.set_ocr_text(&photo.id, "texto foto", "ocr", "v1", &sha, None).unwrap();
 
     let built = build_pc_package(&f.store, &batch.id, &f.cache_dir, Some(u64::MAX), "es").unwrap();
     let names = zip_names(&built.zip_path);
@@ -590,7 +590,7 @@ fn pc_mentions_txt_siblings_in_english_leeme() {
         .unwrap();
     let ph = f.capture("s.jpg", &jpeg_bytes(8, 8, 0x55));
     f.store.register_file(&photo.id, None, "original", &ph, None).unwrap();
-    f.store.set_ocr_text(&photo.id, "hello", "ocr", "v1", &"e".repeat(64)).unwrap();
+    f.store.set_ocr_text(&photo.id, "hello", "ocr", "v1", &"e".repeat(64), None).unwrap();
     let built = build_pc_package(&f.store, &batch.id, &f.cache_dir, Some(u64::MAX), "en").unwrap();
     let names = zip_names(&built.zip_path);
     let leeme_name = names.iter().find(|n| n.ends_with("LEEME.txt")).unwrap().clone();

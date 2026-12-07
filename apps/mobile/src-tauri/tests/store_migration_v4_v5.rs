@@ -224,7 +224,7 @@ fn v4_file_database_migrates_with_every_row_intact() {
 
     // The v5 table stores the phone-local recognized text for the page.
     store
-        .set_ocr_text("pg1", "hola mundo", "ocr", "v1", &"a".repeat(64))
+        .set_ocr_text("pg1", "hola mundo", "ocr", "v1", &"a".repeat(64), None)
         .unwrap();
     assert_eq!(
         store

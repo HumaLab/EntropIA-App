@@ -282,13 +282,20 @@ describe("T51 S7 fast-text note (OcrPanel shows either model)", () => {
   it("labels the setting and the fast note in both languages", () => {
     expect(es.ocrAutoLabel).toBe("Reconocer texto automáticamente");
     expect(en.ocrAutoLabel).toBe("Recognize text automatically");
-    expect(es.ocrAutoHelp).toContain("ocr-fast");
-    expect(en.ocrAutoHelp).toContain("ocr-fast");
+    expect(es.ocrAutoHelp).not.toContain("ocr-fast");
+    expect(en.ocrAutoHelp).not.toContain("ocr-fast");
     expect(es.ocrAutoHelp).toContain("Modelos");
     expect(en.ocrAutoHelp).toContain("Models");
     expect(es.ocrAutoFastNote).toBe("Reconocido automáticamente (modelo rápido)");
     expect(en.ocrAutoFastNote.trim().length).toBeGreaterThan(0);
     expect(en.ocrAutoFastNote).not.toBe(es.ocrAutoFastNote);
+  });
+
+  it("RED: user help never shows the internal id ocr-fast", () => {
+    expect(es.ocrAutoHelp).not.toContain("ocr-fast");
+    expect(en.ocrAutoHelp).not.toContain("ocr-fast");
+    expect(es.ocrAutoHelp).toContain("modelo rápido");
+    expect(en.ocrAutoHelp).toContain("fast model");
   });
 });
 

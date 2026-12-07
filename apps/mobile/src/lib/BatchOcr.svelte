@@ -1,18 +1,21 @@
 <!-- T49 S7 batch OCR: «Reconocer texto del lote» (good model "ocr").
   T51 S6/S7: runs on the shared singleton queue (`sharedOcrQueue`),
   so the batch and the automatic background runs never overlap (one
-  native `recognize_text` at a time). Per-run progress rides on
-  `runSharedOcrQueue`; a concurrent auto target merged into the run
-  still recognizes with its own source rule but stays out of the
-  batch summary counts.
+  native `recognize_text` at a time). W1 S7: the batch accumulates its
+  own targets via queue subscription, so it counts them even when an
+  automatic drain run processes them without the batch progress
+  listener; progress shows across runs. A concurrent auto target
+  merged into the run still recognizes with its own source rule but
+  stays out of the batch summary counts.
 
   Collects document pages (target = page id, current image edited ??
   original via `resolveOcrSourcePath`, same as OcrPanel) and photos
-  (target = item id), then runs them sequentially (batch skips any
-  saved text, per-item failures don't stop the queue, dedupes,
-  resumable because done ones have text). Shows progress «n de m» +
-  Cancel, then a summary (recognized / skipped / failed). Disabled
-  without the OCR model. -->
+  (target = item id), then runs them sequentially (batch skips only
+  good-model text and upgrades fast text, per-item failures don't stop
+  the queue, dedupes keeping the latest image, resumable because done
+  ones have good-model text). Shows progress «n de m» + Cancel, then a
+  summary (recognized / skipped / failed). Disabled without the OCR
+  model. -->
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -143,6 +146,7 @@
     done = 0;
     total = 0;
     failedCount = 0;
+    let unsub: (() => void) | null = null;
     try {
       const rows = await listItemsFn(batchId);
       const details: ItemDetail[] = [];
@@ -161,33 +165,66 @@
         summary = { recognized: [], skipped: [], failed: preFailed };
         return;
       }
+      // W1 S7: accumulate our own targets via subscription, so a batch
+      // started while an auto drain owns the queue still counts the
+      // targets the drain processes without our progress listener.
+      const wanted = new Set(targets.map((target) => target.targetId));
+      const recognizedAcc = new Set<string>();
+      const skippedAcc = new Set<string>();
+      const failedAcc = new Map<string, unknown>();
+      const refresh = (): void => {
+        done = recognizedAcc.size + skippedAcc.size + failedAcc.size;
+        total = wanted.size;
+        failedCount = failedAcc.size + preFailed.length;
+      };
+      refresh();
+      unsub = sharedOcrQueue.subscribe((event) => {
+        if (!wanted.has(event.targetId)) return;
+        if (recognizedAcc.has(event.targetId) || skippedAcc.has(event.targetId) || failedAcc.has(event.targetId)) return;
+        if (event.kind === "recognized") recognizedAcc.add(event.targetId);
+        else if (event.kind === "skipped") skippedAcc.add(event.targetId);
+        else failedAcc.set(event.targetId, event.error);
+        refresh();
+      });
       // T51 S6/S7 shared singleton: batch and auto serialize here, so
       // the batch waits while an automatic run owns the queue (and
       // vice versa) instead of overlapping native recognitions.
       sharedOcrQueue.enqueueAll(targets);
       queueRef = sharedOcrQueue;
-      const wanted = new Set(targets.map((target) => target.targetId));
-      const result = await runSharedOcrQueue((p) => {
-        done = p.done;
-        total = p.total;
-        failedCount = p.failed;
-      });
+      // Drive the shared queue until every wanted id is accounted
+      // (done/skipped/failed) or the run is cancelled. Concurrent auto
+      // targets merged into these runs keep their own source rule via
+      // subscription filtering above.
+      let cancelled = false;
+      while (recognizedAcc.size + skippedAcc.size + failedAcc.size < wanted.size) {
+        const result = await runSharedOcrQueue();
+        if (result.cancelled) {
+          cancelled = true;
+          break;
+        }
+        if (sharedOcrQueue.size === 0 && !sharedOcrQueue.isRunning) break;
+      }
+      void cancelled;
       // A concurrent auto target merged into this run keeps its own
-      // source rule, but only batch targets count in the summary.
+      // source rule, but only batch targets count in the summary
+      // (subscription already filtered by `wanted`).
       summary = {
-        recognized: result.recognized.filter((id) => wanted.has(id)),
-        skipped: result.skipped.filter((id) => wanted.has(id)),
+        recognized: [...recognizedAcc].filter((id) => wanted.has(id)),
+        skipped: [...skippedAcc].filter((id) => wanted.has(id)),
         failed: [
           ...preFailed,
-          ...result.failed.filter((failure) => wanted.has(failure.targetId)),
+          ...[...failedAcc.entries()]
+            .filter(([id]) => wanted.has(id))
+            .map(([targetId, error]) => ({ targetId, error })),
         ],
       };
-      done = result.done;
-      total = result.total;
+      done = recognizedAcc.size + skippedAcc.size + failedAcc.size;
+      total = wanted.size;
       failedCount = summary.failed.length;
     } catch (failure) {
       error = message(failure);
     } finally {
+      unsub?.();
       working = false;
       queueRef = null;
       // Leftovers (auto targets enqueued mid-batch, or the remainder

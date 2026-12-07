@@ -80,21 +80,21 @@ describe("recognizeText optional model (T49, parallel Kotlin)", () => {  it("pas
 });
 
 describe("dedupeOcrTargets (T49 same target once)", () => {
-  it("keeps the first occurrence per targetId", () => {
+  it("keeps the latest occurrence per targetId", () => {
     const out = dedupeOcrTargets([
       target({ targetId: "a", imagePath: "/a.jpg" }),
       target({ targetId: "b", imagePath: "/b.jpg" }),
       target({ targetId: "a", imagePath: "/a2.jpg" }),
     ]);
     expect(out.map((t) => t.targetId)).toEqual(["a", "b"]);
-    expect(out[0]?.imagePath).toBe("/a.jpg");
+    expect(out[0]?.imagePath).toBe("/a2.jpg");
   });
 });
 
 describe("shouldSkipSavedText (T49 batch + auto rules for T51)", () => {
-  it("batch skips any saved text", () => {
+  it("batch skips only good-model text (fast text upgrades)", () => {
     expect(shouldSkipSavedText(savedText({ modelId: "ocr" }), "batch")).toBe(true);
-    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "batch")).toBe(true);
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "batch")).toBe(false);
     expect(shouldSkipSavedText(null, "batch")).toBe(false);
   });
 
@@ -298,5 +298,99 @@ describe("batch OCR strings (T49 S7 es/en)", () => {
   it("explains an empty batch in both languages", () => {
     expect(es.batchOcrEmpty).toContain("No hay");
     expect(en.batchOcrEmpty).toContain("No pages");
+  });
+});
+
+describe("W2 S6/S7 batch upgrades fast text (RED: batch skips only ocr)", () => {
+  it("batch skips good-model text but re-runs fast text", () => {
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr" }), "batch")).toBe(true);
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "batch")).toBe(false);
+    expect(shouldSkipSavedText(null, "batch")).toBe(false);
+  });
+});
+
+describe("dedupe keeps latest image (RED: edit after capture wins)", () => {
+  it("dedupeOcrTargets keeps the latest imagePath for a repeated target", () => {
+    const out = dedupeOcrTargets([
+      target({ targetId: "a", imagePath: "/old.jpg" }),
+      target({ targetId: "a", imagePath: "/new.jpg" }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.imagePath).toBe("/new.jpg");
+  });
+
+  it("enqueueing the same target updates the pending imagePath", async () => {
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async (path) => ocrResult({ text: path }),
+      setFn: async () => {},
+    });
+    queue.enqueue(target({ targetId: "a", imagePath: "/old.jpg" }));
+    queue.enqueue(target({ targetId: "a", imagePath: "/new.jpg" }));
+    expect(queue.size).toBe(1);
+    expect(queue.queued[0]?.imagePath).toBe("/new.jpg");
+  });
+});
+
+describe("B1 S6 auto never overwrites a manual save mid-flight (RED)", () => {
+  it("manual ocr text landing during auto recognizeFn is not overwritten", async () => {
+    const box: { stored: OcrText | null } = { stored: null };
+    const summary = await runOcrQueue(
+      [target({ targetId: "a", imagePath: "/a.jpg", model: "ocr-fast", source: "auto" })],
+      {
+        getFn: async () => box.stored,
+        recognizeFn: async () => {
+          box.stored = savedText({ targetId: "a", modelId: "ocr", text: "manual" });
+          return ocrResult({ text: "auto", modelId: "ocr-fast" });
+        },
+        setFn: async (targetId, text, modelId, modelVersion, modelSha256, opts) => {
+          const keep = (opts as { keepModelId?: string } | undefined)?.keepModelId;
+          if (keep != null && box.stored?.modelId === keep) return false;
+          box.stored = savedText({ targetId, text, modelId });
+          return true;
+        },
+      },
+    );
+    expect(box.stored?.text).toBe("manual");
+    expect(box.stored?.modelId).toBe("ocr");
+    expect(summary.skipped).toEqual(["a"]);
+    expect(summary.recognized).toEqual([]);
+  });
+});
+
+describe("W1 S7 queue emits per-item results (RED: subscriber for batch)", () => {
+  it("notifies subscribers for each finished target", async () => {
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult(),
+      setFn: async () => true as unknown as void,
+    });
+    const seen: string[] = [];
+    const unsub = (queue as unknown as { subscribe: (fn: (e: { targetId: string }) => void) => () => void }).subscribe((e) => {
+      seen.push(e.targetId);
+    });
+    queue.enqueue(target({ targetId: "a" }));
+    queue.enqueue(target({ targetId: "b" }));
+    await queue.run();
+    unsub();
+    expect(seen.sort()).toEqual(["a", "b"]);
+  });
+
+  it("accumulates wanted ids across runs (batch progress survives a drain run)", async () => {
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult(),
+      setFn: async () => true as unknown as void,
+    });
+    const wanted = new Set(["a", "b"]);
+    const seen = new Set<string>();
+    queue.subscribe((e) => {
+      if (wanted.has(e.targetId)) seen.add(e.targetId);
+    });
+    queue.enqueue(target({ targetId: "a" }));
+    await queue.run();
+    queue.enqueue(target({ targetId: "b" }));
+    await queue.run();
+    expect([...seen].sort()).toEqual(["a", "b"]);
   });
 });

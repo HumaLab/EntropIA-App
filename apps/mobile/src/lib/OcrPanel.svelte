@@ -33,7 +33,7 @@
       modelId: string,
       modelVersion: string,
       modelSha256: string,
-    ) => Promise<void>;
+    ) => Promise<boolean | void>;
     /** Injectable for tests; defaults to the native `listModels`. */
     modelsFn?: () => Promise<ModelInfo[]>;
     /** One-tap run: true only when the user's menu tap opened the panel

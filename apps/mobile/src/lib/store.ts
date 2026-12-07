@@ -466,20 +466,26 @@ export interface OcrText {
   updatedAt: string;
 }
 
-/** Saves the recognized text of one target (overwrites any previous). */
+/** Saves the recognized text of one target (overwrites any previous).
+ * B1 S6: optional `keepModelId` makes the store write conditional and
+ * atomic — when the existing row carries that model the write is a
+ * no-op and resolves `false` (caller counts it as skipped). Auto writes
+ * pass `keepModelId: "ocr"`; manual writes stay unconditional. */
 export function setOcrText(
   targetId: string,
   text: string,
   modelId: string,
   modelVersion: string,
   modelSha256: string,
-): Promise<void> {
-  return invoke<void>("store_set_ocr_text", {
+  opts?: { keepModelId?: string },
+): Promise<boolean> {
+  return invoke<boolean>("store_set_ocr_text", {
     target_id: targetId,
     text,
     model_id: modelId,
     model_version: modelVersion,
     model_sha256: modelSha256,
+    keep_model_id: opts?.keepModelId ?? null,
   });
 }
 

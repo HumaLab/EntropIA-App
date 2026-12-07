@@ -450,8 +450,8 @@ fn export_with_recognized_text_passes_reference_validator() {
     let doc_pages = f.store.get_item(&doc_id).unwrap().pages;
     let page1 = doc_pages.first().expect("seeded doc has pages").page_id.clone();
     let sha = "f".repeat(64);
-    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
-    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha, None).unwrap();
+    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha, None).unwrap();
     let built = build_package(&f.store, &batch_id, &f.cache_dir, Some(u64::MAX)).unwrap();
     // Manifest carries the optional object at the right level.
     let manifest_bytes = read_zip_entry(&built.zip_path, "data/entropia-package.json");
@@ -490,8 +490,8 @@ fn export_with_real_phone_sha_pair_passes_reference_validator() {
     let doc_pages = f.store.get_item(&doc_id).unwrap().pages;
     let page1 = doc_pages.first().expect("seeded doc has pages").page_id.clone();
     let sha_pair = format!("{}+{}", "a".repeat(64), "b".repeat(64));
-    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha_pair).unwrap();
-    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha_pair).unwrap();
+    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha_pair, None).unwrap();
+    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha_pair, None).unwrap();
     let built = build_package(&f.store, &batch_id, &f.cache_dir, Some(u64::MAX)).unwrap();
     let manifest_bytes = read_zip_entry(&built.zip_path, "data/entropia-package.json");
     let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();

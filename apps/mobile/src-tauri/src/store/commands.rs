@@ -176,13 +176,15 @@ pub fn store_set_ocr_text(
     model_id: String,
     model_version: String,
     model_sha256: String,
-) -> Result<(), String> {
+    keep_model_id: Option<String>,
+) -> Result<bool, String> {
     store(&app).map_err(err)?.set_ocr_text(
         &target_id,
         &text,
         &model_id,
         &model_version,
         &model_sha256,
+        keep_model_id.as_deref(),
     )
 }
 

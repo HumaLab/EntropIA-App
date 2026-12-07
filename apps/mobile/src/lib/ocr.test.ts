@@ -74,7 +74,7 @@ describe("recognizeText (T42 S7 contract)", () => {
 
 describe("ocr store wrappers (T42 S7 contract, snake_case like store.ts)", () => {
   it("setOcrText calls store_set_ocr_text with snake_case args", async () => {
-    invokeMock.mockResolvedValueOnce(undefined);
+    invokeMock.mockResolvedValueOnce(true);
     await setOcrText("page-1", "hola", "ocr", "rev1", "abc123");
     expect(invokeMock).toHaveBeenCalledWith("store_set_ocr_text", {
       target_id: "page-1",
@@ -82,6 +82,22 @@ describe("ocr store wrappers (T42 S7 contract, snake_case like store.ts)", () =>
       model_id: "ocr",
       model_version: "rev1",
       model_sha256: "abc123",
+      keep_model_id: null,
+    });
+  });
+
+  it("setOcrText forwards keepModelId for conditional auto writes", async () => {
+    invokeMock.mockResolvedValueOnce(false);
+    await expect(
+      setOcrText("page-1", "hola", "ocr-fast", "rev1", "abc123", { keepModelId: "ocr" }),
+    ).resolves.toBe(false);
+    expect(invokeMock).toHaveBeenLastCalledWith("store_set_ocr_text", {
+      target_id: "page-1",
+      text: "hola",
+      model_id: "ocr-fast",
+      model_version: "rev1",
+      model_sha256: "abc123",
+      keep_model_id: "ocr",
     });
   });
 

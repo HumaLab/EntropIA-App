@@ -1233,7 +1233,8 @@ impl Store {
         model_id: &str,
         model_version: &str,
         model_sha256: &str,
-    ) -> StoreResult<()> {
+        keep_model_id: Option<&str>,
+    ) -> StoreResult<bool> {
         if target_id.trim().is_empty() {
             return Err("ocr text needs its target".to_string());
         }
@@ -1246,17 +1247,39 @@ impl Store {
         if model_sha256.trim().is_empty() {
             return Err("ocr model sha256 is required".to_string());
         }
+        if let Some(keep) = keep_model_id {
+            if keep.trim().is_empty() {
+                return Err("ocr keep model id is required".to_string());
+            }
+        }
         let conn = self.conn.lock().map_err(lock_err)?;
-        conn.execute(
-            "INSERT INTO ocr_text (target_id, text, model_id, model_version, model_sha256, updated_at)
+        if let Some(keep) = keep_model_id {
+            // B1 S6 conditional + atomic: only auto writes pass keep="ocr".
+            // New rows insert; existing rows update unless their model is
+            // the kept one. changes()==0 means "skipped by keep".
+            let changed = conn.execute(
+                "INSERT INTO ocr_text (target_id, text, model_id, model_version, model_sha256, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(target_id) DO UPDATE SET text = excluded.text,
+             model_id = excluded.model_id, model_version = excluded.model_version,
+             model_sha256 = excluded.model_sha256, updated_at = excluded.updated_at
+             WHERE ocr_text.model_id <> ?7",
+                rusqlite::params![target_id, text, model_id, model_version, model_sha256, now_rfc3339(), keep],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(changed > 0)
+        } else {
+            conn.execute(
+                "INSERT INTO ocr_text (target_id, text, model_id, model_version, model_sha256, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(target_id) DO UPDATE SET text = excluded.text,
              model_id = excluded.model_id, model_version = excluded.model_version,
              model_sha256 = excluded.model_sha256, updated_at = excluded.updated_at",
-            rusqlite::params![target_id, text, model_id, model_version, model_sha256, now_rfc3339()],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+                rusqlite::params![target_id, text, model_id, model_version, model_sha256, now_rfc3339()],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(true)
+        }
     }
 
     pub fn get_ocr_text(&self, target_id: &str) -> StoreResult<Option<OcrText>> {
