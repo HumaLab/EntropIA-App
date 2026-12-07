@@ -821,7 +821,15 @@ export interface OcrResult {
  * convention (camelCase arg, like `thumbnailPhoto`). Rejects with
  * the Kotlin `OCR_ERR_*` literals when the model is missing or the
  * recognition fails.
+ *
+ * T49 S7: optional `model` selects the weights (`"ocr"` good,
+ * `"ocr-fast"` fast). Passed as `model` only when given, so the
+ * call shape without it stays exactly `{path}` (the Kotlin side
+ * defaults to the good model); the parallel Kotlin worker accepts it.
  */
-export function recognizeText(path: string): Promise<OcrResult> {
+export function recognizeText(path: string, opts?: { model?: string }): Promise<OcrResult> {
+  if (opts?.model != null) {
+    return invoke<OcrResult>("plugin:capture|recognize_text", { path, model: opts.model });
+  }
   return invoke<OcrResult>("plugin:capture|recognize_text", { path });
 }

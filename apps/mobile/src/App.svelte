@@ -13,6 +13,7 @@
   import DocumentScreen from "./lib/DocumentScreen.svelte";
   import InterviewScreen from "./lib/InterviewScreen.svelte";
   import PhotoScreen from "./lib/PhotoScreen.svelte";
+  import BatchOcr from "./lib/BatchOcr.svelte";
   import ExportScreen from "./lib/ExportScreen.svelte";
   import SettingsScreen from "./lib/SettingsScreen.svelte";
   import Logo from "./lib/ui/Logo.svelte";
@@ -1010,6 +1011,7 @@
               <Icon name="warning" size={18} /><span>{captureNotice}</span>
             </div>
           {/if}
+          <BatchOcr batchId={detail.id} />
           <h2 class="eyebrow">{s.recentItems}</h2>
           {#if items.length === 0}
             <p class="empty">{s.noItems}</p>

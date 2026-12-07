@@ -1,0 +1,302 @@
+/**
+ * T49 S7 OCR batch queue: order, single concurrency, skip rules,
+ * cancel, per-item failure, dedupe, progress, wrapper model arg.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+import { recognizeText, type OcrResult } from "./capture";
+import { en, es } from "./i18n";
+import {
+  dedupeOcrTargets,
+  OcrQueue,
+  runOcrQueue,
+  shouldSkipSavedText,
+  type OcrQueueTarget,
+} from "./ocr-queue";
+import type { OcrText } from "./store";
+
+beforeEach(() => {
+  invokeMock.mockReset();
+});
+
+function ocrResult(overrides: Partial<OcrResult> = {}): OcrResult {
+  return {
+    text: "hola",
+    lines: [],
+    width: 10,
+    height: 10,
+    modelId: "ocr",
+    modelVersion: "v1",
+    modelSha256: "abc",
+    ms: 5,
+    ...overrides,
+  };
+}
+
+function savedText(overrides: Partial<OcrText> = {}): OcrText {
+  return {
+    targetId: "t1",
+    text: "viejo",
+    modelId: "ocr",
+    modelVersion: "v1",
+    modelSha256: "abc",
+    updatedAt: "2026-12-07T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function target(overrides: Partial<OcrQueueTarget> = {}): OcrQueueTarget {
+  return {
+    targetId: "t1",
+    imagePath: "/p1.jpg",
+    kind: "page",
+    model: "ocr",
+    source: "batch",
+    ...overrides,
+  };
+}
+
+describe("recognizeText optional model (T49, parallel Kotlin)", () => {  it("passes model only when given (keeps the old shape when absent)", async () => {
+    invokeMock.mockResolvedValueOnce(ocrResult());
+    await recognizeText("/photos/page.jpg", { model: "ocr-fast" });
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|recognize_text", {
+      path: "/photos/page.jpg",
+      model: "ocr-fast",
+    });
+
+    invokeMock.mockResolvedValueOnce(ocrResult());
+    await recognizeText("/photos/page.jpg");
+    expect(invokeMock).toHaveBeenLastCalledWith("plugin:capture|recognize_text", {
+      path: "/photos/page.jpg",
+    });
+  });
+});
+
+describe("dedupeOcrTargets (T49 same target once)", () => {
+  it("keeps the first occurrence per targetId", () => {
+    const out = dedupeOcrTargets([
+      target({ targetId: "a", imagePath: "/a.jpg" }),
+      target({ targetId: "b", imagePath: "/b.jpg" }),
+      target({ targetId: "a", imagePath: "/a2.jpg" }),
+    ]);
+    expect(out.map((t) => t.targetId)).toEqual(["a", "b"]);
+    expect(out[0]?.imagePath).toBe("/a.jpg");
+  });
+});
+
+describe("shouldSkipSavedText (T49 batch + auto rules for T51)", () => {
+  it("batch skips any saved text", () => {
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr" }), "batch")).toBe(true);
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "batch")).toBe(true);
+    expect(shouldSkipSavedText(null, "batch")).toBe(false);
+  });
+
+  it("auto never overwrites good-model text but replaces fast text", () => {
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr" }), "auto")).toBe(true);
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "auto")).toBe(false);
+    expect(shouldSkipSavedText(null, "auto")).toBe(false);
+  });
+
+  it("manual never skips (manual always replaces auto)", () => {
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr" }), "manual")).toBe(false);
+    expect(shouldSkipSavedText(savedText({ modelId: "ocr-fast" }), "manual")).toBe(false);
+    expect(shouldSkipSavedText(null, "manual")).toBe(false);
+  });
+});
+
+describe("runOcrQueue order + single concurrency (T49 one at a time)", () => {
+  it("recognizes in enqueue order", async () => {
+    const order: string[] = [];
+    const summary = await runOcrQueue(
+      [
+        target({ targetId: "a", imagePath: "/a.jpg" }),
+        target({ targetId: "b", imagePath: "/b.jpg" }),
+        target({ targetId: "c", imagePath: "/c.jpg" }),
+      ],
+      {
+        getFn: async () => null,
+        recognizeFn: async (path) => {
+          order.push(path);
+          return ocrResult({ text: `text ${path}` });
+        },
+        setFn: async () => {},
+      },
+    );
+    expect(order).toEqual(["/a.jpg", "/b.jpg", "/c.jpg"]);
+    expect(summary.recognized).toEqual(["a", "b", "c"]);
+  });
+
+  it("never runs two recognitions concurrently", async () => {
+    let active = 0;
+    let peak = 0;
+    const summary = await runOcrQueue(
+      [
+        target({ targetId: "a", imagePath: "/a.jpg" }),
+        target({ targetId: "b", imagePath: "/b.jpg" }),
+        target({ targetId: "c", imagePath: "/c.jpg" }),
+        target({ targetId: "d", imagePath: "/d.jpg" }),
+      ],
+      {
+        getFn: async () => null,
+        recognizeFn: async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          active -= 1;
+          return ocrResult();
+        },
+        setFn: async () => {},
+      },
+    );
+    expect(peak).toBe(1);
+    expect(summary.done).toBe(4);
+  });
+});
+
+describe("runOcrQueue skips, failures, cancel, progress (T49)", () => {
+  it("batch skips targets that already have text (resumable)", async () => {
+    const recognized: string[] = [];
+    const summary = await runOcrQueue([target({ targetId: "a" }), target({ targetId: "b" })], {
+      getFn: async (id) => (id === "a" ? savedText({ targetId: "a" }) : null),
+      recognizeFn: async (path) => {
+        recognized.push(path);
+        return ocrResult();
+      },
+      setFn: async () => {},
+    });
+    expect(summary.skipped).toEqual(["a"]);
+    expect(summary.recognized).toEqual(["b"]);
+    expect(recognized).toEqual(["/p1.jpg"]);
+  });
+
+  it("a per-item failure does not stop the queue", async () => {
+    const summary = await runOcrQueue(
+      [
+        target({ targetId: "a", imagePath: "/a.jpg" }),
+        target({ targetId: "b", imagePath: "/b.jpg" }),
+      ],
+      {
+        getFn: async () => null,
+        recognizeFn: async (path) => {
+          if (path === "/a.jpg") throw new Error("boom");
+          return ocrResult();
+        },
+        setFn: async () => {},
+      },
+    );
+    expect(summary.failed).toHaveLength(1);
+    expect(summary.failed[0]?.targetId).toBe("a");
+    expect(summary.recognized).toEqual(["b"]);
+    expect(summary.done).toBe(2);
+  });
+
+  it("dedupes the same target before running", async () => {
+    let calls = 0;
+    const summary = await runOcrQueue(
+      [target({ targetId: "a" }), target({ targetId: "a", imagePath: "/other.jpg" })],
+      {
+        getFn: async () => null,
+        recognizeFn: async () => {
+          calls += 1;
+          return ocrResult();
+        },
+        setFn: async () => {},
+      },
+    );
+    expect(calls).toBe(1);
+    expect(summary.total).toBe(1);
+    expect(summary.recognized).toEqual(["a"]);
+  });
+
+  it("cancel stops after the current item", async () => {
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return ocrResult();
+      },
+      setFn: async () => {},
+    });
+    queue.enqueue(target({ targetId: "a" }));
+    queue.enqueue(target({ targetId: "b" }));
+    queue.enqueue(target({ targetId: "c" }));
+    const running = queue.run();
+    queue.cancel();
+    const summary = await running;
+    expect(summary.cancelled).toBe(true);
+    // The in-flight first item finishes; the rest never start.
+    expect(summary.done).toBe(1);
+    expect(summary.total).toBe(3);
+  });
+
+  it("reports done/total/current/failed progress", async () => {
+    const seen: { done: number; total: number; failed: number; current: string | null }[] = [];
+    const summary = await runOcrQueue(
+      [target({ targetId: "a" }), target({ targetId: "b" })],
+      {
+        getFn: async () => null,
+        recognizeFn: async () => ocrResult(),
+        setFn: async () => {},
+        onProgress: (p) =>
+          seen.push({
+            done: p.done,
+            total: p.total,
+            failed: p.failed,
+            current: p.current?.targetId ?? null,
+          }),
+      },
+    );
+    expect(summary.total).toBe(2);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]?.total).toBe(2);
+    const last = seen[seen.length - 1];
+    expect(last?.done).toBe(2);
+    expect(last?.current).toBeNull();
+    expect(last?.failed).toBe(0);
+  });
+
+  it("saves with the recognized provenance", async () => {
+    const saved: { targetId: string; modelId: string }[] = [];
+    await runOcrQueue([target({ targetId: "a" })], {
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult({ modelId: "ocr", modelVersion: "v9" }),
+      setFn: async (targetId, _text, modelId) => {
+        saved.push({ targetId, modelId });
+      },
+    });
+    expect(saved).toEqual([{ targetId: "a", modelId: "ocr" }]);
+  });
+});
+
+describe("batch OCR strings (T49 S7 es/en)", () => {
+  it("labels the batch action in both languages", () => {
+    expect(es.batchOcrAction).toBe("Reconocer texto del lote");
+    expect(en.batchOcrAction).toBe("Recognize text in batch");
+  });
+
+  it("joins progress as n de m / n of m", () => {
+    expect(es.batchOcrOf).toBe("de");
+    expect(en.batchOcrOf).toBe("of");
+  });
+
+  it("names the summary counts in both languages", () => {
+    expect(es.batchOcrRecognized).toBe("Reconocidos");
+    expect(en.batchOcrRecognized).toBe("Recognized");
+    expect(es.batchOcrSkipped).toBe("Omitidos");
+    expect(en.batchOcrSkipped).toBe("Skipped");
+    expect(es.batchOcrFailed).toBe("Fallidos");
+    expect(en.batchOcrFailed).toBe("Failed");
+  });
+
+  it("explains an empty batch in both languages", () => {
+    expect(es.batchOcrEmpty).toContain("No hay");
+    expect(en.batchOcrEmpty).toContain("No pages");
+  });
+});
