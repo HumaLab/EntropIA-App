@@ -8,7 +8,9 @@ import kotlin.concurrent.withLock
 
 /**
  * T5 S4: the single on-device neural engine (D1): ONNX Runtime Android,
- * CPU only (no NNAPI), intra-op threads = 2, inter-op = 1.
+ * CPU only (no NNAPI), intra-op threads = 2 by default ([DEFAULT_INTRA_OP_THREADS]),
+ * inter-op = 1. T47 S4 lets the OCR sessions (ocr-det, ocr-rec) use more
+ * intra-op threads ([intraOpThreadsFor]); every other model keeps 2.
  *
  * - Sessions load lazily from model files ([infer] validates the sha256
  *   before the first load) and are cached by (model id, canonical path,
@@ -59,6 +61,34 @@ object OnnxEngine {
 
   /** One float32 output tensor (flattened row-major + shape). */
   data class TensorOutput(val data: FloatArray, val shape: LongArray)
+
+  /**
+   * T47 S4: intra-op thread budget per engine id. The OCR sessions
+   * (`ocr`, `ocr-det`, `ocr-rec`) may use up to 4 threads (the S22 in
+   * L97 spent ~0.26-0.38 s/line with 2 threads and one inference per
+   * line; desktop T47 measures 1.2-1.7x on rec going 2 -> 4). Every
+   * other model keeps exactly 2, so uvdoc/docquad/orientation behavior
+   * (and session bytes) stay bit identical. Pure and JVM-tested. Never
+   * throws. Thread count is a pure function of the engine id, so the
+   * session cache key needs no thread field.
+   */
+  const val DEFAULT_INTRA_OP_THREADS = 2
+  const val OCR_INTRA_OP_THREADS_MAX = 4
+
+  fun intraOpThreadsFor(modelId: String): Int {
+    return try {
+      if (OcrEngine.isOcrEngineId(modelId)) {
+        minOf(
+          OCR_INTRA_OP_THREADS_MAX,
+          maxOf(1, Runtime.getRuntime().availableProcessors())
+        )
+      } else {
+        DEFAULT_INTRA_OP_THREADS
+      }
+    } catch (_: Throwable) {
+      DEFAULT_INTRA_OP_THREADS
+    }
+  }
 
   /** Size and mtime make a replaced file miss the cache and be re-hashed. */
   private data class CacheKey(
@@ -162,7 +192,7 @@ object OnnxEngine {
             closeQuietly(s)
             sessions.remove(k)
           }
-          session = openSession(canonical)
+          session = openSession(canonical, modelId)
             ?: return Outcome.Err(Failure.Load("could not create session for $modelId"))
           sessions[key] = session
         }
@@ -224,12 +254,13 @@ object OnnxEngine {
     return e
   }
 
-  private fun openSession(canonical: String): ai.onnxruntime.OrtSession? {
+  private fun openSession(canonical: String, modelId: String): ai.onnxruntime.OrtSession? {
     return try {
       val opts = ai.onnxruntime.OrtSession.SessionOptions()
       try {
         // D1: CPU only (NNAPI is deprecated and ~12x slower on Pixel 7a).
-        opts.setIntraOpNumThreads(2)
+        // T47 S4: OCR sessions scale to more threads; the rest stay at 2.
+        opts.setIntraOpNumThreads(intraOpThreadsFor(modelId))
         opts.setInterOpNumThreads(1)
         opts.setExecutionMode(ai.onnxruntime.OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
         opts.setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)
@@ -293,11 +324,20 @@ object OnnxEngine {
           } catch (t: Throwable) {
             return Outcome.Err(Failure.Inference("cannot read output $name for ${key.modelId}: ${t.message}"))
           }
-          val flat = mutableListOf<Float>()
-          if (!flattenFloats(value, flat)) {
+          // T47 S4: copy the output straight into one FloatArray.
+          // Boxing every float into a MutableList<Float> first triples
+          // the transient garbage: a batched rec output holds tens of
+          // millions of floats (e.g. 8 lines x 248 steps x 18710
+          // classes ~= 37M ~= 142MB on the parity pages, up to ~293MB
+          // at REC_MAX_W), which OOMs the process as boxed Floats.
+          // Same floats in the same row-major order, no boxes.
+          val total = countFloats(value)
+            ?: return Outcome.Err(Failure.Inference("output $name for ${key.modelId} is not float32"))
+          val flat = FloatArray(total)
+          if (fillFloats(value, flat, 0) != total) {
             return Outcome.Err(Failure.Inference("output $name for ${key.modelId} is not float32"))
           }
-          TensorOutput(FloatArray(flat.size) { flat[it] }, shapeOf(value))
+          TensorOutput(flat, shapeOf(value))
         }
         return Outcome.Ok(out)
       }
@@ -317,16 +357,45 @@ object OnnxEngine {
     }
   }
 
-  private fun flattenFloats(value: Any?, acc: MutableList<Float>): Boolean {
-    when (value) {
-      null -> return false
-      is FloatArray -> value.forEach { acc.add(it) }
+  /**
+   * T47 S4: float32 leaf count of an ORT output value (`null`/other
+   * types yield null). Traversal order matches [fillFloats], so the
+   * flat copy keeps the old row-major layout exactly.
+   */
+  private fun countFloats(value: Any?): Int? {
+    return when (value) {
+      null -> null
+      is FloatArray -> value.size
       is Array<*> -> {
-        for (e in value) if (!flattenFloats(e, acc)) return false
+        var total = 0
+        for (e in value) total += countFloats(e) ?: return null
+        total
       }
-      else -> return false
+      else -> null
     }
-    return true
+  }
+
+  /**
+   * T47 S4: row-major copy of an ORT output value into [out] from
+   * [offset]; returns the next write offset, or -1 on a non-float32
+   * leaf. No boxing (see the call site).
+   */
+  private fun fillFloats(value: Any?, out: FloatArray, offset: Int): Int {
+    return when (value) {
+      is FloatArray -> {
+        value.copyInto(out, offset)
+        offset + value.size
+      }
+      is Array<*> -> {
+        var pos = offset
+        for (e in value) {
+          pos = fillFloats(e, out, pos)
+          if (pos < 0) return -1
+        }
+        pos
+      }
+      else -> -1
+    }
   }
 
   private fun shapeOf(value: Any?): LongArray {

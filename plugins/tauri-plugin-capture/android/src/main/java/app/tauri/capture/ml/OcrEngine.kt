@@ -53,7 +53,14 @@ class OcrEngine(
   val modelId: String,
   val modelVersion: String,
   /** Provenance for the command receipt (both weights, see [combinedSha256]). */
-  val modelSha256: String
+  val modelSha256: String,
+  /**
+   * T47 S4: max lines per rec inference (default [REC_BATCH_SIZE],
+   * chosen by desktop measurement on the 3 XFUND parity pages). 1
+   * reproduces the old one-inference-per-line path bit for bit (same
+   * tensor, same session); the gated test A/Bs both against 8.
+   */
+  val recBatchSize: Int = REC_BATCH_SIZE
 ) {
 
   /** One recognized line: text, detector mean probability, page-space TL,TR,BR,BL box. */
@@ -116,11 +123,24 @@ class OcrEngine(
         )
       }
       var recMs = 0L
-      val lines = mutableListOf<Line>()
-      for (q in pageQuads) {
+      // T47 S4: crop every line first (empty crops skipped exactly like
+      // the old per-line loop), then recognize in width-sorted batches
+      // of up to [recBatchSize] with one inference per batch.
+      val jobs = pageQuads.mapNotNull { q ->
         val crop = quadCrop(argb, w, h, q)
-        if (crop.w <= 0 || crop.h <= 0 || crop.pixels.isEmpty()) continue
-        val (recInput, paddedW) = recPreprocess(crop.pixels, crop.w, crop.h)
+        if (crop.w <= 0 || crop.h <= 0 || crop.pixels.isEmpty()) null
+        else Pair(q, crop)
+      }
+      val widths = jobs.map { (_, crop) -> recScaledWidth(crop.w, crop.h) }
+      val byJob = arrayOfNulls<Line>(jobs.size)
+      for (batch in buildRecBatches(widths, recBatchSize)) {
+        val n = batch.order.size
+        if (n < 1) continue
+        val rows = batch.order.map { idx ->
+          val (_, crop) = jobs[idx]
+          recPreprocess(crop.pixels, crop.w, crop.h)
+        }
+        val stacked = stackRecBatch(rows, batch.width)
         val tRec = System.nanoTime()
         val recOut = when (
           val out = OnnxEngine.infer(
@@ -129,8 +149,8 @@ class OcrEngine(
             expectedSha256 = recSha256,
             inputs = listOf(
               OnnxEngine.TensorInput(
-                REC_INPUT_NAME, recInput,
-                longArrayOf(1L, 3L, REC_H.toLong(), paddedW.toLong())
+                REC_INPUT_NAME, stacked,
+                longArrayOf(n.toLong(), 3L, REC_H.toLong(), batch.width.toLong())
               )
             ),
             outputNames = listOf(REC_OUTPUT_NAME)
@@ -141,16 +161,18 @@ class OcrEngine(
         }
         recMs += (System.nanoTime() - tRec) / 1_000_000
         val nCls = vocab.size + 1
-        if (recOut.shape.size != 3 || recOut.shape[0] != 1L ||
+        if (recOut.shape.size != 3 || recOut.shape[0] != n.toLong() ||
           recOut.shape[2].toInt() != nCls
         ) {
           return null
         }
-        val steps = recOut.data.size / nCls
-        if (steps < 1 || recOut.data.size != steps * nCls) return null
-        val (text, _) = ctcDecode(recOut.data, vocab)
-        lines.add(
-          Line(
+        val steps = recOut.data.size / (n * nCls)
+        if (steps < 1 || recOut.data.size != n * steps * nCls) return null
+        batch.order.forEachIndexed { pos, idx ->
+          val (q, _) = jobs[idx]
+          val row = recOut.data.copyOfRange(pos * steps * nCls, (pos + 1) * steps * nCls)
+          val (text, _) = ctcDecode(row, vocab)
+          byJob[idx] = Line(
             text.trim(),
             q.score,
             floatArrayOf(
@@ -160,8 +182,11 @@ class OcrEngine(
               q.xs[3].toFloat(), q.ys[3].toFloat()
             )
           )
-        )
+        }
       }
+      // Reading order restored: jobs follow pageQuads, nulls (none —
+      // every job decodes) drop out defensively.
+      val lines = byJob.filterNotNull()
       Result(
         lines.joinToString("\n") { it.text },
         lines, w, h, detMs, recMs, (System.nanoTime() - t0) / 1_000_000
@@ -238,6 +263,124 @@ class OcrEngine(
     const val DET_FILE_NAME = "pp-ocrv6-tiny-det.onnx"
     const val REC_FILE_NAME = "pp-ocrv6-small-rec.onnx"
     const val DICT_FILE_NAME = "pp-ocrv6-small-rec-inference.yml"
+
+    /**
+     * T47 S4: max lines per rec inference. Desktop T47 measurement on
+     * the 3 XFUND parity pages (2 and 4 threads, N in 4/6/8/16): no N
+     * beats one-line-per-inference reliably there — the width spread
+     * (40-1984 px) makes pad-to-max waste dominate and the model scales
+     * its batch dim poorly below ~8 threads. 8 is PaddleOCR's
+     * neighbourhood (`rec_batch_num` defaults to 6) inside the 6-16
+     * window the task names. The batch INPUT peaks at
+     * 8*3*48*[REC_MAX_W] floats (~18 MB worst case; ~8 MB on the parity
+     * pages); the batch OUTPUT is bounded separately by
+     * [REC_BATCH_PIXEL_BUDGET] (~73 MB worst case). The S22 (target,
+     * L97: 40-44 lines at 0.26-0.38 s/line) decides whether batching
+     * pays there; 1 restores the old path.
+     */
+    const val REC_BATCH_SIZE = 8
+
+    /**
+     * T47 S4: engine ids that may run with more intra-op threads (see
+     * [OnnxEngine.intraOpThreadsFor]). The base id is the catalog id
+     * ([NeuralSettings.OCR_MODEL_ID]); the det/rec nets run under the
+     * derived ids. Anything else keeps the default 2 threads.
+     */
+    fun isOcrEngineId(engineId: String, baseModelId: String = NeuralSettings.OCR_MODEL_ID): Boolean =
+      engineId == baseModelId || engineId == detEngineId(baseModelId) || engineId == recEngineId(baseModelId)
+
+    /**
+     * One rec batch: [order] maps batch positions back to the reading
+     * order, [width] is the batch max width (stride-8, padded with the
+     * single-line pad value by [stackRecBatch]).
+     */
+    data class RecBatch(val order: List<Int>, val width: Int)
+
+    /**
+     * T47 S4: memory bound for one batch: lines x batch-max-width in
+     * columns. The rec head emits ~18710 floats per step with one step
+     * per 8 columns, so the batch output holds about `n x Wmax / 8 x
+     * 18710` floats: 8192 columns bound it to ~19M floats (~73MB)
+     * worst case (two full-[REC_MAX_W] lines), ~36MB on the widest
+     * parity batch, instead of ~293MB for an unbounded batch of 8
+     * full-width lines. Batches of 8 lines up to 1024 wide — most lines
+     * on the parity pages (median <= 792) — stay whole.
+     */
+    const val REC_BATCH_PIXEL_BUDGET = 8192
+
+    /**
+     * T47 S4: groups line indexes into batches of up to [batchSize],
+     * sorted by line width — at the fixed [REC_H] the width IS the
+     * aspect ratio, PaddleOCR TextRecognizer-style — so each batch pads
+     * to the smallest possible max width. A batch also closes before
+     * `size x nextWidth` would pass [pixelBudget] (widths sort
+     * ascending, so the next width bounds the new max): wide lines
+     * travel in smaller batches instead of blowing the output tensor.
+     * Never throws (a non-positive [batchSize] behaves as 1; one line
+     * wider than the budget still runs alone).
+     */
+    fun buildRecBatches(
+      widths: List<Int>,
+      batchSize: Int = REC_BATCH_SIZE,
+      pixelBudget: Int = REC_BATCH_PIXEL_BUDGET
+    ): List<RecBatch> {
+      val n = maxOf(1, batchSize)
+      val budget = maxOf(1, pixelBudget)
+      if (widths.isEmpty()) return emptyList()
+      val out = mutableListOf<RecBatch>()
+      var cur = mutableListOf<Int>()
+      for (idx in widths.indices.sortedBy { widths[it] }) {
+        val w = widths[idx]
+        if (cur.isNotEmpty() && (cur.size >= n || (cur.size + 1) * w > budget)) {
+          out.add(RecBatch(cur, strideCeil(cur.maxOf { widths[it] })))
+          cur = mutableListOf()
+        }
+        cur.add(idx)
+      }
+      if (cur.isNotEmpty()) out.add(RecBatch(cur, strideCeil(cur.maxOf { widths[it] })))
+      return out
+    }
+
+    private fun strideCeil(w: Int): Int = ((w + REC_STRIDE - 1) / REC_STRIDE) * REC_STRIDE
+
+    /**
+     * T47 S4: stacks one batch's preprocessed rows
+     * ([recPreprocess] output, stride-8 padded) into a single
+     * `[n,3,48,width]` tensor, extending each row to [width] with the
+     * exact single-line pad value (white = 1.0 after /127.5-1). Never
+     * throws (short rows pad, missing cells stay 1.0).
+     */
+    fun stackRecBatch(rows: List<Pair<FloatArray, Int>>, width: Int): FloatArray {
+      val plane = REC_H * width
+      val out = FloatArray(rows.size * 3 * plane) { 1.0f }
+      rows.forEachIndexed { r, (data, rowW) ->
+        val copyW = minOf(rowW, width)
+        for (c in 0 until 3) {
+          val srcPlane = REC_H * rowW
+          for (y in 0 until REC_H) {
+            val srcBase = c * srcPlane + y * rowW
+            val dstBase = (r * 3 + c) * plane + y * width
+            for (x in 0 until copyW) {
+              val v = data.getOrNull(srcBase + x) ?: 1.0f
+              out[dstBase + x] = v
+            }
+          }
+        }
+      }
+      return out
+    }
+
+    /**
+     * T47 S4: the exact scaled width [recPreprocess] produces for a
+     * [w]x[h] crop, without pixels — the batching sort needs widths
+     * before preprocessing. Single source for both (recPreprocess
+     * delegates here), so they cannot drift.
+     */
+    fun recScaledWidth(w: Int, h: Int): Int {
+      val scale = REC_H.toDouble() / maxOf(1, h)
+      val scaledW = minOf(maxOf(REC_MIN_W, Math.round(w * scale).toInt()), REC_MAX_W)
+      return ((scaledW + REC_STRIDE - 1) / REC_STRIDE) * REC_STRIDE
+    }
 
     /**
      * Item 1 S4: distinct engine session ids for the two OCR nets.
@@ -743,8 +886,7 @@ class OcrEngine(
      */
     fun recPreprocess(argb: IntArray, w: Int, h: Int): Pair<FloatArray, Int> {
       require(w > 0 && h > 0 && argb.size >= w * h) { "bad crop $w x $h" }
-      val scale = REC_H.toDouble() / maxOf(1, h)
-      val scaledW = minOf(maxOf(REC_MIN_W, Math.round(w * scale).toInt()), REC_MAX_W)
+      val scaledW = recScaledWidth(w, h)
       var img = argb
       var iw = w
       var ih = h

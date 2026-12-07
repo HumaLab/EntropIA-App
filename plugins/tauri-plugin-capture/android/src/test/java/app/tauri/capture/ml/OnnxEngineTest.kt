@@ -109,6 +109,25 @@ class OnnxEngineTest {
     OnnxEngine.releaseAll()
   }
 
+  // ---- T47 S4: OCR sessions get more threads, every other model stays at 2 ----
+
+  @Test
+  fun `ocr engine ids use more threads, all other models stay at two`() {
+    val procs = maxOf(1, Runtime.getRuntime().availableProcessors())
+    val ocrThreads = minOf(4, procs)
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr"))
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-det"))
+    assertEquals(ocrThreads, OnnxEngine.intraOpThreadsFor("ocr-rec"))
+    // Item 2 S4: the thread setting for the existing models is
+    // untouched — uvdoc, docquad and orientation behavior stays bit
+    // identical to before (same session options as always).
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("uvdoc"))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("docquadnet-256"))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("pp-lcnet-doc-ori"))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("pp-lcnet-textline-ori"))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("something-else"))
+  }
+
   // ---- R3-002: a swapped or deleted file never reuses the stale session ----
 
   private fun docQuadInputs(): List<OnnxEngine.TensorInput> = listOf(

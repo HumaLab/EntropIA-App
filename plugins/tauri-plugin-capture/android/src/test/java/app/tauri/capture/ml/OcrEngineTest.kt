@@ -212,6 +212,125 @@ class OcrEngineTest {
     assertEquals(1.0f, out[0], 1e-6f)
   }
 
+  // ---- T47 S4: width-sorted rec batching (pure, no ORT) ----
+
+  @Test
+  fun `rec batches sort by width and chunk into N with the batch max width`() {
+    // Widths arrive in reading order; batching sorts by width (which is
+    // the aspect ratio at the fixed REC_H, PaddleOCR-style) and chunks.
+    val widths = listOf(800, 200, 1600, 400, 100, 1200)
+    val batches = OcrEngine.buildRecBatches(widths, 2)
+    assertEquals(3, batches.size)
+    // Sorted: 100, 200, 400, 800, 1200, 1600 -> [100,200], [400,800], [1200,1600].
+    assertEquals(listOf(4, 1), batches[0].order)
+    assertEquals(200, batches[0].width)
+    assertEquals(listOf(3, 0), batches[1].order)
+    assertEquals(800, batches[1].width)
+    assertEquals(listOf(5, 2), batches[2].order)
+    assertEquals(1600, batches[2].width)
+  }
+
+  @Test
+  fun `rec batch width rounds up to the rec stride`() {
+    // Rows from recPreprocess are always stride-8; a defensive round-up
+    // keeps the invariant for any caller.
+    val batches = OcrEngine.buildRecBatches(listOf(100, 104), 8)
+    assertEquals(1, batches.size)
+    assertEquals(104, batches[0].width)
+    assertEquals(0, batches[0].width % OcrEngine.REC_STRIDE)
+  }
+
+  @Test
+  fun `rec batches respect the pixel budget`() {
+    // 8 narrow lines (100) + 4 wide ones (2000), N=8: the narrow stay
+    // whole (8x100 <= 8192) and the wide travel together (4x2000 =
+    // 8000 <= 8192) instead of padding 8 wide lines to one max.
+    val widths = List(8) { 100 } + List(4) { 2000 }
+    val batches = OcrEngine.buildRecBatches(widths, 8)
+    assertEquals(2, batches.size)
+    assertEquals(8, batches[0].order.size)
+    assertEquals(104, batches[0].width) // stride-8 ceiling of 100
+    assertEquals(4, batches[1].order.size)
+    assertEquals(2000, batches[1].width)
+    for (b in batches) {
+      assertTrue(
+        "batch over budget: ${b.order.size} x ${b.width}",
+        b.order.size * b.width <= OcrEngine.REC_BATCH_PIXEL_BUDGET
+      )
+    }
+  }
+
+  @Test
+  fun `an oversize line still runs alone`() {
+    val batches = OcrEngine.buildRecBatches(listOf(9000), 8)
+    assertEquals(1, batches.size)
+    assertEquals(listOf(0), batches.single().order)
+  }
+
+  @Test
+  fun `rec batch round trip restores reading order`() {
+    val widths = listOf(800, 200, 1600, 400)
+    val batches = OcrEngine.buildRecBatches(widths, 4)
+    assertEquals(1, batches.size)
+    val batch = batches.single()
+    // Fake per-row decode in batch order, then restore.
+    val decoded = batch.order.map { "line$it" }
+    val restored = Array(decoded.size) { "" }
+    batch.order.forEachIndexed { pos, idx -> restored[idx] = decoded[pos] }
+    assertEquals(listOf("line0", "line1", "line2", "line3"), restored.toList())
+  }
+
+  @Test
+  fun `stacked batch pads with the single-line pad value`() {
+    // Narrow row stacked next to a wide one: the pad band must read
+    // exactly the single-line pad (white -> 1.0 after /127.5-1), and the
+    // content must match recPreprocess byte for byte.
+    val narrow = IntArray(50 * 12) { 0xFF804020.toInt() }
+    val (rowData, rowW) = OcrEngine.recPreprocess(narrow, 50, 12)
+    val wide = IntArray(200 * 12) { 0xFF102030.toInt() }
+    val (wideData, wideW) = OcrEngine.recPreprocess(wide, 200, 12)
+    assertTrue("need two widths", wideW > rowW)
+    val stacked = OcrEngine.stackRecBatch(listOf(Pair(rowData, rowW), Pair(wideData, wideW)), wideW)
+    assertEquals(2 * 3 * OcrEngine.REC_H * wideW, stacked.size)
+    val plane = OcrEngine.REC_H * wideW
+    for (c in 0 until 3) {
+      for (y in 0 until OcrEngine.REC_H) {
+        for (x in 0 until wideW) {
+          val got = stacked[c * plane + y * wideW + x]
+          if (x < rowW) {
+            assertEquals(
+              "content row 0 ch$c ($x,$y)",
+              rowData[c * OcrEngine.REC_H * rowW + y * rowW + x], got, 0.0f
+            )
+          } else {
+            assertEquals("pad row 0 ch$c ($x,$y)", 1.0f, got, 0.0f)
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `single-row batch matches the single-line tensor`() {
+    val crop = IntArray(90 * 20) { 0xFF334455.toInt() }
+    val (data, w) = OcrEngine.recPreprocess(crop, 90, 20)
+    val stacked = OcrEngine.stackRecBatch(listOf(Pair(data, w)), w)
+    assertEquals(data.size, stacked.size)
+    assertTrue(data.contentEquals(stacked))
+  }
+
+  @Test
+  fun `rec scaled width mirrors rec preprocess without pixels`() {
+    // The batching sort needs widths before preprocessing: this must be
+    // exactly the width recPreprocess would produce for the same crop.
+    val cases = listOf(Pair(101, 25), Pair(1500, 8), Pair(50, 12), Pair(200, 12), Pair(8, 40))
+    for ((w, h) in cases) {
+      val crop = IntArray(w * h) { 0xFF112233.toInt() }
+      val (_, pw) = OcrEngine.recPreprocess(crop, w, h)
+      assertEquals("scaled width $w x $h", pw, OcrEngine.recScaledWidth(w, h))
+    }
+  }
+
   // ---- item 1: distinct engine session ids (S4) ----
 
   @Test
@@ -530,6 +649,119 @@ class OcrEngineTest {
     println("Ocr parity worst CER gap=$worst")
     assertTrue("CER gap too large: $worst", worst <= 0.06)
     OnnxEngine.releaseAll()
+  }
+
+  /**
+   * T47 S4/S8 (gated): single-line (`recBatchSize = 1`, the old path)
+   * vs batched (`recBatchSize = [OcrEngine.REC_BATCH_SIZE]`, the new
+   * path) on the 3 XFUND parity pages. Asserts the batched text keeps
+   * CER parity with the single-line text (spec: tiny padding
+   * differences are acceptable only with CER parity) and both stay
+   * within the existing bench tolerance (gap <= 0.06, like the parity
+   * test above); prints old-vs-new CER and desktop timing per page.
+   * Needs `ENTROPIA_ML_MODELS` like the tests above.
+   */
+  @Test
+  fun `batched recognition keeps single-line CER on xfund pages`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse character_dict", vocab)
+    vocab!!
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val predLines = try {
+      File("/tmp/entropia-ml/ocr/pred_A_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val gtLines = try {
+      File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    Assume.assumeTrue("needs pred_A_noori.jsonl", !predLines.isNullOrEmpty())
+    Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
+    val benchById = predLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      id to text
+    }.toMap()
+    val gtById = gtLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val image = readJsonText(line, "image") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      Triple(id, image, text)
+    }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
+    Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
+    fun engine(batchSize: Int) = OcrEngine(
+      detFile = det,
+      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      recFile = rec,
+      recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      vocab = vocab,
+      modelId = "ocr",
+      modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = "probe",
+      recBatchSize = batchSize
+    )
+    OnnxEngine.releaseAll()
+    try {
+      for ((id, image, gt) in gtById) {
+        val pngName = image.substringBeforeLast('.') + ".png"
+        val img = File(pagesDir, pngName)
+        Assume.assumeTrue("missing page $pngName", img.isFile)
+        val decoded = Png.readArgb(img)
+        assertNotNull("cannot decode $pngName", decoded)
+        decoded!!
+        val tSingle = System.nanoTime()
+        val single = engine(1).recognize(decoded.first, decoded.second, decoded.third)
+        val singleMs = (System.nanoTime() - tSingle) / 1e6
+        assertNotNull("single-line recognize failed for $id", single)
+        single!!
+        val tBatch = System.nanoTime()
+        val batched = engine(OcrEngine.REC_BATCH_SIZE).recognize(decoded.first, decoded.second, decoded.third)
+        val batchMs = (System.nanoTime() - tBatch) / 1e6
+        assertNotNull("batched recognize failed for $id", batched)
+        batched!!
+        assertEquals("line count must match for $id", single.lines.size, batched.lines.size)
+        val bench = benchById[id] ?: throw AssertionError("no bench prediction for $id")
+        val cerSingle = cer(normText(single.text), normText(gt))
+        val cerBatch = cer(normText(batched.text), normText(gt))
+        val cerBench = cer(normText(bench), normText(gt))
+        println(
+          "Ocr batchAB $id lines=${single.lines.size} " +
+            "cerBench=${"%.3f".format(cerBench)} cerSingle=${"%.3f".format(cerSingle)} " +
+            "cerBatch=${"%.3f".format(cerBatch)} " +
+            "gapSingleBench=${"%.3f".format(kotlin.math.abs(cerSingle - cerBench))} " +
+            "gapBatchSingle=${"%.3f".format(kotlin.math.abs(cerBatch - cerSingle))} " +
+            "single=${"%.0f".format(singleMs)}ms " +
+            "(det=${single.detMs} rec=${single.recMs}) " +
+            "batch=${"%.0f".format(batchMs)}ms " +
+            "(det=${batched.detMs} rec=${batched.recMs}) " +
+            "speedup=${"%.2f".format(singleMs / maxOf(batchMs, 1e-9))}x"
+        )
+        assertTrue(
+          "batched CER drifted from single-line on $id: $cerBatch vs $cerSingle",
+          kotlin.math.abs(cerBatch - cerSingle) <= 0.02
+        )
+        assertTrue(
+          "single-line CER drifted from bench on $id",
+          kotlin.math.abs(cerSingle - cerBench) <= 0.06
+        )
+        assertTrue(
+          "batched CER drifted from bench on $id",
+          kotlin.math.abs(cerBatch - cerBench) <= 0.06
+        )
+      }
+    } finally {
+      OnnxEngine.releaseAll()
+    }
   }
 
   /**
