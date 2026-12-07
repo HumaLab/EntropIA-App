@@ -867,4 +867,49 @@ class ModelStoreTest {
       legacyDir.setWritable(true)
     }
   }
+
+  // ---- T39 S4: per-file smoke shapes for multi-net specs ----
+
+  @Test
+  fun `smokeInputsFor skips non-model files and honors per-file shapes`() {
+    val store = ModelStore(root)
+    val spec = ModelSpec(
+      id = "ocr-test",
+      version = "2ba1506+b8f84f0",
+      task = "text-recognition",
+      displayName = "Test OCR",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://example.com/license",
+      sourceUrl = "https://example.com/ocr",
+      files = listOf(
+        ModelFile("det.onnx", "https://example.com/resolve/abc1234/det.onnx", 10, "0".repeat(64)),
+        ModelFile("dict.yml", "https://example.com/resolve/abc1234/dict.yml", 10, "0".repeat(64)),
+        ModelFile("rec.onnx", "https://example.com/resolve/abc1234/rec.onnx", 10, "0".repeat(64))
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("x", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("fetch_name_0"),
+        perFileInputs = mapOf(
+          "rec.onnx" to listOf(SmokeInput("x", longArrayOf(1L, 3L, 48L, 320L)))
+        )
+      )
+    )
+    // SmokeInput carries a LongArray (referential equals), so compare
+    // shapes element-wise.
+    val detSmoke = store.smokeInputsFor(spec, spec.files[0])
+    assertNotNull(detSmoke)
+    assertEquals("x", detSmoke!!.single().name)
+    assertEquals(listOf(1L, 3L, 256L, 256L), detSmoke.single().shape.toList())
+    // The character_dict yml is not a net and never runs.
+    assertNull(store.smokeInputsFor(spec, spec.files[1]))
+    val recSmoke = store.smokeInputsFor(spec, spec.files[2])
+    assertNotNull(recSmoke)
+    assertEquals("x", recSmoke!!.single().name)
+    assertEquals(listOf(1L, 3L, 48L, 320L), recSmoke.single().shape.toList())
+    // No smoke contract: every file skips.
+    val plain = spec.copy(smoke = null)
+    assertNull(store.smokeInputsFor(plain, plain.files[0]))
+  }
 }

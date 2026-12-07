@@ -17,8 +17,18 @@ data class SmokeInput(val name: String, val shape: LongArray)
  * for one dummy inference on the new weights before the superseded
  * revision is dropped. Null (fixtures, specs without a contract)
  * skips the check: size AND sha256 still gate every install.
+ *
+ * T39 S4: multi-file specs (the `ocr` entry ships two ONNX nets with
+ * different input shapes) override the shared [inputs] per file name
+ * via [perFileInputs]; files with no entry use [inputs]. Non-model
+ * files (the `character_dict` yml) never run: [ModelStore] skips
+ * anything that is not `.onnx`/`.ort`.
  */
-data class SmokeCheck(val inputs: List<SmokeInput>, val outputNames: List<String>)
+data class SmokeCheck(
+  val inputs: List<SmokeInput>,
+  val outputNames: List<String>,
+  val perFileInputs: Map<String, List<SmokeInput>> = emptyMap()
+)
 
 /** T4 S4 one downloadable weight file pinned to a fixed revision. */
 data class ModelFile(
@@ -229,6 +239,61 @@ object ModelCatalog {
       smoke = SmokeCheck(
         inputs = listOf(SmokeInput("image", longArrayOf(1L, 3L, 256L, 256L))),
         outputNames = listOf("fetch_name_0", "p2o.pd_op.add.41.0")
+      )
+    ),
+    ModelSpec(
+      // T39 S4/S6/S8: candidate A of T38 (PP-OCRv6 tiny det + small
+      // rec, pinned to the T38 bench revisions, verified 2026-12-07
+      // with curl: HTTP 200, sizes and sha256 below byte-identical to
+      // `scripts/ml-bench/ocr/fetch_ocr_models.py` + models.json).
+      // The character dictionary the rec head needs to decode comes
+      // from the rec repo itself (`inference.yml`, `character_dict`):
+      // no invented dict. INTELLIGENT tier so the Models screen lists
+      // it with the other on-demand models, but the recognize command
+      // never gates on the mode (D1): installed + runtime is enough.
+      id = "ocr",
+      version = "2ba1506+b8f84f0",
+      task = "text-recognition",
+      displayName = "Reconocimiento de texto",
+      tier = ModelTier.INTELLIGENT,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      sourceUrl = "https://github.com/PaddlePaddle/PaddleOCR",
+      files = listOf(
+        ModelFile(
+          name = OcrEngine.DET_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx" +
+            "/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+          bytes = 1780590L,
+          sha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+        ),
+        ModelFile(
+          name = OcrEngine.REC_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx" +
+            "/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+          bytes = 21159378L,
+          sha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+        ),
+        ModelFile(
+          name = OcrEngine.DICT_FILE_NAME,
+          url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx" +
+            "/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+          bytes = 150579L,
+          sha256 = "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+        )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("x", longArrayOf(1L, 3L, 256L, 256L))),
+        outputNames = listOf("fetch_name_0"),
+        // The det net rejects tiny heights at the Resize node (a
+        // shared 48x320 probe fails), so each net smokes at its own
+        // shape; the yml is not a net and never runs (see
+        // `ModelStore.smokeInputsFor`).
+        perFileInputs = mapOf(
+          OcrEngine.REC_FILE_NAME to
+            listOf(SmokeInput("x", longArrayOf(1L, 3L, 48L, 320L)))
+        )
       )
     )
   )

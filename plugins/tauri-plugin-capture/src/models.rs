@@ -556,6 +556,33 @@ pub struct CurvatureScore {
     pub coverage: f64,
     pub curved: bool,
 }
+/// T40 S6/S7: one recognized text line: the text, the detector mean
+/// probability and the page-space quadrilateral (TL,TR,BR,BL, 8 numbers).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecognizeTextLine {
+    pub text: String,
+    #[serde(default)]
+    pub score: f64,
+    #[serde(rename = "box")]
+    pub text_box: [f64; 8],
+}
+/// T40 S6/S7: result of `recognize_text` over one image: the page text
+/// (lines joined with `"\n"` in reading order) plus per-line geometry
+/// and the weights provenance that produced it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecognizeTextResult {
+    pub text: String,
+    #[serde(default)]
+    pub lines: Vec<RecognizeTextLine>,
+    pub width: u32,
+    pub height: u32,
+    pub model_id: String,
+    pub model_version: String,
+    pub model_sha256: String,
+    pub ms: u64,
+}
 /// Automatic corner suggestion (T10 S6c): the native `suggest_corners`
 /// command returns the preloaded handles (`quad`) plus a 0..1 confidence.
 /// `quad` is null when no page-like quad clears the confidence floor —
@@ -1542,6 +1569,27 @@ mod tests {
         assert!(!score.curved);
         let value = serde_json::to_value(&score).unwrap();
         assert_eq!(value["angvar"], 0.0005);
+    }
+
+    #[test]
+    fn recognize_text_result_keeps_the_contract_keys() {
+        // T40 S6/S7: the Kotlin `recognize_text` receipt resolves
+        // exactly {text, lines:[{text, score, box:[8]}], width,
+        // height, modelId, modelVersion, modelSha256, ms}; the typed
+        // bridge must keep every key (camelCase, `box` unrenamed).
+        let result: RecognizeTextResult = serde_json::from_str(
+            r#"{"text":"hola\nmundo","lines":[{"text":"hola","score":0.9,"box":[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0]},{"text":"mundo","score":0.8,"box":[1.0,12.0,3.0,14.0,5.0,16.0,7.0,18.0]}],"width":2480,"height":3508,"modelId":"ocr","modelVersion":"2ba1506+b8f84f0","modelSha256":"det+rec","ms":2100}"#,
+        )
+        .unwrap();
+        assert_eq!(result.text, "hola\nmundo");
+        assert_eq!(result.lines.len(), 2);
+        assert_eq!(result.lines[0].text_box, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(result.width, 2480);
+        assert_eq!(result.model_version, "2ba1506+b8f84f0");
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["lines"][0]["box"][7], 8.0);
+        assert_eq!(value["modelSha256"], "det+rec");
+        assert_eq!(value["ms"], 2100);
     }
 
     #[test]

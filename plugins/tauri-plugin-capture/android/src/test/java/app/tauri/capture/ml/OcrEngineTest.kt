@@ -1,0 +1,510 @@
+package app.tauri.capture.ml
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Test
+import java.io.File
+import java.util.zip.Inflater
+import kotlin.math.abs
+
+/**
+ * T39 S4/S6/S8: [OcrEngine] (PP-OCRv6 tiny det + small rec, candidate A
+ * of T38, no textline orientation: T38 found it hurts).
+ *
+ * Faithful Kotlin port of `scripts/ml-bench/ocr/ocr_pipeline.py`:
+ * letterbox maxSide 1536, BGR ImageNet normalization, DB post-process
+ * (db_thresh 0.2, box_thresh 0.4, unclip 1.4, max 3000), reading order
+ * top-then-left, oriented crop, rec preprocessing (height 48) and
+ * greedy CTC decode where the v6 rec head's trailing class
+ * (index len(dict)+1) is the SPACE (T38 L83 finding; without it the
+ * text comes out with no spaces).
+ *
+ * Ungated (pure JVM): CTC decode (space class, repeats/blank collapse),
+ * box sorting, letterbox geometry, detection preprocessing, DB
+ * post-process on synthetic probability maps, crop warp, rec
+ * preprocessing and the `character_dict` loader. Gated on
+ * `ENTROPIA_ML_MODELS` (like `UvDocDewarperTest`): Kotlin-vs-Python
+ * parity on 3 XFUND pages from `/tmp/entropia-ml/ocr/pages` — CER
+ * parity with the Python bench predictions
+ * (`/tmp/entropia-ml/ocr/pred_A_noori.jsonl` vs `gt.jsonl`) within a
+ * small tolerance. Never throws.
+ */
+class OcrEngineTest {
+
+  // ---- CTC decode ----
+
+  private fun logitsOf(rows: List<List<Float>>): FloatArray {
+    val cols = rows.first().size
+    val out = FloatArray(rows.size * cols)
+    rows.forEachIndexed { r, row -> row.forEachIndexed { c, v -> out[r * cols + c] = v } }
+    return out
+  }
+
+  @Test
+  fun `ctc collapses repeats across blanks and maps the trailing class to space`() {
+    // vocab ["", "a", "b"]: class 3 (len(vocab)+... index vocab.size) is the space.
+    val vocab = listOf("", "a", "b")
+    val hi = 10.0f
+    val rows = listOf(
+      listOf(hi, 0f, 0f, 0f), // blank
+      listOf(0f, hi, 0f, 0f), // a
+      listOf(0f, hi, 0f, 0f), // a repeated: collapses
+      listOf(hi, 0f, 0f, 0f), // blank resets the repeat guard
+      listOf(0f, hi, 0f, 0f), // a again: emitted
+      listOf(0f, 0f, 0f, hi), // trailing class: space
+      listOf(0f, 0f, hi, 0f) // b after a space: emitted
+    )
+    val (text, spaces) = OcrEngine.ctcDecode(logitsOf(rows), vocab)
+    assertEquals("aa b", text)
+    assertEquals(1, spaces)
+  }
+
+  @Test
+  fun `ctc emits a repeated char after a space`() {
+    val vocab = listOf("", "a")
+    val hi = 10.0f
+    val rows = listOf(
+      listOf(0f, hi, 0f), // a
+      listOf(0f, 0f, hi), // space
+      listOf(0f, hi, 0f) // a again after the space: emitted
+    )
+    val (text, spaces) = OcrEngine.ctcDecode(logitsOf(rows), vocab)
+    assertEquals("a a", text)
+    assertEquals(1, spaces)
+  }
+
+  @Test
+  fun `ctc decode of an empty sequence is empty`() {
+    val (text, spaces) = OcrEngine.ctcDecode(FloatArray(0), listOf("", "a"))
+    assertEquals("", text)
+    assertEquals(0, spaces)
+  }
+
+  // ---- reading order ----
+
+  @Test
+  fun `lines sort top then left`() {
+    val a = OcrEngine.Quad(doubleArrayOf(100.0, 200.0, 200.0, 100.0), doubleArrayOf(10.0, 10.0, 30.0, 30.0), 0.9f)
+    val b = OcrEngine.Quad(doubleArrayOf(10.0, 90.0, 90.0, 10.0), doubleArrayOf(12.0, 12.0, 32.0, 32.0), 0.8f)
+    val c = OcrEngine.Quad(doubleArrayOf(10.0, 90.0, 90.0, 10.0), doubleArrayOf(100.0, 100.0, 120.0, 120.0), 0.95f)
+    val sorted = OcrEngine.sortReadingOrder(listOf(c, b, a))
+    // Top edge first: a (minY 10) before b (minY 12), then c (bottom).
+    assertEquals(listOf(a, b, c), sorted)
+  }
+
+  // ---- letterbox geometry (mirrors det_preprocess) ----
+
+  @Test
+  fun `letterbox centers with fractional offsets and stride-32 canvas`() {
+    // 400x300: scale 1, canvas 416x320, pads 8/10.
+    val lb = OcrEngine.letterboxOf(400, 300)
+    assertEquals(1.0, lb.scale, 1e-9)
+    assertEquals(416, lb.dstW)
+    assertEquals(320, lb.dstH)
+    assertEquals(8.0, lb.padX, 1e-9)
+    assertEquals(10.0, lb.padY, 1e-9)
+    // Downscale: 2480x3508 (XFUND page 0) fits 1536 long side.
+    val big = OcrEngine.letterboxOf(2480, 3508)
+    assertEquals(1536, maxOf(big.dstW, big.dstH))
+    assertEquals(0, big.dstW % 32)
+    assertEquals(0, big.dstH % 32)
+    assertEquals(1536.0 / 3508.0, big.scale, 1e-9)
+  }
+
+  @Test
+  fun `detection preprocessing normalizes RGB with ImageNet stats`() {
+    // 8x8 solid green: no bars on... 8x8 -> canvas 32x32, pads 12/12.
+    val green = IntArray(8 * 8) { 0xFF00FF00.toInt() }
+    val (out, lb) = OcrEngine.detPreprocess(green, 8, 8)
+    assertEquals(32, lb.dstW)
+    assertEquals(32, lb.dstH)
+    assertEquals(3 * 32 * 32, out.size)
+    // Top-left bar pixel is black (0,0,0) normalized.
+    assertEquals((0f - 0.485f) / 0.229f, out[0], 1e-5f)
+    // A content pixel (12,12) is green in RGB order: R=0, G=1, B=0.
+    val plane = 32 * 32
+    val o = 12 * 32 + 12
+    assertEquals((0f - 0.485f) / 0.229f, out[o], 1e-5f)
+    assertEquals((1f - 0.456f) / 0.224f, out[plane + o], 1e-5f)
+    assertEquals((0f - 0.406f) / 0.225f, out[2 * plane + o], 1e-5f)
+  }
+
+  // ---- DB post-processing on synthetic maps ----
+
+  private fun probWithBlock(w: Int, h: Int, x0: Int, y0: Int, bw: Int, bh: Int, v: Float): FloatArray {
+    val p = FloatArray(w * h) { 0.01f }
+    for (y in y0 until y0 + bh) for (x in x0 until x0 + bw) p[y * w + x] = v
+    return p
+  }
+
+  @Test
+  fun `db finds one wide block with the axis unclip expansion`() {
+    // 20x8 block at (5,8): horizontal, tilt ~0 so the oriented unclip
+    // abstains (below the 0.3 deg floor) and the axis path expands by
+    // d = 20*8*1.4/(2*28) = 4.
+    val quads = OcrEngine.dbPostprocess(probWithBlock(40, 40, 5, 8, 20, 8, 0.9f), 40, 40)
+    assertEquals(1, quads.size)
+    val q = quads.single()
+    assertEquals(0.9f, q.score, 1e-6f)
+    assertEquals(1.0, q.xs[0], 1e-6)
+    assertEquals(29.0, q.xs[1], 1e-6)
+    assertEquals(29.0, q.xs[2], 1e-6)
+    assertEquals(1.0, q.xs[3], 1e-6)
+    assertEquals(4.0, q.ys[0], 1e-6)
+    assertEquals(4.0, q.ys[1], 1e-6)
+    assertEquals(20.0, q.ys[2], 1e-6)
+    assertEquals(20.0, q.ys[3], 1e-6)
+  }
+
+  @Test
+  fun `db drops empty maps and sub-threshold blobs`() {
+    assertTrue(OcrEngine.dbPostprocess(FloatArray(40 * 40) { 0.01f }, 40, 40).isEmpty())
+    // Mean 0.3 below box_thresh 0.4: filtered.
+    assertTrue(OcrEngine.dbPostprocess(probWithBlock(40, 40, 5, 8, 20, 8, 0.3f), 40, 40).isEmpty())
+    // 2x2 block below the 16 px area floor: filtered.
+    assertTrue(OcrEngine.dbPostprocess(probWithBlock(40, 40, 5, 8, 2, 2, 0.9f), 40, 40).isEmpty())
+  }
+
+  // ---- crop warp ----
+
+  @Test
+  fun `quad crop of the full frame is the identity`() {
+    val w = 8
+    val h = 6
+    val src = IntArray(w * h) { i -> (0xFF shl 24) or (i * 0x010101) }
+    val full = OcrEngine.Quad(
+      doubleArrayOf(0.0, w.toDouble(), w.toDouble(), 0.0),
+      doubleArrayOf(0.0, 0.0, h.toDouble(), h.toDouble()),
+      1.0f
+    )
+    val crop = OcrEngine.quadCrop(src, w, h, full)
+    assertEquals(w, crop.w)
+    assertEquals(h, crop.h)
+    for (i in src.indices) assertEquals("px $i", src[i], crop.pixels[i])
+  }
+
+  // ---- rec preprocessing ----
+
+  @Test
+  fun `rec preprocess fixes height 48 and pads width to stride 8`() {
+    // 101x25 white: scale 48/25, scaled width 194, padded to 200.
+    val white = IntArray(101 * 25) { 0xFFFFFFFF.toInt() }
+    val (out, pw) = OcrEngine.recPreprocess(white, 101, 25)
+    assertEquals(200, pw)
+    assertEquals(3 * 48 * 200, out.size)
+    // White maps to 1.0 (255/127.5-1); padding columns stay white too.
+    assertEquals(1.0f, out[0], 1e-6f)
+    assertEquals(1.0f, out[out.size - 1], 1e-6f)
+  }
+
+  // ---- character_dict loader ----
+
+  @Test
+  fun `load vocab parses quoted plain and escaped dict entries`() {
+    val yml = File.createTempFile("ocr-dict", ".yml").apply {
+      writeText(
+        "PostProcess:\n" +
+          "  name: CTCLabelDecode\n" +
+          "  character_dict:\n" +
+          "  - '!'\n" +
+          "  - \$\n" +
+          "  - ''''\n" +
+          "  - \"caf\\u00e9\"\n"
+      )
+      deleteOnExit()
+    }
+    val vocab = OcrEngine.loadVocab(yml)
+    assertNotNull(vocab)
+    vocab!!
+    assertEquals(listOf("", "!", "\$", "'", "caf\u00e9"), vocab)
+  }
+
+  @Test
+  fun `load vocab rejects files without a dict`() {
+    val yml = File.createTempFile("ocr-nodict", ".yml").apply {
+      writeText("PostProcess:\n  name: DBPostProcess\n")
+      deleteOnExit()
+    }
+    assertNull(OcrEngine.loadVocab(yml))
+    assertNull(OcrEngine.loadVocab(File("/nonexistent/dict.yml")))
+  }
+
+  // ---- never throws ----
+
+  @Test
+  fun `engine never throws on garbage`() {
+    val dud = OcrEngine(
+      detFile = File("/nonexistent/det.onnx"),
+      detSha256 = "d",
+      recFile = File("/nonexistent/rec.onnx"),
+      recSha256 = "r",
+      vocab = listOf("", "a"),
+      modelId = "ocr",
+      modelVersion = "v",
+      modelSha256 = "s"
+    )
+    assertNull(dud.recognize(IntArray(0), 0, 0))
+    assertNull(dud.recognize(IntArray(16) { 0 }, 4, 4))
+  }
+
+  // ---- gated Kotlin-vs-Python parity (needs ENTROPIA_ML_MODELS) ----
+
+  private fun readJsonText(line: String, key: String): String? {
+    val from = line.indexOf("\"$key\"")
+    if (from < 0) return null
+    var i = line.indexOf(':', from + key.length + 2)
+    if (i < 0) return null
+    i++
+    while (i < line.length && line[i].isWhitespace()) i++
+    if (i >= line.length || line[i] != '"') return null
+    i++
+    val sb = StringBuilder()
+    while (i < line.length) {
+      val c = line[i]
+      if (c == '"') return sb.toString()
+      if (c == '\\') {
+        i++
+        if (i >= line.length) return null
+        when (line[i]) {
+          '"' -> sb.append('"')
+          '\\' -> sb.append('\\')
+          '/' -> sb.append('/')
+          'b' -> sb.append('\b')
+          'f' -> sb.append('\u000C')
+          'n' -> sb.append('\n')
+          'r' -> sb.append('\r')
+          't' -> sb.append('\t')
+          'u' -> {
+            if (i + 4 >= line.length) return null
+            sb.append(line.substring(i + 1, i + 5).toInt(16).toChar())
+            i += 4
+          }
+          else -> return null
+        }
+      } else {
+        sb.append(c)
+      }
+      i++
+    }
+    return null
+  }
+
+  private fun normText(s: String): String {
+    val nfc = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC)
+    return nfc.replace(Regex("\\s+"), " ").trim()
+  }
+
+  private fun cer(hyp: String, ref: String): Double {
+    if (hyp == ref) return 0.0
+    if (ref.isEmpty()) return if (hyp.isEmpty()) 0.0 else 1.0
+    val a = hyp.toCharArray()
+    val b = ref.toCharArray()
+    var prev = IntArray(b.size + 1) { it }
+    var cur = IntArray(b.size + 1)
+    for (i in 1..a.size) {
+      cur[0] = i
+      for (j in 1..b.size) {
+        cur[j] = minOf(
+          prev[j] + 1,
+          cur[j - 1] + 1,
+          prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+        )
+      }
+      val tmp = prev
+      prev = cur
+      cur = tmp
+    }
+    return prev[b.size].toDouble() / b.size
+  }
+
+  /**
+   * Minimal PNG reader (8-bit RGB/RGBA, all filter types), after
+   * `UvDocDewarperTest`: the unit-test classpath is android.jar, so
+   * `javax.imageio` is unavailable.
+   */
+  private object Png {
+    fun readArgb(file: File): Triple<IntArray, Int, Int>? {
+      val data = try { file.readBytes() } catch (_: Exception) { return null }
+      if (data.size < 33) return null
+      val sig = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)
+      for (i in 0 until 8) if (data[i] != sig[i]) return null
+      var pos = 8
+      var w = 0
+      var h = 0
+      var colorType = -1
+      val idat = mutableListOf<Byte>()
+      fun u32(at: Int): Int =
+        ((data[at].toInt() and 0xFF) shl 24) or ((data[at + 1].toInt() and 0xFF) shl 16) or
+          ((data[at + 2].toInt() and 0xFF) shl 8) or (data[at + 3].toInt() and 0xFF)
+      while (pos + 8 <= data.size) {
+        val len = u32(pos)
+        val type = String(data, pos + 4, 4, Charsets.US_ASCII)
+        val start = pos + 8
+        if (start + len + 4 > data.size) return null
+        if (type == "IHDR") {
+          if (len != 13) return null
+          w = u32(start)
+          h = u32(start + 4)
+          if (data[start + 8].toInt() != 8 || data[start + 12].toInt() != 0) return null
+          colorType = data[start + 9].toInt() and 0xFF
+          if (colorType != 2 && colorType != 6) return null
+        } else if (type == "IDAT") {
+          for (i in 0 until len) idat.add(data[start + i])
+        } else if (type == "IEND") {
+          break
+        }
+        pos = start + len + 4
+      }
+      if (w <= 0 || h <= 0 || idat.isEmpty()) return null
+      val ch = if (colorType == 2) 3 else 4
+      val raw = ByteArray(idat.size) { idat[it] }
+      val inf = Inflater()
+      inf.setInput(raw)
+      val stride = w * ch
+      val out = ByteArray(h * (stride + 1))
+      try {
+        var got = 0
+        while (!inf.finished() && got < out.size) {
+          val n = inf.inflate(out, got, out.size - got)
+          if (n <= 0) break
+          got += n
+        }
+        if (got != out.size) return null
+      } catch (_: Exception) {
+        return null
+      } finally {
+        inf.end()
+      }
+      val px = IntArray(w * h)
+      val prev = ByteArray(stride)
+      var p = 0
+      for (y in 0 until h) {
+        val f = out[p++].toInt() and 0xFF
+        val cur = ByteArray(stride) { out[p++] }
+        for (i in cur.indices) {
+          val a = if (i - ch >= 0) cur[i - ch].toInt() and 0xFF else 0
+          val b = prev[i].toInt() and 0xFF
+          val c = if (i - ch >= 0) prev[i - ch].toInt() and 0xFF else 0
+          val recon = when (f) {
+            0 -> cur[i].toInt() and 0xFF
+            1 -> ((cur[i].toInt() and 0xFF) + a) and 0xFF
+            2 -> ((cur[i].toInt() and 0xFF) + b) and 0xFF
+            3 -> ((cur[i].toInt() and 0xFF) + ((a + b) shr 1)) and 0xFF
+            4 -> {
+              val pp = a + b - c
+              val pa = abs(pp - a)
+              val pb = abs(pp - b)
+              val pc = abs(pp - c)
+              val pr = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+              ((cur[i].toInt() and 0xFF) + pr) and 0xFF
+            }
+            else -> return null
+          }
+          cur[i] = recon.toByte()
+        }
+        cur.copyInto(prev)
+        for (x in 0 until w) {
+          val r = cur[x * ch].toInt() and 0xFF
+          val g = cur[x * ch + 1].toInt() and 0xFF
+          val b = cur[x * ch + 2].toInt() and 0xFF
+          px[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+      }
+      return Triple(px, w, h)
+    }
+  }
+
+  @Test
+  fun `parity with the python bench on xfund pages`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse character_dict", vocab)
+    vocab!!
+    // The v6 rec head exposes dict+2 classes (blank + dict + space):
+    // the shipped dict has 18708 entries (T38).
+    assertEquals(18708 + 1, vocab.size)
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val predLines = try {
+      File("/tmp/entropia-ml/ocr/pred_A_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val gtLines = try {
+      File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    Assume.assumeTrue("needs pred_A_noori.jsonl", !predLines.isNullOrEmpty())
+    Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
+    val benchById = predLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      id to text
+    }.toMap()
+    val gtById = gtLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val image = readJsonText(line, "image") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      Triple(id, image, text)
+    }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
+    Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
+    val engine = OcrEngine(
+      detFile = det,
+      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      recFile = rec,
+      recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      vocab = vocab,
+      modelId = "ocr",
+      modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = OcrEngine.combinedSha256(
+        "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+        "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+      )
+    )
+    var worst = 0.0
+    for ((id, image, gt) in gtById) {
+      // PNG twins of the XFUND jpgs (`pages_png/`, converted once with
+      // PIL): cv2-vs-PIL JPEG decodes are bit-identical on all three
+      // (maxAbsDiff 0), so these pixels ARE the bench input; PNG only
+      // works around the missing `javax.imageio` on android.jar.
+      val pngName = image.substringBeforeLast('.') + ".png"
+      val img = File(pagesDir, pngName)
+      Assume.assumeTrue("missing page $pngName", img.isFile)
+      val decoded = Png.readArgb(img)
+      assertNotNull("cannot decode $pngName", decoded)
+      decoded!!
+      val argb = decoded.first
+      val w = decoded.second
+      val h = decoded.third
+      val t0 = System.nanoTime()
+      val got = engine.recognize(argb, w, h)
+      val totalMs = (System.nanoTime() - t0) / 1e6
+      assertNotNull("recognize failed for $id", got)
+      got!!
+      val bench = benchById[id] ?: throw AssertionError("no bench prediction for $id")
+      val cerKt = cer(normText(got.text), normText(gt))
+      val cerPy = cer(normText(bench), normText(gt))
+      val gap = kotlin.math.abs(cerKt - cerPy)
+      worst = maxOf(worst, gap)
+      println(
+        "Ocr parity $id w=${got.width} h=${got.height} lines=${got.lines.size} " +
+          "cerKt=${"%.3f".format(cerKt)} cerPy=${"%.3f".format(cerPy)} " +
+          "gap=${"%.3f".format(gap)} total=${"%.0f".format(totalMs)}ms " +
+          "det=${got.detMs}ms rec=${got.recMs}ms"
+      )
+    }
+    println("Ocr parity worst CER gap=$worst")
+    assertTrue("CER gap too large: $worst", worst <= 0.06)
+    OnnxEngine.releaseAll()
+  }
+}

@@ -4,7 +4,7 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 use crate::{
     AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
     EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList, LocationPermission,
-    ModelEntry, ModelsUsage, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
+    ModelEntry, ModelsUsage, RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
     ThumbnailInfo,
 };
@@ -251,6 +251,16 @@ impl<R: Runtime> Capture<R> {
     pub async fn suggest_corners(&self, path: &str) -> Result<SuggestCornersResult> {
         self.invoke(
             "suggestCorners",
+            serde_json::json!({ "path": path }),
+        )
+        .await
+    }
+
+    /// T40 S6/S7: on-demand text recognition over one absolute image
+    /// path (the same file the editor reads). No mode gate (D1).
+    pub async fn recognize_text(&self, path: &str) -> Result<RecognizeTextResult> {
+        self.invoke(
+            "recognizeText",
             serde_json::json!({ "path": path }),
         )
         .await

@@ -24,9 +24,10 @@ pub use error::{Error, Result};
 pub use models::{
     AutoCorrectResult, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, DownloadStatus,
     EditCrop, EditFilter, EditPoint, EditQuad, EditedPhoto, InputDevice, InputDeviceRef, InputDeviceType,
-    LocationPermission, ModelEntry, ModelFileEntry, ModelStatus, ModelTier, ModelsUsage, RecoveryEntry,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingList, RecordingState, RecordingStatus,
-    StartResult, StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    LocationPermission, ModelEntry, ModelFileEntry, ModelStatus, ModelTier, ModelsUsage, RecognizeTextLine,
+    RecognizeTextResult, RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
+    RecordingState, RecordingStatus, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
+    ThumbnailInfo,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -153,6 +154,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::thumbnail_photo,
             commands::edit_photo,
             commands::evaluate_curvature,
+            commands::recognize_text,
             commands::suggest_corners,
             commands::auto_correct,
             commands::cancel_auto_correct,

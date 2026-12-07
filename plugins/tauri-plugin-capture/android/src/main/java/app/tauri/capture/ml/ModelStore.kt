@@ -215,6 +215,19 @@ class ModelStore(
   }
 
   /**
+   * T39 S4 smoke inputs for one catalog file: the spec-level inputs,
+   * overridden per file name when the contract says so (the `ocr`
+   * entry smokes each net at its own shape). Non-model files (the
+   * `character_dict` yml) never run: null skips them. Internal for
+   * tests; the private [smokeCheck] below is the only caller.
+   */
+  internal fun smokeInputsFor(spec: ModelSpec, file: ModelFile): List<SmokeInput>? {
+    val smoke = spec.smoke ?: return null
+    if (!file.name.endsWith(".onnx") && !file.name.endsWith(".ort")) return null
+    return smoke.perFileInputs[file.name] ?: smoke.inputs
+  }
+
+  /**
    * R1 T18 load check: runs one dummy inference (zeros, [SmokeCheck]
    * shapes) over every file of the just-verified [spec], so weights
    * ORT cannot load never retire working legacy weights. Returns null
@@ -228,13 +241,14 @@ class ModelStore(
     if (!OnnxEngine.isRuntimeAvailable()) return null
     val dir = versionDir(spec)
     for (file in spec.files) {
+      val inputs = smokeInputsFor(spec, file) ?: continue
       val target = File(dir, file.name)
-      val inputs = smoke.inputs.map { entry ->
+      val tensors = inputs.map { entry ->
         val size = entry.shape.fold(1L) { acc, d -> acc * d }
         if (size <= 0L || size > Int.MAX_VALUE) return "${spec.id}/${file.name}: bad smoke shape ${entry.shape.toList()}"
         OnnxEngine.TensorInput(entry.name, FloatArray(size.toInt()), entry.shape)
       }
-      when (val out = OnnxEngine.infer(spec.id, target, file.sha256, inputs, smoke.outputNames)) {
+      when (val out = OnnxEngine.infer(spec.id, target, file.sha256, tensors, smoke.outputNames)) {
         is OnnxEngine.Outcome.Ok -> Unit
         is OnnxEngine.Outcome.Err -> return "${spec.id}/${file.name}: ${out.failure.reason}"
       }

@@ -22,6 +22,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-thumbnail-photo`
 - `allow-edit-photo`
 - `allow-evaluate-curvature`
+- `allow-recognize-text`
 - `allow-suggest-corners`
 - `allow-auto-correct`
 - `allow-cancel-auto-correct`
@@ -508,6 +509,32 @@ Enables the pause_recording command without any pre-configured scope.
 <td>
 
 Denies the pause_recording command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-recognize-text`
+
+</td>
+<td>
+
+Enables the recognize_text command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-recognize-text`
+
+</td>
+<td>
+
+Denies the recognize_text command without any pre-configured scope.
 
 </td>
 </tr>

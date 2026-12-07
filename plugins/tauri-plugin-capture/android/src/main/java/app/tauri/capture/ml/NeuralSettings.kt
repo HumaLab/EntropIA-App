@@ -30,6 +30,18 @@ object NeuralSettings {
   /** T12 S5/S7 catalog id of the page-dewarp model (ADVANCED tier). */
   const val DEWARP_MODEL_ID = "uvdoc"
 
+  /** T39 S4 catalog id of the text-recognition model (every mode, D1). */
+  const val OCR_MODEL_ID = "ocr"
+
+  /**
+   * T39/T40 S4/S7 gate for text recognition: the ORT runtime packaged
+   * and the ocr model installed and verified. No mode gate (D1): OCR
+   * runs on demand from any mode once its model is downloaded, and
+   * without it the command rejects naming the missing model.
+   */
+  fun shouldUseOcr(runtimeAvailable: Boolean, modelInstalled: Boolean): Boolean =
+    runtimeAvailable && modelInstalled
+
   /**
    * D6 step 3: the «Recorte automático» slider level (1..5, default 3).
    * Lenient: anything unparseable or out of range clamps into 1..5 with

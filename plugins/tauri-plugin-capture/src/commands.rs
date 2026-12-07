@@ -4,8 +4,8 @@ use crate::{
     AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
     EditCrop,
     EditFilter, EditQuad, EditedPhoto, InputDevice, LocationPermission, ModelEntry, ModelsUsage,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
-    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult,
+    StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
@@ -200,6 +200,20 @@ pub(crate) async fn evaluate_curvature<R: Runtime>(
     app.capture()
         .evaluate_curvature(&path, rotation_degrees, straighten_degrees, crop, quad)
         .await
+}
+
+/// T40 S6/S7: on-demand text recognition over one absolute image path
+/// (the same file the editor reads). No mode gate (D1): only the
+/// installed `ocr` model and the ORT runtime gate it, and the native
+/// side rejects naming the missing model. Returns the page text (lines
+/// joined with `"\n"` in reading order) with per-line geometry and
+/// the weights provenance.
+#[command]
+pub(crate) async fn recognize_text<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+) -> Result<RecognizeTextResult> {
+    app.capture().recognize_text(&path).await
 }
 
 #[command]

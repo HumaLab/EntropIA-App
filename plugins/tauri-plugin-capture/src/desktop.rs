@@ -3,8 +3,8 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     AutoCorrectResult, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
-    EditFilter, EditQuad, EditedPhoto, LocationPermission, ModelEntry, ModelsUsage, RecoveryEntry,
-    RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
+    EditFilter, EditQuad, EditedPhoto, LocationPermission, ModelEntry, ModelsUsage, RecognizeTextResult,
+    RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
     SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
 
@@ -150,6 +150,11 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn suggest_corners(&self, _path: &str) -> Result<SuggestCornersResult> {
+        Self::unsupported().await
+    }
+
+    /// T40 S6/S7: on-demand text recognition (desktop stub).
+    pub async fn recognize_text(&self, _path: &str) -> Result<RecognizeTextResult> {
         Self::unsupported().await
     }
 

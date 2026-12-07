@@ -21,6 +21,7 @@ import app.tauri.capture.ml.ModelCatalog
 import app.tauri.capture.ml.ModelJobs
 import app.tauri.capture.ml.ModelStore
 import app.tauri.capture.ml.NeuralSettings
+import app.tauri.capture.ml.OcrEngine
 import app.tauri.capture.ml.OnnxEngine
 import app.tauri.capture.ml.PageDewarpA7
 import app.tauri.capture.ml.UvDocDewarper
@@ -1509,6 +1510,150 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   // ------------------------------------------------------------------
+  // T40 S6/S7: on-demand text recognition over one absolute image path
+  // (the same file the editor reads). No mode gate (D1): only the ORT
+  // runtime and the installed `ocr` model gate it. Runs on a background
+  // thread like `edit_photo` (never the plugin thread), releases its
+  // session through the idle-release mechanism, and logs one
+  // `EntropiaOcr` line per run. Rejects exactly
+  // `OCR_ERR_NOT_INSTALLED` (model missing or runtime unavailable) and
+  // `OCR_ERR_FAILED` (inference failure or unreadable image).
+  // ------------------------------------------------------------------
+
+  @Command
+  fun recognizeText(invoke: Invoke) {
+    val arg = try {
+      invoke.getArgs().getString("path", null)
+    } catch (_: Exception) {
+      null
+    }
+    if (arg.isNullOrEmpty()) {
+      invoke.reject(OCR_ERR_FAILED)
+      return
+    }
+    Thread {
+      var bitmap: android.graphics.Bitmap? = null
+      try {
+        val src = CameraCapture.resolveEditableFile(activity, arg)
+        if (src == null) {
+          invoke.reject(OCR_ERR_FAILED)
+          return@Thread
+        }
+        val runtimeAvailable = try {
+          OnnxEngine.isRuntimeAvailable()
+        } catch (_: Exception) {
+          false
+        }
+        val spec = try {
+          modelStore.activeSpec(NeuralSettings.OCR_MODEL_ID)
+        } catch (_: Exception) {
+          null
+        }
+        val detFile = try {
+          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.DET_FILE_NAME)
+        } catch (_: Exception) {
+          null
+        }
+        val recFile = try {
+          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.REC_FILE_NAME)
+        } catch (_: Exception) {
+          null
+        }
+        val vocab = try {
+          modelStore.activeFile(NeuralSettings.OCR_MODEL_ID, OcrEngine.DICT_FILE_NAME)
+            ?.let { OcrEngine.loadVocab(it) }
+        } catch (_: Exception) {
+          null
+        }
+        if (spec == null || detFile == null || recFile == null || vocab == null ||
+          !NeuralSettings.shouldUseOcr(runtimeAvailable, true)
+        ) {
+          invoke.reject(OCR_ERR_NOT_INSTALLED)
+          return@Thread
+        }
+        val detSha = spec.files.find { it.name == detFile.name }?.sha256
+        val recSha = spec.files.find { it.name == recFile.name }?.sha256
+        if (detSha == null || recSha == null) {
+          invoke.reject(OCR_ERR_NOT_INSTALLED)
+          return@Thread
+        }
+        // Full resolution with the EXIF orientation baked (the text
+        // must read upright): `Int.MAX_VALUE` keeps every pixel.
+        bitmap = decodeDownscaled(src, Int.MAX_VALUE)
+        if (bitmap == null) {
+          invoke.reject(OCR_ERR_FAILED)
+          return@Thread
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) {
+          invoke.reject(OCR_ERR_FAILED)
+          return@Thread
+        }
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val engine = OcrEngine(
+          detFile = detFile,
+          detSha256 = detSha,
+          recFile = recFile,
+          recSha256 = recSha,
+          vocab = vocab,
+          modelId = spec.id,
+          modelVersion = spec.version,
+          modelSha256 = OcrEngine.combinedSha256(detSha, recSha)
+        )
+        val result = engine.recognize(pixels, w, h)
+        if (result == null) {
+          invoke.reject(OCR_ERR_FAILED)
+          return@Thread
+        }
+        try {
+          scheduleNeuralRelease()
+        } catch (_: Exception) {
+        }
+        Log.i(OCR_TAG, ocrLogLine(result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height))
+        val ret = JSObject()
+        ret.put("text", result.text)
+        val lines = JSArray()
+        for (line in result.lines) {
+          val entry = JSObject()
+          entry.put("text", line.text)
+          entry.put("score", line.score.toDouble())
+          val box = JSArray()
+          for (v in line.box) box.put(v.toDouble())
+          entry.put("box", box)
+          lines.put(entry)
+        }
+        ret.put("lines", lines)
+        ret.put("width", result.width)
+        ret.put("height", result.height)
+        ret.put("modelId", spec.id)
+        ret.put("modelVersion", spec.version)
+        ret.put("modelSha256", engine.modelSha256)
+        ret.put("ms", result.ms)
+        invoke.resolve(ret)
+      } catch (e: Exception) {
+        Logger.error("recognizeText failed: ${e.message}")
+        try {
+          invoke.reject(OCR_ERR_FAILED)
+        } catch (_: Exception) {
+        }
+      } catch (_: OutOfMemoryError) {
+        Logger.error("recognizeText failed: out of memory")
+        try {
+          invoke.reject(OCR_ERR_FAILED)
+        } catch (_: Exception) {
+        }
+      } finally {
+        try {
+          if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+        } catch (_: Exception) {
+        }
+      }
+    }.apply { isDaemon = true; start() }
+  }
+
+  // ------------------------------------------------------------------
   // T10 S6c: automatic corner suggestion (pure Kotlin, no OpenCV/ONNX).
   // Decodes a downscaled copy (long edge ~640 px, inSampleSize + baked
   // EXIF orientation consistently with ImageEdit), runs CornerDetect off
@@ -2338,6 +2483,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             OnnxEngine.release(NeuralSettings.DEWARP_MODEL_ID)
           } catch (_: Exception) {
           }
+          // T40 S4: the OCR session joins the same idle release.
+          try {
+            OnnxEngine.release(NeuralSettings.OCR_MODEL_ID)
+          } catch (_: Exception) {
+          }
         },
         neuralIdleMs,
         java.util.concurrent.TimeUnit.MILLISECONDS
@@ -2886,6 +3036,25 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
      * (`EntropiaDewarp ms=<total> infer=<ms> w=<w> h=<h>`, no paths).
      */
     const val DEWARP_TAG = "EntropiaDewarp"
+
+    /**
+     * T40 S6: release-visible INFO tag for the recognition timing
+     * (`EntropiaOcr ms=<total> det=<det> rec=<rec> lines=<n>` +
+     * ` w=<w> h=<h>`, no paths).
+     */
+    const val OCR_TAG = "EntropiaOcr"
+
+    /**
+     * T40 S6: one logcat line per recognition run (total ms,
+     * detection ms, recognition ms, line count, image size). Pure and
+     * JVM-tested, like the dewarp line.
+     */
+    fun ocrLogLine(totalMs: Long, detMs: Long, recMs: Long, lines: Int, w: Int, h: Int): String =
+      "ms=$totalMs det=$detMs rec=$recMs lines=$lines w=$w h=$h"
+
+    /** T40 S6/S7 user-facing recognition errors (es, mirrored by the UI). */
+    const val OCR_ERR_NOT_INSTALLED = "El modelo de reconocimiento de texto no está instalado"
+    const val OCR_ERR_FAILED = "No se pudo reconocer el texto"
 
     /**
      * T36 S8: one logcat line per UVDoc flatten run (total ms plus

@@ -220,4 +220,72 @@ class ModelCatalogTest {
     )
   }
 
+  @Test
+  fun `t39 ships ocr with the bench-pinned weights and per-net smoke shapes`() {
+    // T39 S4/S6/S8: PP-OCRv6 tiny det + small rec + the rec dict yml,
+    // pinned to the T38 bench revisions (verified 2026-12-07 with
+    // curl: sizes and sha256 byte-identical to models.json).
+    val spec = ModelCatalog.byId("ocr")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("2ba1506+b8f84f0", spec.version)
+    assertEquals("text-recognition", spec.task)
+    assertEquals("Reconocimiento de texto", spec.displayName)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("Apache-2.0", spec.license)
+    assertEquals(3, spec.files.size)
+    val det = spec.files[0]
+    assertEquals(OcrEngine.DET_FILE_NAME, det.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx" +
+        "/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+      det.url
+    )
+    assertEquals(1780590L, det.bytes)
+    assertEquals(
+      "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      det.sha256
+    )
+    val rec = spec.files[1]
+    assertEquals(OcrEngine.REC_FILE_NAME, rec.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx" +
+        "/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+      rec.url
+    )
+    assertEquals(21159378L, rec.bytes)
+    assertEquals(
+      "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      rec.sha256
+    )
+    val dict = spec.files[2]
+    assertEquals(OcrEngine.DICT_FILE_NAME, dict.name)
+    assertEquals(
+      "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx" +
+        "/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+      dict.url
+    )
+    assertEquals(150579L, dict.bytes)
+    assertEquals(
+      "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+      dict.sha256
+    )
+    assertEquals(1780590L + 21159378L + 150579L, spec.totalBytes)
+    // The det net rejects tiny heights at the Resize node, so the rec
+    // net smokes at its own 48x320 shape; the dict yml never runs.
+    val smoke = spec.smoke!!
+    assertEquals(listOf("fetch_name_0"), smoke.outputNames)
+    // SmokeInput carries a LongArray (referential equals), so compare
+    // shapes element-wise.
+    assertEquals(1, smoke.inputs.size)
+    assertEquals("x", smoke.inputs.single().name)
+    assertEquals(listOf(1L, 3L, 256L, 256L), smoke.inputs.single().shape.toList())
+    assertEquals(setOf(OcrEngine.REC_FILE_NAME), smoke.perFileInputs.keys)
+    val recSmoke = smoke.perFileInputs[OcrEngine.REC_FILE_NAME]!!
+    assertEquals(1, recSmoke.size)
+    assertEquals("x", recSmoke.single().name)
+    assertEquals(listOf(1L, 3L, 48L, 320L), recSmoke.single().shape.toList())
+  }
+
 }

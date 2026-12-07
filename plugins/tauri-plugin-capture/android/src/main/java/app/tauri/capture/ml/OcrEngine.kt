@@ -1,0 +1,755 @@
+package app.tauri.capture.ml
+
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * T39 S4/S6/S8: PP-OCRv6 text recognition (optional `ocr` model,
+ * candidate A of T38: v6 tiny det + v6 small rec, no textline
+ * orientation classifier — T38 found it hurts the forms).
+ *
+ * Faithful Kotlin port of `scripts/ml-bench/ocr/ocr_pipeline.py`
+ * (itself a port of the makeacopy Paddle pre/post-processing,
+ * Apache-2.0):
+ *
+ * - detection resize: letterbox, black RGB canvas, long side capped at
+ *   [DET_MAX_SIDE] px snapped to the [DET_STRIDE] px grid (T38 runs
+ *   every candidate at 1536, not per-model `limit_side_len`);
+ * - detection input: BGR photo -> RGB, ImageNet normalize, NCHW;
+ * - DB post-process from the pinned det `inference.yml`
+ *   (db_thresh 0.2, box_thresh 0.4, unclip_ratio 1.4, max 3000): flood
+ *   fill on the stride-1 probability map (`fetch_name_0` has the
+ *   letterbox size), oriented unclip for tilted components, axis
+ *   unclip otherwise, de-letterbox + clamp, reading order top-then-left;
+ * - recognition per line: perspective crop (white border), height 48
+ *   with mipmap halving, width padded to stride 8, RGB /127.5-1;
+ * - greedy CTC decode where the v6 rec head's trailing class
+ *   (index `vocab.size`, i.e. len(dict)+1) is the SPACE (T38 L83
+ *   finding: without mapping it the text comes out with no spaces).
+ *
+ * The character dictionary is NOT bundled: it is parsed at runtime
+ * from the rec model's pinned `inference.yml` ([DICT_FILE_NAME],
+ * `character_dict`) via [loadVocab], so the app ships whatever file
+ * the official repo needs to decode and never an invented dict.
+ * Like every engine here this never throws: any failure (bad input,
+ * missing ORT, unreadable weights, inference error) yields null and
+ * the caller rejects with the «No se pudo reconocer el texto» literal.
+ */
+class OcrEngine(
+  val detFile: File,
+  val detSha256: String,
+  val recFile: File,
+  val recSha256: String,
+  /** `vocab[0]` is the blank; the trailing class (index `size`) is the space. */
+  val vocab: List<String>,
+  val modelId: String,
+  val modelVersion: String,
+  /** Provenance for the command receipt (both weights, see [combinedSha256]). */
+  val modelSha256: String
+) {
+
+  /** One recognized line: text, detector mean probability, page-space TL,TR,BR,BL box. */
+  data class Line(val text: String, val score: Float, val box: FloatArray)
+
+  /** Full-page result in the original image coordinates. */
+  data class Result(
+    val text: String,
+    val lines: List<Line>,
+    val width: Int,
+    val height: Int,
+    val detMs: Long,
+    val recMs: Long,
+    val ms: Long
+  )
+
+  /**
+   * Recognizes the text of one ARGB page ([w]x[h]). Null on any
+   * failure, never throws.
+   */
+  fun recognize(argb: IntArray, w: Int, h: Int): Result? {
+    return try {
+      val t0 = System.nanoTime()
+      if (w <= 0 || h <= 0 || argb.size < w * h) return null
+      if (vocab.isEmpty() || vocab[0] != "") return null
+      val (detInput, lb) = detPreprocess(argb, w, h)
+      val tDet = System.nanoTime()
+      val detOut = when (
+        val out = OnnxEngine.infer(
+          modelId = modelId,
+          modelFile = detFile,
+          expectedSha256 = detSha256,
+          inputs = listOf(
+            OnnxEngine.TensorInput(
+              DET_INPUT_NAME, detInput,
+              longArrayOf(1L, 3L, lb.dstH.toLong(), lb.dstW.toLong())
+            )
+          ),
+          outputNames = listOf(DET_OUTPUT_NAME)
+        )
+      ) {
+        is OnnxEngine.Outcome.Err -> return null
+        is OnnxEngine.Outcome.Ok -> out.value.firstOrNull() ?: return null
+      }
+      val detMs = (System.nanoTime() - tDet) / 1_000_000
+      // The det head upsamples back to the letterbox size (verified on
+      // the bench: output shape == input HxW), so quads map back with
+      // the letterbox scale/offset like the Python port does.
+      if (detOut.shape.size != 4 || detOut.shape[0] != 1L || detOut.shape[1] != 1L ||
+        detOut.shape[2].toInt() != lb.dstH || detOut.shape[3].toInt() != lb.dstW ||
+        detOut.data.size != lb.dstW * lb.dstH
+      ) {
+        return null
+      }
+      val pageQuads = sortReadingOrder(dbPostprocess(detOut.data, lb.dstW, lb.dstH)).map { q ->
+        Quad(
+          DoubleArray(4) { i -> ((q.xs[i] - lb.padX) / lb.scale).coerceIn(0.0, (w - 1).toDouble()) },
+          DoubleArray(4) { i -> ((q.ys[i] - lb.padY) / lb.scale).coerceIn(0.0, (h - 1).toDouble()) },
+          q.score
+        )
+      }
+      var recMs = 0L
+      val lines = mutableListOf<Line>()
+      for (q in pageQuads) {
+        val crop = quadCrop(argb, w, h, q)
+        if (crop.w <= 0 || crop.h <= 0 || crop.pixels.isEmpty()) continue
+        val (recInput, paddedW) = recPreprocess(crop.pixels, crop.w, crop.h)
+        val tRec = System.nanoTime()
+        val recOut = when (
+          val out = OnnxEngine.infer(
+            modelId = modelId,
+            modelFile = recFile,
+            expectedSha256 = recSha256,
+            inputs = listOf(
+              OnnxEngine.TensorInput(
+                REC_INPUT_NAME, recInput,
+                longArrayOf(1L, 3L, REC_H.toLong(), paddedW.toLong())
+              )
+            ),
+            outputNames = listOf(REC_OUTPUT_NAME)
+          )
+        ) {
+          is OnnxEngine.Outcome.Err -> return null
+          is OnnxEngine.Outcome.Ok -> out.value.firstOrNull() ?: return null
+        }
+        recMs += (System.nanoTime() - tRec) / 1_000_000
+        val nCls = vocab.size + 1
+        if (recOut.shape.size != 3 || recOut.shape[0] != 1L ||
+          recOut.shape[2].toInt() != nCls
+        ) {
+          return null
+        }
+        val steps = recOut.data.size / nCls
+        if (steps < 1 || recOut.data.size != steps * nCls) return null
+        val (text, _) = ctcDecode(recOut.data, vocab)
+        lines.add(
+          Line(
+            text.trim(),
+            q.score,
+            floatArrayOf(
+              q.xs[0].toFloat(), q.ys[0].toFloat(),
+              q.xs[1].toFloat(), q.ys[1].toFloat(),
+              q.xs[2].toFloat(), q.ys[2].toFloat(),
+              q.xs[3].toFloat(), q.ys[3].toFloat()
+            )
+          )
+        )
+      }
+      Result(
+        lines.joinToString("\n") { it.text },
+        lines, w, h, detMs, recMs, (System.nanoTime() - t0) / 1_000_000
+      )
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  /** Detection quad in TL,TR,BR,BL order with the DB mean probability. */
+  data class Quad(val xs: DoubleArray, val ys: DoubleArray, val score: Float)
+
+  /** Letterbox geometry (mirrors `det_preprocess`). */
+  data class Letterbox(
+    val scale: Double,
+    val padX: Double,
+    val padY: Double,
+    val dstW: Int,
+    val dstH: Int
+  )
+
+  /** Perspective crop result (ARGB, row-major). */
+  data class Crop(val pixels: IntArray, val w: Int, val h: Int)
+
+  companion object {
+    const val DET_INPUT_NAME = "x"
+    const val DET_OUTPUT_NAME = "fetch_name_0"
+    const val REC_INPUT_NAME = "x"
+    const val REC_OUTPUT_NAME = "fetch_name_0"
+
+    /** Pinned det `inference.yml` DB post-process (PP-OCRv6_tiny_det). */
+    const val DB_THRESH = 0.2f
+    const val BOX_THRESH = 0.4f
+    const val UNCLIP_RATIO = 1.4f
+    const val MAX_CANDIDATES = 3000
+
+    /** Letterbox cap + grid (T38 runs every candidate at 1536). */
+    const val DET_MAX_SIDE = 1536
+    const val DET_STRIDE = 32
+
+    /** Rec preprocessing (T38: height 48, width stride 8, min width 16). */
+    const val REC_H = 48
+    const val REC_STRIDE = 8
+    const val REC_MIN_W = 16
+
+    /** RGB ImageNet stats (the yml stores them B,G,R; the canvas is RGB). */
+    val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+    val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+
+    /** T38 S4: DB component floors (mirrors `ocr_pipeline.py`). */
+    const val MIN_AREA = 16
+    const val MIN_SIDE = 3
+    const val THICKNESS_PERCENTILE = 0.9
+    const val MIN_TILT_DEG = 0.3
+    const val MAX_TILT_DEG = 30.0
+    const val MIN_ELONGATION = 3.0
+
+    /** File roles inside the `ocr` catalog entry (same dir, so distinct names). */
+    const val DET_FILE_NAME = "pp-ocrv6-tiny-det.onnx"
+    const val REC_FILE_NAME = "pp-ocrv6-small-rec.onnx"
+    const val DICT_FILE_NAME = "pp-ocrv6-small-rec-inference.yml"
+
+    /**
+     * Provenance digest for the command receipt: both weights that ran,
+     * in det+rec order.
+     */
+    fun combinedSha256(detSha256: String, recSha256: String): String =
+      "$detSha256+$recSha256"
+
+    /**
+     * Parses the rec `character_dict` out of the pinned `inference.yml`
+     * (returns `[""] + dict`, mirroring `load_vocab`). The file is
+     * pinned by sha256 in the catalog, so its layout is frozen; still,
+     * anything unexpected yields null instead of a guessed dict. Never
+     * throws.
+     */
+    fun loadVocab(yml: File): List<String>? {
+      return try {
+        val lines = yml.readLines()
+        val head = lines.indexOfFirst { it.matches(Regex("^\\s*character_dict:\\s*$")) }
+        if (head < 0) return null
+        // Entries keep the key's own indent in the pinned file
+        // ("  character_dict:" then "  - '...'"), so the block is
+        // every following indented `- ` line up to the first
+        // non-blank line that is not one (a sibling key or EOF).
+        val entry = Regex("^\\s+-\\s(.*)$")
+        val dict = mutableListOf<String>()
+        for (i in head + 1 until lines.size) {
+          val line = lines[i]
+          if (line.isBlank()) continue
+          val m = entry.matchEntire(line) ?: break
+          dict.add(unquoteYaml(m.groupValues[1].trimEnd()))
+        }
+        if (dict.isEmpty()) return null
+        listOf("") + dict
+      } catch (_: Throwable) {
+        null
+      }
+    }
+
+    private fun unquoteYaml(raw: String): String {
+      if (raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'")) {
+        return raw.substring(1, raw.length - 1).replace("''", "'")
+      }
+      if (raw.length >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
+        val body = raw.substring(1, raw.length - 1)
+        val sb = StringBuilder()
+        var i = 0
+        while (i < body.length) {
+          val c = body[i]
+          if (c == '\\' && i + 1 < body.length) {
+            when (body[i + 1]) {
+              '"' -> sb.append('"')
+              '\\' -> sb.append('\\')
+              '/' -> sb.append('/')
+              'b' -> sb.append('\b')
+              'f' -> sb.append('\u000C')
+              'n' -> sb.append('\n')
+              'r' -> sb.append('\r')
+              't' -> sb.append('\t')
+              'u' -> {
+                if (i + 5 < body.length) {
+                  sb.append(body.substring(i + 2, i + 6).toInt(16).toChar())
+                  i += 4
+                } else {
+                  sb.append(c)
+                  sb.append(body[i + 1])
+                }
+              }
+              else -> {
+                sb.append(c)
+                sb.append(body[i + 1])
+              }
+            }
+            i += 2
+          } else {
+            sb.append(c)
+            i++
+          }
+        }
+        return sb.toString()
+      }
+      return raw
+    }
+
+    /**
+     * Letterbox geometry (mirrors `letterbox`): scale capped so the
+     * long side fits [maxSide] (snapped down to the stride grid),
+     * canvas dims snapped UP to a stride multiple, fractional pads.
+     */
+    fun letterboxOf(srcW: Int, srcH: Int, maxSide: Int = DET_MAX_SIDE): Letterbox {
+      require(srcW > 0 && srcH > 0) { "bad image $srcW x $srcH" }
+      val maxSideN = maxOf(DET_STRIDE, (maxSide / DET_STRIDE) * DET_STRIDE)
+      val longSide = maxOf(srcW, srcH)
+      val scale = minOf(1.0, maxSideN.toDouble() / longSide)
+      val dstW = ceil(maxOf(DET_STRIDE, Math.round(srcW * scale).toInt()) / DET_STRIDE.toDouble()).toInt() * DET_STRIDE
+      val dstH = ceil(maxOf(DET_STRIDE, Math.round(srcH * scale).toInt()) / DET_STRIDE.toDouble()).toInt() * DET_STRIDE
+      return Letterbox(scale, (dstW - srcW * scale) / 2.0, (dstH - srcH * scale) / 2.0, dstW, dstH)
+    }
+
+    /**
+     * `det_preprocess`: ARGB -> RGB small side on a black canvas +
+     * ImageNet normalize, CHW float32 (the batch dim travels in the
+     * tensor shape, like the Python port).
+     */
+    fun detPreprocess(argb: IntArray, w: Int, h: Int): Pair<FloatArray, Letterbox> {
+      require(w > 0 && h > 0 && argb.size >= w * h) { "bad image $w x $h" }
+      val lb = letterboxOf(w, h)
+      val sw = maxOf(1, Math.round(w * lb.scale).toInt())
+      val sh = maxOf(1, Math.round(h * lb.scale).toInt())
+      val small = UvDocDewarper.downscaleBilinear(argb, w, h, sw, sh)
+      val x0 = Math.round(lb.padX).toInt()
+      val y0 = Math.round(lb.padY).toInt()
+      val out = FloatArray(3 * lb.dstW * lb.dstH)
+      val plane = lb.dstW * lb.dstH
+      // The whole canvas — padding bars included — is normalized like
+      // the Python port (black 0.0 input, not zero output).
+      for (i in 0 until plane) {
+        out[i] = (0f - DET_MEAN[0]) / DET_STD[0]
+        out[plane + i] = (0f - DET_MEAN[1]) / DET_STD[1]
+        out[2 * plane + i] = (0f - DET_MEAN[2]) / DET_STD[2]
+      }
+      for (y in 0 until sh) {
+        for (x in 0 until sw) {
+          val px = small[y * sw + x]
+          val dst = (y0 + y) * lb.dstW + (x0 + x)
+          val r = ((px shr 16) and 0xFF) / 255.0f
+          val g = ((px shr 8) and 0xFF) / 255.0f
+          val b = (px and 0xFF) / 255.0f
+          out[dst] = (r - DET_MEAN[0]) / DET_STD[0]
+          out[plane + dst] = (g - DET_MEAN[1]) / DET_STD[1]
+          out[2 * plane + dst] = (b - DET_MEAN[2]) / DET_STD[2]
+        }
+      }
+      return Pair(out, lb)
+    }
+
+    /**
+     * DB post-process over the stride-1 probability map (mirrors
+     * `db_postprocess`: 4-neighbourhood flood fill, box_thresh +
+     * area + side floors, oriented unclip for tilted components, axis
+     * unclip otherwise, score-descending, top [MAX_CANDIDATES]).
+     */
+    fun dbPostprocess(prob: FloatArray, w: Int, h: Int): List<Quad> {
+      require(prob.size == w * h) { "bad map ${prob.size} for $w x $h" }
+      val binary = BooleanArray(w * h) { prob[it] >= DB_THRESH }
+      val visited = BooleanArray(w * h)
+      val out = mutableListOf<Quad>()
+      val queue = ArrayDeque<Int>()
+      for (y in 0 until h) {
+        for (x in 0 until w) {
+          val start = y * w + x
+          if (!binary[start] || visited[start]) continue
+          queue.clear()
+          queue.add(start)
+          visited[start] = true
+          val xs = mutableListOf<Int>()
+          val ys = mutableListOf<Int>()
+          var sum = 0.0
+          while (queue.isNotEmpty()) {
+            val c = queue.removeFirst()
+            val cx = c % w
+            val cy = c / w
+            xs.add(cx)
+            ys.add(cy)
+            sum += prob[c]
+            if (cx + 1 < w && binary[c + 1] && !visited[c + 1]) {
+              visited[c + 1] = true
+              queue.add(c + 1)
+            }
+            if (cx - 1 >= 0 && binary[c - 1] && !visited[c - 1]) {
+              visited[c - 1] = true
+              queue.add(c - 1)
+            }
+            if (cy + 1 < h && binary[c + w] && !visited[c + w]) {
+              visited[c + w] = true
+              queue.add(c + w)
+            }
+            if (cy - 1 >= 0 && binary[c - w] && !visited[c - w]) {
+              visited[c - w] = true
+              queue.add(c - w)
+            }
+          }
+          val count = xs.size
+          if (count == 0) continue
+          val mean = (sum / count).toFloat()
+          if (mean < BOX_THRESH || count < MIN_AREA) continue
+          var mnx = xs[0]
+          var mxx = xs[0]
+          var mny = ys[0]
+          var mxy = ys[0]
+          for (i in 1 until count) {
+            if (xs[i] < mnx) mnx = xs[i]
+            if (xs[i] > mxx) mxx = xs[i]
+            if (ys[i] < mny) mny = ys[i]
+            if (ys[i] > mxy) mxy = ys[i]
+          }
+          if (mxx - mnx + 1 < MIN_SIDE || mxy - mny + 1 < MIN_SIDE) continue
+          val rowSpans = HashMap<Int, IntArray>()
+          val colSpans = HashMap<Int, IntArray>()
+          for (i in 0 until count) {
+            val cx = xs[i]
+            val cy = ys[i]
+            val r = rowSpans[cy]
+            if (r == null) rowSpans[cy] = intArrayOf(cx, cx)
+            else {
+              if (cx < r[0]) r[0] = cx
+              if (cx > r[1]) r[1] = cx
+            }
+            val c = colSpans[cx]
+            if (c == null) colSpans[cx] = intArrayOf(cy, cy)
+            else {
+              if (cy < c[0]) c[0] = cy
+              if (cy > c[1]) c[1] = cy
+            }
+          }
+          val bw = mxx - mnx + 1
+          val bh = mxy - mny + 1
+          var quad: Quad? = null
+          if (bw >= bh) {
+            quad = orientedUnclip(xs.toIntArray(), ys.toIntArray(), count, mean)
+          }
+          if (quad == null) {
+            quad = axisUnclip(bw, bh, mnx, mxx, mny, mxy, rowSpans, colSpans, mean)
+          }
+          out.add(quad)
+        }
+      }
+      out.sortByDescending { it.score }
+      return if (out.size > MAX_CANDIDATES) out.subList(0, MAX_CANDIDATES) else out
+    }
+
+    private fun spanPercentile(spans: Map<Int, IntArray>): Double {
+      val vals = spans.values.map { (it[1] - it[0] + 1).toDouble() }.sorted()
+      return vals[minOf(vals.size - 1, floor(THICKNESS_PERCENTILE * (vals.size - 1)).toInt())]
+    }
+
+    private fun axisUnclip(
+      bw: Int,
+      bh: Int,
+      mnx: Int,
+      mxx: Int,
+      mny: Int,
+      mxy: Int,
+      rowSpans: Map<Int, IntArray>,
+      colSpans: Map<Int, IntArray>,
+      mean: Float
+    ): Quad {
+      val horizontal = bw >= bh
+      val length = maxOf(1.0, (if (horizontal) bw else bh).toDouble())
+      val thickness = maxOf(1.0, spanPercentile(if (horizontal) colSpans else rowSpans))
+      val d = length * thickness * maxOf(0.0, UNCLIP_RATIO.toDouble()) / (2.0 * (length + thickness))
+      return Quad(
+        doubleArrayOf(mnx - d, mxx + 1 + d, mxx + 1 + d, mnx - d),
+        doubleArrayOf(mny - d, mny - d, mxy + 1 + d, mxy + 1 + d),
+        mean
+      )
+    }
+
+    private fun orientedUnclip(px: IntArray, py: IntArray, count: Int, mean: Float): Quad? {
+      var mx = 0.0
+      var my = 0.0
+      for (i in 0 until count) {
+        mx += px[i]
+        my += py[i]
+      }
+      mx /= count
+      my /= count
+      var num = 0.0
+      var den = 0.0
+      for (i in 0 until count) {
+        val dx = px[i] - mx
+        val dy = py[i] - my
+        num += 2.0 * dx * dy
+        den += dx * dx - dy * dy
+      }
+      val deg = abs(Math.toDegrees(0.5 * atan2(num, den)))
+      if (deg < MIN_TILT_DEG || deg > MAX_TILT_DEG) return null
+      val angle = 0.5 * atan2(num, den)
+      val ux = cos(angle)
+      val uy = sin(angle)
+      val vx = -sin(angle)
+      val vy = cos(angle)
+      val u = DoubleArray(count) { i -> (px[i] + 0.5) * ux + (py[i] + 0.5) * uy }
+      val v = DoubleArray(count) { i -> (px[i] + 0.5) * vx + (py[i] + 0.5) * vy }
+      var uMin = u[0]
+      var uMax = u[0]
+      var vMin = v[0]
+      var vMax = v[0]
+      for (i in 1 until count) {
+        if (u[i] < uMin) uMin = u[i]
+        if (u[i] > uMax) uMax = u[i]
+        if (v[i] < vMin) vMin = v[i]
+        if (v[i] > vMax) vMax = v[i]
+      }
+      val cells = maxOf(1, floor(uMax - uMin).toInt() + 1)
+      val lo = DoubleArray(cells) { Double.POSITIVE_INFINITY }
+      val hi = DoubleArray(cells) { Double.NEGATIVE_INFINITY }
+      for (i in 0 until count) {
+        val cell = ((px[i] + 0.5) * ux + (py[i] + 0.5) * uy - uMin + 1e-9).toInt()
+          .coerceIn(0, cells - 1)
+        if (v[i] < lo[cell]) lo[cell] = v[i]
+        if (v[i] > hi[cell]) hi[cell] = v[i]
+      }
+      val spans = (0 until cells)
+        .filter { lo[it] != Double.POSITIVE_INFINITY }
+        .map { hi[it] - lo[it] + 1.0 }
+        .sorted()
+      if (spans.isEmpty()) return null
+      val thickness = maxOf(1.0, spans[minOf(spans.size - 1, floor(THICKNESS_PERCENTILE * (spans.size - 1)).toInt())])
+      val length = maxOf(1.0, uMax - uMin + 1.0)
+      if (length / thickness < MIN_ELONGATION) return null
+      val d = length * thickness * maxOf(0.0, UNCLIP_RATIO.toDouble()) / (2.0 * (length + thickness))
+      val u0 = uMin - 0.5 - d
+      val u1 = uMax + 0.5 + d
+      val v0 = vMin - 0.5 - d
+      val v1 = vMax + 0.5 + d
+      return Quad(
+        doubleArrayOf(u0 * ux + v0 * vx, u1 * ux + v0 * vx, u1 * ux + v1 * vx, u0 * ux + v1 * vx),
+        doubleArrayOf(u0 * uy + v0 * vy, u1 * uy + v0 * vy, u1 * uy + v1 * vy, u0 * uy + v1 * vy),
+        mean
+      )
+    }
+
+    /**
+     * Reading order (mirrors `page_predict`): top edge first, then the
+     * left edge.
+     */
+    fun sortReadingOrder(quads: List<Quad>): List<Quad> =
+      quads.sortedWith(compareBy({ it.ys.min() }, { it.xs.min() }))
+
+    /**
+     * Perspective warp of one page-space quad (mirrors `quad_crop`:
+     * destination rect from the top/left edge lengths, bilinear
+     * sampling, white outside the photo). Falls back to the
+     * axis-aligned bounding box when the quad is degenerate. Never
+     * throws (empty crop on failure; the caller skips it).
+     */
+    fun quadCrop(src: IntArray, w: Int, h: Int, q: Quad): Crop {
+      return try {
+        if (w <= 0 || h <= 0 || src.size < w * h) return Crop(IntArray(0), 0, 0)
+        val srcW = maxOf(1, Math.round(sqrt((q.xs[1] - q.xs[0]) * (q.xs[1] - q.xs[0]) + (q.ys[1] - q.ys[0]) * (q.ys[1] - q.ys[0]))).toInt())
+        val srcH = maxOf(1, Math.round(sqrt((q.xs[3] - q.xs[0]) * (q.xs[3] - q.xs[0]) + (q.ys[3] - q.ys[0]) * (q.ys[3] - q.ys[0]))).toInt())
+        val m = findHomography(
+          doubleArrayOf(q.xs[0], q.ys[0], q.xs[1], q.ys[1], q.xs[2], q.ys[2], q.xs[3], q.ys[3]),
+          doubleArrayOf(0.0, 0.0, srcW.toDouble(), 0.0, srcW.toDouble(), srcH.toDouble(), 0.0, srcH.toDouble())
+        )
+        if (m == null) {
+          val x0 = floor(q.xs.min()).toInt().coerceIn(0, w)
+          val x1 = ceil(q.xs.max()).toInt().coerceIn(0, w)
+          val y0 = floor(q.ys.min()).toInt().coerceIn(0, h)
+          val y1 = ceil(q.ys.max()).toInt().coerceIn(0, h)
+          if (x1 <= x0 || y1 <= y0) return Crop(IntArray(0), 0, 0)
+          val cw = x1 - x0
+          val ch = y1 - y0
+          val out = IntArray(cw * ch)
+          for (y in 0 until ch) src.copyInto(out, y * cw, (y0 + y) * w + x0, (y0 + y) * w + x0 + cw)
+          return Crop(out, cw, ch)
+        }
+        val inv = invert33(m) ?: return Crop(IntArray(0), 0, 0)
+        val out = IntArray(srcW * srcH)
+        for (y in 0 until srcH) {
+          for (x in 0 until srcW) {
+            val sx = inv[0] * x + inv[1] * y + inv[2]
+            val sy = inv[3] * x + inv[4] * y + inv[5]
+            val sz = inv[6] * x + inv[7] * y + inv[8]
+            if (abs(sz) < 1e-12) {
+              out[y * srcW + x] = -1
+            } else {
+              out[y * srcW + x] = sampleBilinearWhite(src, w, h, sx / sz, sy / sz)
+            }
+          }
+        }
+        Crop(out, srcW, srcH)
+      } catch (_: Throwable) {
+        Crop(IntArray(0), 0, 0)
+      }
+    }
+
+    private fun findHomography(src: DoubleArray, dst: DoubleArray): DoubleArray? {
+      val a = Array(8) { DoubleArray(9) }
+      for (i in 0 until 4) {
+        val x = src[2 * i]
+        val y = src[2 * i + 1]
+        val u = dst[2 * i]
+        val v = dst[2 * i + 1]
+        a[2 * i] = doubleArrayOf(x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u)
+        a[2 * i + 1] = doubleArrayOf(0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v)
+      }
+      for (col in 0 until 8) {
+        var piv = col
+        for (row in col + 1 until 8) {
+          if (abs(a[row][col]) > abs(a[piv][col])) piv = row
+        }
+        if (abs(a[piv][col]) < 1e-12) return null
+        if (piv != col) {
+          val tmp = a[col]
+          a[col] = a[piv]
+          a[piv] = tmp
+        }
+        val div = a[col][col]
+        for (k in col until 9) a[col][k] /= div
+        for (row in 0 until 8) {
+          if (row == col) continue
+          val f = a[row][col]
+          if (f != 0.0) {
+            for (k in col until 9) a[row][k] -= f * a[col][k]
+          }
+        }
+      }
+      return DoubleArray(9) { i -> if (i < 8) a[i][8] else 1.0 }
+    }
+
+    private fun invert33(m: DoubleArray): DoubleArray? {
+      val det = m[0] * (m[4] * m[8] - m[5] * m[7]) -
+        m[1] * (m[3] * m[8] - m[5] * m[6]) +
+        m[2] * (m[3] * m[7] - m[4] * m[6])
+      if (abs(det) < 1e-18) return null
+      return doubleArrayOf(
+        (m[4] * m[8] - m[5] * m[7]) / det,
+        (m[2] * m[7] - m[1] * m[8]) / det,
+        (m[1] * m[5] - m[2] * m[4]) / det,
+        (m[5] * m[6] - m[3] * m[8]) / det,
+        (m[0] * m[8] - m[2] * m[6]) / det,
+        (m[2] * m[3] - m[0] * m[5]) / det,
+        (m[3] * m[7] - m[4] * m[6]) / det,
+        (m[1] * m[6] - m[0] * m[7]) / det,
+        (m[0] * m[4] - m[1] * m[3]) / det
+      )
+    }
+
+    private fun sampleBilinearWhite(src: IntArray, w: Int, h: Int, fx: Double, fy: Double): Int {
+      // Out-of-range taps read white (cv2 BORDER_CONSTANT 255).
+      fun channel(x: Int, y: Int, s: Int): Double {
+        if (x < 0 || y < 0 || x >= w || y >= h) return 255.0
+        return (((src[y * w + x] shr s) and 0xFF).toDouble())
+      }
+      val x0 = floor(fx).toInt()
+      val y0 = floor(fy).toInt()
+      val wx = (fx - x0).coerceIn(0.0, 1.0)
+      val wy = (fy - y0).coerceIn(0.0, 1.0)
+      val w00 = (1 - wx) * (1 - wy)
+      val w10 = wx * (1 - wy)
+      val w01 = (1 - wx) * wy
+      val w11 = wx * wy
+      val r = w00 * channel(x0, y0, 16) + w10 * channel(x0 + 1, y0, 16) +
+        w01 * channel(x0, y0 + 1, 16) + w11 * channel(x0 + 1, y0 + 1, 16)
+      val g = w00 * channel(x0, y0, 8) + w10 * channel(x0 + 1, y0, 8) +
+        w01 * channel(x0, y0 + 1, 8) + w11 * channel(x0 + 1, y0 + 1, 8)
+      val b = w00 * channel(x0, y0, 0) + w10 * channel(x0 + 1, y0, 0) +
+        w01 * channel(x0, y0 + 1, 0) + w11 * channel(x0 + 1, y0 + 1, 0)
+      return (0xFF shl 24) or
+        (r.toInt().coerceIn(0, 255) shl 16) or
+        (g.toInt().coerceIn(0, 255) shl 8) or
+        b.toInt().coerceIn(0, 255)
+    }
+
+    /**
+     * `rec_preprocess`: scale to height [REC_H] (mipmap-halving first,
+     * like the production path), width padded UP to [REC_STRIDE] with
+     * white, RGB /127.5-1, NCHW. Returns the input and the padded width
+     * (the tensor shape).
+     */
+    fun recPreprocess(argb: IntArray, w: Int, h: Int): Pair<FloatArray, Int> {
+      require(w > 0 && h > 0 && argb.size >= w * h) { "bad crop $w x $h" }
+      val scale = REC_H.toDouble() / maxOf(1, h)
+      val scaledW = maxOf(REC_MIN_W, Math.round(w * scale).toInt())
+      var img = argb
+      var iw = w
+      var ih = h
+      while (ih > 2 * REC_H && iw >= 2) {
+        val dw = maxOf(1, iw / 2)
+        val dh = maxOf(1, ih / 2)
+        img = UvDocDewarper.downscaleBilinear(img, iw, ih, dw, dh)
+        iw = dw
+        ih = dh
+      }
+      val small = UvDocDewarper.downscaleBilinear(img, iw, ih, scaledW, REC_H)
+      val paddedW = ((scaledW + REC_STRIDE - 1) / REC_STRIDE) * REC_STRIDE
+      val out = FloatArray(3 * REC_H * paddedW) { 1.0f }
+      val plane = REC_H * paddedW
+      for (y in 0 until REC_H) {
+        for (x in 0 until scaledW) {
+          val px = small[y * scaledW + x]
+          val o = y * paddedW + x
+          out[o] = (((px shr 16) and 0xFF) / 127.5f - 1.0f)
+          out[plane + o] = (((px shr 8) and 0xFF) / 127.5f - 1.0f)
+          out[2 * plane + o] = ((px and 0xFF) / 127.5f - 1.0f)
+        }
+      }
+      return Pair(out, paddedW)
+    }
+
+    /**
+     * Greedy CTC decode (mirrors `CtcDecoder`). Blank is class 0; the
+     * v6 head's trailing class (index `vocab.size`, i.e. len(dict)+1)
+     * is a regular token decoded as a space — repeats collapse, and a
+     * repeated char after a space IS emitted. Returns the text and the
+     * space-class hit count (diagnostic, like the bench's
+     * `extra_class_hits`).
+     */
+    fun ctcDecode(logits: FloatArray, vocab: List<String>): Pair<String, Int> {
+      val nCls = vocab.size + 1
+      if (logits.isEmpty() || vocab.isEmpty()) return Pair("", 0)
+      if (logits.size % nCls != 0) return Pair("", 0)
+      val sb = StringBuilder()
+      var spaces = 0
+      var prev = -1
+      val steps = logits.size / nCls
+      for (t in 0 until steps) {
+        var am = 0
+        var best = logits[t * nCls]
+        for (c in 1 until nCls) {
+          val v = logits[t * nCls + c]
+          if (v > best) {
+            best = v
+            am = c
+          }
+        }
+        if (am == nCls - 1) {
+          am = -2
+          spaces++
+        }
+        val tok = if (am == -2) " " else if (am == 0) "" else vocab[am]
+        if (tok != "" && am != prev) sb.append(tok)
+        prev = am
+      }
+      return Pair(sb.toString(), spaces)
+    }
+  }
+}

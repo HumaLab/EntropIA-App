@@ -73,6 +73,24 @@ class NeuralSettingsTest {
   }
 
   @Test
+  fun `ocr model id matches the catalog entry`() {
+    val spec = ModelCatalog.byId(NeuralSettings.OCR_MODEL_ID)
+    assertNotNull(spec)
+    assertEquals("text-recognition", spec!!.task)
+    assertEquals(ModelTier.INTELLIGENT, spec.tier)
+  }
+
+  @Test
+  fun `ocr gate has no mode switch, only runtime and installed model`() {
+    // D1: usable from every mode once downloaded; without the runtime
+    // or the model the command rejects naming the missing model.
+    assertTrue(NeuralSettings.shouldUseOcr(true, true))
+    assertFalse(NeuralSettings.shouldUseOcr(false, true))
+    assertFalse(NeuralSettings.shouldUseOcr(true, false))
+    assertFalse(NeuralSettings.shouldUseOcr(false, false))
+  }
+
+  @Test
   fun `crop level clamps to 1-5 with default 3`() {
     assertEquals(3, NeuralSettings.parseCropLevel(null))
     assertEquals(3, NeuralSettings.parseCropLevel(""))
