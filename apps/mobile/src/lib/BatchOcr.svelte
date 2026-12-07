@@ -1,30 +1,39 @@
 <!-- T49 S7 batch OCR: «Reconocer texto del lote» (good model "ocr").
+  T51 S6/S7: runs on the shared singleton queue (`sharedOcrQueue`),
+  so the batch and the automatic background runs never overlap (one
+  native `recognize_text` at a time). Per-run progress rides on
+  `runSharedOcrQueue`; a concurrent auto target merged into the run
+  still recognizes with its own source rule but stays out of the
+  batch summary counts.
 
   Collects document pages (target = page id, current image edited ??
   original via `resolveOcrSourcePath`, same as OcrPanel) and photos
-  (target = item id), then runs them through the sequential `OcrQueue`
-  (one recognition at a time, batch skips any saved text, per-item
-  failures don't stop the queue, dedupes, resumable because done ones
-  have text). Shows progress «n de m» + Cancel, then a summary
-  (recognized / skipped / failed). Disabled without the OCR model. -->
+  (target = item id), then runs them sequentially (batch skips any
+  saved text, per-item failures don't stop the queue, dedupes,
+  resumable because done ones have text). Shows progress «n de m» +
+  Cancel, then a summary (recognized / skipped / failed). Disabled
+  without the OCR model. -->
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
-  import { recognizeText, type OcrResult } from "./capture";
   import {
     getItem,
     listItems,
-    getOcrText,
-    setOcrText,
     type ItemDetail,
     type ItemSummary,
-    type OcrText,
   } from "./store";
   import { listModels, type ModelInfo } from "./models";
   import { isOcrInstalled } from "./models-download";
   import { resolveOcrSourcePath } from "./ocr";
-  import { OcrQueue, type OcrQueueFailure, type OcrQueueTarget } from "./ocr-queue";
+  import { kickSharedOcrDrain } from "./ocr-auto";
+  import {
+    runSharedOcrQueue,
+    sharedOcrQueue,
+    type OcrQueue,
+    type OcrQueueFailure,
+    type OcrQueueTarget,
+  } from "./ocr-queue";
 
   interface Props {
     batchId: string;
@@ -32,15 +41,6 @@
     listItemsFn?: (batchId: string) => Promise<ItemSummary[]>;
     getItemFn?: (itemId: string) => Promise<ItemDetail>;
     modelsFn?: () => Promise<ModelInfo[]>;
-    recognizeFn?: (path: string, opts?: { model: string }) => Promise<OcrResult>;
-    getFn?: (targetId: string) => Promise<OcrText | null>;
-    setFn?: (
-      targetId: string,
-      text: string,
-      modelId: string,
-      modelVersion: string,
-      modelSha256: string,
-    ) => Promise<void>;
   }
 
   let {
@@ -48,9 +48,6 @@
     listItemsFn = listItems,
     getItemFn = getItem,
     modelsFn = listModels,
-    recognizeFn = recognizeText,
-    getFn = getOcrText,
-    setFn = setOcrText,
   }: Props = $props();
   const s = currentStrings();
 
@@ -164,22 +161,26 @@
         summary = { recognized: [], skipped: [], failed: preFailed };
         return;
       }
-      const queue = new OcrQueue({
-        recognizeFn,
-        getFn,
-        setFn,
-        onProgress: (p) => {
-          done = p.done;
-          total = p.total;
-          failedCount = p.failed;
-        },
+      // T51 S6/S7 shared singleton: batch and auto serialize here, so
+      // the batch waits while an automatic run owns the queue (and
+      // vice versa) instead of overlapping native recognitions.
+      sharedOcrQueue.enqueueAll(targets);
+      queueRef = sharedOcrQueue;
+      const wanted = new Set(targets.map((target) => target.targetId));
+      const result = await runSharedOcrQueue((p) => {
+        done = p.done;
+        total = p.total;
+        failedCount = p.failed;
       });
-      queueRef = queue;
-      const result = await queue.run();
+      // A concurrent auto target merged into this run keeps its own
+      // source rule, but only batch targets count in the summary.
       summary = {
-        recognized: result.recognized,
-        skipped: result.skipped,
-        failed: [...preFailed, ...result.failed],
+        recognized: result.recognized.filter((id) => wanted.has(id)),
+        skipped: result.skipped.filter((id) => wanted.has(id)),
+        failed: [
+          ...preFailed,
+          ...result.failed.filter((failure) => wanted.has(failure.targetId)),
+        ],
       };
       done = result.done;
       total = result.total;
@@ -189,6 +190,10 @@
     } finally {
       working = false;
       queueRef = null;
+      // Leftovers (auto targets enqueued mid-batch, or the remainder
+      // after a Cancel) still sit in the shared queue: kick the
+      // background drain so they don't wait for the next trigger.
+      kickSharedOcrDrain();
     }
   }
 

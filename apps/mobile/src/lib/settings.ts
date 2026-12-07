@@ -237,6 +237,30 @@ export async function saveAutoCorrectPhotos(on: boolean): Promise<void> {
 }
 
 /**
+ * T51 S6/S7 setting key for «Recognize text automatically». Stored like
+ * the GPS switch (`"true"`/`"false"`); OFF by default for fresh and
+ * existing installs (no migration: unset already reads OFF, and the
+ * loader never writes).
+ */
+export const OCR_AUTO_RECOGNIZE_KEY = "ocr.autoRecognize";
+
+/** Strict auto-recognize flag: only `"true"` is on (default OFF). */
+export function parseOcrAutoRecognize(raw: string | null | undefined): boolean {
+  return raw === "true";
+}
+
+/** Reads the switch; unset (never touched) is OFF. Never writes. */
+export async function loadOcrAutoRecognize(): Promise<boolean> {
+  const raw = await getSetting(OCR_AUTO_RECOGNIZE_KEY).catch(() => null);
+  return parseOcrAutoRecognize(raw);
+}
+
+/** Persists the switch under its own key. */
+export async function saveOcrAutoRecognize(on: boolean): Promise<void> {
+  await setSetting(OCR_AUTO_RECOGNIZE_KEY, on ? "true" : "false");
+}
+
+/**
  * T6 S7 phase-1c neural processing mode (stored like the GPS switch):
  * - `"classic"` (default) behaves exactly like today: no model runs.
  * - `"smart"` ("Inteligente") uses installed INTELLIGENT-tier models.

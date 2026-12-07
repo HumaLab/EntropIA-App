@@ -9,6 +9,8 @@
  * so it pins in `ocr.test.ts` like `editor-correct.ts` does.
  */
 
+import { OCR_FAST_MODEL_ID } from "./models";
+
 /** Minimal file shape the source decision needs (mirrors `FileRow`). */
 export interface OcrSourceFile {
   role: string;
@@ -25,6 +27,16 @@ export function resolveOcrSourcePath(files: readonly OcrSourceFile[]): string | 
     files.find((file) => file.role === "original")?.relPath ??
     null
   );
+}
+
+/**
+ * T51 S7 true when the saved text came from the automatic fast model
+ * (`"ocr-fast"`): the panel shows the auto note next to it, and a
+ * later automatic run may replace it (the queue still skips text from
+ * the full model). Null (nothing saved) is never auto text.
+ */
+export function isAutoRecognizedText(saved: { modelId: string } | null): boolean {
+  return saved?.modelId === OCR_FAST_MODEL_ID;
 }
 
 /** Decision input for the one-tap run: everything the panel learns on

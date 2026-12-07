@@ -36,6 +36,7 @@
     sessionAccuraciesList,
   } from "./gps";
   import { loadGpsEnabled } from "./settings";
+  import { maybeEnqueueAutoOcr } from "./ocr-auto";
   import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import OcrPanel from "./OcrPanel.svelte";
@@ -293,6 +294,13 @@
         const page = await addPage(item.id, path);
         // S9d: background correction, never blocking the camera flow.
         void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
+        // T51 S6/S7: automatic fast OCR after each saved page (fire
+        // and forget: setting + fast model gate inside, never blocks).
+        void maybeEnqueueAutoOcr(
+          page.pageId,
+          resolveOcrSourcePath(page.files) ?? path,
+          "page",
+        );
       }
       if (gpsEnabled) {
         // «sin señal» wins over the milder approximate notice: any
@@ -343,6 +351,13 @@
       const page = await addPage(item.id, photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "document", pageId: page.pageId });
+      // T51 S6/S7: automatic fast OCR after the retaken page (fire
+      // and forget: setting + fast model gate inside, never blocks).
+      void maybeEnqueueAutoOcr(
+        page.pageId,
+        resolveOcrSourcePath(page.files) ?? photo.path,
+        "page",
+      );
       if (gpsEnabled) {
         const accuracyM = photoAccuracy(photo, gpsEnabled);
         const status = parseCaptureLocation(photo);
@@ -509,7 +524,12 @@
     editedPath: string,
     filter: EditFilter,
   ): Promise<void> {
-    await addEdited(pageId, editedPath, filter);
+    const saved = await addEdited(pageId, editedPath, filter);
+    // T51 S6: a manual edit saves a new edited image. The enqueue is
+    // unconditional (fire and forget); the queue skips text from the
+    // full model, so the auto run effectively re-runs only when the
+    // prior text is absent or fast.
+    void maybeEnqueueAutoOcr(pageId, saved.relPath ?? editedPath, "page");
   }
 
   /** «Restablecer»: drop the page edit and return to the original. */

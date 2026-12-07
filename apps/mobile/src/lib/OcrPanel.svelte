@@ -14,7 +14,7 @@
   import { getOcrText, setOcrText, type OcrText } from "./store";
   import { listModels, type ModelInfo } from "./models";
   import { isOcrInstalled } from "./models-download";
-  import { shouldAutoRunOnOpen } from "./ocr";
+  import { isAutoRecognizedText, shouldAutoRunOnOpen } from "./ocr";
 
   interface Props {
     /** Page id (documents) or item id (photos): the OCR store key. */
@@ -57,6 +57,8 @@
 
   let installed = $state(false);
   let text = $state<string | null>(null);
+  /** T51 S7 true when the shown text came from the automatic fast run. */
+  let fastText = $state(false);
   let busy = $state(false);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -78,6 +80,10 @@
         ]);
         installed = isOcrInstalled(entries);
         text = saved?.text ?? null;
+        // T51 S6/S7 the panel shows text from either model; fast text
+        // gets the auto note, and «Volver a reconocer» below always
+        // runs the full model (no `model` arg, like the manual action).
+        fastText = isAutoRecognizedText(saved);
       } catch (failure) {
         error = friendlyBackendError(failure, getLang());
         installed = false;
@@ -107,6 +113,10 @@
       const result = await recognizeFn(srcPath);
       await setFn(targetId, result.text, result.modelId, result.modelVersion, result.modelSha256);
       text = result.text;
+      // Manual recognition always uses the full model, so the auto
+      // note goes away even when fast text showed before (T51 S6:
+      // the manual always replaces the auto).
+      fastText = false;
     } catch (failure) {
       error = friendlyBackendError(failure, getLang());
     } finally {
@@ -147,6 +157,9 @@
     {/if}
     {#if text != null}
       <p class="meta ocr-label">{s.ocrTextLabel}</p>
+      {#if fastText}
+        <p class="meta" role="note">{s.ocrAutoFastNote}</p>
+      {/if}
       <textarea
         class="ocr-text"
         readonly

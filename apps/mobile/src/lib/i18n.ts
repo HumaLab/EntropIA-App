@@ -99,10 +99,16 @@ export const es = {
   batchOcrSkipped: "Omitidos",
   batchOcrFailed: "Fallidos",
   batchOcrEmpty: "No hay páginas ni fotos para reconocer en este lote.",
+  ocrAutoTitle: "Reconocimiento automático de texto",
+  ocrAutoLabel: "Reconocer texto automáticamente",
+  ocrAutoHelp:
+    "Usa el modelo rápido (ocr-fast) en segundo plano después de cada página o foto guardada. Necesita el modelo instalado (descargalo en Modelos). Nunca reemplaza el texto reconocido con el modelo completo; «Volver a reconocer» usa siempre el modelo completo.",
+  ocrAutoFastNote: "Reconocido automáticamente (modelo rápido)",
   modelTaskDocOrientation: "Orientación de páginas",
   modelTaskPageCorners: "Bordes de la página",
   modelTaskPageDewarp: "Aplanado de páginas",
   modelTaskTextRecognition: "Reconocimiento de texto",
+  modelTaskTextRecognitionFast: "Reconocimiento de texto rápido",
   modelsHintAdvanced:
     "En modo Avanzada el aplanado usa el modelo «Aplanar páginas curvas». Descargalo para activar la mejora; sin él, la app corrige como siempre.",
   legacyEditBanner:
@@ -500,10 +506,16 @@ export const en: Strings = {
   batchOcrSkipped: "Skipped",
   batchOcrFailed: "Failed",
   batchOcrEmpty: "No pages or photos to recognize in this batch.",
+  ocrAutoTitle: "Automatic text recognition",
+  ocrAutoLabel: "Recognize text automatically",
+  ocrAutoHelp:
+    "Uses the fast model (ocr-fast) in the background after each saved page or photo. Needs the model installed (get it in Models). Never replaces text recognized with the full model; “Recognize again” always uses the full model.",
+  ocrAutoFastNote: "Auto-recognized (fast model)",
   modelTaskDocOrientation: "Page orientation",
   modelTaskPageCorners: "Page borders",
   modelTaskPageDewarp: "Page flattening",
   modelTaskTextRecognition: "Text recognition",
+  modelTaskTextRecognitionFast: "Fast text recognition",
   modelsHintAdvanced:
     "In Advanced mode flattening uses the “Flatten page” model. Download it to enable the improvement; without it, the app corrects as always.",
   legacyEditBanner:

@@ -17,6 +17,7 @@
     loadLanguage,
     loadMlCropLevel,
     loadMlSettings,
+    loadOcrAutoRecognize,
     nextFormulaVersion,
     parseLanguage,
     saveAutoCorrectDocuments,
@@ -29,6 +30,7 @@
     saveMlMode,
     saveMlFlattenAuto,
     saveMlPageCorners,
+    saveOcrAutoRecognize,
     type FichaDefaultsForm,
     type MlMode,
   } from "./settings";
@@ -41,9 +43,10 @@
     formatModelBytes,
     listModels,
     modelsUsage,
+    OCR_FAST_MODEL_ID,
     ORIENTATION_MODEL_ID,
   } from "./models";
-  import { isCornerInstalled, isDewarpInstalled, isOrientationInstalled } from "./models-download";
+  import { isCornerInstalled, isDewarpInstalled, isFastOcrInstalled, isOrientationInstalled } from "./models-download";
   import {
     clearLanguageSavedNotice,
     consumeLanguageSavedNotice,
@@ -85,6 +88,12 @@
   let autoBusy = $state(false);
   let autoError = $state<string | null>(null);
 
+  // T51 S7 «Recognize text automatically» (default OFF, stored like
+  // the GPS switch under its own key).
+  let ocrAuto = $state(false);
+  let ocrAutoBusy = $state(false);
+  let ocrAutoError = $state<string | null>(null);
+
   let language = $state<Lang>("es");
   let languageBusy = $state(false);
   // One-shot banner: the App remount ({#key langCur}) drops local state,
@@ -121,6 +130,8 @@
   let orientationInstalled = $state(true);
   let cornersInstalled = $state(true);
   let dewarpInstalled = $state(true);
+  // T51 S7 fast-model probe for the automatic-OCR hint.
+  let fastOcrInstalled = $state(true);
   // R2-008 the Settings hint never starts a download itself: the id
   // travels to the Models screen, which owns the job (progress +
   // Cancel + failure message), so nothing fires and forgets.
@@ -142,6 +153,7 @@
       orientationInstalled = isOrientationInstalled(entries);
       cornersInstalled = isCornerInstalled(entries);
       dewarpInstalled = isDewarpInstalled(entries);
+      fastOcrInstalled = isFastOcrInstalled(entries);
       try {
         modelsUsageBytes = (await modelsUsage()).bytes;
       } catch {
@@ -156,6 +168,7 @@
       orientationInstalled = false;
       cornersInstalled = false;
       dewarpInstalled = false;
+      fastOcrInstalled = false;
     }
   }
 
@@ -163,7 +176,7 @@
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, version] =
+      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, storedOcrAuto, version] =
         await Promise.all([
           loadConsentFormula(),
           loadFichaDefaultsForm(),
@@ -171,6 +184,7 @@
           loadAutoCorrectSettings(),
           loadLanguage(),
           loadMlSettings(),
+          loadOcrAutoRecognize(),
           getVersion().catch(() => "dev"),
         ]);
       savedFormula = storedFormula.formula;
@@ -179,6 +193,7 @@
       gps = storedGps;
       autoDocs = storedAuto.documents;
       autoPhotos = storedAuto.photos;
+      ocrAuto = storedOcrAuto;
       mlMode = storedMl.mode;
       mlDocOrientation = storedMl.docOrientation;
       mlPageCorners = storedMl.pageCorners;
@@ -302,6 +317,22 @@
       autoError = friendlyBackendError(failure, getLang());
     } finally {
       autoBusy = false;
+    }
+  }
+
+  /** T51 S7 toggles «Recognize text automatically» (default OFF). */
+  async function toggleOcrAuto(): Promise<void> {
+    if (ocrAutoBusy) return;
+    ocrAutoBusy = true;
+    ocrAutoError = null;
+    try {
+      const next = !ocrAuto;
+      await saveOcrAutoRecognize(next);
+      ocrAuto = next;
+    } catch (failure) {
+      ocrAutoError = friendlyBackendError(failure, getLang());
+    } finally {
+      ocrAutoBusy = false;
     }
   }
 
@@ -431,6 +462,15 @@
    */
   function downloadDewarpModel(): void {
     pendingModelDownload = DEWARP_MODEL_ID;
+    modelsOpen = true;
+  }
+
+  /**
+   * T51 S7 gentle hint action for the fast OCR model: hands the
+   * download to the Models screen (which owns the job) and opens it.
+   */
+  function downloadOcrFastModel(): void {
+    pendingModelDownload = OCR_FAST_MODEL_ID;
     modelsOpen = true;
   }
 
@@ -642,6 +682,41 @@
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{autoError}</span>
         </div>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.ocrAutoTitle}>
+      <h3 class="eyebrow">{s.ocrAutoTitle}</h3>
+      <p class="hint">{s.ocrAutoHelp}</p>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.ocrAutoLabel}</strong>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={ocrAuto}
+          disabled={ocrAutoBusy}
+          onchange={() => void toggleOcrAuto()}
+          aria-label={s.ocrAutoLabel}
+        />
+      </label>
+      {#if ocrAutoError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{ocrAutoError}</span>
+        </div>
+      {/if}
+      {#if ocrAuto && !fastOcrInstalled && modelsAvailable}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{s.ocrModelMissing}</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => downloadOcrFastModel()}
+        >
+          {s.modelDownload}
+        </button>
       {/if}
     </section>
 

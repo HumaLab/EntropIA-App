@@ -26,6 +26,7 @@
     photoAccuracy,
   } from "./gps";
   import { loadGpsEnabled } from "./settings";
+  import { maybeEnqueueAutoOcr } from "./ocr-auto";
   import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
   import { batchHash, hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
@@ -379,9 +380,12 @@
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const photo = await capturePhoto(gpsEnabled, getLang());
-      await registerFile(item.id, "original", photo.path);
+      const saved = await registerFile(item.id, "original", photo.path);
       // S9d: background correction, never blocking the camera flow.
       void enqueueAutoCorrect(photo.path, { kind: "photo", itemId: item.id });
+      // T51 S6/S7: automatic fast OCR after each saved photo (fire
+      // and forget: setting + fast model gate inside, never blocks).
+      void maybeEnqueueAutoOcr(item.id, saved.relPath ?? photo.path, "photo");
       if (gpsEnabled) {
         const accuracyM = photoAccuracy(photo, gpsEnabled);
         const status = parseCaptureLocation(photo);
@@ -429,7 +433,12 @@
    parent reload here: the overlay stays open across saves and the
    caller refreshes on close. */
   async function persistPhotoEdit(editedPath: string, _filter: EditFilter): Promise<void> {
-    await registerFile(item.id, "edited", editedPath);
+    const saved = await registerFile(item.id, "edited", editedPath);
+    // T51 S6: a manual edit saves a new edited image. The enqueue is
+    // unconditional (fire and forget); the queue skips text from the
+    // full model, so the auto run effectively re-runs only when the
+    // prior text is absent or fast.
+    void maybeEnqueueAutoOcr(item.id, saved.relPath ?? editedPath, "photo");
   }
 
   /** «Restablecer»: drop the photo edit and return to the original. */

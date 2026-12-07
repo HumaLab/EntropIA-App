@@ -10,7 +10,7 @@
  * the Settings hint re-derives from the same entries on return.
  */
 
-import { CORNER_MODEL_ID, DEWARP_MODEL_ID, isModelUsable, OCR_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
+import { CORNER_MODEL_ID, DEWARP_MODEL_ID, isModelUsable, OCR_FAST_MODEL_ID, OCR_MODEL_ID, ORIENTATION_MODEL_ID, type ModelInfo } from "./models";
 
 /**
  * R2-007 single source for the Settings hint: true only when the
@@ -49,6 +49,18 @@ export function isDewarpInstalled(entries: ModelInfo[]): boolean {
 export function isOcrInstalled(entries: ModelInfo[]): boolean {
   return entries.some(
     (entry) => entry.id === OCR_MODEL_ID && isModelUsable(entry),
+  );
+}
+
+/**
+ * T51 S7 single source for the automatic-OCR hint: true only when the
+ * fast text-recognition entry is installed (usable for inference).
+ * Only the background automatic path uses it; the manual panel and
+ * the batch action gate on the full model instead.
+ */
+export function isFastOcrInstalled(entries: ModelInfo[]): boolean {
+  return entries.some(
+    (entry) => entry.id === OCR_FAST_MODEL_ID && isModelUsable(entry),
   );
 }
 

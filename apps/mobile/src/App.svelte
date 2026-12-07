@@ -47,6 +47,8 @@
     onAutoCorrectDone,
     repairBogusAutoTrims,
   } from "./lib/auto-correct";
+  import { maybeEnqueueAutoOcr } from "./lib/ocr-auto";
+  import { resolveOcrSourcePath } from "./lib/ocr";
   import { isCancelled } from "./lib/items";
   import { LIST_THUMB_MAX_DIMENSION } from "./lib/photo-viewer-math";
   import { isPreviewableType } from "./lib/item-thumbs";
@@ -515,6 +517,13 @@
         const page = await addPage(item.id, path);
         // S9d: background correction, never blocking the camera flow.
         void enqueueAutoCorrect(path, { kind: "document", pageId: page.pageId });
+        // T51 S6/S7: automatic fast OCR after each saved page (fire
+        // and forget: setting + fast model gate inside, never blocks).
+        void maybeEnqueueAutoOcr(
+          page.pageId,
+          resolveOcrSourcePath(page.files) ?? path,
+          "page",
+        );
       }
       return {
         route: { screen: "document", itemId: item.id },
@@ -540,6 +549,9 @@
         registerFile: (itemId, role, path) => registerFile(itemId, role, path),
         enqueueAutoCorrect: (path, target) => {
           void enqueueAutoCorrect(path, target);
+        },
+        enqueueAutoOcr: (itemId, imagePath) => {
+          void maybeEnqueueAutoOcr(itemId, imagePath, "photo");
         },
       });
       noFix = burst.noFix;

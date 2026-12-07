@@ -20,6 +20,14 @@ export const DEWARP_MODEL_ID = "uvdoc";
 /** T42 S7: catalog id of the text-recognition model (mirrors NeuralSettings). */
 export const OCR_MODEL_ID = "ocr";
 
+/**
+ * T51 S6/S7: catalog id of the fast text-recognition model (same tiny
+ * detector, tiny recognizer; mirrors `NeuralSettings.OCR_FAST_MODEL_ID`).
+ * Only the automatic background path uses it; the manual panel always
+ * runs the full model.
+ */
+export const OCR_FAST_MODEL_ID = "ocr-fast";
+
 /** Integrity state of one catalog model on disk (mirrors ModelStatus). */
 export type ModelStatus = "installed" | "partial" | "notInstalled" | "corrupt";
 
@@ -92,6 +100,8 @@ export function modelTaskLabel(task: string, lang: Lang): string {
       return s.modelTaskPageDewarp;
     case "text-recognition":
       return s.modelTaskTextRecognition;
+    case "text-recognition-fast":
+      return s.modelTaskTextRecognitionFast;
     default:
       return task;
   }

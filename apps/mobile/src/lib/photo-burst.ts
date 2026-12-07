@@ -77,6 +77,12 @@ export interface BurstItemPipeline {
   ) => Promise<{ id: string }>;
   registerFile?: (itemId: string, role: string, path: string) => Promise<unknown>;
   enqueueAutoCorrect?: (path: string, target: { kind: "photo"; itemId: string }) => void;
+  /**
+   * T51 S6/S7 automatic fast-OCR hook per saved photo (optional, fire
+   * and forget). Absent in older callers and unit tests: the burst
+   * still registers every shot.
+   */
+  enqueueAutoOcr?: (itemId: string, imagePath: string) => void;
 }
 
 export interface BurstRegisterResult {
@@ -109,6 +115,7 @@ export async function createPhotoBurstItems(
     createItem,
     registerFile,
     enqueueAutoCorrect,
+    enqueueAutoOcr,
     loadDefaultsForm,
     now: nowFn,
     appLang,
@@ -160,6 +167,9 @@ export async function createPhotoBurstItems(
       await registerFile(item.id, "original", shot.path);
       // S9d: background correction per item, never blocking the flow.
       void enqueueAutoCorrect(shot.path, { kind: "photo", itemId: item.id });
+      // T51 S6/S7: automatic fast OCR per saved photo (optional hook;
+      // the setting + fast-model gate lives inside, never blocks).
+      enqueueAutoOcr?.(item.id, shot.path);
       itemIds.push(item.id);
     } catch {
       failed += 1;

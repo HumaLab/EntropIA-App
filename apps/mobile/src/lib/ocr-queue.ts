@@ -140,6 +140,16 @@ export class OcrQueue {
     return this.pending.length;
   }
 
+  /**
+   * T51 S6/S7 true while a `run()` owns the queue. The shared drain
+   * (`runSharedOcrQueue`) waits on it instead of throwing, so batch
+   * and automatic runs serialize without ever blocking capture (the
+   * capture path only enqueues + kicks the drain, never awaits it).
+   */
+  get isRunning(): boolean {
+    return this.running;
+  }
+
   get queued(): readonly OcrQueueTarget[] {
     return this.pending;
   }
@@ -153,14 +163,17 @@ export class OcrQueue {
     return this.cancelledFlag;
   }
 
-  async run(): Promise<OcrQueueSummary> {
+  async run(progressListener?: (progress: OcrQueueProgress) => void): Promise<OcrQueueSummary> {
     if (this.running) throw new Error("ocr queue already running");
     this.running = true;
     this.cancelledFlag = false;
     const recognizeFn = this.deps.recognizeFn ?? defaultRecognize;
     const getFn = this.deps.getFn ?? getOcrText;
     const setFn = this.deps.setFn ?? setOcrText;
-    const onProgress = this.deps.onProgress;
+    // T51 S7: a per-run listener (the batch progress UI) wins over the
+    // construction-time one (the shared singleton is built with the
+    // production defaults, so callers pass their UI here).
+    const onProgress = progressListener ?? this.deps.onProgress;
     const snapshot = [...this.pending];
     this.pending = [];
     this.seen.clear();
@@ -215,4 +228,35 @@ export async function runOcrQueue(
   const queue = new OcrQueue(deps);
   queue.enqueueAll(dedupeOcrTargets(targets));
   return queue.run();
+}
+
+/**
+ * T51 S6/S7 shared singleton: automatic and batch runs go through
+ * this instance, so recognitions never overlap (one native
+ * `recognize_text` at a time, same as T49). The one-tap manual panel
+ * stays a direct single-shot user action (last-writer-wins preserves
+ * "manual replaces auto").
+ * Built with the production bridge defaults; the batch UI passes its
+ * progress listener per run (`runSharedOcrQueue`), the automatic hook
+ * enqueues + kicks the drain without awaiting.
+ */
+export const sharedOcrQueue = new OcrQueue();
+
+/** Poll step while another runner owns the shared queue (background only). */
+const SHARED_RUN_POLL_MS = 25;
+
+/**
+ * T51 S6/S7 serialized run on the shared queue: concurrent callers
+ * wait (background paths only) instead of hitting `already running`.
+ * The capture path never awaits this (it only enqueues + kicks the
+ * drain in `ocr-auto.ts`); the batch UI awaits it like its old local
+ * run. Per-item failures still land in the summary, never throw.
+ */
+export async function runSharedOcrQueue(
+  onProgress?: (progress: OcrQueueProgress) => void,
+): Promise<OcrQueueSummary> {
+  while (sharedOcrQueue.isRunning) {
+    await new Promise((resolve) => setTimeout(resolve, SHARED_RUN_POLL_MS));
+  }
+  return sharedOcrQueue.run(onProgress);
 }
