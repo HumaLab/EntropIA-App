@@ -83,7 +83,7 @@ class OcrEngine(
       val tDet = System.nanoTime()
       val detOut = when (
         val out = OnnxEngine.infer(
-          modelId = modelId,
+          modelId = detEngineId(modelId),
           modelFile = detFile,
           expectedSha256 = detSha256,
           inputs = listOf(
@@ -124,7 +124,7 @@ class OcrEngine(
         val tRec = System.nanoTime()
         val recOut = when (
           val out = OnnxEngine.infer(
-            modelId = modelId,
+            modelId = recEngineId(modelId),
             modelFile = recFile,
             expectedSha256 = recSha256,
             inputs = listOf(
@@ -207,6 +207,21 @@ class OcrEngine(
     const val REC_STRIDE = 8
     const val REC_MIN_W = 16
 
+    /**
+     * Item 2 S4: cap on the rec input width. The T38 bench port runs
+     * one crop at a time with no cap at all; upstream PaddleOCR
+     * (`RecResizeImg`) instead fits every line into its [3,48,320]
+     * input, shrinking wider lines down to 320 — copying that 320
+     * would change the bench numbers, so production keeps bench
+     * behavior up to this cap and only clamps pathological crops (a
+     * full-width line a few px tall scales to thousands of px: the
+     * tensor here is 3*48*width floats, so 4096 bounds it to ~2.3 MB
+     * instead of growing without bound). Measured max on the three
+     * XFUND parity pages is 1984 px, so bench CER parity is untouched
+     * (the gated parity test pins it).
+     */
+    const val REC_MAX_W = 4096
+
     /** RGB ImageNet stats (the yml stores them B,G,R; the canvas is RGB). */
     val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
@@ -223,6 +238,46 @@ class OcrEngine(
     const val DET_FILE_NAME = "pp-ocrv6-tiny-det.onnx"
     const val REC_FILE_NAME = "pp-ocrv6-small-rec.onnx"
     const val DICT_FILE_NAME = "pp-ocrv6-small-rec-inference.yml"
+
+    /**
+     * Item 1 S4: distinct engine session ids for the two OCR nets.
+     * `OnnxEngine.infer` evicts every OTHER cached session registered
+     * under the same id whenever it loads a new file, so running det
+     * and rec under the bare model id re-hashed ~21 MB and recreated
+     * both sessions on EVERY page. The nets now cache independently
+     * (`"<modelId>-det"`, `"<modelId>-rec"`) and every release site
+     * drops both ([releaseSessions]).
+     */
+    fun detEngineId(modelId: String): String = "$modelId-det"
+    fun recEngineId(modelId: String): String = "$modelId-rec"
+
+    /**
+     * Engine id for one catalog file: the det/rec net ids for the two
+     * weight files, the bare model id for anything else (the yml dict
+     * never runs; other models have a single net).
+     */
+    fun engineIdFor(modelId: String, fileName: String): String = when (fileName) {
+      DET_FILE_NAME -> detEngineId(modelId)
+      REC_FILE_NAME -> recEngineId(modelId)
+      else -> modelId
+    }
+
+    /**
+     * Releases both OCR sessions cached under the derived ids. Every
+     * site that releases `modelId` must call this too (idle release,
+     * version cleanup, delete): releasing only the bare id would leak
+     * both nets. Never throws.
+     */
+    fun releaseSessions(modelId: String) {
+      try {
+        OnnxEngine.release(detEngineId(modelId))
+      } catch (_: Throwable) {
+      }
+      try {
+        OnnxEngine.release(recEngineId(modelId))
+      } catch (_: Throwable) {
+      }
+    }
 
     /**
      * Provenance digest for the command receipt: both weights that ran,
@@ -682,13 +737,14 @@ class OcrEngine(
     /**
      * `rec_preprocess`: scale to height [REC_H] (mipmap-halving first,
      * like the production path), width padded UP to [REC_STRIDE] with
-     * white, RGB /127.5-1, NCHW. Returns the input and the padded width
-     * (the tensor shape).
+     * white, RGB /127.5-1, NCHW. Widths past [REC_MAX_W] clamp (item 2:
+     * height stays 48 like upstream `RecResizeImg`, only the width
+     * clamps). Returns the input and the padded width (the tensor shape).
      */
     fun recPreprocess(argb: IntArray, w: Int, h: Int): Pair<FloatArray, Int> {
       require(w > 0 && h > 0 && argb.size >= w * h) { "bad crop $w x $h" }
       val scale = REC_H.toDouble() / maxOf(1, h)
-      val scaledW = maxOf(REC_MIN_W, Math.round(w * scale).toInt())
+      val scaledW = minOf(maxOf(REC_MIN_W, Math.round(w * scale).toInt()), REC_MAX_W)
       var img = argb
       var iw = w
       var ih = h

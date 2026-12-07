@@ -1592,6 +1592,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        // Item 2 S4: the Bitmap (~w*h*4 B) is dead after this copy —
+        // recycle it now instead of at the end of the run so it never
+        // sits next to the IntArray copy (~100 MB+ peak on a 12 MP
+        // page). The engine only ever sees `pixels`, so the decoded
+        // bytes (and the bench parity) are bit-identical.
+        try {
+          bitmap.recycle()
+        } catch (_: Exception) {
+        }
+        bitmap = null
         val engine = OcrEngine(
           detFile = detFile,
           detSha256 = detSha,
@@ -1604,6 +1614,13 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         )
         val result = engine.recognize(pixels, w, h)
         if (result == null) {
+          // Item 3 S4: a failed run may still have cached the det
+          // session — join the same idle release as the success path
+          // instead of leaking until the next success (or onDestroy).
+          try {
+            scheduleNeuralRelease()
+          } catch (_: Exception) {
+          }
           invoke.reject(OCR_ERR_FAILED)
           return@Thread
         }
@@ -2483,9 +2500,10 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
             OnnxEngine.release(NeuralSettings.DEWARP_MODEL_ID)
           } catch (_: Exception) {
           }
-          // T40 S4: the OCR session joins the same idle release.
+          // T40 S4: both OCR sessions join the same idle release (the
+          // det/rec nets run under distinct engine ids, item 1).
           try {
-            OnnxEngine.release(NeuralSettings.OCR_MODEL_ID)
+            OcrEngine.releaseSessions(NeuralSettings.OCR_MODEL_ID)
           } catch (_: Exception) {
           }
         },

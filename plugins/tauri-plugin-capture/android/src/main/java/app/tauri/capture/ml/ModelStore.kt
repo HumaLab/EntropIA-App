@@ -189,7 +189,9 @@ class ModelStore(
    * ([OnnxEngine.release] takes the engine lock, so an in-flight
    * inference finishes before the weights go away and no stale legacy
    * session outlives the swap while provenance records the new
-   * revision). R3-003: the swap only runs when every file of [spec]
+   * revision). Item 1: the OCR nets run under derived engine ids, so
+   * both go too (a no-op pair of releases for every other model).
+   * R3-003: the swap only runs when every file of [spec]
    * is installed and verified — a partial file install never retires
    * the superseded weights. R3-006: failed deletions are logged.
    */
@@ -197,6 +199,10 @@ class ModelStore(
     if (!isSpecInstalled(spec)) return
     try {
       OnnxEngine.release(spec.id)
+    } catch (_: Throwable) {
+    }
+    try {
+      OcrEngine.releaseSessions(spec.id)
     } catch (_: Throwable) {
     }
     val idDir = File(root, spec.id)
@@ -248,7 +254,12 @@ class ModelStore(
         if (size <= 0L || size > Int.MAX_VALUE) return "${spec.id}/${file.name}: bad smoke shape ${entry.shape.toList()}"
         OnnxEngine.TensorInput(entry.name, FloatArray(size.toInt()), entry.shape)
       }
-      when (val out = OnnxEngine.infer(spec.id, target, file.sha256, tensors, smoke.outputNames)) {
+      // Item 1: the OCR nets run under derived engine ids in production;
+      // smoke them under the same ids so one net never evicts the other
+      // and no session lingers under the bare model id (other models map
+      // to the bare id, unchanged).
+      val engineId = OcrEngine.engineIdFor(spec.id, file.name)
+      when (val out = OnnxEngine.infer(engineId, target, file.sha256, tensors, smoke.outputNames)) {
         is OnnxEngine.Outcome.Ok -> Unit
         is OnnxEngine.Outcome.Err -> return "${spec.id}/${file.name}: ${out.failure.reason}"
       }
@@ -670,6 +681,12 @@ class ModelStore(
     // Models screen then reports the real `{deleted}` outcome.
     try {
       OnnxEngine.release(id)
+    } catch (_: Throwable) {
+    }
+    // Item 1: the OCR nets run under derived engine ids — drop both
+    // too (a no-op pair of releases for every other model).
+    try {
+      OcrEngine.releaseSessions(id)
     } catch (_: Throwable) {
     }
     val dir = File(root, id)

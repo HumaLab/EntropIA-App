@@ -200,6 +200,30 @@ class OcrEngineTest {
     assertEquals(1.0f, out[out.size - 1], 1e-6f)
   }
 
+  @Test
+  fun `rec preprocess clamps pathological widths at REC_MAX_W`() {
+    // 1500x8 white: scale 48/8 would ask for 9000 px; clamped.
+    // Ordinary lines (max 1984 px on the parity pages) never hit it.
+    val thin = IntArray(1500 * 8) { 0xFFFFFFFF.toInt() }
+    val (out, pw) = OcrEngine.recPreprocess(thin, 1500, 8)
+    assertEquals(OcrEngine.REC_MAX_W, pw)
+    assertEquals(0, pw % OcrEngine.REC_STRIDE)
+    assertEquals(3 * 48 * OcrEngine.REC_MAX_W, out.size)
+    assertEquals(1.0f, out[0], 1e-6f)
+  }
+
+  // ---- item 1: distinct engine session ids (S4) ----
+
+  @Test
+  fun `engine ids split det and rec sessions under one model`() {
+    assertEquals("ocr-det", OcrEngine.detEngineId("ocr"))
+    assertEquals("ocr-rec", OcrEngine.recEngineId("ocr"))
+    assertEquals("ocr-det", OcrEngine.engineIdFor("ocr", OcrEngine.DET_FILE_NAME))
+    assertEquals("ocr-rec", OcrEngine.engineIdFor("ocr", OcrEngine.REC_FILE_NAME))
+    assertEquals("ocr", OcrEngine.engineIdFor("ocr", OcrEngine.DICT_FILE_NAME))
+    assertEquals("other", OcrEngine.engineIdFor("other", "weights.onnx"))
+  }
+
   // ---- character_dict loader ----
 
   @Test
@@ -506,5 +530,61 @@ class OcrEngineTest {
     println("Ocr parity worst CER gap=$worst")
     assertTrue("CER gap too large: $worst", worst <= 0.06)
     OnnxEngine.releaseAll()
+  }
+
+  /**
+   * Item 1 S4/S8: two back-to-back recognizes must reuse both cached
+   * sessions (det + rec under their distinct engine ids) instead of
+   * re-hashing ~21 MB and recreating both on every run, and
+   * [OcrEngine.releaseSessions] must drop both. Needs
+   * `ENTROPIA_ML_MODELS` like the parity test above.
+   */
+  @Test
+  fun `second recognize reuses both sessions without reloading`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse character_dict", vocab)
+    vocab!!
+    val png = File(File("/tmp/entropia-ml/ocr/pages_png"), "xfund_es_val_0.png")
+    Assume.assumeTrue("missing page $png", png.isFile)
+    val decoded = Png.readArgb(png)
+    assertNotNull("cannot decode xfund_es_val_0.png", decoded)
+    decoded!!
+    val argb = decoded.first
+    val w = decoded.second
+    val h = decoded.third
+    OnnxEngine.releaseAll()
+    try {
+      val engine = OcrEngine(
+        detFile = det,
+        detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+        recFile = rec,
+        recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+        vocab = vocab,
+        modelId = "ocr",
+        modelVersion = "2ba1506+b8f84f0",
+        modelSha256 = "probe"
+      )
+      val first = engine.recognize(argb, w, h)
+      assertNotNull("first recognize failed", first)
+      first!!
+      assertEquals("det and rec must cache independently", 2, OnnxEngine.cachedCount())
+      val second = engine.recognize(argb, w, h)
+      assertNotNull("second recognize failed", second)
+      second!!
+      assertEquals(first.text, second.text)
+      assertEquals("second run must reuse both sessions, not reload", 2, OnnxEngine.cachedCount())
+      OcrEngine.releaseSessions("ocr")
+      assertEquals("both sessions must be released", 0, OnnxEngine.cachedCount())
+    } finally {
+      OnnxEngine.releaseAll()
+    }
   }
 }

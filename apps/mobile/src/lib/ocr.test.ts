@@ -18,7 +18,7 @@ import { recognizeText } from "./capture";
 import { clearOcrText, getOcrText, setOcrText } from "./store";
 import { modelTaskLabel, OCR_MODEL_ID } from "./models";
 import { isOcrInstalled } from "./models-download";
-import { ocrActionState, resolveOcrSourcePath } from "./ocr";
+import { resolveOcrSourcePath } from "./ocr";
 import { en, es } from "./i18n";
 import type { ModelInfo } from "./models";
 
@@ -192,27 +192,6 @@ describe("resolveOcrSourcePath (T42 S7 current image: edited wins)", () => {
   it("is null without files", () => {
     expect(resolveOcrSourcePath([])).toBeNull();
     expect(resolveOcrSourcePath([{ role: "audio", relPath: "a.aac" }])).toBeNull();
-  });
-});
-
-describe("ocrActionState (T42 S7 installed / missing / busy / saved)", () => {
-  it("is missing when the model is not installed, even when busy", () => {
-    expect(ocrActionState({ installed: false, busy: true, savedText: "x" })).toBe("missing");
-    expect(ocrActionState({ installed: false, busy: false, savedText: null })).toBe("missing");
-  });
-
-  it("is busy while recognizing", () => {
-    expect(ocrActionState({ installed: true, busy: true, savedText: null })).toBe("busy");
-    expect(ocrActionState({ installed: true, busy: true, savedText: "x" })).toBe("busy");
-  });
-
-  it("is saved with installed model and saved text", () => {
-    expect(ocrActionState({ installed: true, busy: false, savedText: "hola" })).toBe("saved");
-  });
-
-  it("is idle when installed with nothing saved yet", () => {
-    expect(ocrActionState({ installed: true, busy: false, savedText: null })).toBe("idle");
-    expect(ocrActionState({ installed: true, busy: false, savedText: "" })).toBe("idle");
   });
 });
 

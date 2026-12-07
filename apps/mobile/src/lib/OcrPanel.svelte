@@ -136,9 +136,9 @@
         bind:this={textEl}
       ></textarea>
     {/if}
-    {#if installed}
-      <div class="row-actions">
-        {#if text == null}
+    {#if text == null}
+      {#if installed}
+        <div class="row-actions">
           <button
             type="button"
             class="btn btn-secondary"
@@ -147,15 +147,19 @@
           >
             {s.recognizeText}
           </button>
-        {:else}
-          <button
-            type="button"
-            class="btn btn-secondary"
-            onclick={() => void copyText()}
-            disabled={busy}
-          >
-            {copied ? s.ocrCopied : s.ocrCopy}
-          </button>
+        </div>
+      {/if}
+    {:else}
+      <div class="row-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => void copyText()}
+          disabled={busy}
+        >
+          {copied ? s.ocrCopied : s.ocrCopy}
+        </button>
+        {#if installed}
           <button
             type="button"
             class="btn btn-ghost"
