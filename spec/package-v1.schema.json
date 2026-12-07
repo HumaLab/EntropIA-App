@@ -182,8 +182,9 @@
           "description": "On-device model version."
         },
         "model_sha256": {
-          "$ref": "#/$defs/sha256",
-          "description": "Lowercase hex sha256 of the model weights."
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(\\+[0-9a-f]{64})*$",
+          "description": "One or more lowercase sha256, joined by \"+\" in the order the model files are listed by the producer (e.g. detector then recognizer)."
         },
         "updated_at": {
           "type": "string",

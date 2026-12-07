@@ -479,3 +479,41 @@ fn export_with_recognized_text_passes_reference_validator() {
     assert!(out.status.success(), "validator must accept the package with recognized_text.\nstdout: {stdout}\nstderr: {stderr}");
     assert!(stdout.contains("\"result\": \"valid\"") || stdout.contains("\"valid\""), "validator JSON reports valid, got: {stdout}");
 }
+
+// T46 S6: the phone stores the real provenance shape
+// `OcrEngine.combinedSha256` = "<sha det>+<sha rec>" (129 chars).
+// The package must validate and keep the exact stored value.
+#[test]
+fn export_with_real_phone_sha_pair_passes_reference_validator() {
+    let f = Fixture::new();
+    let (batch_id, doc_id, photo_id, _iv) = seed_store(&f);
+    let doc_pages = f.store.get_item(&doc_id).unwrap().pages;
+    let page1 = doc_pages.first().expect("seeded doc has pages").page_id.clone();
+    let sha_pair = format!("{}+{}", "a".repeat(64), "b".repeat(64));
+    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha_pair).unwrap();
+    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha_pair).unwrap();
+    let built = build_package(&f.store, &batch_id, &f.cache_dir, Some(u64::MAX)).unwrap();
+    let manifest_bytes = read_zip_entry(&built.zip_path, "data/entropia-package.json");
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    let items = manifest["items"].as_array().unwrap();
+    let doc_m = items.iter().find(|i| i["id"] == doc_id).unwrap();
+    assert_eq!(doc_m["pages"][0]["recognized_text"]["model_sha256"].as_str().unwrap(), sha_pair);
+    let photo_m = items.iter().find(|i| i["id"] == photo_id).unwrap();
+    assert_eq!(photo_m["recognized_text"]["model_sha256"].as_str().unwrap(), sha_pair);
+
+    let script = validator_script();
+    if !script.is_file() {
+        eprintln!("SKIP: validator not found at {}", script.display());
+        return;
+    }
+    let probe = std::process::Command::new("python3").arg("-c").arg("import sys; sys.exit(0)").output();
+    if probe.is_err() {
+        eprintln!("SKIP: python3 is not available");
+        return;
+    }
+    let out = std::process::Command::new("python3").arg("-I").arg(&script).arg(&built.zip_path).arg("--json").output().expect("run validator");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validator must accept the real phone sha pair.\nstdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("\"result\": \"valid\"") || stdout.contains("\"valid\""), "validator JSON reports valid, got: {stdout}");
+}

@@ -2696,5 +2696,5 @@ fn package_without_ocr_is_byte_identical_to_before() {
     let m_prov = read_export_manifest(&cache, &with_prov.zip_rel);
     let found = m_prov["items"].as_array().unwrap().iter().find(|i| i["id"] == prov_doc).unwrap();
     assert!(found["metadata"].get("date").is_none(), "provisional date stays stripped: {found}");
-    assert!(!serde_json::to_string(&m_prov).unwrap().contains("recognized_text") || true, "provisional check must not require OCR");
+    assert!(!serde_json::to_string(&m_prov).unwrap().contains("recognized_text"), "manifest without OCR rows carries no recognized_text: {m_prov}");
 }

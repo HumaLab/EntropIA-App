@@ -414,6 +414,71 @@ class TestRecognizedText(unittest.TestCase):
         codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
         self.assertIn("schema_violation", codes)
 
+    def _photo_package_with_model_sha(self, tmpdir, new_sha):
+        """Copy valid/photo with recognized_text.model_sha256 replaced."""
+        src = os.path.join(EXAMPLES_DIR, "valid", "photo.entropia.zip")
+        with zipfile.ZipFile(src, "r") as zin:
+            blobs = {info.filename: zin.read(info.filename)
+                     for info in zin.infolist()}
+        manifest = json.loads(blobs["data/entropia-package.json"].decode("utf-8"))
+        manifest["items"][0]["recognized_text"]["model_sha256"] = new_sha
+        blobs["data/entropia-package.json"] = json.dumps(
+            manifest, sort_keys=True, indent=2, ensure_ascii=False).encode("utf-8")
+        lines = []
+        for name in sorted(n for n in blobs if n.startswith("data/")):
+            lines.append("%s  %s\n" % (hashlib.sha256(blobs[name]).hexdigest(), name))
+        blobs["manifest-sha256.txt"] = "".join(lines).encode("utf-8")
+        payload_names = [n for n in blobs if n.startswith("data/")]
+        oxum = "%d.%d" % (sum(len(blobs[n]) for n in payload_names), len(payload_names))
+        info_lines = []
+        for line in blobs["bag-info.txt"].decode("utf-8").splitlines():
+            if line.startswith("Payload-Oxum:"):
+                info_lines.append("Payload-Oxum: %s" % oxum)
+            else:
+                info_lines.append(line)
+        blobs["bag-info.txt"] = ("\n".join(info_lines) + "\n").encode("utf-8")
+        tag_lines = "".join(
+            "%s  %s\n" % (hashlib.sha256(blobs[t]).hexdigest(), t)
+            for t in ("bagit.txt", "bag-info.txt", "manifest-sha256.txt")
+        )
+        blobs["tagmanifest-sha256.txt"] = tag_lines.encode("utf-8")
+        dst = os.path.join(tmpdir, "mutated.entropia.zip")
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_STORED) as zout:
+            for name in sorted(blobs):
+                info = zipfile.ZipInfo(name, date_time=(2020, 1, 2, 3, 4, 5))
+                info.compress_type = zipfile.ZIP_STORED
+                info.external_attr = 0o644 << 16
+                zout.writestr(info, blobs[name])
+        return dst
+
+    def test_plus_joined_pair_validates(self):
+        pair = "a" * 64 + "+" + "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._photo_package_with_model_sha(tmp, pair)
+            proc = run([VALIDATE, path, "--json"])
+            report = json.loads(proc.stdout.decode("utf-8"))
+            self.assertEqual(proc.returncode, 0, "expected exit 0: %s" % report)
+            self.assertTrue(report["valid"], "expected valid: %s" % report)
+
+    def test_malformed_model_sha256_rejected(self):
+        bad_values = [
+            ("uppercase", "A" * 64),
+            ("short", "a" * 63),
+            ("trailing-plus", "a" * 64 + "+"),
+            ("empty", ""),
+        ]
+        for label, bad in bad_values:
+            with self.subTest(sha=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._photo_package_with_model_sha(tmp, bad)
+                    proc = run([VALIDATE, path, "--json"])
+                    self.assertEqual(proc.returncode, 1, "expected exit 1 for %s" % label)
+                    report = json.loads(proc.stdout.decode("utf-8"))
+                    self.assertFalse(report["valid"], "expected invalid for %s" % label)
+                    codes = [e["code"] for e in report["package"]["errors"]]
+                    codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
+                    self.assertIn("schema_violation", codes, "%s: %s" % (label, report))
+
 
 if __name__ == "__main__":
     unittest.main()

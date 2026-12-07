@@ -124,7 +124,7 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 | `text` | texto (puede estar vacío) | sí | Texto reconocido por el modelo en el teléfono. Vacío significa que se reconoció y no se encontró nada. |
 | `model_id` | texto 1–200 | sí | Id del modelo en el teléfono, ej. `ocr`. |
 | `model_version` | texto 1–200 | sí | Versión del modelo. |
-| `model_sha256` | 64 hex minúsculas | sí | Sha256 de los pesos del modelo. |
+| `model_sha256` | uno o más sha256 en minúsculas, unidos por `+` | sí | Sha256 de los pesos del modelo, en el orden en que el productor lista los archivos del modelo (ej. detector y luego reconocedor), para que los modelos de varios archivos conserven la procedencia completa. |
 | `updated_at` | fecha-hora RFC 3339 con zona | sí | Cuándo se guardó el texto. |
 
 - Dónde va: en cada elemento de `pages[]` de los ítems `document`, y a nivel de ítem en los ítems `photo` (la foto no tiene `pages[]`). Solo está cuando el teléfono tiene texto guardado; ausente significa que nunca se reconoció.

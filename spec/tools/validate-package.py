@@ -131,6 +131,7 @@ MANIFEST_ZIP_PATH = "data/entropia-package.json"
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+MODEL_SHA_RE = re.compile(r"^[0-9a-f]{64}(\+[0-9a-f]{64})*$")
 PATH_RE = re.compile(
     r"^items/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})+\.(jpg|aac)$"
 )
@@ -731,7 +732,7 @@ class SchemaChecker:
                           1, 200, None, field)
         if "model_sha256" in rec and not (
                 isinstance(rec["model_sha256"], str)
-                and SHA_RE.fullmatch(rec["model_sha256"])):
+                and MODEL_SHA_RE.fullmatch(rec["model_sha256"])):
             self._add(pointer + "/model_sha256",
                        "model_sha256 does not match pattern", item)
         if "updated_at" in rec:
