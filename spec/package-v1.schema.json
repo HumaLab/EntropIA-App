@@ -148,11 +148,47 @@
           "$ref": "#/$defs/id",
           "description": "Stable page id. Never changes when the page moves."
         },
+        "recognized_text": {
+          "$ref": "#/$defs/recognized_text",
+          "description": "On-device OCR text of this page, present only when the phone has saved recognized text."
+        },
         "files": {
           "type": "array",
           "minItems": 1,
           "maxItems": 2,
           "items": { "$ref": "#/$defs/file" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "recognized_text": {
+      "type": "object",
+      "required": ["text", "model_id", "model_version", "model_sha256", "updated_at"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Recognized text. May be empty when the model found nothing."
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "On-device model id, e.g. ocr."
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "On-device model version."
+        },
+        "model_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "Lowercase hex sha256 of the model weights."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the text was saved, RFC 3339 with timezone offset."
         }
       },
       "additionalProperties": true
@@ -255,6 +291,10 @@
           "items": { "$ref": "#/$defs/participant" }
         },
         "consent": { "$ref": "#/$defs/consent" },
+        "recognized_text": {
+          "$ref": "#/$defs/recognized_text",
+          "description": "On-device OCR text of the photo, present only when the phone has saved recognized text. Photos have no pages[]; documents carry it per page instead."
+        },
         "markers": {
           "type": "array",
           "items": { "$ref": "#/$defs/marker" }

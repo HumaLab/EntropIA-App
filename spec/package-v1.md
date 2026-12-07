@@ -107,6 +107,7 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 | `participants` | lista de `{name, role}`, opcional y puede estar vacía | solo `interview` | `name` 1–200 (vale seudónimo), `role` `interviewer` \| `interviewee`. |
 | `consent` | objeto | solo `interview` | Consentimiento oral (ver tabla). |
 | `markers` | lista de `{ms, text}` | solo `interview`, opcional | `ms` entero ≥ 0, `text` 1–500. |
+| `recognized_text` | objeto, opcional | solo `photo` | Texto reconocido en el teléfono (ver tabla). Solo está cuando el teléfono tiene texto guardado. |
 
 ### `pages[]` (documento)
 
@@ -114,6 +115,22 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 |---|---|---|---|
 | `page_id` | texto, mismo formato que `id` | sí | Estable: no cambia aunque la página se mueva. Único en el paquete. |
 | `files` | lista 1–2 | sí | Exactamente un `original` y como mucho un `edited`. |
+| `recognized_text` | objeto, opcional | no | Texto reconocido en el teléfono (ver tabla). Solo está cuando el teléfono tiene texto guardado para esa página. |
+
+### `recognized_text` (texto reconocido en el teléfono)
+
+| Campo | Tipo | Req. | Significado y reglas |
+|---|---|---|---|
+| `text` | texto (puede estar vacío) | sí | Texto reconocido por el modelo en el teléfono. Vacío significa que se reconoció y no se encontró nada. |
+| `model_id` | texto 1–200 | sí | Id del modelo en el teléfono, ej. `ocr`. |
+| `model_version` | texto 1–200 | sí | Versión del modelo. |
+| `model_sha256` | 64 hex minúsculas | sí | Sha256 de los pesos del modelo. |
+| `updated_at` | fecha-hora RFC 3339 con zona | sí | Cuándo se guardó el texto. |
+
+- Dónde va: en cada elemento de `pages[]` de los ítems `document`, y a nivel de ítem en los ítems `photo` (la foto no tiene `pages[]`). Solo está cuando el teléfono tiene texto guardado; ausente significa que nunca se reconoció.
+- Es OCR local del teléfono, con la procedencia del modelo que lo produjo. Es informativo y no está revisado: los lectores conviene que lo muestren o lo usen para buscar, sin tratarlo como transcripción verificada.
+- No forma parte del digest del ítem: el texto se puede reconocer después de exportar sin subir la `revision`, así que no tiene que crear un `revision_content_conflict`.
+- No es una lista de archivos: no suma ningún archivo al paquete (la BagIt, el `Payload-Oxum` y las reglas de rutas no cambian).
 
 ### `files[]`
 
@@ -233,6 +250,9 @@ margen (zip temporal + copia en destino, fase 0).
 - No rompe (misma mayor): agregar un campo opcional, una regla más laxa o
   aclarar el texto. Cambiar el contrato después obliga a mantener versiones:
   es el riesgo alto de la fase.
+- v1 suma `recognized_text` (texto reconocido en el teléfono, en `pages[]` y
+  en el ítem `photo`) como campo opcional de esta clase: `schema_version`
+  sigue en 1 y los lectores que no lo conocen lo ignoran.
 
 ## Códigos de error
 
@@ -356,6 +376,9 @@ importador para decidir si una misma `revision` cambió de contenido.
    existe). **`path` no entra**: la app puede renumerar los nombres al
    reordenar páginas sin cambiar el contenido. Dentro de cada lista `files`,
    ordenar por `role`.
+- **`recognized_text` no entra en el digest aunque esta spec lo define**: el
+  texto se puede reconocer después de exportar sin subir la `revision`, así
+  que no tiene que crear un `revision_content_conflict`.
 3. Serializar el resultado como JSON canónico (RFC 8785, JCS): claves
    ordenadas, sin espacios, UTF-8 sin escapar lo que no sea ASCII. Para los
    tipos de este schema (texto, enteros, booleanos, sin decimales) equivale a

@@ -56,6 +56,14 @@ CAPTURED_1 = "2026-11-23T10:20:00-03:00"
 CAPTURED_2 = "2026-11-23T11:05:00-03:00"
 APP_VERSION = "0.1.0"
 
+RECOGNIZED_TEXT = {
+    "text": "Carta de 1923: puerto y comercio.",
+    "model_id": "ocr",
+    "model_version": "1",
+    "model_sha256": "0123456789abcdef" * 4,
+    "updated_at": "2026-11-23T10:25:00-03:00",
+}
+
 DQT_LUMA = (
     16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
     14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
@@ -368,7 +376,8 @@ def build_valid_doc_multipage(out_dir):
     }
     manifest = base_manifest("ej-doc-01", "Archivo General, caja 12", [
         doc_item("doc01", 1, [
-            {"page_id": "doc01-p1", "files": [
+            {"page_id": "doc01-p1", "recognized_text": dict(RECOGNIZED_TEXT),
+             "files": [
                 file_entry("items/doc01/page-001.jpg", "original", p1o),
                 file_entry("items/doc01/page-001-edited.jpg", "edited", p1e)]},
             {"page_id": "doc01-p2", "files": [
@@ -383,10 +392,10 @@ def build_valid_doc_multipage(out_dir):
 def build_valid_photo(out_dir):
     content = jpeg_bytes(8, 8, seed=0x44)
     files = {"data/items/foto01/photo.jpg": content}
-    manifest = base_manifest("ej-foto-01", "Fotos del puerto", [
-        photo_item("foto01", 1, [
-            file_entry("items/foto01/photo.jpg", "original", content)]),
-    ])
+    item = photo_item("foto01", 1, [
+        file_entry("items/foto01/photo.jpg", "original", content)])
+    item["recognized_text"] = dict(RECOGNIZED_TEXT)
+    manifest = base_manifest("ej-foto-01", "Fotos del puerto", [item])
     rel = "valid/photo.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
     return rel, valid_entry(manifest)
@@ -948,6 +957,17 @@ def build_invalid(out_dir):
     results.append(photo_package(
         out_dir, "invalid/schema-violation.entropia.zip",
         mutate=no_title,
+        expected={"result": "rejected", "code": "schema_violation",
+                  "scope": "item", "item": "foto01"}))
+
+    # schema_violation (recognized_text missing its required model_id).
+    def bad_recognized(manifest, files):
+        rec = dict(RECOGNIZED_TEXT)
+        del rec["model_id"]
+        manifest["items"][0]["recognized_text"] = rec
+    results.append(photo_package(
+        out_dir, "invalid/recognized-text-malformed.entropia.zip",
+        mutate=bad_recognized,
         expected={"result": "rejected", "code": "schema_violation",
                   "scope": "item", "item": "foto01"}))
 

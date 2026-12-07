@@ -358,5 +358,62 @@ class TestItemDigest(unittest.TestCase):
                 self.assertEqual(out["digests"], files[rel]["digests"])
 
 
+class TestRecognizedText(unittest.TestCase):
+    RECOGNIZED = {
+        "text": "Carta de 1923: puerto y comercio.",
+        "model_id": "ocr",
+        "model_version": "1",
+        "model_sha256": "0" * 64,
+        "updated_at": "2026-11-23T10:25:00-03:00",
+    }
+
+    def test_digest_ignores_recognized_text_on_page_and_photo(self):
+        mod = load_item_digest()
+        photo = dict(SPEC_VECTOR_ITEM)
+        with_text = json.loads(json.dumps(photo))
+        with_text["recognized_text"] = dict(self.RECOGNIZED)
+        self.assertEqual(mod.item_digest(photo), mod.item_digest(with_text))
+        doc = {"id": "d1", "revision": 1, "type": "document",
+               "captured_at": "2026-11-23T10:20:00-03:00",
+               "metadata": {"title": "Doc"},
+               "pages": [{"page_id": "d1-p1",
+                             "files": [{"path": "items/d1/p.jpg",
+                                        "role": "original",
+                                        "sha256": "0" * 64, "bytes": 1}]}]}
+        doc_text = json.loads(json.dumps(doc))
+        doc_text["pages"][0]["recognized_text"] = dict(self.RECOGNIZED)
+        self.assertEqual(mod.item_digest(doc), mod.item_digest(doc_text))
+
+    def test_valid_examples_carry_recognized_text(self):
+        for rel, get in (
+            ("valid/doc-multipage.entropia.zip",
+             lambda m: m["items"][0]["pages"][0]["recognized_text"]),
+            ("valid/photo.entropia.zip",
+             lambda m: m["items"][0]["recognized_text"]),
+        ):
+            with self.subTest(package=rel):
+                path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+                with zipfile.ZipFile(path) as zin:
+                    manifest = json.loads(
+                        zin.read("data/entropia-package.json").decode("utf-8"))
+                rec = get(manifest)
+                for key in ("text", "model_id", "model_version",
+                            "model_sha256", "updated_at"):
+                    self.assertIn(key, rec, "missing %s in %s" % (key, rel))
+                self.assertIsInstance(rec["text"], str)
+
+    def test_malformed_recognized_text_is_schema_violation(self):
+        rel = "invalid/recognized-text-malformed.entropia.zip"
+        path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+        self.assertTrue(os.path.isfile(path), "missing example file %s" % rel)
+        proc = run([VALIDATE, path, "--json"])
+        self.assertEqual(proc.returncode, 1, "expected exit 1")
+        report = json.loads(proc.stdout.decode("utf-8"))
+        self.assertFalse(report["valid"])
+        codes = [e["code"] for e in report["package"]["errors"]]
+        codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
+        self.assertIn("schema_violation", codes)
+
+
 if __name__ == "__main__":
     unittest.main()

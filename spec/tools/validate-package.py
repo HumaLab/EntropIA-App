@@ -34,7 +34,9 @@ What is checked (every rule of the spec that a single package can show):
 * Manifest: must be valid JSON (``invalid_manifest``), ``schema_version``
   above 1 is rejected (``future_schema_version``), and the structural rules
   of ``package-v1.schema.json`` are re-implemented in plain Python below
-  (``schema_violation``). Covered schema keywords: ``type``, ``required``,
+  (``schema_violation``), including the optional ``recognized_text`` shape
+  (``text``, ``model_id``, ``model_version``, ``model_sha256``,
+  ``updated_at`` with RFC 3339 zone). Covered schema keywords: ``type``, ``required``,
   ``enum``, ``const``/``false`` (prohibitions such as ``duration_ms`` outside
   ``audio`` or ``files`` on a ``document``), ``pattern``, ``minLength`` /
   ``maxLength``, ``minimum`` / ``maximum``, ``minItems`` / ``maxItems``,
@@ -713,6 +715,31 @@ class SchemaChecker:
         elif "duration_ms" in entry:
             self._add(pointer + "/duration_ms", "duration_ms forbidden outside audio", item)
 
+    def check_recognized_text(self, rec, pointer, item):
+        if not isinstance(rec, dict):
+            self._add(pointer, "recognized_text must be an object", item)
+            return
+        for field in ("text", "model_id", "model_version", "model_sha256",
+                      "updated_at"):
+            if field not in rec:
+                self._add("%s/%s" % (pointer, field), "missing required field", item)
+        if "text" in rec and not isinstance(rec["text"], str):
+            self._add(pointer + "/text", "expected string for text", item)
+        for field in ("model_id", "model_version"):
+            if field in rec:
+                self._str(rec[field], "%s/%s" % (pointer, field), item,
+                          1, 200, None, field)
+        if "model_sha256" in rec and not (
+                isinstance(rec["model_sha256"], str)
+                and SHA_RE.fullmatch(rec["model_sha256"])):
+            self._add(pointer + "/model_sha256",
+                       "model_sha256 does not match pattern", item)
+        if "updated_at" in rec:
+            if not isinstance(rec["updated_at"], str) \
+                    or parse_rfc3339(rec["updated_at"]) is None:
+                self._add(pointer + "/updated_at",
+                           "expected RFC 3339 date-time with zone", item)
+
     def check_consent(self, consent, pointer, item):
         if not isinstance(consent, dict):
             self._add(pointer, "consent must be an object", item)
@@ -750,6 +777,9 @@ class SchemaChecker:
                 self._add("%s/%s" % (base, field), "missing required field", index)
         if "id" in item:
             self._str(item["id"], base + "/id", index, 1, 64, ID_RE, "id")
+        if "recognized_text" in item:
+            self.check_recognized_text(item["recognized_text"],
+                                        base + "/recognized_text", index)
         if "revision" in item:
             self._int(item["revision"], base + "/revision", index, minimum=1, what="revision")
         kind = item.get("type")
@@ -847,6 +877,9 @@ class SchemaChecker:
                 self._add("%s/%s" % (pointer, field), "missing required field", index)
         if "page_id" in page:
             self._str(page["page_id"], pointer + "/page_id", index, 1, 64, ID_RE, "page_id")
+        if "recognized_text" in page:
+            self.check_recognized_text(page["recognized_text"],
+                                        pointer + "/recognized_text", index)
         files = page.get("files")
         if isinstance(files, list):
             if not (1 <= len(files) <= 2):
