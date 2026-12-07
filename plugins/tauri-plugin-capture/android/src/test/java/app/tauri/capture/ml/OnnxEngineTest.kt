@@ -128,6 +128,70 @@ class OnnxEngineTest {
     assertEquals(2, OnnxEngine.intraOpThreadsFor("something-else"))
   }
 
+  // ---- T48 S4: infer-and-consume-first-output (OCR rec in-place decode) ----
+
+  @Test
+  fun `consume-first-output on a missing file never runs the consumer`() {
+    val missing = File.createTempFile("missing-model", ".onnx").also { it.delete() }
+    var ran = false
+    val out = OnnxEngine.inferWithFirstOutput(
+      modelId = "nope",
+      modelFile = missing,
+      expectedSha256 = "00".repeat(32),
+      inputs = listOf(OnnxEngine.TensorInput("x", FloatArray(3 * 224 * 224), longArrayOf(1, 3, 224, 224))),
+      outputName = "fetch_name_0"
+    ) { _, _ ->
+      ran = true
+      42
+    }
+    assertTrue(out is OnnxEngine.Outcome.Err)
+    assertTrue("consumer must not run on failure", !ran)
+  }
+
+  @Test
+  fun `consume-first-output matches infer values and contains consumer throws`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val model = File(modelsDir, "pp-lcnet-doc-ori/inference.onnx")
+    Assume.assumeTrue("missing $model", model.isFile)
+    val sha = sha256Hex(model)
+    OnnxEngine.releaseAll()
+    try {
+      val inputs = listOf(OnnxEngine.TensorInput("x", FloatArray(3 * 224 * 224), longArrayOf(1, 3, 224, 224)))
+      val ref = OnnxEngine.infer("pp-lcnet-doc-ori-probe", model, sha, inputs, listOf("fetch_name_0"))
+      assertTrue("expected Ok, got $ref", ref is OnnxEngine.Outcome.Ok)
+      val refData = (ref as OnnxEngine.Outcome.Ok).value.single().data
+      val via = OnnxEngine.inferWithFirstOutput(
+        modelId = "pp-lcnet-doc-ori-probe",
+        modelFile = model,
+        expectedSha256 = sha,
+        inputs = inputs,
+        outputName = "fetch_name_0"
+      ) { buf, shape ->
+        assertEquals(listOf(1L, 4L), shape.toList())
+        // Absolute reads only: the buffer position/limit are the
+        // tensor's business, and the tensor closes after we return.
+        FloatArray(4) { buf.get(it) }
+      }
+      assertTrue("expected Ok, got $via", via is OnnxEngine.Outcome.Ok)
+      assertTrue(refData.contentEquals((via as OnnxEngine.Outcome.Ok).value))
+      // A throwing consumer is a typed failure, never a throw, and
+      // the session stays cached (the failure is ours, not ORT's).
+      val boom = OnnxEngine.inferWithFirstOutput<Unit>(
+        modelId = "pp-lcnet-doc-ori-probe",
+        modelFile = model,
+        expectedSha256 = sha,
+        inputs = inputs,
+        outputName = "fetch_name_0"
+      ) { _, _ -> throw RuntimeException("boom") }
+      assertTrue("expected Err, got $boom", boom is OnnxEngine.Outcome.Err)
+      assertEquals(1, OnnxEngine.cachedCount())
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+    assertEquals(0, OnnxEngine.cachedCount())
+  }
+
   // ---- R3-002: a swapped or deleted file never reuses the stale session ----
 
   private fun docQuadInputs(): List<OnnxEngine.TensorInput> = listOf(

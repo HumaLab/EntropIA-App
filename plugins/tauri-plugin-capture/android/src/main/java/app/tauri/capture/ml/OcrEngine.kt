@@ -1,6 +1,7 @@
 package app.tauri.capture.ml
 
 import java.io.File
+import java.nio.FloatBuffer
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -142,8 +143,15 @@ class OcrEngine(
         }
         val stacked = stackRecBatch(rows, batch.width)
         val tRec = System.nanoTime()
-        val recOut = when (
-          val out = OnnxEngine.infer(
+        // T48 S4/S8: the batched rec output [N,T,18710] stays in the
+        // ORT native buffer: the CTC argmax/blank-collapse runs in
+        // place over it (see [decodeRecRows]) instead of copying it
+        // into a Java FloatArray, which threw OutOfMemoryError on the
+        // S22 (L102: 61-76 MB copies, heap growth capped at 256 MB).
+        // Only this rec path uses the in-place consumer; every other
+        // model keeps OnnxEngine.infer unchanged.
+        val decoded = when (
+          val out = OnnxEngine.inferWithFirstOutput(
             modelId = recEngineId(modelId),
             modelFile = recFile,
             expectedSha256 = recSha256,
@@ -153,25 +161,15 @@ class OcrEngine(
                 longArrayOf(n.toLong(), 3L, REC_H.toLong(), batch.width.toLong())
               )
             ),
-            outputNames = listOf(REC_OUTPUT_NAME)
-          )
+            outputName = REC_OUTPUT_NAME
+          ) { buf, shape -> decodeRecRows(buf, shape, n, vocab, batch.order) }
         ) {
           is OnnxEngine.Outcome.Err -> return null
-          is OnnxEngine.Outcome.Ok -> out.value.firstOrNull() ?: return null
+          is OnnxEngine.Outcome.Ok -> out.value ?: return null
         }
         recMs += (System.nanoTime() - tRec) / 1_000_000
-        val nCls = vocab.size + 1
-        if (recOut.shape.size != 3 || recOut.shape[0] != n.toLong() ||
-          recOut.shape[2].toInt() != nCls
-        ) {
-          return null
-        }
-        val steps = recOut.data.size / (n * nCls)
-        if (steps < 1 || recOut.data.size != n * steps * nCls) return null
-        batch.order.forEachIndexed { pos, idx ->
+        decoded.forEach { (idx, text) ->
           val (q, _) = jobs[idx]
-          val row = recOut.data.copyOfRange(pos * steps * nCls, (pos + 1) * steps * nCls)
-          val (text, _) = ctcDecode(row, vocab)
           byJob[idx] = Line(
             text.trim(),
             q.score,
@@ -304,7 +302,10 @@ class OcrEngine(
      * worst case (two full-[REC_MAX_W] lines), ~36MB on the widest
      * parity batch, instead of ~293MB for an unbounded batch of 8
      * full-width lines. Batches of 8 lines up to 1024 wide — most lines
-     * on the parity pages (median <= 792) — stay whole.
+     * on the parity pages (median <= 792) — stay whole. T48 S4: the
+     * output now stays in the ORT native buffer (decoded in place,
+     * never copied to the Java heap), so this bound sizes native
+     * memory only.
      */
     const val REC_BATCH_PIXEL_BUDGET = 8192
 
@@ -911,6 +912,87 @@ class OcrEngine(
         }
       }
       return Pair(out, paddedW)
+    }
+
+    /**
+     * T48 S4: greedy CTC decode of one row read in place from the ORT
+     * output buffer (absolute reads from [base], no copy). Same
+     * argmax/blank-collapse/trailing-space rule as [ctcDecode]:
+     * blank is class 0, the trailing class (index `vocab.size`) is a
+     * regular token decoded as a space, repeats collapse, and a
+     * repeated char after a space IS emitted. Never throws (bad
+     * bounds yield an empty decode).
+     */
+    fun ctcDecodeInPlace(
+      buffer: FloatBuffer,
+      base: Int,
+      steps: Int,
+      vocab: List<String>
+    ): Pair<String, Int> {
+      return try {
+        val nCls = vocab.size + 1
+        if (vocab.isEmpty() || steps < 1 || base < 0) return Pair("", 0)
+        if (base.toLong() + steps.toLong() * nCls > buffer.capacity().toLong()) return Pair("", 0)
+        val sb = StringBuilder()
+        var spaces = 0
+        var prev = -1
+        for (t in 0 until steps) {
+          val rowBase = base + t * nCls
+          var am = 0
+          var best = buffer.get(rowBase)
+          for (c in 1 until nCls) {
+            val v = buffer.get(rowBase + c)
+            if (v > best) {
+              best = v
+              am = c
+            }
+          }
+          if (am == nCls - 1) {
+            am = -2
+            spaces++
+          }
+          val tok = if (am == -2) " " else if (am == 0) "" else vocab[am]
+          if (tok != "" && am != prev) sb.append(tok)
+          prev = am
+        }
+        Pair(sb.toString(), spaces)
+      } catch (_: Throwable) {
+        Pair("", 0)
+      }
+    }
+
+    /**
+     * T48 S4: decodes one rec batch in place from the ORT output
+     * tensor (see [OnnxEngine.inferWithFirstOutput]): validates the
+     * `[n,steps,nCls]` shape against the batch ([n] rows,
+     * `nCls = vocab.size + 1`) and the buffer capacity, then runs
+     * [ctcDecodeInPlace] per batch position. Returns the
+     * reading-order index with its text per row, or null on any shape
+     * mismatch (the caller treats it as a failed recognition, like a
+     * bad tensor shape before). Never throws.
+     */
+    fun decodeRecRows(
+      buffer: FloatBuffer,
+      shape: LongArray,
+      n: Int,
+      vocab: List<String>,
+      order: List<Int>
+    ): List<Pair<Int, String>>? {
+      return try {
+        val nCls = vocab.size + 1
+        if (vocab.isEmpty() || n < 1 || order.size != n) return null
+        if (shape.size != 3 || shape[0] != n.toLong() || shape[2].toInt() != nCls) return null
+        val stepsL = shape[1]
+        if (stepsL < 1L || stepsL > Int.MAX_VALUE) return null
+        val steps = stepsL.toInt()
+        if (n.toLong() * stepsL * nCls > buffer.capacity().toLong()) return null
+        order.mapIndexed { row, idx ->
+          val (text, _) = ctcDecodeInPlace(buffer, row * steps * nCls, steps, vocab)
+          Pair(idx, text)
+        }
+      } catch (_: Throwable) {
+        null
+      }
     }
 
     /**

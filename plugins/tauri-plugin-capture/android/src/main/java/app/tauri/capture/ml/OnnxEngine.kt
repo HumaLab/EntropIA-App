@@ -148,58 +148,65 @@ object OnnxEngine {
       return Outcome.Err(Failure.InvalidInput("cannot access model file: ${t.message}"))
     }
     lock.withLock {
-      try {
-        // R3-002: drop every cached session whose backing file is gone
-        // (an update swap deleted the legacy dir). They can never serve
-        // again, and this also covers the unreadable-file return below,
-        // which must not leak a stale entry.
-        sessions.entries.filter { !File(it.key.path).isFile }.forEach { (k, s) ->
-          closeQuietly(s)
-          sessions.remove(k)
-        }
-        if (!modelFile.isFile || !modelFile.canRead()) {
-          return Outcome.Err(Failure.InvalidInput("model file is not readable: $modelFile"))
-        }
-        val key = CacheKey(
-          modelId, canonical, expectedSha256.trim().lowercase(),
-          modelFile.length(), modelFile.lastModified()
-        )
-        var session = sessions[key]
-        // R3-002: the weights may have been swapped since the session
-        // was cached: reuse it only while the backing file is still
-        // there with the size and mtime the key records. Anything else
-        // drops the entry so the load below re-hashes and re-opens.
-        if (session != null) {
-          val backing = File(canonical)
-          if (!backing.isFile || backing.length() != key.length || backing.lastModified() != key.lastModified) {
-            closeQuietly(session)
-            sessions.remove(key)
-            session = null
-          }
-        }
-        if (session == null) {
-          // Hash once per load, not per inference: a cached session was
-          // verified when it was opened and the file has not changed since.
-          val actualSha = sha256Hex(modelFile)
-            ?: return Outcome.Err(Failure.InvalidInput("cannot hash model file: $canonical"))
-          if (!actualSha.equals(key.sha256, ignoreCase = true)) {
-            return Outcome.Err(
-              Failure.Integrity("sha256 mismatch for $modelId: expected ${key.sha256}, got $actualSha")
-            )
-          }
-          // Same id, different file/sha: the weights changed, drop it.
-          sessions.entries.filter { it.key.modelId == modelId }.forEach { (k, s) ->
-            closeQuietly(s)
-            sessions.remove(k)
-          }
-          session = openSession(canonical, modelId)
-            ?: return Outcome.Err(Failure.Load("could not create session for $modelId"))
-          sessions[key] = session
-        }
-        return runSession(session, key, inputs, outputNames)
-      } catch (t: Throwable) {
-        return Outcome.Err(Failure.Inference("inference failed for $modelId: ${t.message}", t.javaClass.name))
+      val live = when (val s = loadSessionLocked(modelId, modelFile, expectedSha256, canonical)) {
+        is Outcome.Err -> return s
+        is Outcome.Ok -> s.value
       }
+      return runSession(live.session, live.key, inputs, outputNames)
+    }
+  }
+
+  /**
+   * T48 S4/S8: run one inference and consume the first output in
+   * place. The [consume] callback runs while the output tensor is
+   * still alive (inside the ORT result scope) and receives the
+   * tensor's native float buffer plus its shape; the result — and
+   * the tensor — is closed right after [consume] returns, so the
+   * output is never copied into a Java `FloatArray`. Reads inside
+   * [consume] must be absolute (`buffer.get(i)`): position/limit are
+   * the tensor's business.
+   *
+   * Narrow API for the OCR rec path (T48 L102: the batched rec output
+   * `[N,T,18710]` copied to a `FloatArray` threw `OutOfMemoryError`
+   * on the S22, whose Java heap growth is capped at 256 MB): the
+   * greedy CTC argmax/blank-collapse runs straight over the native
+   * buffer, so the ~61-76 MB Java copy — plus the equally large
+   * nested arrays `OnnxTensor.value` builds and the per-row slices —
+   * never hits the Java heap. Every other model keeps [infer]
+   * unchanged. Like [infer]: lazily loads and caches the session,
+   * fully serialized on the engine lock, and never throws — a
+   * throwing [consume] surfaces as `Failure.Inference` (the session
+   * stays cached: the failure is the consumer's, not ORT's).
+   */
+  fun <T> inferWithFirstOutput(
+    modelId: String,
+    modelFile: File,
+    expectedSha256: String,
+    inputs: List<TensorInput>,
+    outputName: String,
+    consume: (buffer: FloatBuffer, shape: LongArray) -> T
+  ): Outcome<T> {
+    if (!isRuntimeAvailable()) {
+      return Outcome.Err(Failure.Unavailable("onnxruntime is not packaged (entropia.neural=false?)"))
+    }
+    if (inputs.isEmpty() || outputName.isBlank()) {
+      return Outcome.Err(Failure.InvalidInput("inputs/outputName must not be empty"))
+    }
+    if (modelId.isBlank()) {
+      return Outcome.Err(Failure.InvalidInput("modelId must not be blank"))
+    }
+    val canonical: String
+    try {
+      canonical = modelFile.canonicalPath
+    } catch (t: Throwable) {
+      return Outcome.Err(Failure.InvalidInput("cannot access model file: ${t.message}"))
+    }
+    lock.withLock {
+      val live = when (val s = loadSessionLocked(modelId, modelFile, expectedSha256, canonical)) {
+        is Outcome.Err -> return s
+        is Outcome.Ok -> s.value
+      }
+      return runSessionFirstOutput(live.session, live.key, inputs, outputName, consume)
     }
   }
 
@@ -244,6 +251,74 @@ object OnnxEngine {
   }
 
   // ---- internals (only reached when ORT is present) ----
+
+  private data class LiveSession(val session: ai.onnxruntime.OrtSession, val key: CacheKey)
+
+  /**
+   * T48 S4: shared lazy session load for [infer] and
+   * [inferWithFirstOutput]. The caller holds [lock]. Drops stale
+   * entries (R3-002), verifies the sha256 on first load, and caches
+   * by the full key. Never throws.
+   */
+  private fun loadSessionLocked(
+    modelId: String,
+    modelFile: File,
+    expectedSha256: String,
+    canonical: String
+  ): Outcome<LiveSession> {
+    return try {
+      // R3-002: drop every cached session whose backing file is gone
+      // (an update swap deleted the legacy dir). They can never serve
+      // again, and this also covers the unreadable-file return below,
+      // which must not leak a stale entry.
+      sessions.entries.filter { !File(it.key.path).isFile }.forEach { (k, s) ->
+        closeQuietly(s)
+        sessions.remove(k)
+      }
+      if (!modelFile.isFile || !modelFile.canRead()) {
+        return Outcome.Err(Failure.InvalidInput("model file is not readable: $modelFile"))
+      }
+      val key = CacheKey(
+        modelId, canonical, expectedSha256.trim().lowercase(),
+        modelFile.length(), modelFile.lastModified()
+      )
+      var session = sessions[key]
+      // R3-002: the weights may have been swapped since the session
+      // was cached: reuse it only while the backing file is still
+      // there with the size and mtime the key records. Anything else
+      // drops the entry so the load below re-hashes and re-opens.
+      if (session != null) {
+        val backing = File(canonical)
+        if (!backing.isFile || backing.length() != key.length || backing.lastModified() != key.lastModified) {
+          closeQuietly(session)
+          sessions.remove(key)
+          session = null
+        }
+      }
+      if (session == null) {
+        // Hash once per load, not per inference: a cached session was
+        // verified when it was opened and the file has not changed since.
+        val actualSha = sha256Hex(modelFile)
+          ?: return Outcome.Err(Failure.InvalidInput("cannot hash model file: $canonical"))
+        if (!actualSha.equals(key.sha256, ignoreCase = true)) {
+          return Outcome.Err(
+            Failure.Integrity("sha256 mismatch for $modelId: expected ${key.sha256}, got $actualSha")
+          )
+        }
+        // Same id, different file/sha: the weights changed, drop it.
+        sessions.entries.filter { it.key.modelId == modelId }.forEach { (k, s) ->
+          closeQuietly(s)
+          sessions.remove(k)
+        }
+        session = openSession(canonical, modelId)
+          ?: return Outcome.Err(Failure.Load("could not create session for $modelId"))
+        sessions[key] = session
+      }
+      Outcome.Ok(LiveSession(session, key))
+    } catch (t: Throwable) {
+      Outcome.Err(Failure.Inference("inference failed for $modelId: ${t.message}", t.javaClass.name))
+    }
+  }
 
   private fun environment(): ai.onnxruntime.OrtEnvironment {
     var e = env
@@ -340,6 +415,88 @@ object OnnxEngine {
           TensorOutput(flat, shapeOf(value))
         }
         return Outcome.Ok(out)
+      }
+    } catch (t: Throwable) {
+      // A failed session may be poisoned: drop it so the next call reloads.
+      try {
+        closeQuietly(session)
+        sessions.remove(key)
+      } catch (_: Throwable) {
+      }
+      if (t is ai.onnxruntime.OrtException) {
+        return Outcome.Err(Failure.Inference("inference failed for ${key.modelId}: ${t.message}", "OrtException"))
+      }
+      return Outcome.Err(Failure.Inference("inference failed for ${key.modelId}: ${t.message}", t.javaClass.name))
+    } finally {
+      tensors.forEach { closeQuietly(it) }
+    }
+  }
+
+  /**
+   * T48 S4: runSession twin for [inferWithFirstOutput]: the output
+   * tensor is never materialized (`tensor.value` would build nested
+   * Java arrays of the whole `[N,T,18710]` rec batch). The [consume]
+   * callback reads the native float buffer in place while the result
+   * scope keeps the tensor alive; everything closes on the way out.
+   * A throwing [consume] is the consumer's failure, not a poisoned
+   * session, so it returns without dropping the cached session.
+   * Never throws.
+   */
+  private fun <T> runSessionFirstOutput(
+    session: ai.onnxruntime.OrtSession,
+    key: CacheKey,
+    inputs: List<TensorInput>,
+    outputName: String,
+    consume: (buffer: FloatBuffer, shape: LongArray) -> T
+  ): Outcome<T> {
+    val tensors = mutableListOf<ai.onnxruntime.OnnxTensor>()
+    try {
+      val env = environment()
+      val feed = LinkedHashMap<String, ai.onnxruntime.OnnxTensor>()
+      for (input in inputs) {
+        val expected = input.shape.fold(1L) { acc, d -> acc * d }
+        if (expected != input.data.size.toLong()) {
+          return Outcome.Err(
+            Failure.InvalidInput(
+              "tensor ${input.name}: shape ${input.shape.toList()} needs $expected floats, got ${input.data.size}"
+            )
+          )
+        }
+        val tensor = ai.onnxruntime.OnnxTensor.createTensor(
+          env, FloatBuffer.wrap(input.data), input.shape
+        )
+        tensors.add(tensor)
+        feed[input.name] = tensor
+      }
+      session.run(feed).use { result ->
+        val node = try {
+          result.get(outputName).orElse(null)
+        } catch (t: Throwable) {
+          return Outcome.Err(Failure.Inference("missing output $outputName for ${key.modelId}: ${t.message}"))
+        } ?: return Outcome.Err(Failure.Inference("missing output $outputName for ${key.modelId}"))
+        val tensor = node as? ai.onnxruntime.OnnxTensor
+          ?: return Outcome.Err(Failure.Inference("output $outputName for ${key.modelId} is not a tensor"))
+        val shape = try {
+          tensor.info.shape
+        } catch (t: Throwable) {
+          return Outcome.Err(Failure.Inference("cannot read shape of $outputName for ${key.modelId}: ${t.message}"))
+        }
+        val buffer = try {
+          tensor.floatBuffer
+        } catch (t: Throwable) {
+          return Outcome.Err(Failure.Inference("cannot read output $outputName for ${key.modelId}: ${t.message}"))
+        }
+        val produced = try {
+          consume(buffer, shape)
+        } catch (t: Throwable) {
+          return Outcome.Err(
+            Failure.Inference(
+              "output consumer failed for ${key.modelId}: ${t.message}",
+              t.javaClass.name
+            )
+          )
+        }
+        return Outcome.Ok(produced)
       }
     } catch (t: Throwable) {
       // A failed session may be poisoned: drop it so the next call reloads.

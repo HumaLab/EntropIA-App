@@ -83,6 +83,82 @@ class OcrEngineTest {
     assertEquals(0, spaces)
   }
 
+  // ---- T48 S4: in-place CTC decode over the ORT output buffer ----
+
+  /** One-hot-ish synthetic logits: [rows] class indexes -> [n][steps][nCls] floats. */
+  private fun batchedLogits(rows: List<List<Int>>, nCls: Int, hi: Float = 10.0f): java.nio.FloatBuffer {
+    val steps = rows.first().size
+    val flat = FloatArray(rows.size * steps * nCls)
+    rows.forEachIndexed { r, row ->
+      row.forEachIndexed { t, cls ->
+        flat[(r * steps + t) * nCls + cls] = hi
+      }
+    }
+    return java.nio.FloatBuffer.wrap(flat)
+  }
+
+  @Test
+  fun `in-place ctc matches the floatarray decoder on synthetic batched logits`() {
+    // vocab ["", "a", "b"]: class 3 (index vocab.size) is the space.
+    val vocab = listOf("", "a", "b")
+    val nCls = vocab.size + 1
+    // Multiple rows: blanks, repeats, blank-reset repeats, spaces,
+    // space-separated repeats, back-to-back spaces.
+    val rows = listOf(
+      listOf(0, 1, 1, 0, 1, 3, 2), // "aa b"
+      listOf(1, 3, 1, 0, 2, 2, 0), // "a ab"
+      listOf(0, 0, 3, 3, 1, 0, 2) // " ab" (second space collapses)
+    )
+    val buf = batchedLogits(rows, nCls)
+    val steps = rows.first().size
+    rows.forEachIndexed { r, _ ->
+      val base = r * steps * nCls
+      val slice = FloatArray(steps * nCls) { buf.get(base + it) }
+      val (wantText, wantSpaces) = OcrEngine.ctcDecode(slice, vocab)
+      val (gotText, gotSpaces) = OcrEngine.ctcDecodeInPlace(buf, base, steps, vocab)
+      assertEquals("row $r text", wantText, gotText)
+      assertEquals("row $r spaces", wantSpaces, gotSpaces)
+    }
+    assertEquals("aa b", OcrEngine.ctcDecodeInPlace(buf, 0, steps, vocab).first)
+    assertEquals("a ab", OcrEngine.ctcDecodeInPlace(buf, steps * nCls, steps, vocab).first)
+    assertEquals(" ab", OcrEngine.ctcDecodeInPlace(buf, 2 * steps * nCls, steps, vocab).first)
+    // Both trailing-class steps count as spaces, like the reference decoder.
+    assertEquals(2, OcrEngine.ctcDecodeInPlace(buf, 2 * steps * nCls, steps, vocab).second)
+  }
+
+  @Test
+  fun `in-place ctc never throws on bad bounds`() {
+    val vocab = listOf("", "a")
+    val buf = java.nio.FloatBuffer.wrap(FloatArray(2 * 3) { 10.0f })
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 0, 2, vocab))
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, -1, 2, vocab))
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 0, 0, vocab))
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 0, 3, vocab)) // past capacity
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 4, 1, vocab)) // past capacity
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 0, 2, emptyList()))
+  }
+
+  @Test
+  fun `decode rec rows validates shape and keeps batch order`() {
+    val vocab = listOf("", "a", "b")
+    val nCls = vocab.size + 1
+    // The stacked batch input follows the batch order (stackRecBatch
+    // over batch.order), so buffer row r holds jobs[order[r]]: with
+    // order [1, 0], buffer row 0 is job 1 ("b") and row 1 is job 0 ("a").
+    val buf = batchedLogits(listOf(listOf(0, 2, 2), listOf(0, 1, 0)), nCls)
+    // Batch order [1, 0]: batch position 0 holds job 1 ("b"),
+    // batch position 1 holds job 0 ("a").
+    val rows = OcrEngine.decodeRecRows(buf, longArrayOf(2, 3, nCls.toLong()), 2, vocab, listOf(1, 0))
+    assertNotNull(rows)
+    rows!!
+    assertEquals(listOf(Pair(1, "b"), Pair(0, "a")), rows)
+    // Wrong steps / batch size / class count: null, never a throw.
+    assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 4, nCls.toLong()), 2, vocab, listOf(0, 1)))
+    assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(3, 3, nCls.toLong()), 2, vocab, listOf(0, 1)))
+    assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 3, 5L), 2, vocab, listOf(0, 1)))
+    assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 3), 2, vocab, listOf(0, 1)))
+  }
+
   // ---- reading order ----
 
   @Test
@@ -759,6 +835,146 @@ class OcrEngineTest {
           kotlin.math.abs(cerBatch - cerBench) <= 0.06
         )
       }
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+  }
+
+  /**
+   * T48 S4/S8 (gated): heap + CER + timing probe for the rec batch
+   * output on the 3 XFUND parity pages (`recBatchSize = 8`, the S22
+   * OOM configuration of L102). Samples peak Java-heap use around
+   * `recognize` on a sampler thread, prints baseline/peak/delta with
+   * per-page CER vs the Python bench and desktop timing, and asserts
+   * the existing bench parity (gap <= 0.06) so the numbers compare
+   * the same correct output before and after the in-place decode.
+   * The heap figures are printed context, not asserted bounds:
+   * peak-heap sampling is GC-timing noise (successive runs vary by
+   * hundreds of MB either way), so the decisive evidence is the
+   * S22-sized `-Xmx256m` before/after comparison (scratch JUnit run
+   * outside Gradle, reported with T48) plus the allocation
+   * accounting in the T48 report. Needs `ENTROPIA_ML_MODELS`.
+   */
+   @Test
+   fun `rec batch heap probe on xfund pages`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse character_dict", vocab)
+    vocab!!
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val predLines = try {
+      File("/tmp/entropia-ml/ocr/pred_A_noori.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    val gtLines = try {
+      File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
+    } catch (_: Exception) {
+      null
+    }
+    Assume.assumeTrue("needs pred_A_noori.jsonl", !predLines.isNullOrEmpty())
+    Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
+    val benchById = predLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      id to text
+    }.toMap()
+    val gtById = gtLines!!.mapNotNull { line ->
+      val id = readJsonText(line, "id") ?: return@mapNotNull null
+      val image = readJsonText(line, "image") ?: return@mapNotNull null
+      val text = readJsonText(line, "text") ?: return@mapNotNull null
+      Triple(id, image, text)
+    }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
+    Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
+    val engine = OcrEngine(
+      detFile = det,
+      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      recFile = rec,
+      recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      vocab = vocab,
+      modelId = "ocr",
+      modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = "probe"
+    )
+    OnnxEngine.releaseAll()
+    // Warm the sessions once so the probe measures steady-state
+    // inference heaps, not the one-off session build.
+    try {
+      val rt = Runtime.getRuntime()
+      var worst = 0.0
+      for ((id, image, _) in gtById) {
+        val pngName = image.substringBeforeLast('.') + ".png"
+        val img = File(pagesDir, pngName)
+        Assume.assumeTrue("missing page $pngName", img.isFile)
+        val decoded = Png.readArgb(img)
+        assertNotNull("cannot decode $pngName", decoded)
+        decoded!!
+        val warm = engine.recognize(decoded.first, decoded.second, decoded.third)
+        assertNotNull("warm recognize failed for $id", warm)
+      }
+      System.gc()
+      Thread.sleep(300)
+      val baseline = rt.totalMemory() - rt.freeMemory()
+      val peak = java.util.concurrent.atomic.AtomicLong(baseline)
+      val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+      val sampler = Thread {
+        while (!stop.get()) {
+          val used = rt.totalMemory() - rt.freeMemory()
+          peak.accumulateAndGet(used) { a, b -> maxOf(a, b) }
+          try {
+            Thread.sleep(5)
+          } catch (_: InterruptedException) {
+            break
+          }
+        }
+      }
+      sampler.isDaemon = true
+      sampler.start()
+      try {
+        for ((id, image, gt) in gtById) {
+          val pngName = image.substringBeforeLast('.') + ".png"
+          val decoded = Png.readArgb(File(pagesDir, pngName))
+          assertNotNull("cannot decode $pngName", decoded)
+          decoded!!
+          val t0 = System.nanoTime()
+          val got = engine.recognize(decoded.first, decoded.second, decoded.third)
+          val totalMs = (System.nanoTime() - t0) / 1e6
+          assertNotNull("recognize failed for $id", got)
+          got!!
+          val bench = benchById[id] ?: throw AssertionError("no bench prediction for $id")
+          val cerKt = cer(normText(got.text), normText(gt))
+          val cerPy = cer(normText(bench), normText(gt))
+          val gap = kotlin.math.abs(cerKt - cerPy)
+          worst = maxOf(worst, gap)
+          println(
+            "Ocr heapProbe $id lines=${got.lines.size} " +
+              "cerKt=${"%.3f".format(cerKt)} cerPy=${"%.3f".format(cerPy)} " +
+              "gap=${"%.3f".format(gap)} total=${"%.0f".format(totalMs)}ms " +
+              "det=${got.detMs}ms rec=${got.recMs}ms"
+          )
+          assertTrue("CER gap too large on $id: $gap", gap <= 0.06)
+        }
+      } finally {
+        stop.set(true)
+        sampler.join(5000)
+      }
+      System.gc()
+      Thread.sleep(200)
+      val settled = rt.totalMemory() - rt.freeMemory()
+      val peakUsed = peak.get()
+      println(
+        "Ocr heapProbe baseline=${"%.1f".format(baseline / 1048576.0)}MB " +
+          "peak=${"%.1f".format(peakUsed / 1048576.0)}MB " +
+          "delta=${"%.1f".format((peakUsed - baseline) / 1048576.0)}MB " +
+          "settled=${"%.1f".format(settled / 1048576.0)}MB worstGap=$worst"
+      )
     } finally {
       OnnxEngine.releaseAll()
     }
