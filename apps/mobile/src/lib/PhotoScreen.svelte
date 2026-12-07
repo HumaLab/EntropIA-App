@@ -103,6 +103,9 @@
   let armedRecorrect = $state(false);
   /** T42 S7: open «Reconocer texto» panel (targetId = item id). */
   let ocrOpen = $state(false);
+  /** One-tap run: true only while the panel was opened by the user's
+   * menu tap (D2: opening it any other way never auto-starts). */
+  let ocrAutoRun = $state(false);
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
   let siblingPhotoIds = $state<string[]>([]);
   /**
@@ -611,7 +614,13 @@
             type="button"
             class="btn btn-ghost"
             onclick={() => {
-              ocrOpen = !ocrOpen;
+              if (ocrOpen) {
+                ocrOpen = false;
+                ocrAutoRun = false;
+              } else {
+                ocrOpen = true;
+                ocrAutoRun = true;
+              }
             }}
             disabled={busy}
             aria-expanded={ocrOpen}
@@ -644,7 +653,15 @@
     {#if ocrOpen}
       {@const ocrSrc = resolveOcrSourcePath(item.files)}
       {#if ocrSrc}
-        <OcrPanel targetId={item.id} srcPath={ocrSrc} onClose={() => (ocrOpen = false)} />
+        <OcrPanel
+          targetId={item.id}
+          srcPath={ocrSrc}
+          autoRun={ocrAutoRun}
+          onClose={() => {
+            ocrOpen = false;
+            ocrAutoRun = false;
+          }}
+        />
       {/if}
     {/if}
   {/if}

@@ -14,6 +14,7 @@
   import { getOcrText, setOcrText, type OcrText } from "./store";
   import { listModels, type ModelInfo } from "./models";
   import { isOcrInstalled } from "./models-download";
+  import { shouldAutoRunOnOpen } from "./ocr";
 
   interface Props {
     /** Page id (documents) or item id (photos): the OCR store key. */
@@ -35,6 +36,11 @@
     ) => Promise<void>;
     /** Injectable for tests; defaults to the native `listModels`. */
     modelsFn?: () => Promise<ModelInfo[]>;
+    /** One-tap run: true only when the user's menu tap opened the panel
+     * (D2: never automatic at capture). The panel auto-starts
+     * recognition at most once per mount, and only when
+     * `shouldAutoRunOnOpen` agrees (installed, no saved text). */
+    autoRun?: boolean;
   }
 
   let {
@@ -45,6 +51,7 @@
     getFn = getOcrText,
     setFn = setOcrText,
     modelsFn = listModels,
+    autoRun = false,
   }: Props = $props();
   const s = currentStrings();
 
@@ -55,6 +62,8 @@
   let error = $state<string | null>(null);
   let copied = $state(false);
   let textEl: HTMLTextAreaElement | null = $state(null);
+  /** One-tap guard: the menu-tap run fires at most once per mount. */
+  let autoRan = false;
 
   // Saved text (if any) shows on open without re-running; a missing
   // model only gates the recognize action, never the saved text.
@@ -74,6 +83,17 @@
         installed = false;
       } finally {
         loading = false;
+      }
+      // One-tap run: the menu tap that opened the panel starts
+      // recognition when the model is installed and nothing was saved
+      // yet; saved text just shows (no re-run, D2/D3) and a missing
+      // model shows the Modelos hint. Any other opener leaves
+      // `autoRun` false and the panel behaves as before.
+      if (!autoRan) {
+        autoRan = true;
+        if (autoRun && shouldAutoRunOnOpen({ installed, hasSavedText: text != null, busy })) {
+          await runRecognize();
+        }
       }
     })();
   });

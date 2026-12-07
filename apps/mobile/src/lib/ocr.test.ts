@@ -18,7 +18,7 @@ import { recognizeText } from "./capture";
 import { clearOcrText, getOcrText, setOcrText } from "./store";
 import { modelTaskLabel, OCR_MODEL_ID } from "./models";
 import { isOcrInstalled } from "./models-download";
-import { resolveOcrSourcePath } from "./ocr";
+import { resolveOcrSourcePath, shouldAutoRunOnOpen } from "./ocr";
 import { en, es } from "./i18n";
 import type { ModelInfo } from "./models";
 
@@ -170,6 +170,35 @@ describe("modelTaskLabel (T42 S7 generic task names, no per-model special case)"
   it("falls back to the raw task for unknown ids", () => {
     expect(modelTaskLabel("future-task", "es")).toBe("future-task");
     expect(modelTaskLabel("future-task", "en")).toBe("future-task");
+  });
+});
+
+describe("shouldAutoRunOnOpen (one-tap OCR: the menu tap starts the run)", () => {
+  it("runs when the model is installed and no text was saved yet", () => {
+    expect(
+      shouldAutoRunOnOpen({ installed: true, hasSavedText: false, busy: false }),
+    ).toBe(true);
+  });
+
+  it("never runs without the model: the panel shows the Modelos hint instead", () => {
+    expect(
+      shouldAutoRunOnOpen({ installed: false, hasSavedText: false, busy: false }),
+    ).toBe(false);
+  });
+
+  it("never re-runs over saved text (D2/D3 unchanged)", () => {
+    expect(
+      shouldAutoRunOnOpen({ installed: true, hasSavedText: true, busy: false }),
+    ).toBe(false);
+    expect(
+      shouldAutoRunOnOpen({ installed: false, hasSavedText: true, busy: false }),
+    ).toBe(false);
+  });
+
+  it("never runs while busy", () => {
+    expect(
+      shouldAutoRunOnOpen({ installed: true, hasSavedText: false, busy: true }),
+    ).toBe(false);
   });
 });
 

@@ -123,6 +123,9 @@
   let openMenuPageId = $state<string | null>(null);
   /** T42 S7: one open «Reconocer texto» panel at a time. */
   let ocrOpenPageId = $state<string | null>(null);
+  /** One-tap run: true only while the panel was opened by the user's
+   * menu tap (D2: opening it any other way never auto-starts). */
+  let ocrAutoRun = $state(false);
   let viewer = $state<{ src: string | null; alt: string; pageId: string } | null>(
     null,
   );
@@ -386,7 +389,10 @@
       if (editingPageId === pageId) editingPageId = null;
       armedDeletePageId = null;
       armedRecorrectPageId = null;
-      if (ocrOpenPageId === pageId) ocrOpenPageId = null;
+      if (ocrOpenPageId === pageId) {
+        ocrOpenPageId = null;
+        ocrAutoRun = false;
+      }
       if (openMenuPageId === pageId) openMenuPageId = null;
       // Drop its cached edit params so a reopened editor for another
       // page never reads the gone page's stored state.
@@ -639,7 +645,13 @@
                 type="button"
                 class="btn btn-ghost"
                 onclick={() => {
-                  ocrOpenPageId = ocrOpenPageId === page.pageId ? null : page.pageId;
+                  if (ocrOpenPageId === page.pageId) {
+                    ocrOpenPageId = null;
+                    ocrAutoRun = false;
+                  } else {
+                    ocrOpenPageId = page.pageId;
+                    ocrAutoRun = true;
+                  }
                 }}
                 disabled={busy}
                 aria-expanded={ocrOpenPageId === page.pageId}
@@ -707,7 +719,11 @@
             <OcrPanel
               targetId={page.pageId}
               srcPath={ocrSrc}
-              onClose={() => (ocrOpenPageId = null)}
+              autoRun={ocrAutoRun}
+              onClose={() => {
+                ocrOpenPageId = null;
+                ocrAutoRun = false;
+              }}
             />
           {/if}
         {/if}

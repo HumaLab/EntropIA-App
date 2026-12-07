@@ -27,4 +27,22 @@ export function resolveOcrSourcePath(files: readonly OcrSourceFile[]): string | 
   );
 }
 
+/** Decision input for the one-tap run: everything the panel learns on
+ * open (D2: never automatic at capture, only the user's menu tap sets
+ * `autoRun` on the panel). */
+export interface AutoRunOnOpen {
+  installed: boolean;
+  hasSavedText: boolean;
+  busy: boolean;
+}
+
+/**
+ * True only when the menu tap itself should start recognition: the OCR
+ * model is installed AND the target has no saved text (saved text just
+ * shows, never re-runs; a missing model shows the Modelos hint).
+ */
+export function shouldAutoRunOnOpen(state: AutoRunOnOpen): boolean {
+  return state.installed && !state.hasSavedText && !state.busy;
+}
+
 
