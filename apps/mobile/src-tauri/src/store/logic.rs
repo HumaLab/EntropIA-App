@@ -1215,12 +1215,13 @@ impl Store {
         Ok(())
     }
 
-    // -- OCR text (T41 S6) --------------------------------------------
+    // -- OCR text (T41 S6, export T45 S6) -------------------------------
     // Phone-local recognized text for one page (documents) or one photo
     // item: the text plus the model that produced it, so the UI can show
-    // the text with its model and re-recognize on demand. Like edit_state:
-    // never enters the export manifest, so storing or clearing it never
-    // bumps the item revision, and the row dies with its page/item/batch.
+    // the text with its model and re-recognize on demand. T45 S6 exports
+    // it as optional `recognized_text` (package) and .txt siblings (PC),
+    // so storing or clearing it still never bumps the item revision, and
+    // the row dies with its page/item/batch.
     // Boundary validation mirrors the existing commands: an empty
     // target or model field is rejected. The text itself has no length
     // cap (a page holds arbitrary content — the edit_json precedent has

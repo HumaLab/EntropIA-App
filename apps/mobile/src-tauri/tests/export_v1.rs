@@ -438,3 +438,44 @@ fn export_zip_name_is_sanitized() {
     assert!(!tricky.contains('\\'));
     assert!(tricky.ends_with(".entropia.zip"));
 }
+
+// T45 S6: a package carrying recognized_text must pass the reference
+// validator (unknown fields are ignored before the schema update, and
+// checked after it). Mirrors export_package_passes_reference_validator.
+#[test]
+fn export_with_recognized_text_passes_reference_validator() {
+    let f = Fixture::new();
+    let (batch_id, doc_id, photo_id, _iv) = seed_store(&f);
+    // Page 1 of the seeded doc + the seeded photo get saved text.
+    let doc_pages = f.store.get_item(&doc_id).unwrap().pages;
+    let page1 = doc_pages.first().expect("seeded doc has pages").page_id.clone();
+    let sha = "f".repeat(64);
+    f.store.set_ocr_text(&page1, "Carta de 1923: puerto y comercio.", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    f.store.set_ocr_text(&photo_id, "Foto del muelle", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    let built = build_package(&f.store, &batch_id, &f.cache_dir, Some(u64::MAX)).unwrap();
+    // Manifest carries the optional object at the right level.
+    let manifest_bytes = read_zip_entry(&built.zip_path, "data/entropia-package.json");
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    let items = manifest["items"].as_array().unwrap();
+    let doc_m = items.iter().find(|i| i["id"] == doc_id).unwrap();
+    assert!(doc_m["pages"][0].get("recognized_text").is_some());
+    assert!(doc_m["pages"][1].get("recognized_text").is_none());
+    let photo_m = items.iter().find(|i| i["id"] == photo_id).unwrap();
+    assert!(photo_m.get("recognized_text").is_some());
+
+    let script = validator_script();
+    if !script.is_file() {
+        eprintln!("SKIP: validator not found at {}", script.display());
+        return;
+    }
+    let probe = std::process::Command::new("python3").arg("-c").arg("import sys; sys.exit(0)").output();
+    if probe.is_err() {
+        eprintln!("SKIP: python3 is not available");
+        return;
+    }
+    let out = std::process::Command::new("python3").arg("-I").arg(&script).arg(&built.zip_path).arg("--json").output().expect("run validator");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validator must accept the package with recognized_text.\nstdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("\"result\": \"valid\"") || stdout.contains("\"valid\""), "validator JSON reports valid, got: {stdout}");
+}

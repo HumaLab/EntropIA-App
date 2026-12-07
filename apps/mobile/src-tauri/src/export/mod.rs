@@ -198,6 +198,9 @@ struct ExportItemWork {
     markers: Vec<crate::store::models::Marker>,
     pages: Vec<PageWork>,
     files: Vec<PayloadEntry>,
+    /// T45 S6: phone-saved OCR text for photo items (target = item id).
+    /// Documents carry it per page instead; interviews never carry it.
+    ocr: Option<crate::store::models::OcrText>,
 }
 
 /// Manifest metadata for one item: unconfirmed capture-sourced fields
@@ -222,6 +225,21 @@ fn manifest_metadata(
 struct PageWork {
     page_id: String,
     files: Vec<PayloadEntry>,
+    /// T45 S6: phone-saved OCR text for this document page
+    /// (target = page id). Absent when no row exists.
+    ocr: Option<crate::store::models::OcrText>,
+}
+
+/// T45 S6: `recognized_text` manifest object (snake_case like the rest of
+/// the manifest). Present only when a row exists; empty text travels as "".
+fn recognized_text_json(ocr: &crate::store::models::OcrText) -> serde_json::Value {
+    serde_json::json!({
+        "text": ocr.text,
+        "model_id": ocr.model_id,
+        "model_version": ocr.model_version,
+        "model_sha256": ocr.model_sha256,
+        "updated_at": ocr.updated_at,
+    })
 }
 
 /// Shared content scan: which items travel, which stay with their reason.
@@ -302,6 +320,9 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     pages.push(PageWork {
                         page_id: page.page_id.clone(),
                         files: page_files,
+                        // T45 S6: page text only; a stray item-level row on a
+                        // document never leaks into the manifest.
+                        ocr: store.get_ocr_text(&page.page_id).map_err(|e| e.to_string())?,
                     });
                 }
                 if !ok {
@@ -319,6 +340,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     markers: vec![],
                     pages,
                     files,
+                    ocr: None,
                 });
             }
             "photo" => {
@@ -367,6 +389,8 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     markers: vec![],
                     pages: vec![],
                     files,
+                    // T45 S6: photo text at the item level (target = item id).
+                    ocr: store.get_ocr_text(&detail.id).map_err(|e| e.to_string())?,
                 });
             }
             "interview" => {
@@ -417,6 +441,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     markers: detail.markers.clone(),
                     pages: vec![],
                     files,
+                    ocr: None,
                 });
             }
             _ => {
@@ -458,7 +483,11 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                                 })
                             })
                             .collect();
-                        serde_json::json!({ "page_id": p.page_id, "files": files })
+                        let mut page = serde_json::json!({ "page_id": p.page_id, "files": files });
+                        if let Some(ocr) = &p.ocr {
+                            page["recognized_text"] = recognized_text_json(ocr);
+                        }
+                        page
                     })
                     .collect();
                 items.push(serde_json::json!({
@@ -483,14 +512,18 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                         })
                     })
                     .collect();
-                items.push(serde_json::json!({
+                let mut item = serde_json::json!({
                     "id": w.id,
                     "revision": w.revision,
                     "type": w.item_type,
                     "captured_at": w.captured_at,
                     "metadata": manifest_metadata(&w.metadata, &w.provisional),
                     "files": files,
-                }));
+                });
+                if let Some(ocr) = &w.ocr {
+                    item["recognized_text"] = recognized_text_json(ocr);
+                }
+                items.push(item);
             }
             _ => {
                 let files: Vec<serde_json::Value> = w

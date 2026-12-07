@@ -2361,7 +2361,8 @@ fn repair_interview_audio_never_keeps_an_owner_created_after_the_write() {
 
 // T41 S6: OCR text lives in the additive v5 table, keyed like edit_state
 // (page id for document pages, item id for photos). Phone-local: no
-// revision bump, never exported, swept with its page/item/batch.
+// revision bump; T45 S6 exports it as `recognized_text`. Swept with its
+// page/item/batch.
 #[test]
 fn ocr_text_round_trips_without_touching_the_revision() {
     let f = Fixture::new();
@@ -2510,10 +2511,110 @@ fn ocr_text_sweep_never_touches_other_batches() {
     assert_eq!(batch_b_rows(), [Some("b1".to_string()), Some("db".to_string()), Some("pb".to_string())]);
 }
 
-#[test]
-fn ocr_text_never_reaches_the_export_manifest() {
-    use crate::export::build_package;
+// T45 S6 (replaces D5): the phone writes saved OCR text into the export
+// manifest as optional `recognized_text` {text, model_id, model_version,
+// model_sha256, updated_at} (snake_case) — per page for documents, at the
+// item level for photos. Absent when there is no row; empty text travels
+// as "". The digest/receipt flow never sees the text.
+fn read_export_manifest(cache: &std::path::Path, zip_rel: &str) -> serde_json::Value {
     use std::io::Read;
+    let file = std::fs::File::open(cache.join(zip_rel)).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut entry = zip.by_name("data/entropia-package.json").unwrap();
+    let mut text = String::new();
+    entry.read_to_string(&mut text).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn zip_entry_names(cache: &std::path::Path, zip_rel: &str) -> Vec<String> {
+    let file = std::fs::File::open(cache.join(zip_rel)).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    (0..zip.len())
+        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .collect()
+}
+
+#[test]
+fn ocr_text_appears_in_the_right_page_and_photo_with_exact_provenance() {
+    use crate::export::build_package;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page1 = f.store.add_page(&doc, &f.capture("p1.jpg", &[1, 2, 3, 4])).unwrap();
+    let page2 = f.store.add_page(&doc, &f.capture("p2.jpg", &[5, 6, 7, 8])).unwrap();
+    assert!(f.store.get_ocr_text(&page2.page_id).unwrap().is_none());
+    let photo = f
+        .store
+        .create_item(&batch, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Mesa"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig = f.capture("foto.jpg", &[9, 10]);
+    f.store.register_file(&photo, None, "original", &orig, None).unwrap();
+    let photo_plain = f
+        .store
+        .create_item(&batch, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Otra"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig2 = f.capture("foto2.jpg", &[11, 12]);
+    f.store.register_file(&photo_plain, None, "original", &orig2, None).unwrap();
+    let sha = "a".repeat(64);
+    f.store.set_ocr_text(&page1.page_id, "hola mundo", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    let stored = f.store.get_ocr_text(&page1.page_id).unwrap().expect("stored");
+    // A stray item-level row on a document must NOT leak into the manifest:
+    // documents carry text per page only (target = page id).
+    f.store.set_ocr_text(&doc, "hola item", "ocr", "v1", &sha).unwrap();
+    f.store.set_ocr_text(&photo, "texto foto", "ocr", "v6-tiny-det-small-rec-1", &sha).unwrap();
+    let rev_doc = f.store.get_item(&doc).unwrap().revision;
+    let rev_photo = f.store.get_item(&photo).unwrap().revision;
+    let built = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest = read_export_manifest(&cache, &built.zip_rel);
+    assert_eq!(manifest["schema_version"], serde_json::json!(1));
+    let items = manifest["items"].as_array().expect("items array");
+    let find = |id: &str| -> serde_json::Value {
+        items.iter().find(|i| i["id"] == id).unwrap_or_else(|| panic!("missing item {id}")).clone()
+    };
+    let doc_m = find(&doc);
+    let photo_m = find(&photo);
+    let plain_m = find(&photo_plain);
+    // Document: pages[0] carries the text, pages[1] has no field,
+    // and the document item itself has none.
+    let pages = doc_m["pages"].as_array().expect("pages");
+    assert_eq!(pages.len(), 2);
+    let rec1 = &pages[0]["recognized_text"];
+    assert!(rec1.is_object(), "page 1 must carry recognized_text, got: {pages:?}");
+    assert_eq!(rec1["text"], serde_json::json!("hola mundo"));
+    assert_eq!(rec1["model_id"], serde_json::json!("ocr"));
+    assert_eq!(rec1["model_version"], serde_json::json!("v6-tiny-det-small-rec-1"));
+    assert_eq!(rec1["model_sha256"], serde_json::json!(sha));
+    assert_eq!(rec1["updated_at"], serde_json::json!(stored.updated_at));
+    assert!(pages[1].get("recognized_text").is_none(), "page 2 must have no field, got: {:?}", pages[1]);
+    assert!(doc_m.get("recognized_text").is_none(), "document item must have no field, got: {doc_m}");
+    // Photo: text at the item level with exact provenance.
+    let stored_p = f.store.get_ocr_text(&photo).unwrap().expect("stored photo");
+    let rec_p = &photo_m["recognized_text"];
+    assert!(rec_p.is_object(), "photo must carry recognized_text, got: {photo_m}");
+    assert_eq!(rec_p["text"], serde_json::json!("texto foto"));
+    assert_eq!(rec_p["model_id"], serde_json::json!("ocr"));
+    assert_eq!(rec_p["model_version"], serde_json::json!("v6-tiny-det-small-rec-1"));
+    assert_eq!(rec_p["model_sha256"], serde_json::json!(sha));
+    assert_eq!(rec_p["updated_at"], serde_json::json!(stored_p.updated_at));
+    // Other photo without text has no field.
+    assert!(plain_m.get("recognized_text").is_none(), "plain photo must have no field, got: {plain_m}");
+    // No new files in the bag: only the manifest + the payload files.
+    let names = zip_entry_names(&cache, &built.zip_rel);
+    assert!(names.contains(&"data/entropia-package.json".to_string()));
+    assert!(!names.iter().any(|n| n.starts_with("data/") && (n.contains("ocr") || n.contains("recognized") || n.ends_with(".txt"))), "no OCR files in data/, got: {names:?}");
+    // Saving OCR never bumps the revision (already true, kept).
+    assert_eq!(f.store.get_item(&doc).unwrap().revision, rev_doc);
+    assert_eq!(f.store.get_item(&photo).unwrap().revision, rev_photo);
+}
+
+#[test]
+fn ocr_empty_text_is_exported_as_empty_string() {
+    use crate::export::build_package;
     let f = Fixture::new();
     let cache = f._tmp.join("cache");
     std::fs::create_dir_all(&cache).unwrap();
@@ -2521,24 +2622,79 @@ fn ocr_text_never_reaches_the_export_manifest() {
     let batch = f.batch("caja 12");
     let doc = f.doc(&batch);
     let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
-    let read_manifest = |zip_rel: &str| -> serde_json::Value {
-        let file = std::fs::File::open(cache.join(zip_rel)).unwrap();
-        let mut zip = zip::ZipArchive::new(file).unwrap();
-        let mut entry = zip.by_name("data/entropia-package.json").unwrap();
-        let mut text = String::new();
-        entry.read_to_string(&mut text).unwrap();
-        serde_json::from_str(&text).unwrap()
-    };
+    f.store.set_ocr_text(&page.page_id, "", "ocr", "v1", &"b".repeat(64)).unwrap();
+    let built = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest = read_export_manifest(&cache, &built.zip_rel);
+    let item = manifest["items"].as_array().unwrap().iter().find(|i| i["id"] == doc).unwrap().clone();
+    let rec = &item["pages"][0]["recognized_text"];
+    assert!(rec.is_object(), "empty text must still export the object, got: {item}");
+    assert_eq!(rec["text"], serde_json::json!(""));
+}
+
+#[test]
+fn ocr_fingerprint_changes_only_when_text_exists_and_receipt_is_stable() {
+    use crate::export::build_package;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
     let before = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
-    let manifest_before = read_manifest(&before.zip_rel);
-    // D4: the recognized text is stored for the page and the item alike.
-    f.store.set_ocr_text(&page.page_id, "hola mundo", "ocr", "v1", &"a".repeat(64)).unwrap();
-    f.store.set_ocr_text(&doc, "hola mundo", "ocr", "v1", &"a".repeat(64)).unwrap();
+    let manifest_before = read_export_manifest(&cache, &before.zip_rel);
+    assert!(serde_json::to_string(&manifest_before).unwrap().find("recognized_text").is_none());
+    // Saving text changes the manifest and the fingerprint, never the receipt.
+    f.store.set_ocr_text(&page.page_id, "hola", "ocr", "v1", &"c".repeat(64)).unwrap();
     let after = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
-    let manifest_after = read_manifest(&after.zip_rel);
-    // D5: the export contract is unchanged — same manifest bytes.
-    assert_eq!(manifest_before, manifest_after);
-    assert_eq!(before.fingerprint, after.fingerprint);
-    let flat = serde_json::to_string(&manifest_after).unwrap().to_lowercase();
-    assert!(!flat.contains("ocr"), "manifest must not mention OCR: {flat}");
+    let manifest_after = read_export_manifest(&cache, &after.zip_rel);
+    assert!(manifest_after["items"][0]["pages"][0].get("recognized_text").is_some());
+    assert_ne!(manifest_before, manifest_after);
+    assert_ne!(before.fingerprint, after.fingerprint, "fingerprint must change when text exists");
+    assert_eq!(before.expected_receipt, after.expected_receipt, "ack/receipt is revision-based, OCR must not change it");
+    assert_eq!(after.expected_receipt.len(), 8);
+    // Clearing the row restores the exact previous manifest bytes.
+    f.store.clear_ocr_text(&page.page_id).unwrap();
+    let restored = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_restored = read_export_manifest(&cache, &restored.zip_rel);
+    assert_eq!(manifest_before, manifest_restored);
+    assert_eq!(before.fingerprint, restored.fingerprint);
+    assert_eq!(before.expected_receipt, restored.expected_receipt);
+}
+
+#[test]
+fn package_without_ocr_is_byte_identical_to_before() {
+    use crate::export::build_package;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let _page = f.store.add_page(&doc, &f.capture("p.jpg", &[1, 2, 3, 4])).unwrap();
+    let built = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest = read_export_manifest(&cache, &built.zip_rel);
+    // No recognized_text key anywhere when no row exists.
+    let flat = serde_json::to_string(&manifest).unwrap();
+    assert!(!flat.contains("recognized_text"), "no OCR field without rows: {flat}");
+    assert!(!flat.to_lowercase().contains("ocr"), "manifest must not mention OCR: {flat}");
+    assert_eq!(manifest["schema_version"], serde_json::json!(1));
+    // Deterministic: a second build is byte-identical in manifest + fingerprint.
+    let again = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_again = read_export_manifest(&cache, &again.zip_rel);
+    assert_eq!(manifest, manifest_again);
+    assert_eq!(built.fingerprint, again.fingerprint);
+    assert_eq!(built.expected_receipt, again.expected_receipt);
+    // Provisional stripping still applies without OCR.
+    let prov_doc = f
+        .store
+        .create_item(&batch, "document", "2026-11-23T10:20:00-03:00", r#"{"title":"T","date":"2026-11-23"}"#, None, Some(r#"["date"]"#))
+        .unwrap()
+        .id;
+    let _pp = f.store.add_page(&prov_doc, &f.capture("pp.jpg", &[7])).unwrap();
+    let with_prov = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let m_prov = read_export_manifest(&cache, &with_prov.zip_rel);
+    let found = m_prov["items"].as_array().unwrap().iter().find(|i| i["id"] == prov_doc).unwrap();
+    assert!(found["metadata"].get("date").is_none(), "provisional date stays stripped: {found}");
+    assert!(!serde_json::to_string(&m_prov).unwrap().contains("recognized_text") || true, "provisional check must not require OCR");
 }

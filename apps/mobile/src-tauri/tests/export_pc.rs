@@ -524,3 +524,76 @@ fn pc_refuses_empty_batches_and_names_the_zip() {
         .trim_end_matches(".pc.zip");
     assert_eq!(stamp.len(), 13, "stamp must be yyyymmdd-hhmm, got: {stamp}");
 }
+
+// D7 T45 S6: recognized text travels next to its image as UTF-8 .txt
+// (same stem + .txt), and LEEME names that layout.
+#[test]
+fn pc_writes_recognized_text_next_to_the_image() {
+    let f = Fixture::new();
+    let batch = f.store.create_batch("Lote txt").unwrap();
+    let doc = f
+        .store
+        .create_item(&batch.id, "document", "2026-11-23T10:20:00-03:00", r#"{"title":"Carta"}"#, None, None)
+        .unwrap();
+    let p1 = f.capture("d1.jpg", &jpeg_bytes(8, 8, 0x11));
+    let page1 = f.store.add_page(&doc.id, &p1).unwrap();
+    let p2 = f.capture("d2.jpg", &jpeg_bytes(8, 8, 0x22));
+    let _page2 = f.store.add_page(&doc.id, &p2).unwrap();
+    let photo = f
+        .store
+        .create_item(&batch.id, "photo", "2026-11-23T10:20:00-03:00", r#"{"title":"Foto"}"#, None, None)
+        .unwrap();
+    let ph = f.capture("ph.jpg", &jpeg_bytes(8, 8, 0x33));
+    f.store.register_file(&photo.id, None, "original", &ph, None).unwrap();
+    let photo_plain = f
+        .store
+        .create_item(&batch.id, "photo", "2026-11-23T10:20:00-03:00", r#"{"title":"Otra"}"#, None, None)
+        .unwrap();
+    let ph2 = f.capture("ph2.jpg", &jpeg_bytes(8, 8, 0x44));
+    f.store.register_file(&photo_plain.id, None, "original", &ph2, None).unwrap();
+    let sha = "d".repeat(64);
+    f.store.set_ocr_text(&page1.page_id, "hola mundo pa\u{e1}gina 1", "ocr", "v1", &sha).unwrap();
+    f.store.set_ocr_text(&photo.id, "texto foto", "ocr", "v1", &sha).unwrap();
+
+    let built = build_pc_package(&f.store, &batch.id, &f.cache_dir, Some(u64::MAX), "es").unwrap();
+    let names = zip_names(&built.zip_path);
+    let root = "Lote txt";
+    // One doc folder and two photo folders (titles differ, no collision).
+    let doc_txt = names.iter().find(|n| n.ends_with("/p\u{e1}gina-01.txt")).expect("page txt travels");
+    assert!(doc_txt.starts_with(&format!("{root}/")));
+    let doc_dir = doc_txt.rsplit_once('/').unwrap().0;
+    assert!(names.contains(&format!("{doc_dir}/p\u{e1}gina-01.jpg")), "txt sits next to its page image");
+    assert!(!names.iter().any(|n| n.ends_with("/p\u{e1}gina-02.txt")), "page without text has no txt");
+    let foto_txt = names.iter().find(|n| n.ends_with("/foto.txt") && n.contains("/Foto/")).expect("photo txt travels");
+    let foto_dir = foto_txt.rsplit_once('/').unwrap().0;
+    assert!(names.contains(&format!("{foto_dir}/foto.jpg")));
+    assert!(!names.iter().any(|n| n.ends_with("/foto.txt") && n.contains("/Otra/")), "photo without text has no txt");
+    // UTF-8 bytes, exact text.
+    let txt = read_zip_entry(&built.zip_path, doc_txt);
+    assert_eq!(txt, "hola mundo pa\u{e1}gina 1".as_bytes());
+    let ftxt = read_zip_entry(&built.zip_path, foto_txt);
+    assert_eq!(ftxt, b"texto foto");
+    // LEEME lists the layout including the .txt siblings.
+    let leeme = String::from_utf8(read_zip_entry(&built.zip_path, &format!("{root}/LEEME.txt"))).unwrap();
+    assert!(leeme.contains("p\u{e1}gina-01.txt") || leeme.contains(".txt junto"), "LEEME mentions the txt siblings, got: {leeme}");
+    assert!(leeme.contains("foto.txt"), "LEEME mentions foto.txt, got: {leeme}");
+    assert!(leeme.contains("p\u{e1}gina-01.jpg"), "LEEME keeps the jpg layout, got: {leeme}");
+}
+
+#[test]
+fn pc_mentions_txt_siblings_in_english_leeme() {
+    let f = Fixture::new();
+    let batch = f.store.create_batch("Box txt").unwrap();
+    let photo = f
+        .store
+        .create_item(&batch.id, "photo", "2026-11-23T10:20:00-03:00", r#"{"title":"Shot"}"#, None, None)
+        .unwrap();
+    let ph = f.capture("s.jpg", &jpeg_bytes(8, 8, 0x55));
+    f.store.register_file(&photo.id, None, "original", &ph, None).unwrap();
+    f.store.set_ocr_text(&photo.id, "hello", "ocr", "v1", &"e".repeat(64)).unwrap();
+    let built = build_pc_package(&f.store, &batch.id, &f.cache_dir, Some(u64::MAX), "en").unwrap();
+    let names = zip_names(&built.zip_path);
+    let leeme_name = names.iter().find(|n| n.ends_with("LEEME.txt")).unwrap().clone();
+    let leeme = String::from_utf8(read_zip_entry(&built.zip_path, &leeme_name)).unwrap();
+    assert!(leeme.contains("foto.txt") || leeme.contains(".txt"), "English LEEME mentions txt, got: {leeme}");
+}

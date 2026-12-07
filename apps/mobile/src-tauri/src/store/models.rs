@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 /// the editor restores its state (R7a S7). Never exported.
 /// v5 adds `ocr_text`: the phone-local recognized text per page
 /// (documents) or per item (photos) with the recognizing model
-/// (T41 S6). Never exported.
+/// (T41 S6). T45 S6 exports it as optional `recognized_text` in the
+/// package manifest and as a .txt sibling in the PC export.
 pub const SCHEMA_VERSION: i64 = 5;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted

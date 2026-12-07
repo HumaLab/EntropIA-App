@@ -2,7 +2,7 @@
 //! `tests/fixtures/schema_v3.sql` plus the v4 `edit_state` table
 //! (`schema_version` 1-4) must open cleanly with the new `Store`, keep
 //! every row, gain the v5 `ocr_text` table empty, and stay idempotent.
-//! The recognized text never reaches the exported manifest.
+//! T45 S6 exports that text as `recognized_text` (package) and .txt (PC).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

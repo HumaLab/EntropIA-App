@@ -444,8 +444,8 @@ fn leeme_txt(
     if is_en(lang) {
         out.push_str(&format!("{batch_name} — files for the PC\n"));
         out.push_str(&format!("Exported: {today}\n"));
-        out.push_str("This zip opens on the computer: one folder per item with its record (ficha.txt), document pages and photos as JPG, interviews as AAC, and the fichas.csv spreadsheet (opens in Excel).\n");
-        out.push_str("Folders: documents hold página-01.jpg (the edited version when there is one; the original stays in originales/), photos hold foto.jpg (same rule), interviews hold audio.aac.\n");
+        out.push_str("This zip opens on the computer: one folder per item with its record (ficha.txt), document pages and photos as JPG, interviews as AAC, and the fichas.csv spreadsheet (opens in Excel). When recognized text exists, it travels in a .txt next to its page or photo (página-01.txt, foto.txt).\n");
+        out.push_str("Folders: documents hold página-01.jpg (the edited version when there is one; the original stays in originales/) and página-01.txt with the recognized text when present, photos hold foto.jpg (same rule) and foto.txt with the recognized text when present, interviews hold audio.aac.\n");
         if excluded.is_empty() {
             out.push_str(&format!("Excluded: none (every captured item travels, {exported} in total).\n"));
         } else {
@@ -462,8 +462,8 @@ fn leeme_txt(
     } else {
         out.push_str(&format!("{batch_name} — archivos para la PC\n"));
         out.push_str(&format!("Exportado: {today}\n"));
-        out.push_str("Este zip abre en la computadora: una carpeta por ítem con su ficha (ficha.txt), las páginas y fotos en JPG, las entrevistas en AAC y la planilla fichas.csv (abre en Excel).\n");
-        out.push_str("Carpetas: los documentos traen página-01.jpg (la versión editada cuando hay; la original queda en originales/), las fotos traen foto.jpg (igual), las entrevistas traen audio.aac.\n");
+        out.push_str("Este zip abre en la computadora: una carpeta por ítem con su ficha (ficha.txt), las páginas y fotos en JPG, las entrevistas en AAC y la planilla fichas.csv (abre en Excel). Cuando hay texto reconocido, viaja en un .txt junto a su página o foto (página-01.txt, foto.txt).\n");
+        out.push_str("Carpetas: los documentos traen página-01.jpg (la versión editada cuando hay; la original queda en originales/) y página-01.txt con el texto reconocido cuando hay; las fotos traen foto.jpg (igual) y foto.txt con el texto reconocido cuando hay; las entrevistas traen audio.aac.\n");
         if excluded.is_empty() {
             out.push_str(&format!(
                 "No incluidos: ninguno (viaja todo lo capturado, {exported} en total).\n"
@@ -542,6 +542,17 @@ pub fn build_pc_package(
                         bytes: main.bytes,
                     });
                     media.push(format!("página-{num}.jpg"));
+                    // D7 T45 S6: recognized text travels next to its page
+                    // image (same stem + .txt, UTF-8). Only the main image
+                    // gets a sibling; originales/ stays image-only.
+                    if let Some(ocr) = &page.ocr {
+                        let text_bytes = ocr.text.as_bytes().to_vec();
+                        entries.push(PcEntry {
+                            bytes: text_bytes.len() as u64,
+                            name: format!("{root}/{dir}/página-{num}.txt"),
+                            source: PcSource::Bytes(text_bytes),
+                        });
+                    }
                     if edited.is_some() {
                         if orig.bytes == 0 || orig.bytes > MAX_FILE_BYTES {
                             return Err(
@@ -578,6 +589,15 @@ pub fn build_pc_package(
                     bytes: main.bytes,
                 });
                 media.push("foto.jpg".to_string());
+                // D7 T45 S6: photo text next to its image (foto.txt, UTF-8).
+                if let Some(ocr) = &w.ocr {
+                    let text_bytes = ocr.text.as_bytes().to_vec();
+                    entries.push(PcEntry {
+                        bytes: text_bytes.len() as u64,
+                        name: format!("{root}/{dir}/foto.txt"),
+                        source: PcSource::Bytes(text_bytes),
+                    });
+                }
                 if edited.is_some() {
                     if orig.bytes == 0 || orig.bytes > MAX_FILE_BYTES {
                         return Err(

@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS edit_state (
 
 // T41 S6: `ocr_text`, the phone-local recognized text per page (documents)
 // or per item (photos), with the model that produced it. Additive only:
-// no existing table is touched. Never read by the export manifest.
+// no existing table is touched. T45 S6 reads it in the export manifest
+// (`recognized_text`) and the PC export (.txt siblings).
 const MIGRATION_V5: &str = r#"
 CREATE TABLE IF NOT EXISTS ocr_text (
     target_id TEXT PRIMARY KEY,
@@ -212,7 +213,7 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
     // v5 (T41 S6): `ocr_text`, the phone-local OCR text per page or photo
     // item plus the recognizing model (id, version, sha256). Same
     // `CREATE TABLE IF NOT EXISTS` resume pattern as v4; existing data is
-    // untouched and the table is never read by the export manifest.
+    // untouched. T45 S6 reads the table in both export paths.
     if version < 5 {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         tx.execute_batch(MIGRATION_V5)
