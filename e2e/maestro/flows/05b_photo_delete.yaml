@@ -1,0 +1,38 @@
+# (e) In-camera delete (R14 S7): two shots, delete the last one without
+# leaving the camera, «Listo (1)» returns a single photo.
+# Existing selectors stay untouched («Sacar foto», «Listo (n)»).
+appId: com.entropia.app
+tags:
+  - capture
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Foto Una imagen"
+- extendedWaitUntil:
+    visible: "Sacar foto"
+    timeout: 20000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 30000
+- tapOn: "Sacar foto"
+- extendedWaitUntil:
+    visible: 'Listo \(2\)'
+    timeout: 30000
+- takeScreenshot: 05b_two_shots.png
+- tapOn: "Eliminar última"
+- tapOn: "¿Eliminar?"
+- extendedWaitUntil:
+    visible: 'Listo \(1\)'
+    timeout: 15000
+- takeScreenshot: 05b_deleted_last.png
+- tapOn: 'Listo \(1\)'
+- extendedWaitUntil:
+    visible: "Volver a Lotes"
+    timeout: 20000
+- takeScreenshot: 05b_photo_created.png
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Foto 0000[0-9]'
+    timeout: 15000
+- takeScreenshot: 05b_item_in_batch.png

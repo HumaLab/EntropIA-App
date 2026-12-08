@@ -10,6 +10,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -63,7 +64,9 @@ import java.util.Locale
  *
  * Controls (R11): a classic round shutter (white ring + filled inner
  * disc, pressed animation, 76 dp), a «Listo» check icon button, a close
- * X, and the last-shot thumbnail with a count badge. Dark style, accent
+ * X, and the last-shot thumbnail with a count badge. R14 adds an
+ * «Eliminar última» trash disc over the thumbnail: two taps delete the
+ * last shot only, never earlier ones. Dark style, accent
  * #9aa4c7 used sparingly (the enabled «Listo» disc), no text-heavy
  * rectangular buttons. Accessibility labels follow the app language
  * ([EXTRA_LANG] `es`/`en`) or the device locale when absent.
@@ -115,6 +118,16 @@ class CameraXCaptureActivity : AppCompatActivity() {
     /** Close (X) disc diameter. */
     const val CLOSE_DP = 48
 
+    /**
+     * R14 S7 in-camera delete: trash-disc touch target (≥ 48 dp) and
+     * glyph, plus the armed-confirm window. The first tap morphs the
+     * disc into a «¿Eliminar?» pill; the second tap inside this window
+     * deletes, anything else reverts to the trash disc.
+     */
+    const val DELETE_TOUCH_DP = 48
+    const val DELETE_GLYPH = "🗑"
+    const val DELETE_CONFIRM_TIMEOUT_MS = 5000L
+
     /** `onSaveInstanceState` mode flag: true while a session is active. */
     const val KEY_STATE_SESSION = "capture_state_session"
 
@@ -160,6 +173,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var thumbBadge: TextView? = null
   private var bottomBar: View? = null
   private var closeButton: Button? = null
+  // R14 S7 in-camera delete: trash disc over the thumbnail (two taps:
+  // arm into a «¿Eliminar?» pill, then delete the last shot only).
+  private var deleteButton: Button? = null
+  private var deleteArmed = false
+  private val deleteHandler = Handler(Looper.getMainLooper())
+  private var deleteRevert: Runnable? = null
   private var busy = false
   private var cameraProvider: ProcessCameraProvider? = null
   private var singleOutputPath: String? = null
@@ -284,6 +303,15 @@ class CameraXCaptureActivity : AppCompatActivity() {
       }
       thumbWrap.addView(thumbBadge)
       bar.addView(thumbWrap)
+
+      // R14 S7 in-camera delete: a trash disc over the thumbnail's
+      // leading edge (48 dp touch target, WindowInsets-safe inside the
+      // bar). First tap arms it into a «¿Eliminar?» pill, the second
+      // tap deletes the last shot; visible only with ≥ 1 shot.
+      deleteButton = makeDeleteButton().apply {
+        setOnClickListener { onDeleteTapped() }
+      }
+      bar.addView(deleteButton)
 
       // Center: the classic round shutter.
       val shutter = makeShutter { captureSessionPage() }
@@ -500,7 +528,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
     return wrap
   }
 
-  /** Refresh «Listo» (enabled disc + count label) and the shutter state. */
+  /**
+   * Refresh «Listo» (enabled disc + count label), the shutter state
+   * and the R14 delete disc (visible/enabled only with ≥ 1 confirmed
+   * shot and no capture in flight; arming never survives a capture or
+   * an empty session).
+   */
   private fun refreshSessionControls() {
     val count = sessionPaths?.size ?: 0
     val enabled = BurstCapture.doneEnabled(count, busy)
@@ -513,6 +546,11 @@ class CameraXCaptureActivity : AppCompatActivity() {
     shutterTouch?.isEnabled = !busy
     shutterTouch?.alpha = if (busy) 0.5f else 1f
     shutterInner?.alpha = if (busy) 0.5f else 1f
+    if (busy || count == 0) disarmDelete()
+    val deleteOn = BurstCapture.deleteEnabled(count, busy)
+    deleteButton?.visibility = if (count > 0) View.VISIBLE else View.INVISIBLE
+    deleteButton?.isEnabled = deleteOn
+    deleteButton?.alpha = if (deleteOn) 1f else 0.5f
   }
 
   /** Non-blocking confirmation: thumbnail of the last shot + count badge. */
@@ -534,6 +572,127 @@ class CameraXCaptureActivity : AppCompatActivity() {
       thumbBadge?.visibility = View.VISIBLE
     } catch (_: Exception) {
     }
+  }
+
+  /** Hide the thumbnail + badge: no confirmed shot to show. */
+  private fun clearThumb() {
+    thumbView?.setImageDrawable(null)
+    thumbView?.visibility = View.INVISIBLE
+    thumbBadge?.visibility = View.GONE
+  }
+
+  /**
+   * R14 S7 in-camera delete control: a 48 dp trash disc over the
+   * thumbnail's leading edge (same dark-disc style as the close X).
+   * The button answers through its content description
+   * («Eliminar última» / «Delete last»).
+   */
+  private fun makeDeleteButton(): Button {
+    val size = dp(DELETE_TOUCH_DP)
+    return Button(this).apply {
+      text = DELETE_GLYPH
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER
+      background = circleDrawable(Color.parseColor("#9907080C"))
+      contentDescription = BurstCapture.deleteDescription(appLang)
+      visibility = View.INVISIBLE
+      isEnabled = false
+      layoutParams = FrameLayout.LayoutParams(size, size).apply {
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        marginStart = dp(28)
+      }
+    }
+  }
+
+  /**
+   * R14 S7 delete tap: ignored while a shot is still being written
+   * (`busy`) or with no shots. The first tap arms the pill, the
+   * second tap inside the window deletes the last shot.
+   */
+  private fun onDeleteTapped() {
+    if (busy || (sessionPaths?.size ?: 0) == 0) return
+    if (deleteArmed) deleteLastShot() else armDelete()
+  }
+
+  /** First tap: morph the disc into the «¿Eliminar?» pill + timeout. */
+  private fun armDelete() {
+    val button = deleteButton ?: return
+    deleteArmed = true
+    val confirm = BurstCapture.deleteConfirmDescription(appLang)
+    button.text = confirm
+    button.contentDescription = confirm
+    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+    button.background = roundedDrawable(Color.parseColor("#B3261E"), 24)
+    button.setPadding(dp(16), 0, dp(16), 0)
+    button.minWidth = dp(DELETE_TOUCH_DP)
+    (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+      params.width = FrameLayout.LayoutParams.WRAP_CONTENT
+      params.height = dp(DELETE_TOUCH_DP)
+      button.layoutParams = params
+    }
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    val revert = Runnable { disarmDelete() }
+    deleteRevert = revert
+    deleteHandler.postDelayed(revert, DELETE_CONFIRM_TIMEOUT_MS)
+  }
+
+  /** Back to the trash disc (timeout, capture start, empty session). */
+  private fun disarmDelete() {
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    deleteRevert = null
+    if (!deleteArmed) return
+    deleteArmed = false
+    val button = deleteButton ?: return
+    button.text = DELETE_GLYPH
+    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+    button.background = circleDrawable(Color.parseColor("#9907080C"))
+    button.contentDescription = BurstCapture.deleteDescription(appLang)
+    button.setPadding(0, 0, 0, 0)
+    button.minWidth = 0
+    val size = dp(DELETE_TOUCH_DP)
+    (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+      params.width = size
+      params.height = size
+      button.layoutParams = params
+    }
+  }
+
+  /**
+   * R14 S7 confirmed delete: drops the LAST entry from `sessionPaths`
+   * and every parallel list in lockstep ([BurstCapture.removeLastShot]),
+   * best-effort `File.delete()` (logged on failure), then refreshes the
+   * thumbnail (new last shot, or hidden at zero), the badge and the
+   * «Listo (n)» label/enabled state. Earlier shots are untouched; the
+   * store, auto-correct and auto-OCR only start at «Listo» in JS, so
+   * they never see the removed shot.
+   */
+  private fun deleteLastShot() {
+    val paths = sessionPaths ?: return
+    val locations = sessionLocations ?: return
+    val latitudes = sessionLatitudes ?: return
+    val longitudes = sessionLongitudes ?: return
+    val takenAt = sessionTakenAt ?: return
+    val accuracies = sessionAccuracies ?: return
+    if (busy || paths.isEmpty()) return
+    val removed = BurstCapture.removeLastShot(
+      paths, locations, latitudes, longitudes, takenAt, accuracies
+    ) ?: return
+    try {
+      if (!File(removed).delete()) {
+        Logger.error("In-camera delete: could not delete shot file")
+      }
+    } catch (e: Exception) {
+      Logger.error("In-camera delete failed: ${e.message}")
+    }
+    disarmDelete()
+    val count = paths.size
+    if (count > 0) {
+      updateThumb(paths.last(), count)
+    } else {
+      clearThumb()
+    }
+    refreshSessionControls()
   }
 
   private fun isDirectoryReady(dir: File): Boolean {
@@ -1046,6 +1205,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    deleteRevert = null
     // A session only survives through «Listo» or a single capture: both
     // null the pending list first. Anything still pending here (back press
     // before «Listo») leaves no files behind. Location updates stop here.

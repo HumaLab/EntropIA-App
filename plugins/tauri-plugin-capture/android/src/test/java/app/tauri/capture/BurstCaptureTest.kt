@@ -29,6 +29,68 @@ class BurstCaptureTest {
   }
 
   @Test
+  fun deleteSpeaksAppLanguage() {
+    // R14 S7 in-camera delete: next to the thumbnail, visible only
+    // with at least one shot.
+    assertEquals("Eliminar última", BurstCapture.deleteDescription("es"))
+    assertEquals("Delete last", BurstCapture.deleteDescription("en"))
+  }
+
+  @Test
+  fun deleteConfirmAsksAgain() {
+    // R14 S7: first tap arms («¿Eliminar?»), second tap deletes.
+    assertEquals("¿Eliminar?", BurstCapture.deleteConfirmDescription("es"))
+    assertEquals("Delete?", BurstCapture.deleteConfirmDescription("en"))
+  }
+
+  @Test
+  fun deleteShowsOnlyWithShotsAndNoCaptureInFlight() {
+    // R14 S7: hidden at 0; while a shot is still being written the
+    // delete stays disabled so it can never race the save.
+    assertTrue(BurstCapture.deleteEnabled(count = 1, busy = false))
+    assertTrue(BurstCapture.deleteEnabled(count = 2, busy = false))
+    assertFalse(BurstCapture.deleteEnabled(count = 0, busy = false))
+    assertFalse(BurstCapture.deleteEnabled(count = 1, busy = true))
+  }
+
+  @Test
+  fun removeLastDropsOnlyTheLastShotInLockstep() {
+    // R14 S7: every parallel list shrinks by its own last entry;
+    // earlier shots are untouched and no store is ever called here.
+    val paths = mutableListOf("/a.jpg", "/b.jpg")
+    val locations = mutableListOf("written", "none")
+    val lats = mutableListOf(1.0, Double.NaN)
+    val lons = mutableListOf(2.0, Double.NaN)
+    val takenAt = mutableListOf(1000L, 2000L)
+    val accuracies = mutableListOf(30.0, Double.NaN)
+    assertEquals("/b.jpg", BurstCapture.removeLastShot(paths, locations, lats, lons, takenAt, accuracies))
+    assertEquals(listOf("/a.jpg"), paths)
+    assertEquals(listOf("written"), locations)
+    assertEquals(listOf(1.0), lats)
+    assertEquals(listOf(2.0), lons)
+    assertEquals(listOf(1000L), takenAt)
+    assertEquals(listOf(30.0), accuracies)
+  }
+
+  @Test
+  fun removeLastAtZeroIsANoOp() {
+    // R14 S7: deleting with no shots removes nothing and reports null.
+    val paths = mutableListOf<String>()
+    val locations = mutableListOf<String>()
+    val lats = mutableListOf<Double>()
+    val lons = mutableListOf<Double>()
+    val takenAt = mutableListOf<Long>()
+    val accuracies = mutableListOf<Double>()
+    assertNull(BurstCapture.removeLastShot(paths, locations, lats, lons, takenAt, accuracies))
+    assertTrue(paths.isEmpty())
+    assertTrue(locations.isEmpty())
+    assertTrue(lats.isEmpty())
+    assertTrue(lons.isEmpty())
+    assertTrue(takenAt.isEmpty())
+    assertTrue(accuracies.isEmpty())
+  }
+
+  @Test
   fun doneNeedsAtLeastOneShotAndNoCaptureInFlight() {
     assertTrue(BurstCapture.doneEnabled(count = 1, busy = false))
     assertFalse(BurstCapture.doneEnabled(count = 0, busy = false))

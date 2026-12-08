@@ -11,6 +11,7 @@ order:
   - flows/03_navigation.yaml
   - flows/04_document_capture.yaml
   - flows/05_photo_capture.yaml
+  - flows/05b_photo_delete.yaml
   - flows/06_interview.yaml
   - flows/07_export.yaml
   - flows/08_permissions_denied.yaml

@@ -55,8 +55,63 @@ object BurstCapture {
   fun closeDescription(lang: String?): String =
     if (isSpanish(lang)) "Cerrar" else "Close"
 
+  /**
+   * R14 S7 in-camera delete: accessibility label of the «delete last
+   * shot» control next to the session thumbnail (`es`/`en`).
+   */
+  fun deleteDescription(lang: String?): String =
+    if (isSpanish(lang)) "Eliminar última" else "Delete last"
+
+  /**
+   * R14 S7 delete confirmation: the armed button text. The first tap
+   * arms (this label), the second tap within the activity's short
+   * window deletes; anything else disarms.
+   */
+  fun deleteConfirmDescription(lang: String?): String =
+    if (isSpanish(lang)) "¿Eliminar?" else "Delete?"
+
   /** «Listo» is enabled only with at least one shot and no capture in flight. */
   fun doneEnabled(count: Int, busy: Boolean): Boolean = !busy && count > 0
+
+  /**
+   * R14 S7 in-camera delete rule: shown/enabled only with at least
+   * one confirmed shot and no capture in flight. While a shot is
+   * still being written (`busy`) the delete stays disabled, so it can
+   * never race the save — the last entry always exists on disk when
+   * the button answers.
+   */
+  fun deleteEnabled(count: Int, busy: Boolean): Boolean = !busy && count > 0
+
+  /**
+   * R14 S7 in-camera delete: drops the LAST shot from every parallel
+   * session list in lockstep and returns its path (for the best-effort
+   * `File.delete()`); earlier shots are untouched. At zero shots it is
+   * a no-op returning null. Never touches the store: rows, auto-
+   * correct and auto-OCR only start at «Listo» in JS. Callers must
+   * keep the button disabled while `busy` (see [deleteEnabled]) so a
+   * shot still being written cannot be removed mid-save.
+   */
+  fun removeLastShot(
+    paths: MutableList<String>,
+    locations: MutableList<String>,
+    latitudes: MutableList<Double>,
+    longitudes: MutableList<Double>,
+    takenAt: MutableList<Long>,
+    accuracies: MutableList<Double>
+  ): String? {
+    if (paths.isEmpty()) return null
+    val removed = paths.removeAt(paths.lastIndex)
+    val target = paths.size
+    // Parallel lists always grow together with `paths`; trim each one
+    // back to the same size so they stay aligned (a shorter list is
+    // left alone — nothing may fabricate or shift an entry).
+    while (locations.size > target) locations.removeAt(target)
+    while (latitudes.size > target) latitudes.removeAt(target)
+    while (longitudes.size > target) longitudes.removeAt(target)
+    while (takenAt.size > target) takenAt.removeAt(target)
+    while (accuracies.size > target) accuracies.removeAt(target)
+    return removed
+  }
 
   /** Zero-padded session file name (`photo-20240101-120000-003.jpg`). */
   fun sessionFileName(prefix: String, stamp: String, index: Int): String {
