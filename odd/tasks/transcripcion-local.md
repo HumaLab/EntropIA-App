@@ -13,10 +13,13 @@ Elegir con números los modelos para transcribir entrevistas en español y separ
 ## Tasks
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Bench de transcripción: Moonshine streaming tiny-es vs Whisper tiny/base/small sobre FLEURS es_419 y las entrevistas sintéticas | S1, S3, S4, S5, S6 | worker | en curso | — |
-| T2 | Bench de diarización: entrevistas sintéticas con referencia; pyannote 3.0 + WeSpeaker vs + 3D-Speaker | S2, S3, S4, S5, S6 | worker | en curso | — |
-| T3 | Informe y elección con el usuario | S1–S6 | parent | pendiente | — |
+| T1 | Bench de transcripción: Moonshine streaming tiny-es vs Whisper tiny/base/small sobre FLEURS es_419 y las entrevistas sintéticas | S1, S3, S4, S5, S6 | worker | hecha | ver git log |
+| T2 | Bench de diarización: entrevistas sintéticas con referencia; pyannote 3.0 + WeSpeaker vs + 3D-Speaker | S2, S3, S4, S5, S6 | worker | hecha | ver git log |
+| T3 | Informe y elección con el usuario | S1–S6 | parent | en curso | — |
 
 ## Log
 - L1 El usuario: «T7: transcripción de entrevistas, en que modelo habiamos quedado??» — luego: «podras compararlo con este Moonshine Tiny ES + diarización ??» — y, tras la propuesta (Moonshine streaming tiny-es MIT vs Whisper tiny/base/small; pyannote + WeSpeaker vs 3D-Speaker; FLEURS + entrevistas sintéticas; sumar una entrevista real si aparece): «arrancá».
 - L2 Verificado en la web (2026-12-08): `moonshine-ai/moonshine-streaming-tiny-es` existe (27 M parámetros, export ONNX de terceros verificado en FLEURS es_419); los modelos streaming de Moonshine son MIT; los no streaming en idiomas distintos del inglés siguen bajo la Moonshine Community License; sherpa-onnx soporta Moonshine v2 en español.
+- L3 T2 (diarización, 24 entrevistas sintéticas de FLEURS es_419, 20 de evaluación, CPU 4 hilos): pyannote 3.0 + WeSpeaker ResNet34 con umbral automático 0,65 → DER 0,291 con collar 0,25 (0,265 si se conoce la cantidad de hablantes), cantidad de hablantes exacta en 85 %, RTF 0,54, 269 MB; con 3D-Speaker ERes2Net → DER 0,304 (0,278), 75 %, RTF 0,58, 409 MB. Casi todo el error es voz no detectada al comienzo de cada turno (sin falsas alarmas). Ojo: los hablantes de referencia salen de agrupar voces con Titanet (FLEURS no trae identidad de hablante), así que el DER absoluto tiene ruido; el orden WeSpeaker > 3D-Speaker es lo firme.
+- L4 T1 (transcripción, CPU 4 hilos, int8): FLEURS es_419 WER normalizado: Moonshine tiny-es 0,066 (n=908), Whisper small 0,058 (n=300), base 0,122 (n=407), tiny 0,217 (n=30). Audio largo con VAD Silero: Moonshine 0,086, small 0,062, base 0,123, tiny 0,226. Turnos principales de las entrevistas: small 0,059, Moonshine 0,082. Tamaño int8: Moonshine 50 MB, tiny 103, base 160, small 375. Memoria pico (60 s): 444 / 541 / 765 / 1460 MB. RTF: Moonshine ~0,05–0,08, small ~0,5. Sin VAD todos inventan texto en silencio (Moonshine frases en bucle, Whisper «[Música]»); con VAD, 0/3. Moonshine colapsa con tramos de más de ~80 s (WER 0,61): hay que cortar en pausas (≤ 30 s) y usar el codificador de ventana deslizante. Los números escritos en cifras duplican el error en todos los modelos.
+- L5 Primer intento del worker de T1 se trabó 30 min en un comando largo; se retomó con corridas de ≤ 10 min reanudables y terminó.
