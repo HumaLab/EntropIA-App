@@ -90,8 +90,11 @@ tags:
     element: "Avanzada"
     direction: DOWN
 - tapOn: "Avanzada"
-- extendedWaitUntil:
-    visible: "Modelos adicionales: aplanado de páginas curvas (UVDoc) cuando está instalado."
+# The mode help renders below the segmented control, which can sit right at
+# the fold: scroll to it instead of assuming it is already on screen.
+- scrollUntilVisible:
+    element: "Modelos adicionales: aplanado de páginas curvas (UVDoc) cuando está instalado."
+    direction: DOWN
     timeout: 10000
 - takeScreenshot: 09_advanced.png
 - runFlow: ../subflows/restart_app.yaml
