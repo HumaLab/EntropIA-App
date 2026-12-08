@@ -685,41 +685,6 @@
       {/if}
     </section>
 
-    <section class="card" aria-label={s.ocrAutoTitle}>
-      <h3 class="eyebrow">{s.ocrAutoTitle}</h3>
-      <p class="hint">{s.ocrAutoHelp}</p>
-      <label class="switch-row">
-        <span class="switch-text">
-          <strong>{s.ocrAutoLabel}</strong>
-        </span>
-        <input
-          type="checkbox"
-          class="switch"
-          checked={ocrAuto}
-          disabled={ocrAutoBusy}
-          onchange={() => void toggleOcrAuto()}
-          aria-label={s.ocrAutoLabel}
-        />
-      </label>
-      {#if ocrAutoError}
-        <div class="banner banner-danger" role="alert">
-          <Icon name="warning" size={18} /><span>{ocrAutoError}</span>
-        </div>
-      {/if}
-      {#if ocrAuto && !fastOcrInstalled && modelsAvailable}
-        <div class="banner banner-warning" role="status">
-          <Icon name="warning" size={18} /><span>{s.ocrModelMissing}</span>
-        </div>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          onclick={() => downloadOcrFastModel()}
-        >
-          {s.modelDownload}
-        </button>
-      {/if}
-    </section>
-
     <section class="card" aria-label={s.processingTitle}>
       <h3 class="eyebrow">{s.processingTitle}</h3>
       <p class="hint">{s.processingHelp}</p>
@@ -885,6 +850,41 @@
           {#if modelsUsageBytes !== null}
             <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</span>
           {/if}
+        </button>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.ocrAutoTitle}>
+      <h3 class="eyebrow">{s.ocrAutoTitle}</h3>
+      <p class="hint">{s.ocrAutoHelp}</p>
+      <label class="switch-row">
+        <span class="switch-text">
+          <strong>{s.ocrAutoLabel}</strong>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          checked={ocrAuto}
+          disabled={ocrAutoBusy}
+          onchange={() => void toggleOcrAuto()}
+          aria-label={s.ocrAutoLabel}
+        />
+      </label>
+      {#if ocrAutoError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{ocrAutoError}</span>
+        </div>
+      {/if}
+      {#if ocrAuto && !fastOcrInstalled && modelsAvailable}
+        <div class="banner banner-warning" role="status">
+          <Icon name="warning" size={18} /><span>{s.ocrModelMissing}</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => downloadOcrFastModel()}
+        >
+          {s.modelDownload}
         </button>
       {/if}
     </section>
