@@ -981,6 +981,26 @@ def build_invalid(out_dir):
         expected={"result": "rejected", "code": "schema_violation",
                   "scope": "item", "item": "ent01"}))
 
+    # schema_violation (item-level recognized_text on a document; documents
+    # carry it per page, only photo items carry it at item level). The page
+    # keeps valid page-level text so only the item-level rule fires.
+    doc_text_content = jpeg_bytes(8, 8, seed=0x44)
+    doc_text_files = {"data/items/doc01/page-001.jpg": doc_text_content}
+    doc_text_manifest = base_manifest("ej-doc01", "Lote doc01", [
+        doc_item("doc01", 1, [
+            {"page_id": "doc01-p1",
+             "recognized_text": dict(RECOGNIZED_TEXT),
+             "files": [
+                file_entry("items/doc01/page-001.jpg", "original",
+                           doc_text_content)]}],
+            title="Carta de 1923")])
+    doc_text_manifest["items"][0]["recognized_text"] = dict(RECOGNIZED_TEXT)
+    rel = "invalid/recognized-text-document.entropia.zip"
+    assemble(os.path.join(out_dir, rel), manifest=doc_text_manifest,
+             files=doc_text_files)
+    results.append((rel, {"result": "rejected", "code": "schema_violation",
+                          "scope": "item", "item": "doc01"}))
+
     return results
 
 

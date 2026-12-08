@@ -414,6 +414,23 @@ class TestRecognizedText(unittest.TestCase):
         codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
         self.assertIn("schema_violation", codes)
 
+    def test_document_item_recognized_text_rejected(self):
+        rel = "invalid/recognized-text-document.entropia.zip"
+        path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+        self.assertTrue(os.path.isfile(path), "missing example file %s" % rel)
+        proc = run([VALIDATE, path, "--json"])
+        self.assertEqual(proc.returncode, 1, "expected exit 1")
+        report = json.loads(proc.stdout.decode("utf-8"))
+        self.assertFalse(report["valid"])
+        item_errors = [i for i in report.get("items", []) if i.get("id") == "doc01"]
+        self.assertEqual(len(item_errors), 1, "expected doc01 rejection: %s" % report)
+        self.assertEqual(item_errors[0].get("code"), "schema_violation")
+        details = [e["detail"] for e in item_errors[0].get("errors", [])]
+        self.assertTrue(
+            any(d.startswith("/items/0/recognized_text") for d in details),
+            "expected /items/0/recognized_text pointer: %s" % details,
+        )
+
     def _photo_package_with_model_sha(self, tmpdir, new_sha):
         """Copy valid/photo with recognized_text.model_sha256 replaced."""
         src = os.path.join(EXAMPLES_DIR, "valid", "photo.entropia.zip")

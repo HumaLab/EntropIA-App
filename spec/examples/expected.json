@@ -175,6 +175,12 @@
       "result": "rejected",
       "scope": "package"
     },
+    "invalid/recognized-text-document.entropia.zip": {
+      "code": "schema_violation",
+      "item": "doc01",
+      "result": "rejected",
+      "scope": "item"
+    },
     "invalid/recognized-text-interview.entropia.zip": {
       "code": "schema_violation",
       "item": "ent01",
