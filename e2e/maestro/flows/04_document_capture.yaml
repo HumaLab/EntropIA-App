@@ -79,9 +79,11 @@ tags:
     element: "Guardar ficha"
     direction: DOWN
 - tapOn: "Guardar ficha"
-- scrollUntilVisible:
-    element: "El título es obligatorio."
-    direction: DOWN
+# The validation notice renders after the save attempt; wait for it in place
+# instead of scrolling away from it (scrolling first caused flaky misses).
+- extendedWaitUntil:
+    visible: "El título es obligatorio."
+    timeout: 10000
 - takeScreenshot: 04_title_required.png
 # The rejected save changed nothing: the saved title persists across restart.
 - runFlow: ../subflows/restart_app.yaml
