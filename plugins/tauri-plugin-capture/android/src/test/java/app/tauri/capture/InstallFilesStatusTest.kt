@@ -1,9 +1,11 @@
 package app.tauri.capture
 
 import app.tauri.capture.ml.ModelFile
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Random
 
@@ -16,9 +18,11 @@ import java.util.Random
 class InstallFilesStatusTest {
 
   @Test
-  fun `complete install wins over any error flag`() {
+  fun `mismatch is never a clean install`() {
     assertEquals("installed", CapturePlugin.installFilesStatus(true, false, false))
-    assertEquals("installed", CapturePlugin.installFilesStatus(true, true, true))
+    assertEquals("installed", CapturePlugin.installFilesStatus(true, false, true))
+    assertEquals("checksumMismatch", CapturePlugin.installFilesStatus(true, true, false))
+    assertEquals("checksumMismatch", CapturePlugin.installFilesStatus(true, true, true))
   }
 
   @Test
@@ -67,5 +71,28 @@ class InstallFilesStatusTest {
     assertNull(CapturePlugin.matchCandidateByBytes(candidates, other))
     assertNull(CapturePlugin.matchCandidateByBytes(candidates, ByteArray(0)))
     assertNull(CapturePlugin.matchCandidateByBytes(emptyList(), det))
+  }
+
+  // R1-001: the ambiguous-name picker path reads at most the largest
+  // catalog size instead of `readBytes()` on the whole document.
+  @Test
+  fun `bounded read accepts an exact-size stream`() {
+    val payload = ByteArray(4096) { it.toByte() }
+    assertArrayEquals(payload, CapturePlugin.readBoundedBytes(payload.inputStream(), 4096L))
+  }
+
+  @Test
+  fun `bounded read rejects an oversize stream without draining it`() {
+    val limit = 1024L
+    var bytesTaken = 0L
+    val endless = object : InputStream() {
+      override fun read(): Int {
+        bytesTaken++
+        if (bytesTaken > limit + 65536) throw AssertionError("read past the bound")
+        return 0x41
+      }
+    }
+    assertNull(CapturePlugin.readBoundedBytes(endless, limit))
+    assert(bytesTaken <= limit + 8192) { "read $bytesTaken bytes with limit $limit" }
   }
 }

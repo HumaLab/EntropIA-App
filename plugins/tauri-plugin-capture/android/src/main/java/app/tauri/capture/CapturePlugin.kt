@@ -3262,29 +3262,54 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       if (candidates.size == 1) {
         val stream = try {
           activity.contentResolver.openInputStream(uri)
+        } catch (_: OutOfMemoryError) {
+          return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
         } catch (_: Exception) {
           null
         } ?: return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_READ_FILE)
         return try {
           stream.use { modelStore.installFromStream(spec.id, candidates.single().name, it) }
+        } catch (_: OutOfMemoryError) {
+          Logger.error("installPickedFile OOM")
+          app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
         } catch (e: Exception) {
           Logger.error("installPickedFile failed: ${e.message}")
           app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
         }
       }
-      val bytes = try {
-        activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      // R1-001: bound the ambiguous-name read by the largest pinned
+      // candidate size; anything larger cannot match and reads
+      // `ChecksumMismatch` without ever holding the whole document.
+      // Every OutOfMemoryError reads `Failed`, never a process death.
+      val maxBytes = candidates.maxOf { it.bytes }
+      val pickedStream = try {
+        activity.contentResolver.openInputStream(uri)
+      } catch (_: OutOfMemoryError) {
+        return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
       } catch (_: Exception) {
         null
       } ?: return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_READ_FILE)
+      val bytes = try {
+        pickedStream.use { readBoundedBytes(it, maxBytes) }
+      } catch (_: OutOfMemoryError) {
+        return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
+      } catch (_: Exception) {
+        return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_READ_FILE)
+      } ?: return app.tauri.capture.ml.DownloadResult.ChecksumMismatch
       val match = matchCandidateByBytes(candidates, bytes)
         ?: return app.tauri.capture.ml.DownloadResult.ChecksumMismatch
       return try {
         bytes.inputStream().use { modelStore.installFromStream(spec.id, match.name, it) }
+      } catch (_: OutOfMemoryError) {
+        Logger.error("installPickedFile OOM")
+        app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
       } catch (e: Exception) {
         Logger.error("installPickedFile failed: ${e.message}")
         app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
       }
+    } catch (_: OutOfMemoryError) {
+      Logger.error("installPickedFile OOM")
+      return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
     } catch (e: Exception) {
       Logger.error("installPickedFile failed: ${e.message}")
       return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
@@ -3364,20 +3389,47 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     const val DEWARP_TAG = "EntropiaDewarp"
 
     /**
-     * T53 S4/S7 pure outcome of the multi-file picker install: every
-     * catalog file present and verified reads `installed`; a verified
-     * subset with no errors reads `partial` (resumable); wrong bytes
-     * read `checksumMismatch`; any other failure reads `failed`.
+     * T53 S4/S7 pure outcome of the multi-file picker install: any
+     * picked file rejected for wrong bytes reads `checksumMismatch`,
+     * even when every catalog file is already on disk (a rejection is
+     * never a clean `installed`); otherwise every catalog file present
+     * and verified reads `installed`; a verified subset with no errors
+     * reads `partial` (resumable); any other failure reads `failed`.
      * Pure and JVM-tested (`InstallFilesStatusTest`).
      */
     @JvmStatic
     fun installFilesStatus(allInstalled: Boolean, hadMismatch: Boolean, hadFailure: Boolean): String =
       when {
-        allInstalled -> "installed"
         hadMismatch -> "checksumMismatch"
+        allInstalled -> "installed"
         hadFailure -> "failed"
         else -> "partial"
       }
+
+    /**
+     * R1-001 T53 S4 bounded read of one picked document for the
+     * ambiguous-name picker path: at most [maxBytes] bytes are kept
+     * and at most one extra chunk is consumed; null reads over the
+     * bound (the caller reports `checksumMismatch`: the catalog pins
+     * `bytes` per file, so anything larger cannot match). Chunked, so
+     * a large local file or hostile provider cannot force an unbounded
+     * allocation. Pure and JVM-tested (`InstallPickerReadTest`).
+     */
+    @JvmStatic
+    fun readBoundedBytes(input: java.io.InputStream, maxBytes: Long): ByteArray? {
+      if (maxBytes < 0) return null
+      val out = java.io.ByteArrayOutputStream()
+      val buf = ByteArray(8192)
+      var total = 0L
+      while (true) {
+        val read = input.read(buf)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) return null
+        out.write(buf, 0, read)
+      }
+      return out.toByteArray()
+    }
 
     /**
      * T53 S4/S7 disambiguates a shared HF file name (e.g.
