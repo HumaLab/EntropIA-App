@@ -66,4 +66,35 @@ class DewarpGateTest {
     assertFalse("gate released after a throwing stage", t.isAlive)
     assertEquals(42, next.get())
   }
+
+  // Same shape as flattenDerived's `?: return null` fallbacks: a
+  // non-local return from inside the gated block.
+  private fun earlyReturn(gate: app.tauri.capture.ml.DewarpGate): Int? {
+    gate.run { return null }
+  }
+
+  @Test
+  fun `an early return from a dewarp stage releases the gate`() {
+    val gate = CapturePlugin.dewarpGate
+    assertEquals(null, earlyReturn(gate))
+    val next = AtomicReference<Int>()
+    val t = Thread { next.set(gate.run { 7 }) }.apply { isDaemon = true; start() }
+    t.join(10_000)
+    assertFalse("gate released after an early return", t.isAlive)
+    assertEquals(7, next.get())
+  }
+
+  @Test
+  fun `flattenDerived is the single dewarp entry point and runs inside the gate`() {
+    val src = listOf(
+      java.io.File("src/main/java/app/tauri/capture/CapturePlugin.kt"),
+      java.io.File("../src/main/java/app/tauri/capture/CapturePlugin.kt"),
+    ).first { it.exists() }.readText()
+    val calls = Regex("""(?<!fun )\bflattenDerived\(""").findAll(src).count()
+    assertEquals("one call site of flattenDerived", 1, calls)
+    val body = src.substring(src.indexOf("fun flattenDerived("))
+    val head = body.substring(0, body.indexOf("dewarpGate.run").takeIf { it >= 0 } ?: body.length)
+    assertTrue("flattenDerived wraps its work in dewarpGate.run", body.contains("dewarpGate.run"))
+    assertFalse("no work before the gate", head.contains("decodeWorkingPixels"))
+  }
 }
