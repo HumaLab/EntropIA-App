@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -67,7 +68,14 @@ class OcrEngine(
   /** One recognized line: text, detector mean probability, page-space TL,TR,BR,BL box. */
   data class Line(val text: String, val score: Float, val box: FloatArray)
 
-  /** Full-page result in the original image coordinates. */
+  /**
+   * Full-page result in the original image coordinates.
+   *
+   * T52 S4: [truncated] is true when the [REC_BUDGET_MS] wall-clock
+   * budget stopped the recognition loop early — [lines]/[text] hold
+   * only the lines recognized before the stop, in reading order. The
+   * plugin/log wiring reads this flag (out of this file's surface).
+   */
   data class Result(
     val text: String,
     val lines: List<Line>,
@@ -75,20 +83,39 @@ class OcrEngine(
     val height: Int,
     val detMs: Long,
     val recMs: Long,
-    val ms: Long
+    val ms: Long,
+    val truncated: Boolean = false
   )
+
+  /** One rec batch output: decoded rows with confidence plus its rec time. */
+  private data class BatchRec(val rows: List<DecodedRow>, val recMs: Long)
 
   /**
    * Recognizes the text of one ARGB page ([w]x[h]). Null on any
    * failure, never throws.
+   *
+   * T52 S4/S8: after detection at most [MAX_BOXES_PER_PAGE] boxes run
+   * (top detector scores, ties by area, reading order restored), the
+   * recognition loop stops at the [budgetMs] wall-clock budget
+   * ([Result.truncated] then marks the partial [Result]), and lines
+   * whose recognition confidence falls below [REC_MIN_CONFIDENCE]
+   * are dropped — same rule as PaddleOCR's TextRecognizer drop_score.
+   * [nanoTime] is injectable only so tests can drive the budget with a
+   * fake clock; production always passes the default.
    */
-  fun recognize(argb: IntArray, w: Int, h: Int): Result? {
+  fun recognize(
+    argb: IntArray,
+    w: Int,
+    h: Int,
+    budgetMs: Long = REC_BUDGET_MS,
+    nanoTime: () -> Long = System::nanoTime
+  ): Result? {
     return try {
-      val t0 = System.nanoTime()
+      val t0 = nanoTime()
       if (w <= 0 || h <= 0 || argb.size < w * h) return null
       if (vocab.isEmpty() || vocab[0] != "") return null
       val (detInput, lb) = detPreprocess(argb, w, h)
-      val tDet = System.nanoTime()
+      val tDet = nanoTime()
       val detOut = when (
         val out = OnnxEngine.infer(
           modelId = detEngineId(modelId),
@@ -106,7 +133,7 @@ class OcrEngine(
         is OnnxEngine.Outcome.Err -> return null
         is OnnxEngine.Outcome.Ok -> out.value.firstOrNull() ?: return null
       }
-      val detMs = (System.nanoTime() - tDet) / 1_000_000
+      val detMs = (nanoTime() - tDet) / 1_000_000
       // The det head upsamples back to the letterbox size (verified on
       // the bench: output shape == input HxW), so quads map back with
       // the letterbox scale/offset like the Python port does.
@@ -116,7 +143,7 @@ class OcrEngine(
       ) {
         return null
       }
-      val pageQuads = sortReadingOrder(dbPostprocess(detOut.data, lb.dstW, lb.dstH)).map { q ->
+      val pageQuads = capBoxes(dbPostprocess(detOut.data, lb.dstW, lb.dstH)).map { q ->
         Quad(
           DoubleArray(4) { i -> ((q.xs[i] - lb.padX) / lb.scale).coerceIn(0.0, (w - 1).toDouble()) },
           DoubleArray(4) { i -> ((q.ys[i] - lb.padY) / lb.scale).coerceIn(0.0, (h - 1).toDouble()) },
@@ -134,15 +161,21 @@ class OcrEngine(
       }
       val widths = jobs.map { (_, crop) -> recScaledWidth(crop.w, crop.h) }
       val byJob = arrayOfNulls<Line>(jobs.size)
-      for (batch in buildRecBatches(widths, recBatchSize)) {
+      // T52 S4: the batch loop runs under the wall-clock budget
+      // ([runWithBudget]): when the budget trips, the lines decoded so
+      // far are returned with [Result.truncated] set. A failed batch
+      // still fails the whole recognition, like before.
+      val budgeted = runWithBudget(
+        buildRecBatches(widths, recBatchSize), t0, budgetMs, nanoTime
+      ) { batch ->
         val n = batch.order.size
-        if (n < 1) continue
+        if (n < 1) return@runWithBudget BatchRec(emptyList(), 0L)
         val rows = batch.order.map { idx ->
           val (_, crop) = jobs[idx]
           recPreprocess(crop.pixels, crop.w, crop.h)
         }
         val stacked = stackRecBatch(rows, batch.width)
-        val tRec = System.nanoTime()
+        val tRec = nanoTime()
         // T48 S4/S8: the batched rec output [N,T,18710] stays in the
         // ORT native buffer: the CTC argmax/blank-collapse runs in
         // place over it (see [decodeRecRows]) instead of copying it
@@ -164,14 +197,21 @@ class OcrEngine(
             outputName = REC_OUTPUT_NAME
           ) { buf, shape -> decodeRecRows(buf, shape, n, vocab, batch.order) }
         ) {
-          is OnnxEngine.Outcome.Err -> return null
-          is OnnxEngine.Outcome.Ok -> out.value ?: return null
+          is OnnxEngine.Outcome.Err -> return@runWithBudget null
+          is OnnxEngine.Outcome.Ok -> out.value ?: return@runWithBudget null
         }
-        recMs += (System.nanoTime() - tRec) / 1_000_000
-        decoded.forEach { (idx, text) ->
-          val (q, _) = jobs[idx]
-          byJob[idx] = Line(
-            text.trim(),
+        BatchRec(decoded, (nanoTime() - tRec) / 1_000_000)
+      } ?: return null
+      val (batchRecs, truncated) = budgeted
+      for (br in batchRecs) {
+        recMs += br.recMs
+        for (row in br.rows) {
+          // T52 S4: PaddleOCR drop_score — a low-confidence line is a
+          // hallucination (ruled blank pages, visual noise), not text.
+          if (row.confidence < REC_MIN_CONFIDENCE) continue
+          val (q, _) = jobs[row.index]
+          byJob[row.index] = Line(
+            row.text.trim(),
             q.score,
             floatArrayOf(
               q.xs[0].toFloat(), q.ys[0].toFloat(),
@@ -183,11 +223,12 @@ class OcrEngine(
         }
       }
       // Reading order restored: jobs follow pageQuads, nulls (none —
-      // every job decodes) drop out defensively.
+      // every job decodes — plus confidence-dropped lines) drop out
+      // defensively.
       val lines = byJob.filterNotNull()
       Result(
         lines.joinToString("\n") { it.text },
-        lines, w, h, detMs, recMs, (System.nanoTime() - t0) / 1_000_000
+        lines, w, h, detMs, recMs, (nanoTime() - t0) / 1_000_000, truncated
       )
     } catch (_: Throwable) {
       null
@@ -272,6 +313,91 @@ class OcrEngine(
      */
     const val FAST_REC_FILE_NAME = "pp-ocrv6-tiny-rec.onnx"
     const val FAST_DICT_FILE_NAME = "pp-ocrv6-tiny-rec-inference.yml"
+
+    /**
+     * T52 S4/S8: at most this many detector boxes run per page. The
+     * T38 bench peaks at 111 boxes/page on 10 printed forms (mean 63);
+     * 300 keeps ~2.7x headroom over any measured legit page while
+     * bounding noisy photos (detector max_candidates is 3000) whose
+     * thousands of junk boxes used to stall recognition with no time
+     * bound. Selection is by detector score (ties by box area), then
+     * reading order is restored — see [capBoxes].
+     */
+    const val MAX_BOXES_PER_PAGE = 300
+
+    /**
+     * T52 S4/S8: wall-clock budget for the whole [recognize] call
+     * (detection plus the recognition loop), in milliseconds. The S22
+     * (0.1.31, L105) reads a dense page (~40 lines) in ~6 s, so a
+     * capped 300-box page fits in ~45 s on S22-class hardware while a
+     * pathological photo cannot stall the queue forever. On expiry
+     * [recognize] returns the lines decoded so far with
+     * [Result.truncated] set. Never throws (a non-positive budget
+     * still runs the first batch, then truncates).
+     */
+    const val REC_BUDGET_MS = 45_000L
+
+    /**
+     * T52 S4/S8: minimum recognition confidence to keep a line — the
+     * PaddleOCR TextRecognizer `drop_score` rule. PaddleOCR's default
+     * is 0.5, but the T38 sweep (forms/handwritten/CATMuS + ruled
+     * blank page, candidates A and B) shows 0.5 still emits 9/6 chars
+     * on the blank page; 0.54 is the lowest measured threshold that
+     * clears both blanks while forms/handwritten micro-CER move at
+     * most +0.003 (forms even improve). See
+     * scripts/ml-bench/ocr/{measure_drop,rescore_drop}.py.
+     */
+    const val REC_MIN_CONFIDENCE = 0.54f
+
+    /**
+     * T52 S4: keeps at most [maxBoxes] quads — detector score first,
+     * ties by bounding-box area ([quadArea]) — then restores reading
+     * order ([sortReadingOrder]). Below one box still keeps the single
+     * best box (the cap is a safety bound, never a filter). Pure;
+     * never throws.
+     */
+    fun capBoxes(quads: List<Quad>, maxBoxes: Int = MAX_BOXES_PER_PAGE): List<Quad> {
+      val n = maxOf(1, maxBoxes)
+      if (quads.size <= n) return sortReadingOrder(quads)
+      return sortReadingOrder(
+        quads.sortedWith(compareByDescending<Quad> { it.score }.thenByDescending { quadArea(it) }).take(n)
+      )
+    }
+
+    /** Bounding-box area of a detection quad (tie-break for [capBoxes]). */
+    fun quadArea(q: Quad): Double =
+      (q.xs.max() - q.xs.min()) * (q.ys.max() - q.ys.min())
+
+    /**
+     * T52 S4: runs [batches] in order through [runBatch], stopping
+     * before the batch that would start past the [budgetMs]
+     * wall-clock budget measured from [t0Nanos] with [nanoTime].
+     * Returns the collected outputs plus whether the run truncated
+     * early, or null when [runBatch] aborts the run (returns null —
+     * e.g. an inference error, which the caller fails like before).
+     * Pure except for [runBatch]/[nanoTime]; never throws.
+     */
+    fun <B, R> runWithBudget(
+      batches: List<B>,
+      t0Nanos: Long,
+      budgetMs: Long,
+      nanoTime: () -> Long,
+      runBatch: (B) -> R?
+    ): Pair<List<R>, Boolean>? {
+      val out = mutableListOf<R>()
+      val budgetNanos = budgetMs * 1_000_000L
+      for (b in batches) {
+        if (nanoTime() - t0Nanos > budgetNanos) return Pair(out, true)
+        out.add(runBatch(b) ?: return null)
+      }
+      return Pair(out, false)
+    }
+
+    /** One CTC hypothesis with its PaddleOCR-style recognition confidence. */
+    data class CtcHyp(val text: String, val spaces: Int, val confidence: Float)
+
+    /** One decoded rec row: reading-order index, text, confidence. */
+    data class DecodedRow(val index: Int, val text: String, val confidence: Float)
 
     /**
      * T47 S4: max lines per rec inference. Desktop T47 measurement on
@@ -955,9 +1081,10 @@ class OcrEngine(
     }
 
     /**
-     * T48 S4: greedy CTC decode of one row read in place from the ORT
-     * output buffer (absolute reads from [base], no copy). Same
-     * argmax/blank-collapse/trailing-space rule as [ctcDecode]:
+     * T52 S4/S8: greedy CTC decode of one row read in place from the
+     * ORT output buffer (absolute reads from [base], no copy), with
+     * the PaddleOCR-style recognition confidence (see [ctcHypInPlace]).
+     * Same argmax/blank-collapse/trailing-space rule as [ctcDecode]:
      * blank is class 0, the trailing class (index `vocab.size`) is a
      * regular token decoded as a space, repeats collapse, and a
      * repeated char after a space IS emitted. Never throws (bad
@@ -969,13 +1096,42 @@ class OcrEngine(
       steps: Int,
       vocab: List<String>
     ): Pair<String, Int> {
+      val hyp = ctcHypInPlace(buffer, base, steps, vocab)
+      return Pair(hyp.text, hyp.spaces)
+    }
+
+    /**
+     * T52 S4: in-place CTC decode with confidence, single pass over
+     * the ORT native buffer — the confidence is computed from the
+     * same absolute reads as the argmax, with no heap copy (T48
+     * constraint: the batch output must never be copied to Java).
+     * `confidence` is the mean of the per-step max softmax/probability
+     * over non-blank CTC steps (blank is class 0; the trailing space
+     * class counts as non-blank; repeats count per step, collapsed or
+     * not) — the value PaddleOCR's TextRecognizer averages for
+     * `drop_score`. The v6 rec heads emit softmax probabilities (rows
+     * sum to 1, verified on XFUND), so the max probability is the row
+     * max directly; a head emitting raw logits is soft-maxes first —
+     * the per-batch mode probe in [decodeRecRows] picks the branch
+     * from the first row. 0.0 when no step decodes non-blank. Never
+     * throws (bad bounds yield an empty decode).
+     */
+    fun ctcHypInPlace(
+      buffer: FloatBuffer,
+      base: Int,
+      steps: Int,
+      vocab: List<String>,
+      probMode: Boolean = true
+    ): CtcHyp {
       return try {
         val nCls = vocab.size + 1
-        if (vocab.isEmpty() || steps < 1 || base < 0) return Pair("", 0)
-        if (base.toLong() + steps.toLong() * nCls > buffer.capacity().toLong()) return Pair("", 0)
+        if (vocab.isEmpty() || steps < 1 || base < 0) return CtcHyp("", 0, 0.0f)
+        if (base.toLong() + steps.toLong() * nCls > buffer.capacity().toLong()) return CtcHyp("", 0, 0.0f)
         val sb = StringBuilder()
         var spaces = 0
         var prev = -1
+        var confSum = 0.0
+        var confCount = 0
         for (t in 0 until steps) {
           val rowBase = base + t * nCls
           var am = 0
@@ -987,6 +1143,19 @@ class OcrEngine(
               am = c
             }
           }
+          if (am != 0) {
+            val prob = if (probMode) {
+              best.toDouble()
+            } else {
+              var sum = 0.0
+              for (c in 0 until nCls) {
+                sum += exp((buffer.get(rowBase + c) - best).toDouble())
+              }
+              1.0 / sum
+            }
+            confSum += prob
+            confCount++
+          }
           if (am == nCls - 1) {
             am = -2
             spaces++
@@ -995,9 +1164,10 @@ class OcrEngine(
           if (tok != "" && am != prev) sb.append(tok)
           prev = am
         }
-        Pair(sb.toString(), spaces)
+        val conf = if (confCount > 0) (confSum / confCount).toFloat() else 0.0f
+        CtcHyp(sb.toString(), spaces, conf)
       } catch (_: Throwable) {
-        Pair("", 0)
+        CtcHyp("", 0, 0.0f)
       }
     }
 
@@ -1005,11 +1175,12 @@ class OcrEngine(
      * T48 S4: decodes one rec batch in place from the ORT output
      * tensor (see [OnnxEngine.inferWithFirstOutput]): validates the
      * `[n,steps,nCls]` shape against the batch ([n] rows,
-     * `nCls = vocab.size + 1`) and the buffer capacity, then runs
-     * [ctcDecodeInPlace] per batch position. Returns the
-     * reading-order index with its text per row, or null on any shape
-     * mismatch (the caller treats it as a failed recognition, like a
-     * bad tensor shape before). Never throws.
+     * `nCls = vocab.size + 1`) and the buffer capacity, probes the
+     * first row for the probability/logit mode (see [ctcHypInPlace]),
+     * then runs [ctcHypInPlace] per batch position. Returns the
+     * reading-order index with its text and confidence per row, or
+     * null on any shape mismatch (the caller treats it as a failed
+     * recognition, like a bad tensor shape before). Never throws.
      */
     fun decodeRecRows(
       buffer: FloatBuffer,
@@ -1017,7 +1188,7 @@ class OcrEngine(
       n: Int,
       vocab: List<String>,
       order: List<Int>
-    ): List<Pair<Int, String>>? {
+    ): List<DecodedRow>? {
       return try {
         val nCls = vocab.size + 1
         if (vocab.isEmpty() || n < 1 || order.size != n) return null
@@ -1026,12 +1197,35 @@ class OcrEngine(
         if (stepsL < 1L || stepsL > Int.MAX_VALUE) return null
         val steps = stepsL.toInt()
         if (n.toLong() * stepsL * nCls > buffer.capacity().toLong()) return null
+        val probMode = isProbRow(buffer, 0, nCls)
         order.mapIndexed { row, idx ->
-          val (text, _) = ctcDecodeInPlace(buffer, row * steps * nCls, steps, vocab)
-          Pair(idx, text)
+          val hyp = ctcHypInPlace(buffer, row * steps * nCls, steps, vocab, probMode)
+          DecodedRow(idx, hyp.text, hyp.confidence)
         }
       } catch (_: Throwable) {
         null
+      }
+    }
+
+    /**
+     * T52 S4: probability/logit probe for [decodeRecRows] — the first
+     * output row sums to 1 (within 1e-3, like the bench) with every
+     * value inside [0,1] exactly when the head emits softmax
+     * probabilities. One row decides the whole batch (single head).
+     * Never throws (any read failure reads as logit mode).
+     */
+    private fun isProbRow(buffer: FloatBuffer, base: Int, nCls: Int): Boolean {
+      return try {
+        if (base < 0 || base.toLong() + nCls > buffer.capacity().toLong()) return false
+        var sum = 0.0
+        for (c in 0 until nCls) {
+          val v = buffer.get(base + c).toDouble()
+          if (v < 0.0 || v > 1.0) return false
+          sum += v
+        }
+        abs(sum - 1.0) <= 1e-3
+      } catch (_: Throwable) {
+        false
       }
     }
 

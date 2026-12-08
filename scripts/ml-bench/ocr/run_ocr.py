@@ -104,7 +104,7 @@ def main() -> int:
                 t1 = time.perf_counter()
                 [logits] = sess.rec.run(None, {"x": rec_preprocess(crop)})
                 r_ms = (time.perf_counter() - t1) * 1000
-                text, extra = ctc_decode(logits[0], sess.vocab)
+                text, extra, _conf = ctc_decode(logits[0], sess.vocab)
                 sess.extra_class_hits.append(extra)
                 f.write(json.dumps({"id": e["id"], "subset": e["subset"], "text": text.strip(),
                                     "n_boxes": 1, "det_ms": 0.0,

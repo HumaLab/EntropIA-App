@@ -152,12 +152,164 @@ class OcrEngineTest {
     val rows = OcrEngine.decodeRecRows(buf, longArrayOf(2, 3, nCls.toLong()), 2, vocab, listOf(1, 0))
     assertNotNull(rows)
     rows!!
-    assertEquals(listOf(Pair(1, "b"), Pair(0, "a")), rows)
+    // T52: rows now carry the in-place confidence (one-hot hi=10
+    // logits -> softmax(10) ~= 1 per non-blank step).
+    assertEquals(listOf(1, 0), rows.map { it.index })
+    assertEquals(listOf("b", "a"), rows.map { it.text })
+    for (r in rows) assertTrue("confidence ${r.confidence} must be near 1", r.confidence > 0.99f)
     // Wrong steps / batch size / class count: null, never a throw.
     assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 4, nCls.toLong()), 2, vocab, listOf(0, 1)))
     assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(3, 3, nCls.toLong()), 2, vocab, listOf(0, 1)))
     assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 3, 5L), 2, vocab, listOf(0, 1)))
     assertNull(OcrEngine.decodeRecRows(buf, longArrayOf(2, 3), 2, vocab, listOf(0, 1)))
+  }
+
+  // ---- T52 S4/S8: box cap, budget, confidence, drop rule (pure, no ORT) ----
+
+  private fun quadAt(x0: Double, y0: Double, x1: Double, y1: Double, score: Float) =
+    OcrEngine.Quad(
+      doubleArrayOf(x0, x1, x1, x0),
+      doubleArrayOf(y0, y0, y1, y1),
+      score
+    )
+
+  @Test
+  fun `box cap keeps top scores then area and restores reading order`() {
+    // qHiBig and qHiSmall tie on score: the bigger area wins the take;
+    // reading order (top edge, then left) is restored afterwards.
+    val qHiBig = quadAt(0.0, 5.0, 100.0, 25.0, 0.95f) // area 2000, minY 5
+    val qHiSmall = quadAt(0.0, 100.0, 10.0, 110.0, 0.95f) // area 100, minY 100
+    val qMid = quadAt(0.0, 50.0, 20.0, 60.0, 0.7f) // minY 50
+    val qLo = quadAt(0.0, 0.0, 30.0, 10.0, 0.2f) // minY 0
+    val all = listOf(qLo, qMid, qHiSmall, qHiBig)
+    // Cap 1: the tie breaks by area, not by input order.
+    assertEquals(listOf(qHiBig), OcrEngine.capBoxes(all, 1))
+    // Cap 2: both top scores kept, reading order restored (top first).
+    assertEquals(listOf(qHiBig, qHiSmall), OcrEngine.capBoxes(all, 2))
+    // No cap needed: every box kept in reading order.
+    assertEquals(listOf(qLo, qHiBig, qMid, qHiSmall), OcrEngine.capBoxes(all, 99))
+    // Degenerate caps never throw and never drop the best box.
+    assertEquals(listOf(qHiBig), OcrEngine.capBoxes(all, 0))
+    assertTrue(OcrEngine.capBoxes(emptyList(), 3).isEmpty())
+  }
+
+  @Test
+  fun `run with budget stops early on a fake clock and flags truncation`() {
+    // Clock ticks in nanoseconds (like System.nanoTime): +10 ms/batch,
+    // 25 ms budget -> a, b, c run; before "d" the clock reads 30 ms.
+    var now = 0L
+    val seen = mutableListOf<String>()
+    val res = OcrEngine.runWithBudget(listOf("a", "b", "c", "d"), 0L, 25L, { now }) { b ->
+      seen.add(b)
+      now += 10_000_000L
+      "r-$b"
+    }
+    assertNotNull(res)
+    res!!
+    // t=0,10,20 run; before "d" the clock reads 30 > 25: stop.
+    assertEquals(listOf("r-a", "r-b", "r-c"), res.first)
+    assertTrue("must flag truncation", res.second)
+    assertEquals(listOf("a", "b", "c"), seen)
+  }
+
+  @Test
+  fun `run with budget completes unflagged when the clock stays inside`() {
+    var now = 0L
+    val res = OcrEngine.runWithBudget(listOf("a", "b"), 0L, 1_000L, { now }) { b ->
+      now += 10_000_000L
+      "r-$b"
+    }
+    assertNotNull(res)
+    res!!
+    assertEquals(listOf("r-a", "r-b"), res.first)
+    assertFalse(res.second)
+  }
+
+  @Test
+  fun `run with budget aborts the run when a batch fails`() {
+    val res = OcrEngine.runWithBudget(listOf("a", "b"), 0L, 60_000L, { 0L }) { b ->
+      if (b == "b") null else "r"
+    }
+    assertNull(res)
+  }
+
+  private fun probBuffer(rows: List<List<Float>>): java.nio.FloatBuffer {
+    val cols = rows.first().size
+    val flat = FloatArray(rows.size * cols)
+    rows.forEachIndexed { r, row -> row.forEachIndexed { c, v -> flat[r * cols + c] = v } }
+    return java.nio.FloatBuffer.wrap(flat)
+  }
+
+  @Test
+  fun `in-place ctc reports paddle-style confidence over non-blank steps`() {
+    // vocab ["", "a", "b"] (class 3 = space): probability-like rows.
+    val vocab = listOf("", "a", "b")
+    val buf = probBuffer(
+      listOf(
+        listOf(0.1f, 0.8f, 0.05f, 0.05f), // 'a' @ 0.8
+        listOf(0.7f, 0.1f, 0.1f, 0.1f), // blank: excluded
+        listOf(0.1f, 0.1f, 0.2f, 0.6f) // space @ 0.6 (non-blank: included)
+      )
+    )
+    val hyp = OcrEngine.ctcHypInPlace(buf, 0, 3, vocab)
+    assertEquals("a ", hyp.text)
+    assertEquals(1, hyp.spaces)
+    assertEquals(0.7f, hyp.confidence, 1e-6f)
+    // The legacy pair decoder still agrees on text and spaces.
+    assertEquals(Pair("a ", 1), OcrEngine.ctcDecodeInPlace(buf, 0, 3, vocab))
+  }
+
+  @Test
+  fun `in-place ctc confidence soft-maxes raw logits`() {
+    // Logit-like rows (do not sum to 1): single 'a' step [0, 2, 0, 0].
+    // probMode=false pins the softmax branch (production probes it
+    // per batch in decodeRecRows; the default is probability mode).
+    val vocab = listOf("", "a", "b")
+    val buf = probBuffer(listOf(listOf(0.0f, 2.0f, 0.0f, 0.0f)))
+    val hyp = OcrEngine.ctcHypInPlace(buf, 0, 1, vocab, probMode = false)
+    assertEquals("a", hyp.text)
+    val want = (Math.exp(2.0) / (Math.exp(2.0) + 3.0)).toFloat()
+    assertEquals(want, hyp.confidence, 1e-5f)
+  }
+
+  @Test
+  fun `in-place ctc confidence is zero without non-blank steps`() {
+    val vocab = listOf("", "a")
+    val buf = probBuffer(
+      listOf(
+        listOf(0.9f, 0.05f, 0.05f),
+        listOf(0.8f, 0.1f, 0.1f)
+      )
+    )
+    val hyp = OcrEngine.ctcHypInPlace(buf, 0, 2, vocab)
+    assertEquals("", hyp.text)
+    assertEquals(0.0f, hyp.confidence, 0.0f)
+    assertEquals(Pair("", 0), OcrEngine.ctcDecodeInPlace(buf, 0, 2, vocab))
+  }
+
+  @Test
+  fun `drop threshold is the measured t52 value`() {
+    // T52 bench sweep (forms/handwritten/CATMuS + ruled blank page,
+    // candidates A and B): PaddleOCR default 0.5 leaves 9/6 chars on
+    // the blank page; 0.54 is the lowest measured threshold clearing
+    // both blanks while forms/handwritten micro-CER move <= +0.003.
+    assertEquals(0.54f, OcrEngine.REC_MIN_CONFIDENCE, 0.0f)
+  }
+
+  @Test
+  fun `decode rec rows expose per-line confidence for the drop rule`() {
+    // One-hot-ish logit rows (hi=10, like the synthetic batch test):
+    // 'b' over two non-blank steps -> confidence ~= softmax(10) ~= 1.
+    val vocab = listOf("", "a", "b")
+    val nCls = vocab.size + 1
+    val buf = batchedLogits(listOf(listOf(0, 2, 2)), nCls)
+    val rows = OcrEngine.decodeRecRows(buf, longArrayOf(1, 3, nCls.toLong()), 1, vocab, listOf(0))
+    assertNotNull(rows)
+    rows!!
+    assertEquals(1, rows.size)
+    assertEquals(0, rows.single().index)
+    assertEquals("b", rows.single().text)
+    assertTrue("confidence ${rows.single().confidence} must be near 1", rows.single().confidence > 0.99f)
   }
 
   // ---- reading order ----
@@ -1352,6 +1504,85 @@ class OcrEngineTest {
         "Ocr timing totals small=${smallTotal}ms (rec=${smallRecMs}ms) " +
           "tiny=${tinyTotal}ms (rec=${tinyRecMs}ms) " +
           "speedup=${"%.2f".format(speedup)}x rec=${"%.2f".format(recSpeedup)}x"
+      )
+    } finally {
+      OnnxEngine.releaseAll()
+    }
+  }
+
+  /**
+   * T52 S4/S8 (gated): the ruled blank GERMANA page emits nothing
+   * with the drop rule — the bench reads 13 chars (A) / 9 chars (B)
+   * there at drop 0.0 and 0 at 0.54 (see measure_drop.py). Same 3
+   * XFUND pages keep bench CER parity (gap <= 0.06) with the rule on,
+   * and a zero budget truncates a real page to zero lines flagged
+   * truncated. Needs `ENTROPIA_ML_MODELS`.
+   */
+  @Test
+  fun `drop rule clears the blank page and flags zero-budget truncation`() {
+    val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
+    Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
+    val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
+    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    Assume.assumeTrue("missing det $det", det.isFile)
+    Assume.assumeTrue("missing rec $rec", rec.isFile)
+    Assume.assumeTrue("missing dict $dict", dict.isFile)
+    val vocab = OcrEngine.loadVocab(dict)
+    assertNotNull("cannot parse character_dict", vocab)
+    vocab!!
+    val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
+    val engine = OcrEngine(
+      detFile = det,
+      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      recFile = rec,
+      recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      vocab = vocab,
+      modelId = "ocr",
+      modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = "probe"
+    )
+    OnnxEngine.releaseAll()
+    try {
+      // Ruled blank page: every hallucinated line sits below the
+      // drop threshold (bench confs 0.51/0.03/0.14), so nothing stays.
+      // GERMANA pages are PNG already, read straight from pages/.
+      val blankImg = File("/tmp/entropia-ml/ocr/pages", "germana_p0180.png")
+      Assume.assumeTrue("missing blank page", blankImg.isFile)
+      val blank = Png.readArgb(blankImg)
+      assertNotNull("cannot decode germana_p0180.png", blank)
+      blank!!
+      val blankRes = engine.recognize(blank.first, blank.second, blank.third)
+      assertNotNull("blank recognize failed", blankRes)
+      blankRes!!
+      println(
+        "Ocr dropBlank lines=${blankRes.lines.size} " +
+          "text=${blankRes.text.take(80)} truncated=${blankRes.truncated}"
+      )
+      assertTrue("blank page must emit no lines, got: ${blankRes.text}", blankRes.lines.isEmpty())
+      assertEquals("", blankRes.text)
+      assertFalse(blankRes.truncated)
+      // Real page, zero budget: detection runs, then the loop stops
+      // before the first batch — empty and flagged.
+      val pageImg = File(pagesDir, "xfund_es_val_0.png")
+      Assume.assumeTrue("missing page", pageImg.isFile)
+      val page = Png.readArgb(pageImg)
+      assertNotNull("cannot decode xfund_es_val_0.png", page)
+      page!!
+      val cut = engine.recognize(page.first, page.second, page.third, budgetMs = 0L)
+      assertNotNull("zero-budget recognize failed", cut)
+      cut!!
+      assertTrue("zero budget must truncate", cut.truncated)
+      assertTrue(cut.lines.isEmpty())
+      // Same page, full budget: unflagged, lines kept.
+      val full = engine.recognize(page.first, page.second, page.third)
+      assertNotNull("full recognize failed", full)
+      full!!
+      assertFalse(full.truncated)
+      assertTrue("full run must keep lines", full.lines.isNotEmpty())
+      println(
+        "Ocr dropBudget full=${full.lines.size} lines truncated=${full.truncated} " +
+          "cut=${cut.lines.size} lines truncated=${cut.truncated}"
       )
     } finally {
       OnnxEngine.releaseAll()

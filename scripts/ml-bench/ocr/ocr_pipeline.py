@@ -43,6 +43,16 @@ REC_H = 48
 REC_STRIDE = 8
 REC_MIN_W = 16
 
+# T52 S4/S8: PaddleOCR TextRecognizer `drop_score` default — lines whose
+# recognition confidence falls below this are dropped (noisy-photo
+# hallucinations, e.g. the ruled blank GERMANA page). Confidence is the
+# mean of the per-step max softmax probability over non-blank CTC steps
+# (blank is class 0; the v6 trailing space class counts as non-blank).
+# `page_predict` keeps its legacy behavior with `drop_score=0.0`; the
+# T52 measurement (`measure_drop.py`) sweeps this constant's candidates
+# and the production choice lives in OcrEngine.REC_MIN_CONFIDENCE.
+DROP_SCORE = 0.5
+
 MEAN_BGR = np.array([0.406 * 255, 0.456 * 255, 0.485 * 255], np.float32)  # B,G,R
 STD_BGR = np.array([0.225 * 255, 0.224 * 255, 0.229 * 255], np.float32)
 
@@ -264,8 +274,8 @@ def rec_preprocess(bgr_crop: np.ndarray):
     return t
 
 
-def ctc_decode(logits: np.ndarray, vocab: list) -> tuple[str, int]:
-    """Greedy CTC (CtcDecoder). Returns (text, space_hits).
+def ctc_decode(logits: np.ndarray, vocab: list) -> tuple[str, int, float]:
+    """Greedy CTC (CtcDecoder). Returns (text, space_hits, confidence).
 
     Blank is index 0. The PP-OCRv6 ONNX heads expose len(dict)+2 classes:
     blank + dict + one trailing class. Verified empirically on XFUND
@@ -273,13 +283,35 @@ def ctc_decode(logits: np.ndarray, vocab: list) -> tuple[str, int]:
     decoding it as a space turns 'FORMULARIODESOLICITUDDECOPIADESTESTAMENTO'
     into 'FORMULARIO DE SOLICITUD DE COPIA DE TESTAMENTO'. Space is a
     regular CTC token (repeats collapse, a repeated char after a space is
-    emitted)."""
+    emitted).
+
+    T52 S4: `confidence` is the PaddleOCR-style recognition confidence —
+    the mean of the per-step max softmax probability over non-blank CTC
+    steps (argmax != 0, repeats included, collapsed or not); 0.0 when no
+    step decodes to a non-blank class. Computed from the same logits the
+    text comes from, no extra inference."""
     spaces = 0
     out: list[str] = []
     prev = -1
     last = len(vocab)
-    for row in logits:
-        am = int(row.argmax())
+    if len(logits) == 0:
+        return "", 0, 0.0
+    am_all = logits.argmax(axis=1)
+    # T52 S4: the v6 rec heads emit softmax probabilities (rows sum to 1,
+    # verified on XFUND: min ~1e-20, max 1.0, mean 1/18710), so the max
+    # probability is the row max directly. If a head ever emitted raw
+    # logits instead, softmax them first — either way `maxprob` is the
+    # "max softmax/prob" PaddleOCR averages for `drop_score`.
+    if (np.all(logits >= 0.0) and np.all(logits <= 1.0)
+            and np.allclose(logits.sum(axis=1), 1.0, atol=1e-3)):
+        maxprob = logits.max(axis=1)
+    else:
+        m = logits.max(axis=1, keepdims=True)
+        maxprob = 1.0 / np.exp(logits - m).sum(axis=1)
+    mask = am_all != 0
+    confidence = float(maxprob[mask].mean()) if mask.any() else 0.0
+    for am in am_all:
+        am = int(am)
         if am == last:
             am = -2  # v6 trailing class = space
             spaces += 1
@@ -287,7 +319,7 @@ def ctc_decode(logits: np.ndarray, vocab: list) -> tuple[str, int]:
         if tok != "" and am != prev:
             out.append(tok)
         prev = am
-    return "".join(out), spaces
+    return "".join(out), spaces, confidence
 
 
 # --- textline orientation (PP-LCNet_x0_25_textline_ori, 0/180) ---
@@ -302,8 +334,14 @@ def textline_preprocess(bgr_crop: np.ndarray):
 
 
 def page_predict(bgr: np.ndarray, sess: OrtSessions, max_side: int = 1536,
-                 ori_sess: ort.InferenceSession | None = None) -> tuple[str, list, dict]:
-    """Returns (page_text, quads_xyxy_list, timings)."""
+                 ori_sess: ort.InferenceSession | None = None,
+                 drop_score: float = 0.0) -> tuple[str, list, dict]:
+    """Returns (page_text, quads_xyxy_list, timings).
+
+    T52 S4: lines whose recognition confidence (see `ctc_decode`) falls
+    below `drop_score` are dropped — same rule as PaddleOCR's
+    TextRecognizer `drop_score` (default 0.5 there). 0.0 keeps everything
+    (legacy behavior)."""
     import time
     t0 = time.perf_counter()
     t_in, (scale, pad_x, pad_y, w, h) = det_preprocess(bgr, max_side)
@@ -334,8 +372,10 @@ def page_predict(bgr: np.ndarray, sess: OrtSessions, max_side: int = 1536,
         r0 = time.perf_counter()
         [logits] = sess.rec.run(None, {"x": rec_preprocess(crop)})
         rec_ms += (time.perf_counter() - r0) * 1000
-        text, extra = ctc_decode(logits[0], sess.vocab)
+        text, extra, conf = ctc_decode(logits[0], sess.vocab)
         sess.extra_class_hits.append(extra)
+        if conf < drop_score:
+            continue
         lines.append(text.strip())
     total_ms = (time.perf_counter() - t0) * 1000
     return "\n".join(lines), [(q.xs.tolist(), q.ys.tolist(), q.score) for q in page_quads], {
