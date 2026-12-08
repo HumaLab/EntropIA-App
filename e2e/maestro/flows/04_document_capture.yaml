@@ -64,13 +64,20 @@ tags:
 - extendedWaitUntil:
     visible: "Página 1 de 2 · Ver en grande"
     timeout: 15000
+# Page images load asynchronously after the restart and push the form down:
+# let the screen settle, center the field, then look for its value.
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element: "Título"
     direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd
 - tapOn: "Título"
-- extendedWaitUntil:
-    visible: "q"
+- scrollUntilVisible:
+    element: "q"
+    direction: DOWN
     timeout: 10000
+    centerElement: true
 - takeScreenshot: 04_title_refocused.png
 - eraseText
 - hideKeyboard
