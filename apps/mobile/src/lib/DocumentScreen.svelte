@@ -37,6 +37,8 @@
   } from "./gps";
   import { loadGpsEnabled } from "./settings";
   import { maybeEnqueueAutoOcr } from "./ocr-auto";
+  import { buildOcrTextLookup, resolveOcrSourcePath } from "./ocr";
+  import { sharedOcrQueue } from "./ocr-queue";
   import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import OcrPanel from "./OcrPanel.svelte";
@@ -47,12 +49,13 @@
     addPage,
     deletePage,
     getEditState,
+    listOcrTargets,
     removePageEdited,
     reorderPages,
     type ItemDetail,
+    type OcrTarget,
     type PageDetail,
   } from "./store";
-  import { resolveOcrSourcePath } from "./ocr";
 
   interface Props {
     item: ItemDetail;
@@ -127,6 +130,29 @@
   /** One-tap run: true only while the panel was opened by the user's
    * menu tap (D2: opening it any other way never auto-starts). */
   let ocrAutoRun = $state(false);
+  // R13 S7 «Texto» chip: one bulk read per item view refresh (the
+  // same single query as the batch list), reloaded when this item's
+  // batch changes, on queue events (batch/auto runs) and after a
+  // manual save closes the panel.
+  let ocrTargets = $state<OcrTarget[]>([]);
+  const ocrLookup = $derived(buildOcrTextLookup(ocrTargets));
+  async function refreshOcrLookup(batchId: string): Promise<void> {
+    try {
+      const targets = await listOcrTargets(batchId);
+      if (item.batchId !== batchId) return;
+      ocrTargets = targets;
+    } catch {
+      // A failed reload keeps the previous chips.
+    }
+  }
+  $effect(() => {
+    const batchId = item.batchId;
+    void refreshOcrLookup(batchId);
+    const unsubscribe = sharedOcrQueue.subscribe(() => {
+      void refreshOcrLookup(batchId);
+    });
+    return unsubscribe;
+  });
   let viewer = $state<{ src: string | null; alt: string; pageId: string } | null>(
     null,
   );
@@ -601,6 +627,11 @@
               <span class="chip">
                 {#if edited}<Icon name="check" size={12} />{/if}{badge}
               </span>
+              {#if ocrLookup.hasText(page.pageId)}
+                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                  {s.ocrTextBadge}
+                </span>
+              {/if}
               {#if autoCorrectStatuses.get(page.pageId) === "working"}
                 <span class="chip" role="status">{s.autoCorrecting}</span>
               {:else if autoCorrectStatuses.get(page.pageId) === "done"}
@@ -743,6 +774,9 @@
               onClose={() => {
                 ocrOpenPageId = null;
                 ocrAutoRun = false;
+                // Manual save lands through the panel: reload the
+                // chips (one bulk query, no item refresh needed).
+                void refreshOcrLookup(item.batchId);
               }}
             />
           {/if}

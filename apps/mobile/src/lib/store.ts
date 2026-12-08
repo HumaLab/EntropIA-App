@@ -502,3 +502,19 @@ export function clearOcrText(targetId: string): Promise<void> {
     target_id: targetId,
   });
 }
+
+/**
+ * R13 S7 bulk read for the «Texto» chip: every page id (documents)
+ * and photo item id of one batch that has recognized text, with the
+ * recognizing model. Read-only, one query; unknown batches reject.
+ */
+export interface OcrTarget {
+  targetId: string;
+  modelId: string;
+}
+
+export function listOcrTargets(batchId: string): Promise<OcrTarget[]> {
+  return invoke<OcrTarget[]>("store_list_ocr_targets", {
+    batch_id: batchId,
+  });
+}

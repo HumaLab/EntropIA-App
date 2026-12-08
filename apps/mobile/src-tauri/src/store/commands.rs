@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::store::logic::{ConsentUpdate, Store};
 use crate::store::models::{
     Batch, BatchSummary, BulkCandidate, ConsentFormula, ConsentState, ExportListEntry, ExportRecord,
-    FileRow, ItemDetail, ItemSummary, Marker, OcrText, PageDetail,
+    FileRow, ItemDetail, ItemSummary, Marker, OcrTarget, OcrText, PageDetail,
 };
 
 fn store(app: &AppHandle<tauri::Wry>) -> Result<State<'_, Store>, String> {
@@ -202,6 +202,14 @@ pub fn store_clear_ocr_text(
     target_id: String,
 ) -> Result<(), String> {
     store(&app).map_err(err)?.clear_ocr_text(&target_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_list_ocr_targets(
+    app: AppHandle<tauri::Wry>,
+    batch_id: String,
+) -> Result<Vec<OcrTarget>, String> {
+    store(&app).map_err(err)?.list_ocr_targets(&batch_id)
 }
 
 #[tauri::command(rename_all = "snake_case")]

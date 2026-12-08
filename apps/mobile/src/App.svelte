@@ -48,7 +48,8 @@
     repairBogusAutoTrims,
   } from "./lib/auto-correct";
   import { maybeEnqueueAutoOcr } from "./lib/ocr-auto";
-  import { resolveOcrSourcePath } from "./lib/ocr";
+  import { buildOcrTextLookup, resolveOcrSourcePath } from "./lib/ocr";
+  import { sharedOcrQueue } from "./lib/ocr-queue";
   import { isCancelled } from "./lib/items";
   import { LIST_THUMB_MAX_DIMENSION } from "./lib/photo-viewer-math";
   import { isPreviewableType } from "./lib/item-thumbs";
@@ -70,11 +71,13 @@
     getSetting,
     listBatches,
     listItems,
+    listOcrTargets,
     renameBatch,
     setSetting,
     type BatchSummary,
     type ItemDetail,
     type ItemSummary,
+    type OcrTarget,
   } from "./lib/store";
 
   // Reactive language: `s` follows the runtime switch, and the keyed
@@ -129,6 +132,13 @@
   let batchThumbs = $state<Record<string, string>>({});
   let batchThumbFailed = $state<Record<string, boolean>>({});
   let thumbsToken = 0;
+  // R13 S7 «Texto» chip: one bulk read per batch view refresh (cheap
+  // single query, never per-item). `batchPageIds` maps document items
+  // to their page ids so the lookup can tell documents apart from
+  // photos; the derived lookup answers every row from `ocrTargets`.
+  let ocrTargets = $state<OcrTarget[]>([]);
+  let batchPageIds = $state<Record<string, string[]>>({});
+  const ocrLookup = $derived(buildOcrTextLookup(ocrTargets));
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -189,6 +199,8 @@
     bulkNotice = null;
     batchThumbs = {};
     batchThumbFailed = {};
+    ocrTargets = [];
+    batchPageIds = {};
     thumbsToken += 1;
     try {
       const [summaries, rows, noticeRaw] = await Promise.all([
@@ -208,6 +220,20 @@
       const details = await fetchBatchDetails(needed, getItem);
       if (token !== loadToken) return;
       pageCounts = buildPageCounts(rows, details);
+      batchPageIds = Object.fromEntries(
+        rows
+          .filter((row) => row.itemType === "document")
+          .map((row) => [row.id, (details.get(row.id)?.pages ?? []).map((p) => p.pageId)]),
+      );
+      // R13 S7: one bulk OCR read for the whole batch view (the
+      // «Texto» chips). A failure keeps the previous lookup.
+      try {
+        const targets = await listOcrTargets(batchId);
+        if (token !== loadToken) return;
+        ocrTargets = targets;
+      } catch {
+        if (token !== loadToken) return;
+      }
       if (token !== loadToken) return;
       thumbsToken += 1;
       const thumbsMine = thumbsToken;
@@ -318,6 +344,39 @@
   }
 
   /**
+   * R13 S7 live refresh for the «Texto» chips: queue events (batch
+   * run, automatic background completions) reload the bulk OCR lookup
+   * with one query, coalesced while one is in flight so a batch run
+   * of N targets costs ~1 query instead of N.
+   */
+  let ocrReloadPending: string | null = null;
+  let ocrReloadRunning = false;
+  async function reloadOcrLookupSilent(batchId: string): Promise<void> {
+    const token = ++silentToken;
+    try {
+      const targets = await listOcrTargets(batchId);
+      if (token !== silentToken) return;
+      if (route.screen !== "batch" || route.batchId !== batchId) return;
+      ocrTargets = targets;
+    } catch {
+      // Background refresh keeps the old lookup.
+    }
+  }
+  function queueOcrReload(batchId: string): void {
+    ocrReloadPending = batchId;
+    if (ocrReloadRunning) return;
+    ocrReloadRunning = true;
+    void (async () => {
+      while (ocrReloadPending !== null) {
+        const next = ocrReloadPending;
+        ocrReloadPending = null;
+        await reloadOcrLookupSilent(next);
+      }
+      ocrReloadRunning = false;
+    })();
+  }
+
+  /**
    * S9d live refresh for the batch detail list: re-list items and page
    * counts in place (no loading state, no scroll loss). Row thumbnails
    * refill for new items, and the header summary follows live so a
@@ -340,6 +399,21 @@
       if (token !== silentToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
       pageCounts = buildPageCounts(rows, details, pageCounts);
+      batchPageIds = Object.fromEntries(
+        rows
+          .filter((row) => row.itemType === "document")
+          .map((row) => [row.id, (details.get(row.id)?.pages ?? []).map((p) => p.pageId)]),
+      );
+      // R13 S7: the silent list refresh reloads the bulk OCR lookup
+      // too (one query, same route guards as the counts above).
+      try {
+        const targets = await listOcrTargets(batchId);
+        if (token !== silentToken) return;
+        if (route.screen !== "batch" || route.batchId !== batchId) return;
+        ocrTargets = targets;
+      } catch {
+        // Background refresh keeps the old lookup.
+      }
       thumbsToken += 1;
       void fillBatchThumbs(rows, details, thumbsToken);
     } catch {
@@ -710,11 +784,17 @@
     const unsubscribeAutoCorrect = onAutoCorrectDone(() => {
       if (route.screen === "batch") void refreshBatchSilent(route.batchId);
     });
+    // R13 S7: recognition completions (batch run, automatic queue)
+    // reload the «Texto» chips without touching the list itself.
+    const unsubscribeOcrQueue = sharedOcrQueue.subscribe(() => {
+      if (route.screen === "batch") queueOcrReload(route.batchId);
+    });
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
       unsubscribeLang();
       unsubscribeAutoCorrect();
+      unsubscribeOcrQueue();
     };
   });
 </script>
@@ -1057,6 +1137,11 @@
                             <Icon name="check" size={12} />
                           {/if}
                           {state}
+                        </span>
+                      {/if}
+                      {#if ocrLookup.itemHasText(item.id, batchPageIds[item.id] ?? [])}
+                        <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                          {s.ocrTextBadge}
                         </span>
                       {/if}
                     </span>

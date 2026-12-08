@@ -104,6 +104,8 @@ export const es = {
   ocrAutoHelp:
     "Usa el modelo rápido en segundo plano después de cada página o foto guardada. Necesita el modelo instalado (descargalo en Modelos). Nunca reemplaza el texto reconocido con el modelo completo; «Volver a reconocer» usa siempre el modelo completo.",
   ocrAutoFastNote: "Reconocido automáticamente (modelo rápido)",
+  ocrTextBadge: "Texto",
+  ocrTextBadgeLabel: "Tiene texto reconocido",
   modelTaskDocOrientation: "Orientación de páginas",
   modelTaskPageCorners: "Bordes de la página",
   modelTaskPageDewarp: "Aplanado de páginas",
@@ -511,6 +513,8 @@ export const en: Strings = {
   ocrAutoHelp:
     "Uses the fast model in the background after each saved page or photo. Needs the model installed (get it in Models). Never replaces text recognized with the full model; “Recognize again” always uses the full model.",
   ocrAutoFastNote: "Auto-recognized (fast model)",
+  ocrTextBadge: "Text",
+  ocrTextBadgeLabel: "Has recognized text",
   modelTaskDocOrientation: "Page orientation",
   modelTaskPageCorners: "Page borders",
   modelTaskPageDewarp: "Page flattening",

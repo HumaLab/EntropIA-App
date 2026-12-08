@@ -39,6 +39,43 @@ export function isAutoRecognizedText(saved: { modelId: string } | null): boolean
   return saved?.modelId === OCR_FAST_MODEL_ID;
 }
 
+/**
+ * R13 S7 lookup behind the «Texto» chip, built from one
+ * `listOcrTargets` bulk read per batch view refresh. Per page/photo:
+ * whether it has recognized text and whether that text came from the
+ * fast model; per item: a photo counts through its own id, a document
+ * through any of its page ids.
+ */
+export interface OcrTextLookupTarget {
+  targetId: string;
+  modelId: string;
+}
+
+export interface OcrTextLookup {
+  /** True when the target (page id or photo item id) has text. */
+  hasText(targetId: string): boolean;
+  /** True only when the saved text came from the fast model. */
+  isFastText(targetId: string): boolean;
+  /**
+   * True when the item shows the chip: its own id (photos) or any of
+   * its page ids (documents) carries text.
+   */
+  itemHasText(itemId: string, pageIds: readonly string[]): boolean;
+}
+
+export function buildOcrTextLookup(targets: readonly OcrTextLookupTarget[]): OcrTextLookup {
+  const models = new Map<string, string>();
+  for (const target of targets) models.set(target.targetId, target.modelId);
+  const hasText = (targetId: string): boolean => models.has(targetId);
+  const isFastText = (targetId: string): boolean =>
+    models.get(targetId) === OCR_FAST_MODEL_ID;
+  const itemHasText = (itemId: string, pageIds: readonly string[]): boolean => {
+    if (models.has(itemId)) return true;
+    return pageIds.some((pageId) => models.has(pageId));
+  };
+  return { hasText, isFastText, itemHasText };
+}
+
 /** Decision input for the one-tap run: everything the panel learns on
  * open (D2: never automatic at capture, only the user's menu tap sets
  * `autoRun` on the panel). */

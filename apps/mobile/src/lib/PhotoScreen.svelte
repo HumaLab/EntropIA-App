@@ -56,12 +56,15 @@
     getEditState,
     getItem,
     listItems,
+    listOcrTargets,
     registerFile,
     removePhotoEdited,
     type FileRow,
     type ItemDetail,
+    type OcrTarget,
   } from "./store";
-  import { resolveOcrSourcePath } from "./ocr";
+  import { buildOcrTextLookup, resolveOcrSourcePath } from "./ocr";
+  import { sharedOcrQueue } from "./ocr-queue";
 
   interface Props {
     item: ItemDetail;
@@ -107,6 +110,29 @@
   /** One-tap run: true only while the panel was opened by the user's
    * menu tap (D2: opening it any other way never auto-starts). */
   let ocrAutoRun = $state(false);
+  // R13 S7 «Texto» chip: one bulk read per item view refresh (the
+  // same single query as the batch list), reloaded when this item's
+  // batch changes, on queue events (batch/auto runs) and after a
+  // manual save closes the panel.
+  let ocrTargets = $state<OcrTarget[]>([]);
+  const ocrLookup = $derived(buildOcrTextLookup(ocrTargets));
+  async function refreshOcrLookup(batchId: string): Promise<void> {
+    try {
+      const targets = await listOcrTargets(batchId);
+      if (item.batchId !== batchId) return;
+      ocrTargets = targets;
+    } catch {
+      // A failed reload keeps the previous chip.
+    }
+  }
+  $effect(() => {
+    const batchId = item.batchId;
+    void refreshOcrLookup(batchId);
+    const unsubscribe = sharedOcrQueue.subscribe(() => {
+      void refreshOcrLookup(batchId);
+    });
+    return unsubscribe;
+  });
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
   let siblingPhotoIds = $state<string[]>([]);
   /**
@@ -543,6 +569,11 @@
               <span class="chip">
                 {#if edited()}<Icon name="check" size={12} />{/if}{badge}
               </span>
+              {#if ocrLookup.hasText(item.id)}
+                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                  {s.ocrTextBadge}
+                </span>
+              {/if}
               {#if autoCorrectStatuses.get(item.id) === "working"}
                 <span class="chip" role="status">{s.autoCorrecting}</span>
               {:else if autoCorrectStatuses.get(item.id) === "done"}
@@ -669,6 +700,9 @@
           onClose={() => {
             ocrOpen = false;
             ocrAutoRun = false;
+            // Manual save lands through the panel: reload the chip
+            // (one bulk query, no item refresh needed).
+            void refreshOcrLookup(item.batchId);
           }}
         />
       {/if}

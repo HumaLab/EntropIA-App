@@ -15,7 +15,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { recognizeText } from "./capture";
-import { clearOcrText, getOcrText, setOcrText } from "./store";
+import { clearOcrText, getOcrText, listOcrTargets, setOcrText } from "./store";
+import { buildOcrTextLookup } from "./ocr";
 import { modelTaskLabel, OCR_MODEL_ID } from "./models";
 import { isOcrInstalled } from "./models-download";
 import { resolveOcrSourcePath, shouldAutoRunOnOpen } from "./ocr";
@@ -255,5 +256,78 @@ describe("OCR i18n strings (T42 S7 es/en)", () => {
   it("points the missing-model hint at Modelos in both languages", () => {
     expect(es.ocrModelMissing).toContain("Modelos");
     expect(en.ocrModelMissing).toContain("Models");
+  });
+});
+
+describe("listOcrTargets wrapper (R13 S7 bulk read, snake_case like store.ts)", () => {
+  it("calls store_list_ocr_targets with the snake_case batch arg", async () => {
+    invokeMock.mockResolvedValueOnce([
+      { targetId: "page-1", modelId: "ocr" },
+      { targetId: "photo-1", modelId: "ocr-fast" },
+    ]);
+    const rows = await listOcrTargets("batch-1");
+    expect(invokeMock).toHaveBeenCalledWith("store_list_ocr_targets", {
+      batch_id: "batch-1",
+    });
+    expect(rows).toEqual([
+      { targetId: "page-1", modelId: "ocr" },
+      { targetId: "photo-1", modelId: "ocr-fast" },
+    ]);
+  });
+
+  it("passes an empty batch through as an empty list", async () => {
+    invokeMock.mockResolvedValueOnce([]);
+    await expect(listOcrTargets("batch-empty")).resolves.toEqual([]);
+  });
+});
+
+describe("buildOcrTextLookup (R13 S7 per-item/per-target Texto chip)", () => {
+  const rows = [
+    { targetId: "page-1", modelId: "ocr" },
+    { targetId: "photo-1", modelId: "ocr-fast" },
+  ];
+
+  it("reports per-target text and the fast-model provenance", () => {
+    const lookup = buildOcrTextLookup(rows);
+    expect(lookup.hasText("page-1")).toBe(true);
+    expect(lookup.isFastText("page-1")).toBe(false);
+    expect(lookup.hasText("photo-1")).toBe(true);
+    expect(lookup.isFastText("photo-1")).toBe(true);
+  });
+
+  it("is false for unknown targets (photos/pages without text)", () => {
+    const lookup = buildOcrTextLookup(rows);
+    expect(lookup.hasText("page-9")).toBe(false);
+    expect(lookup.isFastText("page-9")).toBe(false);
+  });
+
+  it("marks a photo item when its own id has text", () => {
+    const lookup = buildOcrTextLookup(rows);
+    expect(lookup.itemHasText("photo-1", [])).toBe(true);
+    expect(lookup.itemHasText("photo-9", [])).toBe(false);
+  });
+
+  it("marks a document item when any of its pages has text", () => {
+    const lookup = buildOcrTextLookup(rows);
+    expect(lookup.itemHasText("doc-1", ["page-1", "page-2"])).toBe(true);
+    expect(lookup.itemHasText("doc-9", ["page-2", "page-3"])).toBe(false);
+  });
+
+  it("is empty without rows", () => {
+    const lookup = buildOcrTextLookup([]);
+    expect(lookup.hasText("page-1")).toBe(false);
+    expect(lookup.itemHasText("doc-1", ["page-1"])).toBe(false);
+  });
+});
+
+describe("Texto chip i18n strings (R13 S7 es/en)", () => {
+  it("labels the chip Texto/Text", () => {
+    expect(es.ocrTextBadge).toBe("Texto");
+    expect(en.ocrTextBadge).toBe("Text");
+  });
+
+  it("exposes the accessible label in both languages", () => {
+    expect(es.ocrTextBadgeLabel).toBe("Tiene texto reconocido");
+    expect(en.ocrTextBadgeLabel).toBe("Has recognized text");
   });
 });

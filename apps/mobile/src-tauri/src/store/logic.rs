@@ -1313,6 +1313,54 @@ impl Store {
         Ok(())
     }
 
+    /// R13 S7 bulk read for the «Texto» chip: every page id of the
+    /// batch's document items plus every photo item id that has an
+    /// `ocr_text` row, with the recognizing model. Read-only (no
+    /// revision bump), one query: `pages` join their items for the
+    /// document side, photo items match by id. Deleted items never
+    /// match; a stray item-level row on a document matches neither
+    /// side and stays invisible, like in the export manifest.
+    pub fn list_ocr_targets(&self, batch_id: &str) -> StoreResult<Vec<OcrTarget>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let batch: Option<String> = conn
+            .query_row(
+                "SELECT id FROM batches WHERE id = ?1",
+                rusqlite::params![batch_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if batch.is_none() {
+            return Err("batch not found".to_string());
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT target_id, model_id FROM ocr_text
+                 WHERE EXISTS (
+                     SELECT 1 FROM pages JOIN items ON items.id = pages.item_id
+                     WHERE pages.page_id = ocr_text.target_id
+                     AND items.batch_id = ?1 AND items.deleted = 0 AND items.type = 'document'
+                 ) OR EXISTS (
+                     SELECT 1 FROM items
+                     WHERE items.id = ocr_text.target_id
+                     AND items.batch_id = ?1 AND items.deleted = 0 AND items.type = 'photo'
+                 )
+                 ORDER BY target_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<OcrTarget> = stmt
+            .query_map(rusqlite::params![batch_id], |row| {
+                Ok(OcrTarget {
+                    target_id: row.get(0)?,
+                    model_id: row.get(1)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
     /// «Restablecer» for a document page: drops the page's edited file
     /// with its bytes and its stored params, leaving the original
     /// untouched. Bumps the revision exactly once, and only when an

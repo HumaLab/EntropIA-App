@@ -2722,3 +2722,104 @@ fn ocr_conditional_write_respects_keep_model() {
     assert_eq!(f.store.set_ocr_text(&page.page_id, "manual2", "ocr", "v10", sha, None).unwrap(), true);
     assert_eq!(f.store.get_ocr_text(&page.page_id).unwrap().map(|o| o.text), Some("manual2".to_string()));
 }
+
+// R13 S7: bulk read of OCR targets for one batch (the «Texto» chip).
+// One read-only query: every page id of its document items plus every
+// photo item id that has an ocr_text row. Deleted items excluded.
+#[test]
+fn list_ocr_targets_returns_document_pages_and_photo() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page1 = f.store.add_page(&doc, &f.capture("p1.jpg", &[1])).unwrap();
+    let page2 = f.store.add_page(&doc, &f.capture("p2.jpg", &[2])).unwrap();
+    let photo = f
+        .store
+        .create_item(&batch, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Mesa"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig = f.capture("foto.jpg", &[3]);
+    f.store.register_file(&photo, None, "original", &orig, None).unwrap();
+    let plain = f
+        .store
+        .create_item(&batch, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Otra"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig2 = f.capture("foto2.jpg", &[4]);
+    f.store.register_file(&plain, None, "original", &orig2, None).unwrap();
+    let sha = "a".repeat(64);
+    f.store.set_ocr_text(&page1.page_id, "uno", "ocr", "v1", &sha, None).unwrap();
+    f.store.set_ocr_text(&photo, "foto", "ocr-fast", "v1", &sha, None).unwrap();
+    // A stray item-level row on a document is not a page target.
+    f.store.set_ocr_text(&doc, "stray", "ocr", "v1", &sha, None).unwrap();
+    let mut got = f.store.list_ocr_targets(&batch).unwrap();
+    got.sort_by(|a, b| a.target_id.cmp(&b.target_id));
+    let ids: Vec<&str> = got.iter().map(|t| t.target_id.as_str()).collect();
+    let mut expected = vec![page1.page_id.as_str(), photo.as_str()];
+    expected.sort();
+    assert_eq!(ids, expected, "got: {ids:?}");
+    assert!(!ids.contains(&page2.page_id.as_str()));
+    assert!(!ids.contains(&plain.as_str()));
+    assert!(!ids.contains(&doc.as_str()));
+    // Provenance travels with each target (fast vs full).
+    let by_id = |id: &str| got.iter().find(|t| t.target_id == id).unwrap().model_id.clone();
+    assert_eq!(by_id(&page1.page_id), "ocr");
+    assert_eq!(by_id(&photo), "ocr-fast");
+    // Contract for the UI worker: serde camelCase.
+    let json = serde_json::to_value(&got).unwrap();
+    assert_eq!(json[0]["targetId"], serde_json::Value::String(got[0].target_id.clone()));
+    assert_eq!(json[0]["modelId"], serde_json::Value::String(got[0].model_id.clone()));
+}
+
+#[test]
+fn list_ocr_targets_excludes_other_batches() {
+    let f = Fixture::new();
+    let batch_a = f.batch("caja A");
+    let batch_b = f.batch("caja B");
+    let doc_a = f.doc(&batch_a);
+    let page_a = f.store.add_page(&doc_a, &f.capture("a.jpg", &[1])).unwrap();
+    let doc_b = f.doc(&batch_b);
+    let page_b = f.store.add_page(&doc_b, &f.capture("b.jpg", &[2])).unwrap();
+    let sha = "a".repeat(64);
+    f.store.set_ocr_text(&page_a.page_id, "a", "ocr", "v1", &sha, None).unwrap();
+    f.store.set_ocr_text(&page_b.page_id, "b", "ocr", "v1", &sha, None).unwrap();
+    let got_a = f.store.list_ocr_targets(&batch_a).unwrap();
+    assert_eq!(got_a.len(), 1);
+    assert_eq!(got_a[0].target_id, page_a.page_id);
+    let got_b = f.store.list_ocr_targets(&batch_b).unwrap();
+    assert_eq!(got_b.len(), 1);
+    assert_eq!(got_b[0].target_id, page_b.page_id);
+}
+
+#[test]
+fn list_ocr_targets_excludes_deleted_items() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    let page = f.store.add_page(&doc, &f.capture("p.jpg", &[1])).unwrap();
+    let photo = f
+        .store
+        .create_item(&batch, "photo", "2026-11-23T12:00:00-03:00", r#"{"title":"Mesa"}"#, None, None)
+        .unwrap()
+        .id;
+    let orig = f.capture("foto.jpg", &[2]);
+    f.store.register_file(&photo, None, "original", &orig, None).unwrap();
+    let sha = "a".repeat(64);
+    f.store.set_ocr_text(&page.page_id, "p", "ocr", "v1", &sha, None).unwrap();
+    f.store.set_ocr_text(&photo, "f", "ocr", "v1", &sha, None).unwrap();
+    assert_eq!(f.store.list_ocr_targets(&batch).unwrap().len(), 2);
+    f.store.delete_item(&doc).unwrap();
+    let got = f.store.list_ocr_targets(&batch).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].target_id, photo);
+    f.store.delete_item(&photo).unwrap();
+    assert!(f.store.list_ocr_targets(&batch).unwrap().is_empty());
+}
+
+#[test]
+fn list_ocr_targets_empty_batch_and_unknown_batch() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    assert!(f.store.list_ocr_targets(&batch).unwrap().is_empty());
+    assert!(f.store.list_ocr_targets("missing-batch").is_err());
+}

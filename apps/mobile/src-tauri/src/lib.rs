@@ -57,6 +57,7 @@ pub fn run() {
             store::commands::store_set_ocr_text,
             store::commands::store_get_ocr_text,
             store::commands::store_clear_ocr_text,
+            store::commands::store_list_ocr_targets,
             store::commands::store_remove_page_edited,
             store::commands::store_remove_photo_edited,
             store::commands::store_register_file,

@@ -161,6 +161,16 @@ pub struct OcrText {
     pub updated_at: String,
 }
 
+/// R13 S7 bulk read for the «Texto» chip: one page id (documents) or
+/// photo item id per row that has recognized text, with the model that
+/// produced it. Read-only projection of `ocr_text`, never exported.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrTarget {
+    pub target_id: String,
+    pub model_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemDetail {
