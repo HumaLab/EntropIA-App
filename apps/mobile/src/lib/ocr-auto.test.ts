@@ -81,6 +81,7 @@ describe("T51 S7 auto-recognize setting defaults OFF", () => {
     expect(parseOcrAutoRecognize(null)).toBe(false);
     expect(parseOcrAutoRecognize(undefined)).toBe(false);
     expect(parseOcrAutoRecognize("false")).toBe(false);
+    expect(parseOcrAutoRecognize("1")).toBe(false);
     expect(parseOcrAutoRecognize("")).toBe(false);
     expect(parseOcrAutoRecognize("sí")).toBe(false);
     expect(parseOcrAutoRecognize("true")).toBe(true);

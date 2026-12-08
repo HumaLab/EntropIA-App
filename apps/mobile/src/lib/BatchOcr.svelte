@@ -64,10 +64,15 @@
     recognized: string[];
     skipped: string[];
     failed: OcrQueueFailure[];
+    cancelled: string[];
   } | null>(null);
   let error = $state<string | null>(null);
   let queueRef = $state<OcrQueue | null>(null);
   let seenBatch = $state("");
+  // W-a S6/S7: Cancel targets only our own batch ids; the flag lets the
+  // wait loop below exit promptly after the current item finishes.
+  let cancelRequested = $state(false);
+  let wantedIds = $state<string[]>([]);
 
   function message(failure: unknown): string {
     return friendlyBackendError(failure, getLang());
@@ -95,6 +100,8 @@
       done = 0;
       total = 0;
       failedCount = 0;
+      cancelRequested = false;
+      wantedIds = [];
       void probeModels();
     }
   });
@@ -146,6 +153,8 @@
     done = 0;
     total = 0;
     failedCount = 0;
+    cancelRequested = false;
+    wantedIds = [];
     let unsub: (() => void) | null = null;
     try {
       const rows = await listItemsFn(batchId);
@@ -162,27 +171,34 @@
       const targets = collected.targets;
       const preFailed = [...earlyFailed, ...collected.earlyFailed];
       if (targets.length === 0) {
-        summary = { recognized: [], skipped: [], failed: preFailed };
+        summary = { recognized: [], skipped: [], failed: preFailed, cancelled: [] };
         return;
       }
       // W1 S7: accumulate our own targets via subscription, so a batch
       // started while an auto drain owns the queue still counts the
       // targets the drain processes without our progress listener.
+      // W-a S6/S7: cancelled events count too, so Cancel exits promptly
+      // with a summary instead of hanging on ids that never emit
+      // recognized/skipped/failed.
       const wanted = new Set(targets.map((target) => target.targetId));
       const recognizedAcc = new Set<string>();
       const skippedAcc = new Set<string>();
       const failedAcc = new Map<string, unknown>();
+      const cancelledAcc = new Set<string>();
+      const isAccounted = (id: string): boolean =>
+        recognizedAcc.has(id) || skippedAcc.has(id) || failedAcc.has(id) || cancelledAcc.has(id);
       const refresh = (): void => {
-        done = recognizedAcc.size + skippedAcc.size + failedAcc.size;
+        done = recognizedAcc.size + skippedAcc.size + failedAcc.size + cancelledAcc.size;
         total = wanted.size;
         failedCount = failedAcc.size + preFailed.length;
       };
       refresh();
       unsub = sharedOcrQueue.subscribe((event) => {
         if (!wanted.has(event.targetId)) return;
-        if (recognizedAcc.has(event.targetId) || skippedAcc.has(event.targetId) || failedAcc.has(event.targetId)) return;
+        if (isAccounted(event.targetId)) return;
         if (event.kind === "recognized") recognizedAcc.add(event.targetId);
         else if (event.kind === "skipped") skippedAcc.add(event.targetId);
+        else if (event.kind === "cancelled") cancelledAcc.add(event.targetId);
         else failedAcc.set(event.targetId, event.error);
         refresh();
       });
@@ -191,20 +207,33 @@
       // vice versa) instead of overlapping native recognitions.
       sharedOcrQueue.enqueueAll(targets);
       queueRef = sharedOcrQueue;
+      wantedIds = [...wanted];
+      cancelRequested = false;
       // Drive the shared queue until every wanted id is accounted
-      // (done/skipped/failed) or the run is cancelled. Concurrent auto
-      // targets merged into these runs keep their own source rule via
-      // subscription filtering above.
-      let cancelled = false;
-      while (recognizedAcc.size + skippedAcc.size + failedAcc.size < wanted.size) {
+      // (recognized/skipped/failed/cancelled). Concurrent auto targets
+      // merged into these runs keep their own source rule via
+      // subscription filtering above. Cancel removes only our pending
+      // targets, so an auto drain keeps its own work; leftovers count
+      // as cancelled below and the loop exits after the current item.
+      while (
+        recognizedAcc.size + skippedAcc.size + failedAcc.size + cancelledAcc.size <
+          wanted.size &&
+        !cancelRequested
+      ) {
         const result = await runSharedOcrQueue();
-        if (result.cancelled) {
-          cancelled = true;
-          break;
+        for (const id of result.cancelledIds ?? []) {
+          if (wanted.has(id) && !isAccounted(id)) cancelledAcc.add(id);
         }
+        refresh();
+        if (cancelRequested) break;
         if (sharedOcrQueue.size === 0 && !sharedOcrQueue.isRunning) break;
       }
-      void cancelled;
+      if (cancelRequested) {
+        for (const id of wanted) {
+          if (!isAccounted(id)) cancelledAcc.add(id);
+        }
+        refresh();
+      }
       // A concurrent auto target merged into this run keeps its own
       // source rule, but only batch targets count in the summary
       // (subscription already filtered by `wanted`).
@@ -217,8 +246,10 @@
             .filter(([id]) => wanted.has(id))
             .map(([targetId, error]) => ({ targetId, error })),
         ],
+        cancelled: [...cancelledAcc].filter((id) => wanted.has(id)),
       };
-      done = recognizedAcc.size + skippedAcc.size + failedAcc.size;
+      done =
+        recognizedAcc.size + skippedAcc.size + failedAcc.size + cancelledAcc.size;
       total = wanted.size;
       failedCount = summary.failed.length;
     } catch (failure) {
@@ -227,15 +258,20 @@
       unsub?.();
       working = false;
       queueRef = null;
-      // Leftovers (auto targets enqueued mid-batch, or the remainder
-      // after a Cancel) still sit in the shared queue: kick the
-      // background drain so they don't wait for the next trigger.
+      // Leftovers (auto targets enqueued mid-batch) still sit in the
+      // shared queue: kick the background drain so they don't wait for
+      // the next trigger. Cancelled batch targets were already removed. 
       kickSharedOcrDrain();
     }
   }
 
   function cancelBatch(): void {
-    queueRef?.cancel();
+    // W-a S6/S7: cancel only our own batch targets; auto targets in the
+    // shared queue keep running. The wait loop counts the remainder as
+    // cancelled and exits after the current item finishes.
+    cancelRequested = true;
+    if (wantedIds.length > 0) queueRef?.cancel(wantedIds);
+    else queueRef?.cancel();
   }
 </script>
 
@@ -262,13 +298,14 @@
     </div>
   {/if}
   {#if summary && !working}
-    {#if summary.recognized.length === 0 && summary.skipped.length === 0 && summary.failed.length === 0}
+    {#if summary.recognized.length === 0 && summary.skipped.length === 0 && summary.failed.length === 0 && summary.cancelled.length === 0}
       <p class="meta" role="status">{s.batchOcrEmpty}</p>
     {:else}
       <p class="meta" role="status">
         {s.batchOcrRecognized}: {summary.recognized.length} ·
         {s.batchOcrSkipped}: {summary.skipped.length} ·
-        {s.batchOcrFailed}: {summary.failed.length}
+        {s.batchOcrFailed}: {summary.failed.length} ·
+        {s.cancel}: {summary.cancelled.length}
       </p>
       {#if summary.failed.length > 0}
         <ul class="batch-ocr-failures">

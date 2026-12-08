@@ -90,6 +90,9 @@ export interface OcrQueueSummary {
   skipped: string[];
   failed: OcrQueueFailure[];
   cancelled: boolean;
+  /** W-a S6/S7 per-target cancellations in this run (removed pending +
+   * snapshot ids skipped). Empty when nothing was cancelled. */
+  cancelledIds: string[];
   done: number;
   total: number;
 }
@@ -112,7 +115,8 @@ export interface OcrQueueDeps {
 export type OcrQueueEvent =
   | { targetId: string; kind: "recognized" }
   | { targetId: string; kind: "skipped" }
-  | { targetId: string; kind: "failed"; error: unknown };
+  | { targetId: string; kind: "failed"; error: unknown }
+  | { targetId: string; kind: "cancelled" };
 
 async function defaultRecognize(path: string, opts?: { model: string }): Promise<OcrResult> {
   return recognizeText(path, opts);
@@ -131,6 +135,10 @@ export class OcrQueue {
   private seen = new Set<string>();
   private cancelledFlag = false;
   private running = false;
+  /** W-a S6/S7 targeted cancellations: ids to skip, never reset by run(). */
+  private cancelledIds = new Set<string>();
+  /** Snapshot ids owned by the current run (null when idle). */
+  private activeIds: Set<string> | null = null;
   private listeners = new Set<(event: OcrQueueEvent) => void>();
 
   constructor(private readonly deps: OcrQueueDeps = {}) {}
@@ -159,8 +167,10 @@ export class OcrQueue {
 
   /** Enqueue one target; false when its `targetId` is already queued
    * (the pending entry keeps the latest image path, so an edit after
-   * capture wins over the stale path). */
+   * capture wins over the stale path). A re-enqueue revokes a prior
+   * targeted cancel so a resume after Cancel can run the target again. */
   enqueue(target: OcrQueueTarget): boolean {
+    this.cancelledIds.delete(target.targetId);
     if (this.seen.has(target.targetId)) {
       const at = this.pending.findIndex((p) => p.targetId === target.targetId);
       if (at >= 0) this.pending[at] = target;
@@ -198,9 +208,31 @@ export class OcrQueue {
     return this.pending;
   }
 
-  /** Stop after the current item (the in-flight recognition finishes). */
-  cancel(): void {
-    this.cancelledFlag = true;
+  /**
+   * W-a S6/S7 targeted cancel. With `targetIds`, removes those pending
+   * targets from the queue and marks them cancelled: the run loop skips
+   * snapshot ids in the set (emitting `cancelled`) without touching
+   * unrelated targets, and the mark survives the next `run()` (unlike
+   * the legacy flag, which `run()` resets at start). The in-flight
+   * recognition always finishes; a cancelled current item skips its
+   * save. Without args, legacy cancel-all after the current item.
+   */
+  cancel(targetIds?: readonly string[]): void {
+    if (targetIds == null) {
+      this.cancelledFlag = true;
+      return;
+    }
+    const pendingIds = new Set(this.pending.map((t) => t.targetId));
+    const active = this.activeIds ?? new Set<string>();
+    for (const id of targetIds) {
+      if (pendingIds.has(id) || active.has(id)) this.cancelledIds.add(id);
+    }
+    if (targetIds.length === 0) return;
+    const doomed = new Set(targetIds);
+    this.pending = this.pending.filter((t) => !doomed.has(t.targetId));
+    for (const id of doomed) {
+      if (!this.pending.some((t) => t.targetId === id)) this.seen.delete(id);
+    }
   }
 
   get cancelled(): boolean {
@@ -221,17 +253,32 @@ export class OcrQueue {
     const snapshot = [...this.pending];
     this.pending = [];
     this.seen.clear();
+    this.activeIds = new Set(snapshot.map((t) => t.targetId));
     const total = snapshot.length;
     const recognized: string[] = [];
     const skipped: string[] = [];
     const failed: OcrQueueFailure[] = [];
+    const cancelledThisRun: string[] = [];
     let done = 0;
     const notify = (current: OcrQueueTarget | null): void => {
       onProgress?.({ done, total, current, failed: failed.length });
     };
+    const markCancelled = (targetId: string): void => {
+      cancelledThisRun.push(targetId);
+      this.cancelledIds.delete(targetId);
+      done += 1;
+      this.emit({ targetId, kind: "cancelled" });
+    };
     try {
       for (const target of snapshot) {
         if (this.cancelledFlag) break;
+        // W-a S6/S7: skip only the cancelled batch targets; unrelated
+        // (auto) targets in the same snapshot still run.
+        if (this.cancelledIds.has(target.targetId)) {
+          notify(target);
+          markCancelled(target.targetId);
+          continue;
+        }
         notify(target);
         try {
           const saved = await getFn(target.targetId);
@@ -242,6 +289,13 @@ export class OcrQueue {
             continue;
           }
           const result = await recognizeFn(target.imagePath, { model: target.model });
+          // W-a: a batch target cancelled while its recognition was in
+          // flight skips its save (the native call already finished);
+          // an unrelated current item is untouched.
+          if (this.cancelledIds.has(target.targetId)) {
+            markCancelled(target.targetId);
+            continue;
+          }
           if (target.source === "auto") {
             // B1 S6: a manual full-model save may have landed while the
             // recognition was in flight — re-check before writing.
@@ -284,12 +338,29 @@ export class OcrQueue {
           this.emit({ targetId: target.targetId, kind: "failed", error });
         }
       }
+    // W-a: prior-removed pending cancellations (cancelled while another
+    // run owned the queue) report once here, so a waiter counting via
+    // subscription or `cancelledIds` sees them without a second run.
+    for (const id of [...this.cancelledIds]) {
+      cancelledThisRun.push(id);
+      this.emit({ targetId: id, kind: "cancelled" });
+    }
+    this.cancelledIds.clear();
     } finally {
       this.running = false;
+      this.activeIds = null;
     }
     done = Math.min(done, total);
     notify(null);
-    return { recognized, skipped, failed, cancelled: this.cancelledFlag, done, total };
+    return {
+      recognized,
+      skipped,
+      failed,
+      cancelled: this.cancelledFlag || cancelledThisRun.length > 0,
+      cancelledIds: cancelledThisRun,
+      done,
+      total,
+    };
   }
 }
 

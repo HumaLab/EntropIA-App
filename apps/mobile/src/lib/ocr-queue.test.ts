@@ -394,3 +394,88 @@ describe("W1 S7 queue emits per-item results (RED: subscriber for batch)", () =>
     expect([...seen].sort()).toEqual(["a", "b"]);
   });
 });
+
+describe("queue written===false maps to skipped (verifier regression)", () => {
+  it("auto with getFn null and setFn false (keepModelId ocr) skips without recognizing", async () => {
+    const events: { targetId: string; kind: string }[] = [];
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult({ modelId: "ocr-fast" }),
+      setFn: async (_targetId, _text, _modelId, _modelVersion, _modelSha256, opts) => {
+        expect((opts as { keepModelId?: string } | undefined)?.keepModelId).toBe("ocr");
+        return false;
+      },
+    });
+    queue.subscribe((e) => {
+      events.push(e as { targetId: string; kind: string });
+    });
+    queue.enqueue(target({ targetId: "a", imagePath: "/a.jpg", model: "ocr-fast", source: "auto" }));
+    const summary = await queue.run();
+    expect(summary.skipped).toEqual(["a"]);
+    expect(summary.recognized).toEqual([]);
+    expect(events).toEqual([{ targetId: "a", kind: "skipped" }]);
+  });
+});
+
+describe("W-a S6/S7 targeted batch cancel (RED: only its own work)", () => {
+  it("cancelling the batch while waiting on a drain run drops only batch work", async () => {
+    const recognizedPaths: string[] = [];
+    const setCalls: string[] = [];
+    let releaseAuto!: (v: OcrResult) => void;
+    const autoGate = new Promise<OcrResult>((resolve) => {
+      releaseAuto = resolve;
+    });
+    const queue = new OcrQueue({
+      getFn: async () => null,
+      recognizeFn: async (path) => {
+        recognizedPaths.push(path);
+        if (path === "/auto.jpg") return autoGate;
+        await new Promise((r) => setTimeout(r, 5));
+        return ocrResult({ text: `text ${path}` });
+      },
+      setFn: async (targetId) => {
+        setCalls.push(targetId);
+      },
+    });
+    const events: { targetId: string; kind: string }[] = [];
+    queue.subscribe((e) => {
+      events.push(e as { targetId: string; kind: string });
+    });
+    // A drain run holds an auto target (deferred). The batch arrives
+    // while the drain owns the queue, then Cancel targets only batch ids.
+    queue.enqueue(
+      target({ targetId: "auto", imagePath: "/auto.jpg", model: "ocr-fast", source: "auto" }),
+    );
+    const drain = queue.run();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(recognizedPaths).toEqual(["/auto.jpg"]);
+    queue.enqueue(target({ targetId: "b1", imagePath: "/b1.jpg" }));
+    queue.enqueue(target({ targetId: "b2", imagePath: "/b2.jpg" }));
+    (queue as unknown as { cancel: (ids?: string[]) => void }).cancel(["b1", "b2"]);
+    // The batch pending targets are gone; the auto target is untouched.
+    expect(queue.queued.map((t) => t.targetId)).not.toContain("b1");
+    expect(queue.queued.map((t) => t.targetId)).not.toContain("b2");
+    releaseAuto(ocrResult({ text: "auto", modelId: "ocr-fast" }));
+    const drainSummary = await drain;
+    expect(drainSummary.recognized).toEqual(["auto"]);
+    expect(recognizedPaths).not.toContain("/b1.jpg");
+    expect(recognizedPaths).not.toContain("/b2.jpg");
+    expect(setCalls).not.toContain("b1");
+    expect(setCalls).not.toContain("b2");
+    // The batch exits with its ids counted as cancelled.
+    const cancelledIds = events
+      .filter((e) => e.kind === "cancelled")
+      .map((e) => e.targetId)
+      .sort();
+    expect(cancelledIds).toEqual(["b1", "b2"]);
+    const drainCancelled = (
+      drainSummary as unknown as { cancelledIds?: string[] }
+    ).cancelledIds?.slice().sort() ?? [];
+    expect(drainCancelled).toEqual(["b1", "b2"]);
+    // A later batch run sees nothing left for it and stays silent.
+    const batchSummary = await queue.run();
+    expect(recognizedPaths).not.toContain("/b1.jpg");
+    expect(recognizedPaths).not.toContain("/b2.jpg");
+    expect(batchSummary.recognized).toEqual([]);
+  });
+});
