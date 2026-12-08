@@ -537,6 +537,40 @@ pub struct DeleteReport {
 pub struct ModelsUsage {
     pub bytes: u64,
 }
+
+/// T53 S4/S7 outcome status of `install_model_files_from_picker`
+/// (mirrors the Kotlin `installFilesStatus` decision): `installed`
+/// when every catalog file verifies, `partial` for a clean verified
+/// subset (resumable), `failed` for any other failure, and
+/// `checksumMismatch` for wrong bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallFilesStatus {
+    Installed,
+    Partial,
+    Failed,
+    ChecksumMismatch,
+}
+
+/// T53 S4/S7 receipt of `install_model_files_from_picker`: the catalog
+/// file names now installed and verified (`installed`), the catalog
+/// file names still missing (`missing`, empty when usable), and the
+/// picked names with no catalog match (`unknown`, skipped, never
+/// installed). `reason` carries the failure cause only when `status`
+/// is `failed`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallFilesOutcome {
+    pub status: InstallFilesStatus,
+    #[serde(default)]
+    pub installed: Vec<String>,
+    #[serde(default)]
+    pub missing: Vec<String>,
+    #[serde(default)]
+    pub unknown: Vec<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
 /// T12 B S5: curvature evaluation for the suggestion chip.
 /// The native side replays the current geometric params and measures
 /// the gate; `curved` is advisory only (manual confirm follows).
@@ -1721,5 +1755,53 @@ mod tests {
         .unwrap();
         assert!(manual.get("dewarpBestEffort").is_none());
         assert!(manual.get("filter").is_none());
+    }
+
+    #[test]
+    fn install_files_status_wire_values_match_kotlin() {
+        // T53 S4/S7 wire values: `installed | partial | failed |
+        // checksumMismatch` (Kotlin `installFilesStatus`).
+        assert_eq!(serde_json::to_value(InstallFilesStatus::Installed).unwrap(), "installed");
+        assert_eq!(serde_json::to_value(InstallFilesStatus::Partial).unwrap(), "partial");
+        assert_eq!(serde_json::to_value(InstallFilesStatus::Failed).unwrap(), "failed");
+        assert_eq!(
+            serde_json::to_value(InstallFilesStatus::ChecksumMismatch).unwrap(),
+            "checksumMismatch"
+        );
+        let back: InstallFilesStatus = serde_json::from_str("\"partial\"").unwrap();
+        assert_eq!(back, InstallFilesStatus::Partial);
+    }
+
+    #[test]
+    fn install_files_outcome_round_trips() {
+        // T53 S4/S7: the multi-file picker receipt carries the now
+        // installed names, the still-missing names and the skipped
+        // unknown picks; the failure cause travels only on `failed`.
+        let outcome: InstallFilesOutcome = serde_json::from_str(
+            r#"{"status":"partial","installed":["pp-ocrv6-tiny-det.onnx"],"missing":["pp-ocrv6-small-rec.onnx","pp-ocrv6-small-rec-inference.yml"],"unknown":["random.bin"]}"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.status, InstallFilesStatus::Partial);
+        assert_eq!(outcome.installed, vec!["pp-ocrv6-tiny-det.onnx".to_string()]);
+        assert_eq!(outcome.missing.len(), 2);
+        assert_eq!(outcome.unknown, vec!["random.bin".to_string()]);
+        assert_eq!(outcome.reason, None);
+        let value = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(value["status"], "partial");
+        assert_eq!(value["missing"], serde_json::json!(["pp-ocrv6-small-rec.onnx", "pp-ocrv6-small-rec-inference.yml"]));
+        // A complete install carries empty missing/unknown lists.
+        let done: InstallFilesOutcome = serde_json::from_str(
+            r#"{"status":"installed","installed":["a","b"],"missing":[],"unknown":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(done.status, InstallFilesStatus::Installed);
+        assert!(done.missing.is_empty());
+        // Older payloads omit every new list: empty, never fabricated.
+        let legacy: InstallFilesOutcome =
+            serde_json::from_str(r#"{"status":"failed","reason":"No se pudo leer el archivo elegido"}"#).unwrap();
+        assert_eq!(legacy.status, InstallFilesStatus::Failed);
+        assert!(legacy.installed.is_empty());
+        assert!(legacy.missing.is_empty());
+        assert_eq!(legacy.reason.as_deref(), Some("No se pudo leer el archivo elegido"));
     }
 }

@@ -30,6 +30,8 @@ pub use models::{
     ThumbnailInfo,
 };
 
+pub use models::{InstallFilesOutcome, InstallFilesStatus};
+
 #[cfg(not(target_os = "android"))]
 pub use desktop::Capture;
 #[cfg(target_os = "android")]
@@ -163,6 +165,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::cancel_model_download,
             commands::delete_model,
             commands::install_model_from_file,
+            commands::install_model_files_from_picker,
             commands::models_usage,
             commands::list_input_devices,
             commands::start_recording,

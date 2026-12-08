@@ -31,6 +31,7 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-cancel-model-download`
 - `allow-delete-model`
 - `allow-install-model-from-file`
+- `allow-install-model-files-from-picker`
 - `allow-models-usage`
 - `allow-share-export`
 - `allow-save-export`
@@ -327,6 +328,32 @@ Enables the evaluate_curvature command without any pre-configured scope.
 <td>
 
 Denies the evaluate_curvature command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-install-model-files-from-picker`
+
+</td>
+<td>
+
+Enables the install_model_files_from_picker command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-install-model-files-from-picker`
+
+</td>
+<td>
+
+Denies the install_model_files_from_picker command without any pre-configured scope.
 
 </td>
 </tr>

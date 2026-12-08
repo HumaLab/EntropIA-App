@@ -242,11 +242,81 @@ class ModelStore(
    * where ORT is compiled out and size+sha are the only gate) — else a
    * detail for the failure reason. Never throws.
    */
+  companion object {
+    /**
+     * T53 S4/S7 file-name matching for the multi-file picker install:
+     * an exact catalog file name wins; otherwise the original HF file
+     * names the catalog renamed (the URL basename, e.g. `inference.onnx`
+     * or `inference.yml`) match every catalog file shipped under that
+     * name (the caller disambiguates by content). Anything else is
+     * unknown: the caller skips and reports it, never installs it.
+     * Pure (JVM-tested in `ModelStoreTest`).
+     */
+    @JvmStatic
+    fun resolveInstallCandidates(spec: ModelSpec, pickedName: String): List<ModelFile> {
+      if (pickedName.isEmpty()) return emptyList()
+      val exact = spec.files.filter { it.name == pickedName }
+      if (exact.isNotEmpty()) return exact
+      return spec.files.filter { it.url.substringAfterLast('/') == pickedName }
+    }
+  }
+
+  /**
+   * T53 S4/S7 catalog file names of [id] with no verified install on
+   * disk (empty when the model is usable). Partial file installs stay
+   * installed, so picking the missing files later completes the model
+   * (resumable). Throws for unknown ids, like [status].
+   */
+  fun missingFiles(id: String): List<String> {
+    val spec = specOf(id)
+    val dir = versionDir(spec)
+    return spec.files.filter { file ->
+      val target = File(dir, file.name)
+      !(target.isFile && target.length() == file.bytes && markerMatches(dir, file, target))
+    }.map { it.name }
+  }
+
+  /**
+   * T53 S4/S7 installed and verified model files backing the
+   * install-time load check. A partial multi-file install only ever
+   * smokes the files already on disk: the missing siblings are
+   * checked when they land, never failed upfront. Internal for tests;
+   * the private [smokeCheck] below is the only other caller.
+   */
+  internal fun smokeReadyFiles(spec: ModelSpec): List<ModelFile> {
+    val dir = versionDir(spec)
+    return spec.files.filter { file ->
+      val target = File(dir, file.name)
+      target.isFile && target.length() == file.bytes && markerMatches(dir, file, target)
+    }
+  }
+
+  /**
+   * T53 S4/S7 drops one installed file plus its marker, keeping every
+   * verified sibling: a load failure on the completing file of a
+   * partial multi-file install never wipes the progress so far (the
+   * user retries with the right bytes). Internal for tests; single-file
+   * callers observe the same outcome as [discardVersion].
+   */
+  internal fun discardFile(spec: ModelSpec, file: ModelFile) {
+    val dir = versionDir(spec)
+    try {
+      File(dir, file.name).delete()
+    } catch (_: Exception) {
+    }
+    try {
+      markerFor(dir, file).delete()
+    } catch (_: Exception) {
+    }
+  }
+
   private fun smokeCheck(spec: ModelSpec): String? {
     val smoke = spec.smoke ?: return null
     if (!OnnxEngine.isRuntimeAvailable()) return null
     val dir = versionDir(spec)
-    for (file in spec.files) {
+    // T53: only the files already installed verify here; the missing
+    // siblings of a partial install are checked when they land.
+    for (file in smokeReadyFiles(spec)) {
       val inputs = smokeInputsFor(spec, file) ?: continue
       val target = File(dir, file.name)
       val tensors = inputs.map { entry ->
@@ -270,17 +340,7 @@ class ModelStore(
   /** R1: discards the just-installed revision (files + markers) without
    * touching any other version dir (the superseded weights stay). */
   private fun discardVersion(spec: ModelSpec) {
-    val dir = versionDir(spec)
-    for (file in spec.files) {
-      try {
-        File(dir, file.name).delete()
-      } catch (_: Exception) {
-      }
-      try {
-        markerFor(dir, file).delete()
-      } catch (_: Exception) {
-      }
-    }
+    for (file in spec.files) discardFile(spec, file)
   }
 
   private fun tryBegin(id: String): Boolean = synchronized(inFlight) {
@@ -652,10 +712,13 @@ class ModelStore(
       writeMarker(dir, file, target)
       // R1: the stream verified (size+sha) — but only that. Run one
       // dummy inference before the swap; when the new weights do not
-      // load, discard them and keep the superseded weights active.
+      // load, discard only this file and keep the superseded weights
+      // plus any verified sibling active (T53: a load failure on the
+      // completing file of a partial install never wipes the progress
+      // so far; single-file callers observe the same outcome as before).
       val specLoadFailure = smokeCheck(spec)
       if (specLoadFailure != null) {
-        discardVersion(spec)
+        discardFile(spec, file)
         return DownloadResult.Failed("new weights failed to load, keeping previous version: $specLoadFailure")
       }
       // T18 S6 atomic swap: verified + loads above; only now drop superseded weights.

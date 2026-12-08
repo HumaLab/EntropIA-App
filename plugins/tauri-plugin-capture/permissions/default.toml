@@ -30,6 +30,7 @@ permissions = [
     "allow-cancel-model-download",
     "allow-delete-model",
     "allow-install-model-from-file",
+    "allow-install-model-files-from-picker",
     "allow-models-usage",
     "allow-share-export",
     "allow-save-export",

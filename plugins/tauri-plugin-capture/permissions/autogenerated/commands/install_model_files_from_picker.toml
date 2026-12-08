@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-install-model-files-from-picker"
+description = "Enables the install_model_files_from_picker command without any pre-configured scope."
+commands.allow = ["install_model_files_from_picker"]
+
+[[permission]]
+identifier = "deny-install-model-files-from-picker"
+description = "Denies the install_model_files_from_picker command without any pre-configured scope."
+commands.deny = ["install_model_files_from_picker"]

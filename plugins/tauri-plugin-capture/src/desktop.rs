@@ -3,7 +3,8 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     AutoCorrectResult, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome, EditCrop,
-    EditFilter, EditQuad, EditedPhoto, LocationPermission, ModelEntry, ModelsUsage, RecognizeTextResult,
+    EditFilter, EditQuad, EditedPhoto, InstallFilesOutcome, LocationPermission, ModelEntry, ModelsUsage,
+    RecognizeTextResult,
     RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
     SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
@@ -194,6 +195,11 @@ impl<R: Runtime> Capture<R> {
     }
 
     pub async fn install_model_from_file(&self, _id: &str) -> Result<DownloadOutcome> {
+        Self::unsupported().await
+    }
+
+    /// T53 S4/S7 desktop stub: file installs need SAF on Android.
+    pub async fn install_model_files_from_picker(&self, _id: &str) -> Result<InstallFilesOutcome> {
         Self::unsupported().await
     }
 

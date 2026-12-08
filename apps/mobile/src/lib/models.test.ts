@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   downloadFraction,
   formatModelBytes,
+  installFilesCounts,
   isDeleteVisible,
   isModelUsable,
   isUpdateAvailable,
+  type InstallFilesOutcome,
   type ModelInfo,
 } from "./models";
 
@@ -96,5 +98,35 @@ describe("isUpdateAvailable (T18 legacy weights installed)", () => {
 
   it("reads 12.7 MB for the v3 corner weights", () => {
     expect(formatModelBytes(13317188)).toBe("12.7 MB");
+  });
+});
+
+describe("installFilesCounts (T53 multi-file picker receipt)", () => {
+  function outcome(overrides: Partial<InstallFilesOutcome> = {}): InstallFilesOutcome {
+    return {
+      status: "partial",
+      installed: ["pp-ocrv6-tiny-det.onnx"],
+      missing: ["pp-ocrv6-small-rec.onnx", "pp-ocrv6-small-rec-inference.yml"],
+      unknown: [],
+      ...overrides,
+    };
+  }
+
+  it("counts installed over installed plus missing", () => {
+    expect(installFilesCounts(outcome())).toEqual({ done: 1, total: 3 });
+    expect(installFilesCounts(outcome({ installed: ["a", "b"], missing: [] }))).toEqual({
+      done: 2,
+      total: 2,
+    });
+  });
+
+  it("reads zero over the missing count when nothing landed yet", () => {
+    expect(installFilesCounts(outcome({ installed: [] }))).toEqual({ done: 0, total: 2 });
+  });
+
+  it("tolerates missing lists from older natives", () => {
+    expect(
+      installFilesCounts({ status: "failed", reason: "No se pudo leer el archivo elegido" }),
+    ).toEqual({ done: 0, total: 0 });
   });
 });

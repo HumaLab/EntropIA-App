@@ -868,6 +868,142 @@ class ModelStoreTest {
     }
   }
 
+  // ---- T53 S4/S7: multi-file install matching ----
+
+  @Test
+  fun `resolveInstallCandidates matches exact catalog names`() {
+    val spec = ModelCatalog.byId("ocr")!!
+    val det = spec.files.single { it.name.endsWith("det.onnx") }
+    assertEquals(listOf(det), ModelStore.resolveInstallCandidates(spec, det.name))
+    val dict = spec.files.single { it.name.endsWith(".yml") }
+    assertEquals(listOf(dict), ModelStore.resolveInstallCandidates(spec, dict.name))
+  }
+
+  @Test
+  fun `resolveInstallCandidates accepts original HF names`() {
+    // The catalog renames the HF files (inference.onnx -> per-net
+    // names); a user picking the HF originals still matches.
+    val spec = ModelCatalog.byId("ocr")!!
+    val onnx = ModelStore.resolveInstallCandidates(spec, "inference.onnx")
+    assertEquals(2, onnx.size)
+    assertTrue(onnx.all { it.name.endsWith(".onnx") })
+    val yml = ModelStore.resolveInstallCandidates(spec, "inference.yml")
+    assertEquals(1, yml.size)
+    assertTrue(yml.single().name.endsWith(".yml"))
+  }
+
+  @Test
+  fun `resolveInstallCandidates returns empty for unknown names`() {
+    val spec = ModelCatalog.byId("ocr")!!
+    assertTrue(ModelStore.resolveInstallCandidates(spec, "weights.bin").isEmpty())
+    assertTrue(ModelStore.resolveInstallCandidates(spec, "").isEmpty())
+  }
+
+  @Test
+  fun `resolveInstallCandidates keeps single-file behavior`() {
+    val spec = ModelCatalog.byId("pp-lcnet-doc-ori")!!
+    assertEquals(
+      listOf(spec.files.single()),
+      ModelStore.resolveInstallCandidates(spec, spec.files.single().name)
+    )
+  }
+
+  private fun twoFileSpec(a: ByteArray, b: ByteArray): ModelSpec = ModelSpec(
+    id = "two-file",
+    version = "new1",
+    task = "text-recognition",
+    displayName = "Two",
+    tier = ModelTier.INTELLIGENT,
+    format = "onnx",
+    license = "Apache-2.0",
+    licenseUrl = "https://example.invalid/LICENSE",
+    sourceUrl = "https://example.invalid/new",
+    files = listOf(
+      ModelFile("a.onnx", "https://example.invalid/resolve/abc/a.onnx", a.size.toLong(), sha256Hex(a)),
+      // The rec file is renamed in the catalog (HF original inference.onnx).
+      ModelFile("b-rec.onnx", "https://example.invalid/other/inference.onnx", b.size.toLong(), sha256Hex(b))
+    )
+  )
+
+  @Test
+  fun `missingFiles tracks a partial multi-file install to completion`() {
+    val a = payload(8 * 1024)
+    val b = payload(16 * 1024)
+    val spec = twoFileSpec(a, b)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(spec))
+    assertEquals(listOf("a.onnx", "b-rec.onnx"), store.missingFiles("two-file"))
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(a).use { store.installFromStream("two-file", "a.onnx", it) }
+    )
+    // The partial install is kept (resumable): one file verified, one missing.
+    val partial = store.status("two-file")
+    assertTrue("expected Partial, got $partial", partial is ModelStatus.Partial)
+    assertEquals(listOf("b-rec.onnx"), store.missingFiles("two-file"))
+    assertNotNull(store.installedFile("two-file", "a.onnx"))
+    // Picking the missing file later completes the model.
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(b).use { store.installFromStream("two-file", "b-rec.onnx", it) }
+    )
+    assertEquals(ModelStatus.Installed, store.status("two-file"))
+    assertTrue(store.missingFiles("two-file").isEmpty())
+  }
+
+  @Test
+  fun `multi-file checksum mismatch keeps the verified sibling`() {
+    val a = payload(8 * 1024)
+    val b = payload(16 * 1024)
+    val spec = twoFileSpec(a, b)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(spec))
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(a).use { store.installFromStream("two-file", "a.onnx", it) }
+    )
+    val tampered = b.copyOf().also { it[0] = (it[0] + 1).toByte() }
+    assertEquals(
+      DownloadResult.ChecksumMismatch,
+      ByteArrayInputStream(tampered).use { store.installFromStream("two-file", "b-rec.onnx", it) }
+    )
+    // The verified sibling stays usable; only the bad file is missing.
+    assertTrue(store.status("two-file") is ModelStatus.Partial)
+    assertNotNull(store.installedFile("two-file", "a.onnx"))
+    assertEquals(listOf("b-rec.onnx"), store.missingFiles("two-file"))
+  }
+
+  @Test
+  fun `smoke gate only covers installed files`() {
+    val a = payload(8 * 1024)
+    val b = payload(16 * 1024)
+    val spec = twoFileSpec(a, b)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(spec))
+    assertTrue(store.smokeReadyFiles(spec).isEmpty())
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(a).use { store.installFromStream("two-file", "a.onnx", it) }
+    )
+    assertEquals(listOf("a.onnx"), store.smokeReadyFiles(spec).map { it.name })
+  }
+
+  @Test
+  fun `discardFile drops one file and keeps its verified sibling`() {
+    val a = payload(8 * 1024)
+    val b = payload(16 * 1024)
+    val spec = twoFileSpec(a, b)
+    val store = ModelStore(root, FakeFetcher(emptyMap()), listOf(spec))
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(a).use { store.installFromStream("two-file", "a.onnx", it) }
+    )
+    assertEquals(
+      DownloadResult.Installed,
+      ByteArrayInputStream(b).use { store.installFromStream("two-file", "b-rec.onnx", it) }
+    )
+    store.discardFile(spec, spec.files[1])
+    assertEquals(listOf("b-rec.onnx"), store.missingFiles("two-file"))
+    assertNotNull(store.installedFile("two-file", "a.onnx"))
+  }
+
   // ---- T39 S4: per-file smoke shapes for multi-net specs ----
 
   @Test

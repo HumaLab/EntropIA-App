@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "cancel_model_download",
     "delete_model",
     "install_model_from_file",
+    "install_model_files_from_picker",
     "models_usage",
     "list_input_devices",
     "start_recording",

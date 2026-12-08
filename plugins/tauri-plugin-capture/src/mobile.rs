@@ -3,7 +3,8 @@ use tauri::{AppHandle, Runtime, plugin::PluginApi};
 
 use crate::{
     AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
-    EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList, LocationPermission,
+    EditCrop, EditFilter, EditQuad, EditedPhoto, InputDevice, InputDeviceList, InstallFilesOutcome,
+    LocationPermission,
     ModelEntry, ModelsUsage, RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
     ThumbnailInfo,
@@ -338,6 +339,14 @@ impl<R: Runtime> Capture<R> {
     /// catalog sha256 exactly.
     pub async fn install_model_from_file(&self, id: &str) -> Result<DownloadOutcome> {
         self.invoke("installModelFromFile", serde_json::json!({ "id": id }))
+            .await
+    }
+
+    /// T53 S4/S7: installs a multi-file model from user-picked files
+    /// (`ACTION_OPEN_DOCUMENT` with multi selection); the receipt
+    /// carries the now installed, still missing and skipped names.
+    pub async fn install_model_files_from_picker(&self, id: &str) -> Result<InstallFilesOutcome> {
+        self.invoke("installModelFilesFromPicker", serde_json::json!({ "id": id }))
             .await
     }
 

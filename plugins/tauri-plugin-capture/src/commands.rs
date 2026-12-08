@@ -3,7 +3,7 @@ use tauri::{AppHandle, Runtime, command};
 use crate::{
     AutoCorrectResult, CaptureExt, CurvatureScore, CurrentLocation, DeleteReport, DocumentSession, DownloadOutcome,
     EditCrop,
-    EditFilter, EditQuad, EditedPhoto, InputDevice, LocationPermission, ModelEntry, ModelsUsage,
+    EditFilter, EditQuad, EditedPhoto, InputDevice, InstallFilesOutcome, LocationPermission, ModelEntry, ModelsUsage,
     RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult,
     StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
 };
@@ -330,6 +330,24 @@ pub(crate) async fn install_model_from_file<R: Runtime>(
     id: String,
 ) -> Result<DownloadOutcome> {
     app.capture().install_model_from_file(&id).await
+}
+
+/// T53 S4/S7: installs a multi-file model from user-picked files
+/// through SAF (`ACTION_OPEN_DOCUMENT` with multi selection). Every
+/// picked file is matched to the catalog by name (exact catalog file
+/// name, else the original HF file name when the catalog renames it)
+/// and each match installs through the hashed/atomic native install
+/// (size AND sha256 verified; wrong bytes read `checksumMismatch`).
+/// Unknown names are skipped and reported, never installed; verified
+/// siblings stay on disk (resumable). The receipt carries the now
+/// installed names, the still-missing names and the skipped unknown
+/// picks; `reason` travels only when `status` is `failed`.
+#[command]
+pub(crate) async fn install_model_files_from_picker<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<InstallFilesOutcome> {
+    app.capture().install_model_files_from_picker(&id).await
 }
 
 /// T6 S7 phase-1c: total bytes under the model store, including

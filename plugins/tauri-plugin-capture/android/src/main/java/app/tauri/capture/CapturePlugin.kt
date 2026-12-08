@@ -3060,6 +3060,217 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  private var pendingInstallFilesModelId: String? = null
+
+  /**
+   * T53 S4/S7: installs a multi-file model from user-picked files
+   * through SAF (`ACTION_OPEN_DOCUMENT` with multi selection, mirroring
+   * save/export): every picked file is matched to the catalog by name
+   * (exact catalog file name, else the original HF file name when the
+   * catalog renames it) and each match installs through the
+   * hashed/atomic `ModelStore.installFromStream` (size AND sha256
+   * verified; wrong bytes read `checksumMismatch`). Unknown names are
+   * skipped and reported, never installed. Verified siblings stay on
+   * disk (resumable): picking the missing files later completes the
+   * model, which reads usable only when every catalog file verifies.
+   * Single-file models keep the `installModelFromFile` path untouched.
+   */
+  @Command
+  fun installModelFilesFromPicker(invoke: Invoke) {
+    try {
+      val id = modelIdArg(invoke)
+      val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
+      if (spec == null) {
+        invoke.reject(MODEL_ERR_NOT_FOUND)
+        return
+      }
+      if (modelJobs.isBusy(spec.id)) {
+        invoke.reject(MODEL_ERR_BUSY)
+        return
+      }
+      pendingInstallFilesModelId = spec.id
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+      }
+      try {
+        startActivityForResult(invoke, intent, "onInstallModelFilesResult")
+      } catch (e: android.content.ActivityNotFoundException) {
+        pendingInstallFilesModelId = null
+        Logger.error("installModelFilesFromPicker: no document picker: ${e.message}")
+        invoke.reject(MODEL_ERR_NO_PICKER)
+      }
+    } catch (e: Exception) {
+      pendingInstallFilesModelId = null
+      Logger.error("installModelFilesFromPicker failed: ${e.message}")
+      invoke.reject(MODEL_ERR_INSTALL)
+    }
+  }
+
+  @ActivityCallback
+  fun onInstallModelFilesResult(invoke: Invoke, result: ActivityResult) {
+    val id = pendingInstallFilesModelId
+    pendingInstallFilesModelId = null
+    val spec = if (id.isNullOrEmpty()) null else ModelCatalog.byId(id)
+    val uris = collectPickerUris(result)
+    if (spec == null || uris.isEmpty()) {
+      invoke.reject(MODEL_ERR_CANCELLED)
+      return
+    }
+    modelExecutor.submit {
+      try {
+        val unknown = mutableListOf<String>()
+        var hadMismatch = false
+        var firstFailure: String? = null
+        for (uri in uris) {
+          val displayName = pickerDisplayName(uri)
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+            ?: "file"
+          val candidates = ModelStore.resolveInstallCandidates(spec, displayName)
+          if (candidates.isEmpty()) {
+            if (!unknown.contains(displayName)) unknown.add(displayName)
+            continue
+          }
+          val outcome = installPickedFile(spec, candidates, uri)
+          when (outcome) {
+            is app.tauri.capture.ml.DownloadResult.Installed -> Unit
+            is app.tauri.capture.ml.DownloadResult.ChecksumMismatch -> hadMismatch = true
+            is app.tauri.capture.ml.DownloadResult.Failed -> {
+              if (firstFailure == null) firstFailure = outcome.reason
+            }
+            is app.tauri.capture.ml.DownloadResult.Cancelled -> {
+              // `installFromStream` never cancels; treat it as a failure.
+              if (firstFailure == null) firstFailure = MODEL_ERR_INSTALL
+            }
+          }
+        }
+        val missing = try {
+          modelStore.missingFiles(spec.id)
+        } catch (_: Exception) {
+          spec.files.map { it.name }
+        }
+        val nowInstalled = spec.files.map { it.name }.filter { !missing.contains(it) }
+        val status = installFilesStatus(missing.isEmpty(), hadMismatch, firstFailure != null)
+        val ret = JSObject()
+        ret.put("status", status)
+        val installedArr = JSArray()
+        for (name in nowInstalled) installedArr.put(name)
+        ret.put("installed", installedArr)
+        val missingArr = JSArray()
+        for (name in missing) missingArr.put(name)
+        ret.put("missing", missingArr)
+        val unknownArr = JSArray()
+        for (name in unknown) unknownArr.put(name)
+        ret.put("unknown", unknownArr)
+        if (status == "failed") {
+          val reason = firstFailure ?: MODEL_ERR_INSTALL
+          // R1: same load-check translation as the single-file path.
+          ret.put(
+            "reason",
+            if (reason.contains("failed to load")) MODEL_ERR_MODEL_LOAD else reason
+          )
+        }
+        invoke.resolve(ret)
+      } catch (e: Exception) {
+        Logger.error("onInstallModelFilesResult failed: ${e.message}")
+        try {
+          invoke.reject(MODEL_ERR_INSTALL)
+        } catch (_: Exception) {
+        }
+      }
+    }
+  }
+
+  /**
+   * T53 S4/S7 installs one picked URI against its candidate catalog
+   * files: a single candidate installs by stream; a shared HF name
+   * (e.g. `inference.onnx` backing det AND rec) is disambiguated by
+   * content (size AND sha256) and installs the match; bytes matching
+   * no candidate read `ChecksumMismatch`, an unreadable stream reads
+   * `Failed`. Never throws.
+   */
+  private fun installPickedFile(
+    spec: app.tauri.capture.ml.ModelSpec,
+    candidates: List<app.tauri.capture.ml.ModelFile>,
+    uri: android.net.Uri
+  ): app.tauri.capture.ml.DownloadResult {
+    try {
+      if (candidates.size == 1) {
+        val stream = try {
+          activity.contentResolver.openInputStream(uri)
+        } catch (_: Exception) {
+          null
+        } ?: return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_READ_FILE)
+        return try {
+          stream.use { modelStore.installFromStream(spec.id, candidates.single().name, it) }
+        } catch (e: Exception) {
+          Logger.error("installPickedFile failed: ${e.message}")
+          app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
+        }
+      }
+      val bytes = try {
+        activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      } catch (_: Exception) {
+        null
+      } ?: return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_READ_FILE)
+      val match = matchCandidateByBytes(candidates, bytes)
+        ?: return app.tauri.capture.ml.DownloadResult.ChecksumMismatch
+      return try {
+        bytes.inputStream().use { modelStore.installFromStream(spec.id, match.name, it) }
+      } catch (e: Exception) {
+        Logger.error("installPickedFile failed: ${e.message}")
+        app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
+      }
+    } catch (e: Exception) {
+      Logger.error("installPickedFile failed: ${e.message}")
+      return app.tauri.capture.ml.DownloadResult.Failed(MODEL_ERR_INSTALL)
+    }
+  }
+
+  /** T53 S4/S7 every URI the picker returned (multi selection first,
+   * then a lone pick). Never throws. */
+  private fun collectPickerUris(result: ActivityResult): List<android.net.Uri> {
+    val out = mutableListOf<android.net.Uri>()
+    try {
+      val clip = result.data?.clipData
+      if (clip != null) {
+        for (i in 0 until clip.itemCount) {
+          try {
+            clip.getItemAt(i)?.uri?.let { if (!out.contains(it)) out.add(it) }
+          } catch (_: Exception) {
+          }
+        }
+      }
+      try {
+        result.data?.data?.let { if (!out.contains(it)) out.add(it) }
+      } catch (_: Exception) {
+      }
+    } catch (_: Exception) {
+    }
+    return out
+  }
+
+  /** T53 S4/S7 SAF display name of one picked URI (null when unknown). */
+  private fun pickerDisplayName(uri: android.net.Uri): String? {
+    return try {
+      activity.contentResolver.query(
+        uri,
+        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null
+      )?.use { cursor ->
+        if (!cursor.moveToFirst()) return null
+        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (idx < 0) return null
+        cursor.getString(idx)?.takeIf { !it.isNullOrEmpty() }
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   @Command
   fun modelsUsage(invoke: Invoke) {
     try {
@@ -3080,6 +3291,43 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
      * (`EntropiaDewarp ms=<total> infer=<ms> w=<w> h=<h>`, no paths).
      */
     const val DEWARP_TAG = "EntropiaDewarp"
+
+    /**
+     * T53 S4/S7 pure outcome of the multi-file picker install: every
+     * catalog file present and verified reads `installed`; a verified
+     * subset with no errors reads `partial` (resumable); wrong bytes
+     * read `checksumMismatch`; any other failure reads `failed`.
+     * Pure and JVM-tested (`InstallFilesStatusTest`).
+     */
+    @JvmStatic
+    fun installFilesStatus(allInstalled: Boolean, hadMismatch: Boolean, hadFailure: Boolean): String =
+      when {
+        allInstalled -> "installed"
+        hadMismatch -> "checksumMismatch"
+        hadFailure -> "failed"
+        else -> "partial"
+      }
+
+    /**
+     * T53 S4/S7 disambiguates a shared HF file name (e.g.
+     * `inference.onnx` backing det AND rec) by content: the single
+     * candidate whose size AND sha256 match [bytes], else null (the
+     * caller reports `checksumMismatch`). Pure and JVM-tested.
+     */
+    @JvmStatic
+    fun matchCandidateByBytes(
+      candidates: List<app.tauri.capture.ml.ModelFile>,
+      bytes: ByteArray
+    ): app.tauri.capture.ml.ModelFile? {
+      if (bytes.isEmpty()) return null
+      val sha = try {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.digest(bytes).joinToString("") { "%02x".format(it) }
+      } catch (_: Exception) {
+        return null
+      }
+      return candidates.firstOrNull { it.bytes == bytes.size.toLong() && it.sha256 == sha }
+    }
 
     /**
      * T40 S6: release-visible INFO tag for the recognition timing

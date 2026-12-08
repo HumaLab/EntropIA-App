@@ -191,6 +191,51 @@ export function installModelFromFile(id: string): Promise<DownloadOutcome> {
   return invoke<DownloadOutcome>("plugin:capture|install_model_from_file", { id });
 }
 
+/** Outcome status of `install_model_files_from_picker`. */
+export type InstallFilesStatus = "installed" | "partial" | "failed" | "checksumMismatch";
+
+/**
+ * T53 S4/S7 receipt of `install_model_files_from_picker` (multi-file
+ * models): `installed` names the catalog files now installed and
+ * verified, `missing` the catalog files still missing (empty when the
+ * model is usable), `unknown` the picked names with no catalog match
+ * (skipped, never installed). `reason` travels only on `failed`.
+ * Every list defaults to empty so older payloads never fabricate.
+ */
+export interface InstallFilesOutcome {
+  status: InstallFilesStatus;
+  installed?: string[] | null;
+  missing?: string[] | null;
+  unknown?: string[] | null;
+  reason?: string | null;
+}
+
+/**
+ * T53 S4/S7 installs a multi-file model from user-picked files
+ * (`ACTION_OPEN_DOCUMENT` with multi selection): every picked file is
+ * matched to the catalog by name (exact catalog name, else the
+ * original HF file name) and each match installs hashed/atomic
+ * (checksumMismatch on wrong bytes). Unknown names are skipped and
+ * reported; verified siblings stay on disk (resumable).
+ */
+export function installModelFilesFromPicker(id: string): Promise<InstallFilesOutcome> {
+  return invoke<InstallFilesOutcome>("plugin:capture|install_model_files_from_picker", { id });
+}
+
+/**
+ * T53 S4/S7 installed/total counts from a picker receipt for the
+ * «installed n of m files» line: done is the now-installed names,
+ * total adds the still-missing names. Missing lists read empty.
+ */
+export function installFilesCounts(outcome: InstallFilesOutcome): {
+  done: number;
+  total: number;
+} {
+  const done = Array.isArray(outcome.installed) ? outcome.installed.length : 0;
+  const missing = Array.isArray(outcome.missing) ? outcome.missing.length : 0;
+  return { done, total: done + missing };
+}
+
 /**
  * Total bytes under the model store, including partial downloads. The
  * Rust shim (`mobile.rs` `models_usage`) returns `{bytes}`, so no bare

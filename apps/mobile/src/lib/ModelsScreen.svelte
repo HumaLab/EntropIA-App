@@ -9,6 +9,8 @@
     downloadModel,
     downloadFraction,
     formatModelBytes,
+    installFilesCounts,
+    installModelFilesFromPicker,
     installModelFromFile,
     isDeleteVisible,
     isModelUsable,
@@ -193,6 +195,54 @@
     }
   }
 
+  /**
+   * T53 S4/S7 multi-file picker install (models with several files):
+   * the native picker takes several files at once, matches each to
+   * the catalog by name and keeps the verified subset (resumable).
+   * The receipt reads «installed n of m files» plus the still-missing
+   * and the skipped unknown names.
+   */
+  async function installFilesFromPicker(id: string): Promise<void> {
+    if (busy[id]) return;
+    setBusy(id, true);
+    error = null;
+    notice = null;
+    armedDelete = null;
+    try {
+      const outcome = await installModelFilesFromPicker(id);
+      const { done, total } = installFilesCounts(outcome);
+      const missing = (outcome.missing ?? []).join(", ");
+      const skipped = (outcome.unknown ?? []).join(", ");
+      const progress = s.modelInstallFilesProgress
+        .replace("{done}", String(done))
+        .replace("{total}", String(total));
+      const missingLine = missing
+        ? ` ${s.modelInstallFilesMissing.replace("{names}", missing)}`
+        : "";
+      const skippedLine = skipped
+        ? ` ${s.modelInstallFilesUnknown.replace("{names}", skipped)}`
+        : "";
+      if (outcome.status === "installed") {
+        notice = `${s.modelInstalledOk}${skippedLine}`;
+      } else if (outcome.status === "partial") {
+        notice = `${progress}${missingLine}${skippedLine}`;
+      } else if (outcome.status === "checksumMismatch") {
+        error = `${s.modelChecksumError} ${progress}${missingLine}${skippedLine}`.trim();
+      } else if (outcome.status === "failed") {
+        const cause = friendlyBackendError(
+          outcome.reason ?? "No se pudo instalar el modelo",
+          getLang(),
+        );
+        error = `${cause} ${progress}${missingLine}${skippedLine}`.trim();
+      }
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      setBusy(id, false);
+      await refresh();
+    }
+  }
+
   async function removeModel(id: string): Promise<void> {
     if (busy[id]) return;
     if (armedDelete !== id) {
@@ -309,7 +359,11 @@
           <button
             type="button"
             class="btn btn-ghost"
-            onclick={() => void installFromFile(model.id)}
+            onclick={() =>
+              void (model.files.length > 1
+                ? installFilesFromPicker(model.id)
+                : installFromFile(model.id))
+            }
             disabled={busy[model.id] === true}
           >
             {s.modelInstallFile}
