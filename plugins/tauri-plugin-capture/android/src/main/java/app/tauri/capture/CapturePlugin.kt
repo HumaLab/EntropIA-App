@@ -1597,26 +1597,38 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           invoke.reject(OCR_ERR_NOT_INSTALLED)
           return@Thread
         }
-        // Full resolution with the EXIF orientation baked (the text
-        // must read upright): `Int.MAX_VALUE` keeps every pixel.
-        bitmap = decodeDownscaled(src, Int.MAX_VALUE)
+        // T56 S4/S8: capped decode with the EXIF orientation baked (the text
+        // must read upright): long side capped at
+        // [OcrEngine.DECODE_MAX_LONG_EDGE] via inSampleSize + exact density
+        // scale (see `decodeDownscaled`), det+rec run on that, and the boxes
+        // are mapped back to the ORIGINAL page coordinates below — the
+        // receipt keeps the original size, as the contract and UI expect.
+        val origSize = orientedOriginalSize(src)
+        bitmap = decodeDownscaled(src, OcrEngine.DECODE_MAX_LONG_EDGE, exactLongEdge = true)
         if (bitmap == null) {
           invoke.reject(OCR_ERR_FAILED)
           return@Thread
         }
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) {
+        val dw = bitmap.width
+        val dh = bitmap.height
+        if (dw <= 0 || dh <= 0) {
           invoke.reject(OCR_ERR_FAILED)
           return@Thread
         }
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        // Item 2 S4: the Bitmap (~w*h*4 B) is dead after this copy —
-        // recycle it now instead of at the end of the run so it never
-        // sits next to the IntArray copy (~100 MB+ peak on a 12 MP
-        // page). The engine only ever sees `pixels`, so the decoded
-        // bytes (and the bench parity) are bit-identical.
+        // Original oriented page size (what a full decode would give); falls
+        // back to the decoded size when the bounds/EXIF read fails, so the
+        // scale below degrades to the identity instead of rejecting.
+        val origW = origSize?.first ?: dw
+        val origH = origSize?.second ?: dh
+        val (scaleX, scaleY) = OcrEngine.decodeScales(origW, origH, dw, dh)
+        val pixels = IntArray(dw * dh)
+        bitmap.getPixels(pixels, 0, dw, 0, 0, dw, dh)
+        // Item 2 S4 (T56: the decode is capped at 2560 long side, so the
+        // Bitmap is ~dw*dh*4 B dead after this copy) — recycle it now
+        // instead of at the end of the run so it never sits next to the
+        // IntArray copy (a 12 MP page used to peak at ~100 MB+; capped to
+        // 4.9 MP it peaks at ~40 MB). The engine only ever sees `pixels`,
+        // so the decoded bytes (and the bench parity) are bit-identical.
         try {
           bitmap.recycle()
         } catch (_: Exception) {
@@ -1632,7 +1644,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           modelVersion = spec.version,
           modelSha256 = OcrEngine.combinedSha256(detSha, recSha)
         )
-        val result = engine.recognize(pixels, w, h)
+        val result = engine.recognize(pixels, dw, dh)
         if (result == null) {
           // Item 3 S4: a failed run may still have cached the det
           // session — join the same idle release as the success path
@@ -1644,15 +1656,22 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           invoke.reject(OCR_ERR_FAILED)
           return@Thread
         }
+        // T56 S4: back-map every line box to the ORIGINAL page coordinates.
+        // The engine ran on the capped decode, so its boxes live in decode
+        // space; the receipt keeps the original size (contract + UI expect
+        // full-page coordinates, e.g. overlays on the original photo).
+        val mappedLines = result.lines.map { line ->
+          OcrEngine.Line(line.text, line.score, OcrEngine.mapBoxToOriginal(line.box, scaleX, scaleY))
+        }
         try {
           scheduleNeuralRelease()
         } catch (_: Exception) {
         }
-        Log.i(OCR_TAG, ocrLogLine(spec.id, result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height, result.truncated))
+        Log.i(OCR_TAG, ocrLogLine(spec.id, result.ms, result.detMs, result.recMs, mappedLines.size, origW, origH, result.truncated))
         val ret = JSObject()
         ret.put("text", result.text)
         val lines = JSArray()
-        for (line in result.lines) {
+        for (line in mappedLines) {
           val entry = JSObject()
           entry.put("text", line.text)
           entry.put("score", line.score.toDouble())
@@ -1662,8 +1681,8 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           lines.put(entry)
         }
         ret.put("lines", lines)
-        ret.put("width", result.width)
-        ret.put("height", result.height)
+        ret.put("width", origW)
+        ret.put("height", origH)
         ret.put("modelId", spec.id)
         ret.put("modelVersion", spec.version)
         ret.put("modelSha256", engine.modelSha256)
@@ -1829,6 +1848,37 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (_: Exception) {
       null
     } catch (_: OutOfMemoryError) {
+      null
+    }
+  }
+
+  /**
+   * T56 S4: oriented original page size (what a full decode would give)
+   * from the EXIF bounds without decoding pixels — the swap follows the
+   * same orientation baked by [decodeDownscaled] (transpose/90/transverse/
+   * 270 swap axes; mirrors/flips/180 keep them). Null when the bounds or
+   * the EXIF cannot be read; the caller then falls back to the decoded
+   * size (identity scale) instead of rejecting. Never throws.
+   */
+  private fun orientedOriginalSize(src: File): Pair<Int, Int>? {
+    return try {
+      val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      android.graphics.BitmapFactory.decodeFile(src.absolutePath, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+      val orientation = try {
+        androidx.exifinterface.media.ExifInterface(src.absolutePath).getAttributeInt(
+          androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+          androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+        )
+      } catch (_: Exception) {
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+      }
+      val swap = orientation == androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSPOSE ||
+        orientation == androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 ||
+        orientation == androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSVERSE ||
+        orientation == androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+      OcrEngine.orientedSize(bounds.outWidth, bounds.outHeight, swap)
+    } catch (_: Exception) {
       null
     }
   }

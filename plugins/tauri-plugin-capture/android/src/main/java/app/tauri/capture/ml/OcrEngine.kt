@@ -362,6 +362,80 @@ class OcrEngine(
     const val REC_MIN_CONFIDENCE = 0.54f
 
     /**
+     * T56 S4/S8: decode cap for `recognize_text` — the page is decoded
+     * with its long side capped at 2560 px (inSampleSize + exact density
+     * scale, EXIF baked like before), det+rec run on that, and the boxes
+     * are mapped back to the original page coordinates (see
+     * [decodeScales]/[mapBoxToOriginal]; Result keeps the original size).
+     * Measured on the 20-page T38 sample (10 XFUND forms + 10 GERMANA,
+     * candidates A/B, no-ori, INTER_AREA pre-downscale; drop 0.0 and the
+     * production 0.54): 2560 leaves the 2339-px GERMANA pages untouched
+     * (handwritten CER identical to full) and improves the 3508-px forms
+     * (A 0.1200->0.1150, B 0.1196->0.1151 micro-CER); 2048 already costs
+     * B-handwritten +0.0045 raw and +0.0086 with the 0.54 drop (over the
+     * +0.005 budget), 1600 costs +0.009/+0.016. A 3060x4080 S22 page
+     * (12.5 MP: 50 MB IntArray + ~48 MB Bitmap) becomes 1920x2560
+     * (4.9 MP: ~20 MB + ~19 MB), saving ~60 MB peak and the L119 27 MB
+     * OOM (heap 161/256 MB) with CER inside the budget for both models.
+     */
+    const val DECODE_MAX_LONG_EDGE = 2560
+
+    /**
+     * T56 S4: oriented page size from the raw EXIF dimensions — true when
+     * the baked orientation swaps axes (transpose/90/transverse/270), false
+     * otherwise. Pure; never throws (non-positive input passes through).
+     */
+    fun orientedSize(rawW: Int, rawH: Int, swapAxes: Boolean): Pair<Int, Int> =
+      if (rawW <= 0 || rawH <= 0) Pair(rawW, rawH)
+      else if (swapAxes) Pair(rawH, rawW) else Pair(rawW, rawH)
+
+    /**
+     * T56 S4: expected decoded size for an [origW]x[origH] page with the
+     * long side capped at [maxLongEdge] (aspect preserved, rounding to the
+     * nearest px). Mirrors `decodeDownscaled(..., exactLongEdge = true)`:
+     * pages at/below the cap keep their size, larger pages scale to
+     * exactly the cap on the long side. Pure; never throws (bad input
+     * passes through, non-positive cap means no scaling).
+     */
+    fun downscaledSize(origW: Int, origH: Int, maxLongEdge: Int = DECODE_MAX_LONG_EDGE): Pair<Int, Int> {
+      if (origW <= 0 || origH <= 0 || maxLongEdge <= 0) return Pair(origW, origH)
+      val longSide = maxOf(origW, origH)
+      if (longSide <= maxLongEdge) return Pair(origW, origH)
+      val scale = maxLongEdge.toDouble() / longSide
+      val dw = maxOf(1, Math.round(origW * scale).toInt())
+      val dh = maxOf(1, Math.round(origH * scale).toInt())
+      return Pair(dw, dh)
+    }
+
+    /**
+     * T56 S4: page-to-decode scale factors — orig/decoded per axis.
+     * Production scales from the ACTUAL decoded bitmap size (density
+     * rounding), never from [downscaledSize], so the mapping stays exact
+     * even when the decoder rounds by a px. Pure; never throws (bad
+     * decoded size yields the identity scale).
+     */
+    fun decodeScales(origW: Int, origH: Int, decodedW: Int, decodedH: Int): Pair<Double, Double> {
+      if (decodedW <= 0 || decodedH <= 0) return Pair(1.0, 1.0)
+      return Pair(origW.toDouble() / decodedW, origH.toDouble() / decodedH)
+    }
+
+    /**
+     * T56 S4: maps one TL,TR,BR,BL box (8 numbers) from decode space back
+     * to original page coordinates — x by [scaleX], y by [scaleY]. Pure;
+     * never throws (a malformed box passes through unchanged).
+     */
+    fun mapBoxToOriginal(box: FloatArray, scaleX: Double, scaleY: Double): FloatArray {
+      if (box.size != 8) return box.copyOf()
+      return try {
+        FloatArray(8) { i ->
+          if (i % 2 == 0) (box[i] * scaleX).toFloat() else (box[i] * scaleY).toFloat()
+        }
+      } catch (_: Throwable) {
+        box.copyOf()
+      }
+    }
+
+    /**
      * T52 S4: capped boxes plus whether the cap dropped anything.
      * [truncated] is true only when boxes were actually removed, so
      * the caller can mark the partial [Result] (the UI partial note
