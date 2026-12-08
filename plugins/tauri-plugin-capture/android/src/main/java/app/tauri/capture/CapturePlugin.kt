@@ -1279,7 +1279,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   )
 
   private fun flattenDerived(dest: File, dewarper: UvDocDewarper, quality: Int): FlattenedDerived? {
-    return try {
+    // T58 S4/S8: the whole UVDoc stage (working decode, inference,
+    // remap, re-encode) holds the single shared permit: concurrent
+    // `edit_photo` threads queue here instead of overlapping their
+    // inferences and output bitmaps (L127). The geometric
+    // `ImageEdit.apply` above stays parallel, as does OCR.
+    return dewarpGate.run { try {
       // JD-A-007/JD-B-001: decode at the bounded A7 working size (the
       // padded frame fits `PageDewarpA7.WORKING_MAX_PIXELS`); the
       // bitmap is recycled before the flatten allocates.
@@ -1314,7 +1319,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       null
     } catch (_: OutOfMemoryError) {
       null
-    }
+    } }
   }
 
   private class WorkingPixels(val pixels: IntArray, val w: Int, val h: Int)
@@ -3342,6 +3347,14 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   companion object {
+    /**
+     * T58 S4/S8: the single shared UVDoc gate (one dewarp at a time,
+     * L127). Every `flattenDerived` run — manual and background auto
+     * alike — holds this permit, so concurrent `edit_photo` threads
+     * queue instead of overlapping their inferences and output
+     * bitmaps. Companion-wide so all plugin instances share it.
+     */
+    val dewarpGate = app.tauri.capture.ml.DewarpGate()
     /** R9 field-diagnosis logcat tag: every auto-correct decision lands here. */
     const val AUTO_CORRECT_TAG = "EntropiaAutoCorrect"
     /**
