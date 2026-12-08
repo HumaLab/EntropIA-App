@@ -368,12 +368,16 @@ class OcrEngine(
      * are mapped back to the original page coordinates (see
      * [decodeScales]/[mapBoxToOriginal]; Result keeps the original size).
      * Measured on the 20-page T38 sample (10 XFUND forms + 10 GERMANA,
-     * candidates A/B, no-ori, INTER_AREA pre-downscale; drop 0.0 and the
-     * production 0.54): 2560 leaves the 2339-px GERMANA pages untouched
-     * (handwritten CER identical to full) and improves the 3508-px forms
-     * (A 0.1200->0.1150, B 0.1196->0.1151 micro-CER); 2048 already costs
-     * B-handwritten +0.0045 raw and +0.0086 with the 0.54 drop (over the
-     * +0.005 budget), 1600 costs +0.009/+0.016. A 3060x4080 S22 page
+     * candidates A/B, no-ori) through the production decode path
+     * (`inSampleSize` decimation + the exact density scale, JVM twin
+     * [emulateProductionDownscale], bench twin `scale_production_bgr`;
+     * drop 0.0 and the production 0.54): 2560 leaves the 2339-px GERMANA
+     * pages untouched (handwritten CER identical to full, both models and
+     * both drops) and matches the 3508-px forms within +0.0002 (A drop0
+     * 0.1200->0.1197, drop0.54 0.1189->0.1191; B drop0 0.1196->0.1193,
+     * drop0.54 0.1188->0.1189); the synthetic 7016-px page (inSampleSize
+     * 2, long side > 2x the cap) improves under the cap (A -0.0097,
+     * B -0.0073, both drops). A 3060x4080 S22 page
      * (12.5 MP: 50 MB IntArray + ~48 MB Bitmap) becomes 1920x2560
      * (4.9 MP: ~20 MB + ~19 MB), saving ~60 MB peak and the L119 27 MB
      * OOM (heap 161/256 MB) with CER inside the budget for both models.
@@ -388,6 +392,152 @@ class OcrEngine(
     fun orientedSize(rawW: Int, rawH: Int, swapAxes: Boolean): Pair<Int, Int> =
       if (rawW <= 0 || rawH <= 0) Pair(rawW, rawH)
       else if (swapAxes) Pair(rawH, rawW) else Pair(rawW, rawH)
+
+    /**
+     * T57 S4/S8: production `inSampleSize` for a capped decode (mirrors
+     * `CapturePlugin.decodeDownscaled` exactly): the largest power of two
+     * with `longest / (sampleSize * 2) < longEdge` stopping the doubling,
+     * so pages whose long side exceeds 2x the cap decimate by 2, 4, ...
+     * while pages at/below 2x the cap keep 1 (density scale only). Long
+     * arithmetic avoids any overflow; the result matches production on
+     * every real page size. Pure; never throws (bad input yields 1).
+     */
+    fun productionSampleSize(longest: Int, longEdge: Int = DECODE_MAX_LONG_EDGE): Int {
+      if (longest <= 0 || longEdge <= 0) return 1
+      var sampleSize = 1
+      while (longest.toLong() / (sampleSize.toLong() * 2) >= longEdge) sampleSize *= 2
+      return sampleSize
+    }
+
+    /**
+     * T57 S4/S8: expected decoded size of the production capped decode
+     * for an [origW]x[origH] page (mirrors `decodeDownscaled` with
+     * `exactLongEdge = true`): integer `inSampleSize` decimation first
+     * (sampled dims are the ceil division, like production's
+     * `(longest + sampleSize - 1) / sampleSize`), then the exact density
+     * scale to [maxLongEdge] on the long side while the sampled page is
+     * still over the cap (nearest px, half up). Pages whose sampled long
+     * side already fits keep the sampled size — never an upscale. Lands
+     * within 1 px of [downscaledSize] on every real page (the ceil is the
+     * only difference); the back-mapping always uses the ACTUAL decoded
+     * size ([decodeScales]), so this is for measurement allocation only.
+     * Pure; never throws (bad input passes through, non-positive cap
+     * means no scaling).
+     */
+    fun productionDecodedSize(origW: Int, origH: Int, maxLongEdge: Int = DECODE_MAX_LONG_EDGE): Pair<Int, Int> {
+      if (origW <= 0 || origH <= 0 || maxLongEdge <= 0) return Pair(origW, origH)
+      val longest = maxOf(origW, origH)
+      if (longest <= maxLongEdge) return Pair(origW, origH)
+      val sampleSize = productionSampleSize(longest, maxLongEdge)
+      val sampledW = (origW + sampleSize - 1) / sampleSize
+      val sampledH = (origH + sampleSize - 1) / sampleSize
+      if (maxOf(sampledW, sampledH) <= maxLongEdge) return Pair(sampledW, sampledH)
+      val scale = maxLongEdge.toDouble() / maxOf(sampledW, sampledH)
+      return Pair(maxOf(1, Math.round(sampledW * scale).toInt()), maxOf(1, Math.round(sampledH * scale).toInt()))
+    }
+
+    /**
+     * T57 S4/S8: one integer decimation step — averages each
+     * [factor]x[factor] block (partial edge blocks average their actual
+     * taps, half up), so a 2x step halves each axis with the ceil sizing
+     * production's `(dim + sampleSize - 1) / sampleSize` uses. Solid
+     * colors stay solid. Pure pixels in, pixels out; never throws (bad
+     * input or a non-positive factor passes the input through).
+     */
+    fun boxDecimate(src: IntArray, w: Int, h: Int, factor: Int): Triple<IntArray, Int, Int> {
+      if (w <= 0 || h <= 0 || src.size < w * h || factor <= 1) return Triple(src, w, h)
+      return try {
+        val dw = (w + factor - 1) / factor
+        val dh = (h + factor - 1) / factor
+        val out = IntArray(dw * dh)
+        for (y in 0 until dh) {
+          for (x in 0 until dw) {
+            var r = 0L
+            var g = 0L
+            var b = 0L
+            var n = 0L
+            for (ky in 0 until factor) {
+              val sy = y * factor + ky
+              if (sy >= h) break
+              for (kx in 0 until factor) {
+                val sx = x * factor + kx
+                if (sx >= w) break
+                val px = src[sy * w + sx]
+                r += ((px shr 16) and 0xFF)
+                g += ((px shr 8) and 0xFF)
+                b += (px and 0xFF)
+                n++
+              }
+            }
+            val d = maxOf(1L, n)
+            out[y * dw + x] = (0xFF shl 24) or
+              (((r + d / 2) / d).toInt().coerceIn(0, 255) shl 16) or
+              (((g + d / 2) / d).toInt().coerceIn(0, 255) shl 8) or
+              ((b + d / 2) / d).toInt().coerceIn(0, 255)
+          }
+        }
+        Triple(out, dw, dh)
+      } catch (_: Throwable) {
+        Triple(src, w, h)
+      }
+    }
+
+    /**
+     * T57 S4/S8: JVM emulation of the production capped-decode pixel path
+     * (`BitmapFactory`: `inSampleSize` decimation, then the exact density
+     * scale; the EXIF bake is the caller's business — bench/test pages
+     * carry no EXIF orientation). Step 1 averages each [sampleSize]x
+     * [sampleSize] block ([boxDecimate]); step 2 resamples to
+     * [productionDecodedSize] with the production bilinear kernel
+     * ([UvDocDewarper.downscaleBilinear]). Emulation limits, documented:
+     * BitmapFactory/Skia's exact subsample and density filters are
+     * implementation-defined with no JVM equivalent (android.jar is
+     * stubs), so pixels approximate production while sizes match it
+     * exactly ([productionSampleSize] loop, ceil sampled dims, exact long
+     * edge) — the CER parity is measured through THIS path, no longer
+     * through a single-step resampler. Returns the input array itself
+     * when no scaling applies. Pure pixels in, pixels out; never throws
+     * (bad input passes through).
+     */
+    fun emulateProductionDownscale(
+      argb: IntArray,
+      w: Int,
+      h: Int,
+      maxLongEdge: Int = DECODE_MAX_LONG_EDGE
+    ): Triple<IntArray, Int, Int> {
+      if (w <= 0 || h <= 0 || argb.size < w * h || maxLongEdge <= 0) return Triple(argb, w, h)
+      if (maxOf(w, h) <= maxLongEdge) return Triple(argb, w, h)
+      val sampleSize = productionSampleSize(maxOf(w, h), maxLongEdge)
+      val (sampled, sw, sh) = if (sampleSize > 1) boxDecimate(argb, w, h, sampleSize) else Triple(argb, w, h)
+      val (dw, dh) = productionDecodedSize(w, h, maxLongEdge)
+      if (sw == dw && sh == dh) return Triple(sampled, dw, dh)
+      return try {
+        Triple(UvDocDewarper.downscaleBilinear(sampled, sw, sh, dw, dh), dw, dh)
+      } catch (_: Throwable) {
+        Triple(sampled, sw, sh)
+      }
+    }
+
+    /**
+     * T57 S4: receipt page size — the original oriented size when the
+     * decoder bounds pass knew it, the decoded size otherwise.
+     * [usedDecodeFallback] is true exactly when the receipt falls back
+     * to the decode size, so the caller logs it explicitly instead of
+     * silently reporting decode-space boxes as original-space. Pure;
+     * never throws (degenerate originals fall back, never poison).
+     */
+    data class ReceiptSize(val w: Int, val h: Int, val usedDecodeFallback: Boolean)
+
+    /**
+     * T57 S4: resolves the receipt size (see [ReceiptSize]). Pure;
+     * never throws.
+     */
+    fun receiptSize(original: Pair<Int, Int>?, decodedW: Int, decodedH: Int): ReceiptSize {
+      val ow = original?.first ?: 0
+      val oh = original?.second ?: 0
+      return if (ow > 0 && oh > 0) ReceiptSize(ow, oh, false)
+      else ReceiptSize(decodedW, decodedH, true)
+    }
 
     /**
      * T56 S4: expected decoded size for an [origW]x[origH] page with the

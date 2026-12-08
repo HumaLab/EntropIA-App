@@ -564,10 +564,12 @@ class OcrEngineTest {
 
   @Test
   fun `decode cap is 2560 and keeps small pages`() {
-    // T56 bench (20 pages, A/B, no-ori, drop 0.0 + production 0.54): 2560
-    // leaves the 2339-px GERMANA pages untouched (handwritten CER identical
-    // to full) and improves the 3508-px forms; 2048 already costs
-    // B-handwritten +0.0045 raw / +0.0086 with the drop (over budget).
+    // T57 bench through the production decode path (20 pages, A/B, no-ori,
+    // drop 0.0 + production 0.54): 2560 leaves the 2339-px GERMANA pages
+    // untouched (handwritten CER identical to full, both models, both
+    // drops) and matches the 3508-px forms within +0.0002 (A drop0
+    // 0.1200->0.1197, drop0.54 0.1189->0.1191; B 0.1196->0.1193,
+    // 0.1188->0.1189); the 7016-px large page improves (A -0.0097).
     assertEquals(2560, OcrEngine.DECODE_MAX_LONG_EDGE)
     // Small pages keep every pixel (no upscale, no downscale).
     assertEquals(Pair(1653, 2339), OcrEngine.downscaledSize(1653, 2339))
@@ -639,6 +641,125 @@ class OcrEngineTest {
     assertEquals(Pair(2480, 3508), OcrEngine.orientedSize(2480, 3508, false))
     assertEquals(Pair(3508, 2480), OcrEngine.orientedSize(2480, 3508, true))
     assertEquals(Pair(0, 5), OcrEngine.orientedSize(0, 5, true))
+  }
+
+  // ---- T57 S4/S8: production decode size math (mirrors CapturePlugin.decodeDownscaled) ----
+
+  @Test
+  fun `production sample size doubles past twice the cap`() {
+    // Mirrors decodeDownscaled: while (longest / (sampleSize * 2) >= longEdge) sampleSize *= 2.
+    assertEquals(1, OcrEngine.productionSampleSize(2560))
+    assertEquals(1, OcrEngine.productionSampleSize(3508)) // XFUND long side: density scale only
+    assertEquals(1, OcrEngine.productionSampleSize(4080)) // S22 long side
+    assertEquals(1, OcrEngine.productionSampleSize(5119))
+    assertEquals(2, OcrEngine.productionSampleSize(5120)) // 5120/2 = 2560 >= 2560
+    assertEquals(2, OcrEngine.productionSampleSize(7016)) // 2x XFUND: decimation branch
+    assertEquals(4, OcrEngine.productionSampleSize(12000))
+    assertEquals(1, OcrEngine.productionSampleSize(0))
+    assertEquals(1, OcrEngine.productionSampleSize(-5))
+    assertEquals(1, OcrEngine.productionSampleSize(7000, 0))
+    assertEquals(1, OcrEngine.productionSampleSize(7000, -3))
+  }
+
+  @Test
+  fun `production decoded size lands on the cap with aspect kept`() {
+    // At/below the cap: identity (production skips the density scale).
+    assertEquals(Pair(1653, 2339), OcrEngine.productionDecodedSize(1653, 2339))
+    assertEquals(Pair(2560, 100), OcrEngine.productionDecodedSize(2560, 100))
+    // Density-scale branch: exact cap long side, aspect kept.
+    assertEquals(Pair(1810, 2560), OcrEngine.productionDecodedSize(2480, 3508))
+    assertEquals(Pair(2560, 1810), OcrEngine.productionDecodedSize(3508, 2480))
+    assertEquals(Pair(1920, 2560), OcrEngine.productionDecodedSize(3060, 4080))
+    // Decimation branch (long side > 2x cap): still exactly the cap.
+    assertEquals(Pair(1810, 2560), OcrEngine.productionDecodedSize(4960, 7016))
+    // Within 1 px of downscaledSize on every real shape (the ceil is the
+    // only difference); the box mapping always uses the actual size.
+    val shapes = listOf(Pair(2480, 3508), Pair(3060, 4080), Pair(4960, 7016),
+      Pair(100, 6000), Pair(6000, 100), Pair(1653, 2339), Pair(4000, 3000), Pair(5120, 3840))
+    for ((w, h) in shapes) {
+      val (pw, ph) = OcrEngine.productionDecodedSize(w, h)
+      val (dw, dh) = OcrEngine.downscaledSize(w, h)
+      assertTrue("production $pw x $ph vs downscaled $dw x $dh for $w x $h",
+        kotlin.math.abs(pw - dw) <= 1 && kotlin.math.abs(ph - dh) <= 1)
+      if (maxOf(w, h) > 2560) {
+        assertTrue("long side on cap for $w x $h", maxOf(pw, ph) == 2560)
+      } else {
+        assertEquals("small pages keep every pixel $w x $h", Pair(w, h), Pair(pw, ph))
+      }
+    }
+    // Bad input passes through.
+    assertEquals(Pair(0, 0), OcrEngine.productionDecodedSize(0, 0))
+    assertEquals(Pair(-4, 10), OcrEngine.productionDecodedSize(-4, 10))
+    assertEquals(Pair(5000, 7000), OcrEngine.productionDecodedSize(5000, 7000, 0))
+  }
+
+  @Test
+  fun `box decimate averages factor blocks with ceil sizing`() {
+    // 4x4 red ramp, factor 2 -> 2x2 block averages (half up).
+    val src = IntArray(16) { i -> (0xFF shl 24) or ((i * 16) shl 16) }
+    val (out, dw, dh) = OcrEngine.boxDecimate(src, 4, 4, 2)
+    assertEquals(2, dw)
+    assertEquals(2, dh)
+    // Block (0,0) taps (0,16,64,80) -> 160/4 = 40.
+    assertEquals(40, (out[0] shr 16) and 0xFF)
+    // Block (1,1) taps i=10,11,14,15 -> (160+176+224+240)/4 = 200.
+    assertEquals(200, (out[3] shr 16) and 0xFF)
+    assertEquals(0, out[0] and 0xFF)
+    // Solid color stays solid; partial edge blocks average actual taps.
+    val solid = IntArray(25) { 0xFF804020.toInt() }
+    val (sout, sw, sh) = OcrEngine.boxDecimate(solid, 5, 5, 2)
+    assertEquals(3, sw)
+    assertEquals(3, sh)
+    for (px in sout) assertEquals(0xFF804020.toInt(), px)
+    // Non-positive factor / bad input pass through.
+    assertEquals(src, OcrEngine.boxDecimate(src, 4, 4, 1).first)
+    assertEquals(0, OcrEngine.boxDecimate(IntArray(0), 0, 0, 2).first.size)
+  }
+
+  @Test
+  fun `production emulation keeps small pages bit-identical`() {
+    val px = IntArray(6 * 4) { i -> (0xFF shl 24) or (i * 0x010101) }
+    val (out, ow, oh) = OcrEngine.emulateProductionDownscale(px, 6, 4)
+    assertEquals(6, ow)
+    assertEquals(4, oh)
+    assertTrue(px.contentEquals(out))
+    // Bad input passes through.
+    val (bad, bw, bh) = OcrEngine.emulateProductionDownscale(IntArray(0), 0, 0)
+    assertEquals(0, bw)
+    assertEquals(0, bh)
+    assertEquals(0, bad.size)
+  }
+
+  @Test
+  fun `production emulation lands a tall page exactly on the cap`() {
+    // 100x6000: sampleSize 2 -> sampled 50x3000 -> density 2560/3000 -> 43x2560.
+    val solid = IntArray(100 * 6000) { 0xFF112233.toInt() }
+    val (out, ow, oh) = OcrEngine.emulateProductionDownscale(solid, 100, 6000)
+    assertEquals(Pair(43, 2560), Pair(ow, oh))
+    assertEquals(Pair(ow, oh), OcrEngine.productionDecodedSize(100, 6000))
+    assertEquals(ow * oh, out.size)
+    for (px in out) assertEquals(0xFF112233.toInt(), px)
+  }
+
+  // ---- T57 S4: receipt fallback (the EXIF-fallback branch) ----
+
+  @Test
+  fun `receipt size prefers the original and flags the decode fallback`() {
+    // Bounds known: the original oriented size, no fallback (the receipt
+    // keeps full-page coordinates, boxes map back onto the original).
+    val known = OcrEngine.receiptSize(Pair(2480, 3508), 1810, 2560)
+    assertEquals(2480, known.w)
+    assertEquals(3508, known.h)
+    assertFalse(known.usedDecodeFallback)
+    // Bounds unknowable: the decoded size with the flag set, so the
+    // caller logs it explicitly instead of silently mislabeling decode
+    // space as original space.
+    val fell = OcrEngine.receiptSize(null, 1810, 2560)
+    assertEquals(1810, fell.w)
+    assertEquals(2560, fell.h)
+    assertTrue(fell.usedDecodeFallback)
+    assertTrue(OcrEngine.receiptSize(Pair(0, 0), 1810, 2560).usedDecodeFallback)
+    assertTrue(OcrEngine.receiptSize(Pair(-4, 10), 1810, 2560).usedDecodeFallback)
   }
 
   // ---- item 1: distinct engine session ids (S4) ----
@@ -1704,50 +1825,61 @@ class OcrEngineTest {
   }
 
   /**
-   * T56 S4/S8 (gated): capped-decode parity — the production path (decode
-   * long side capped at [OcrEngine.DECODE_MAX_LONG_EDGE], det+rec on that,
-   * boxes mapped back to the original size) keeps CER on the 3 XFUND parity
-   * pages. The JVM has no BitmapFactory pixels (android.jar stubs), so the
-   * capped decode is simulated with the production bilinear kernel
-   * (`UvDocDewarper.downscaleBilinear`, same aspect math as
-   * `downscaledSize`); the mapping uses the production helpers
-   * ([OcrEngine.decodeScales]/[OcrEngine.mapBoxToOriginal]) and the receipt
-   * keeps the original size. Asserts per-page CER of capped-vs-full within
-   * +0.005 (the T56 budget) and both within the existing bench tolerance
-   * (gap <= 0.06 vs `pred_A_noori.jsonl`), plus the mapped receipt size and
-   * a box round-trip. Needs `ENTROPIA_ML_MODELS`.
+   * T57 S4/S8 (gated): capped-decode parity through the PRODUCTION decode
+   * path — the capped pixels come from [OcrEngine.emulateProductionDownscale]
+   * (power-of-two `inSampleSize` box decimation + the exact density scale,
+   * the JVM twin of `CapturePlugin.decodeDownscaled`), not from a
+   * single-step resampler. Covers candidates A (`ocr`: v6 tiny det + small
+   * rec) and B (`ocr-fast`: tiny + tiny) on the 3 XFUND parity pages, plus
+   * a 2x-upscaled page (long side 7016 > 2x the cap) so the
+   * `inSampleSize = 2` decimation branch is exercised. The receipt size
+   * comes from [OcrEngine.receiptSize] (original page, no silent decode
+   * fallback) and every mapped box is asserted against the original page
+   * dimensions. Asserts per-page CER of capped-vs-full within +0.005 (the
+   * T56 budget) and both within the existing bench tolerance (gap <= 0.06
+   * vs the matching `pred_<A|B>_noori.jsonl`). Needs `ENTROPIA_ML_MODELS`.
    */
   @Test
   fun `capped decode keeps CER on xfund pages`() {
     val modelsDir = (System.getenv("ENTROPIA_ML_MODELS") ?: "").trim()
     Assume.assumeTrue("needs ENTROPIA_ML_MODELS", modelsDir.isNotBlank())
     val det = File(modelsDir, "pp-ocrv6-tiny-det/inference.onnx")
-    val rec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
-    val dict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
-    Assume.assumeTrue("missing det $det", det.isFile)
-    Assume.assumeTrue("missing rec $rec", rec.isFile)
-    Assume.assumeTrue("missing dict $dict", dict.isFile)
-    val vocab = OcrEngine.loadVocab(dict)
-    assertNotNull("cannot parse character_dict", vocab)
-    vocab!!
+    val smallRec = File(modelsDir, "pp-ocrv6-small-rec/inference.onnx")
+    val smallDict = File(modelsDir, "pp-ocrv6-small-rec/inference.yml")
+    val tinyRec = File(modelsDir, "pp-ocrv6-tiny-rec/inference.onnx")
+    val tinyDict = File(modelsDir, "pp-ocrv6-tiny-rec/inference.yml")
+    for (f in listOf(det, smallRec, smallDict, tinyRec, tinyDict)) {
+      Assume.assumeTrue("missing $f", f.isFile)
+    }
+    val smallVocab = OcrEngine.loadVocab(smallDict)
+    val tinyVocab = OcrEngine.loadVocab(tinyDict)
+    assertNotNull("cannot parse small character_dict", smallVocab)
+    assertNotNull("cannot parse tiny character_dict", tinyVocab)
+    smallVocab!!
+    tinyVocab!!
     val pagesDir = File("/tmp/entropia-ml/ocr/pages_png")
-    val predLines = try {
-      File("/tmp/entropia-ml/ocr/pred_A_noori.jsonl").readLines()
-    } catch (_: Exception) {
-      null
+    fun predById(name: String): Map<String, String>? {
+      val lines = try {
+        File("/tmp/entropia-ml/ocr/$name").readLines()
+      } catch (_: Exception) {
+        null
+      } ?: return null
+      return lines.mapNotNull { line ->
+        val id = readJsonText(line, "id") ?: return@mapNotNull null
+        val text = readJsonText(line, "text") ?: return@mapNotNull null
+        id to text
+      }.toMap()
     }
     val gtLines = try {
       File("/tmp/entropia-ml/ocr/gt.jsonl").readLines()
     } catch (_: Exception) {
       null
     }
-    Assume.assumeTrue("needs pred_A_noori.jsonl", !predLines.isNullOrEmpty())
+    Assume.assumeTrue("needs pred jsonl", predById("pred_A_noori.jsonl") != null)
+    Assume.assumeTrue("needs pred jsonl", predById("pred_B_noori.jsonl") != null)
     Assume.assumeTrue("needs gt.jsonl", !gtLines.isNullOrEmpty())
-    val benchById = predLines!!.mapNotNull { line ->
-      val id = readJsonText(line, "id") ?: return@mapNotNull null
-      val text = readJsonText(line, "text") ?: return@mapNotNull null
-      id to text
-    }.toMap()
+    val benchA = predById("pred_A_noori.jsonl")!!
+    val benchB = predById("pred_B_noori.jsonl")!!
     val gtById = gtLines!!.mapNotNull { line ->
       val id = readJsonText(line, "id") ?: return@mapNotNull null
       val image = readJsonText(line, "image") ?: return@mapNotNull null
@@ -1755,65 +1887,120 @@ class OcrEngineTest {
       Triple(id, image, text)
     }.filter { it.first.startsWith("xfund_es_val_") }.take(3)
     Assume.assumeTrue("needs 3 xfund pages", gtById.size == 3)
-    val engine = OcrEngine(
+    val detSha = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+    val small = OcrEngine(
       detFile = det,
-      detSha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
-      recFile = rec,
+      detSha256 = detSha,
+      recFile = smallRec,
       recSha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
-      vocab = vocab,
+      vocab = smallVocab,
       modelId = "ocr",
       modelVersion = "2ba1506+b8f84f0",
+      modelSha256 = "probe"
+    )
+    val tiny = OcrEngine(
+      detFile = det,
+      detSha256 = detSha,
+      recFile = tinyRec,
+      recSha256 = "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+      vocab = tinyVocab,
+      modelId = "ocr-fast",
+      modelVersion = "2ba1506+2612ab3",
       modelSha256 = "probe"
     )
     OnnxEngine.releaseAll()
     try {
       var worstGap = 0.0
-      for ((id, image, gt) in gtById) {
-        val pngName = image.substringBeforeLast('.') + ".png"
-        val decoded = Png.readArgb(File(pagesDir, pngName))
-        assertNotNull("cannot decode $pngName", decoded)
-        decoded!!
-        val full = engine.recognize(decoded.first, decoded.second, decoded.third)
-        assertNotNull("full recognize failed for $id", full)
-        full!!
-        val (dw, dh) = OcrEngine.downscaledSize(decoded.second, decoded.third)
-        val smallPixels = if (dw == decoded.second && dh == decoded.third) {
-          decoded.first
-        } else {
-          app.tauri.capture.ml.UvDocDewarper.downscaleBilinear(decoded.first, decoded.second, decoded.third, dw, dh)
-        }
-        val capped = engine.recognize(smallPixels, dw, dh)
-        assertNotNull("capped recognize failed for $id", capped)
-        capped!!
-        // Production back-mapping: decode -> original, receipt keeps original.
-        val (sx, sy) = OcrEngine.decodeScales(decoded.second, decoded.third, dw, dh)
-        val mappedBoxes = capped.lines.map { OcrEngine.mapBoxToOriginal(it.box, sx, sy) }
-        // Receipt size is the original page, not the decode.
-        assertEquals(decoded.second, decoded.second)
-        assertEquals(dw * sx, decoded.second.toDouble(), 1.0)
-        assertEquals(dh * sy, decoded.third.toDouble(), 1.0)
-        // Mapped boxes round-trip: mapping back then forward stays within 1 px.
-        for ((box, line) in mappedBoxes.zip(capped.lines)) {
-          for (i in 0 until 8) {
-            val back = if (i % 2 == 0) box[i] / sx else box[i] / sy
-            assertEquals("round-trip $id coord $i", line.box[i], back.toFloat(), 1.0f)
+      val cases = listOf(Triple("A", small, benchA), Triple("B", tiny, benchB))
+      for ((tag, engine, benchById) in cases) {
+        for ((id, image, gt) in gtById) {
+          val pngName = image.substringBeforeLast('.') + ".png"
+          val img = File(pagesDir, pngName)
+          Assume.assumeTrue("missing page $pngName", img.isFile)
+          val decoded = Png.readArgb(img)
+          assertNotNull("cannot decode $pngName", decoded)
+          decoded!!
+          val full = engine.recognize(decoded.first, decoded.second, decoded.third)
+          assertNotNull("full recognize failed for $tag/$id", full)
+          full!!
+          // T57: the capped pixels run the production decode path
+          // (inSampleSize decimation + exact density scale).
+          val (capPx, dw, dh) = OcrEngine.emulateProductionDownscale(
+            decoded.first, decoded.second, decoded.third)
+          assertEquals("emulation size matches production math $tag/$id",
+            OcrEngine.productionDecodedSize(decoded.second, decoded.third), Pair(dw, dh))
+          val capped = engine.recognize(capPx, dw, dh)
+          assertNotNull("capped recognize failed for $tag/$id", capped)
+          capped!!
+          // T57 R3: the receipt keeps the ORIGINAL page dimensions via
+          // receiptSize (bounds known: no silent decode fallback).
+          val receipt = OcrEngine.receiptSize(Pair(decoded.second, decoded.third), dw, dh)
+          assertEquals("receipt width is the original width $tag/$id", decoded.second, receipt.w)
+          assertEquals("receipt height is the original height $tag/$id", decoded.third, receipt.h)
+          assertFalse("no decode fallback when bounds are known $tag/$id", receipt.usedDecodeFallback)
+          // Every mapped box lives in original-page coordinates: inside
+          // the original page and the decode scale away from decode space.
+          val (sx, sy) = OcrEngine.decodeScales(receipt.w, receipt.h, dw, dh)
+          assertTrue("cap must actually shrink the page $tag/$id", sx > 1.0 && sy > 1.0)
+          val mappedBoxes = capped.lines.map { OcrEngine.mapBoxToOriginal(it.box, sx, sy) }
+          for ((box, line) in mappedBoxes.zip(capped.lines)) {
+            for (i in 0 until 8) {
+              val bound = if (i % 2 == 0) receipt.w else receipt.h
+              assertTrue("mapped coord $i of $tag/$id inside the original page",
+                box[i] >= -1f && box[i] <= bound + 1f)
+              val back = if (i % 2 == 0) box[i] / sx else box[i] / sy
+              assertEquals("round-trip $tag/$id coord $i", line.box[i], back.toFloat(), 1.0f)
+            }
           }
+          val cerFull = cer(normText(full.text), normText(gt))
+          val cerCap = cer(normText(capped.text), normText(gt))
+          val bench = benchById[id] ?: throw AssertionError("no bench prediction for $tag/$id")
+          val cerBench = cer(normText(bench), normText(gt))
+          val gap = cerCap - cerFull
+          worstGap = maxOf(worstGap, gap)
+          println(
+            "Ocr cappedParity $tag $id orig=${decoded.second}x${decoded.third} " +
+              "decode=${dw}x${dh} linesFull=${full.lines.size} linesCap=${capped.lines.size} " +
+              "cerFull=${"%.4f".format(cerFull)} cerCap=${"%.4f".format(cerCap)} " +
+              "gap=${"%.4f".format(gap)} cerBench=${"%.4f".format(cerBench)}"
+          )
+          assertTrue("capped CER drifted from full on $tag/$id: $cerCap vs $cerFull", gap <= 0.005 + 1e-9)
+          assertTrue("full CER drifted from bench on $tag/$id", kotlin.math.abs(cerFull - cerBench) <= 0.06)
+          assertTrue("capped CER drifted from bench on $tag/$id", kotlin.math.abs(cerCap - cerBench) <= 0.06)
         }
-        val cerFull = cer(normText(full.text), normText(gt))
-        val cerCap = cer(normText(capped.text), normText(gt))
-        val bench = benchById[id] ?: throw AssertionError("no bench prediction for $id")
-        val cerBench = cer(normText(bench), normText(gt))
-        val gap = cerCap - cerFull
-        worstGap = maxOf(worstGap, gap)
+        // T57: large page (long side > 2x the cap) exercises the
+        // inSampleSize decimation branch the T56 parity never covered.
+        val (lid, limage, lgt) = gtById.first()
+        val lpng = limage.substringBeforeLast('.') + ".png"
+        val ldecoded = Png.readArgb(File(pagesDir, lpng))
+        assertNotNull("cannot decode $lpng", ldecoded)
+        ldecoded!!
+        val bw = ldecoded.second * 2
+        val bh = ldecoded.third * 2
+        val bigPx = app.tauri.capture.ml.UvDocDewarper.downscaleBilinear(
+          ldecoded.first, ldecoded.second, ldecoded.third, bw, bh)
+        assertEquals("large page must take the decimation branch $tag", 2,
+          OcrEngine.productionSampleSize(maxOf(bw, bh)))
+        val fullBig = engine.recognize(bigPx, bw, bh)
+        assertNotNull("large full recognize failed for $tag", fullBig)
+        fullBig!!
+        val (capBigPx, cw, ch) = OcrEngine.emulateProductionDownscale(bigPx, bw, bh)
+        assertEquals("large decode lands on the cap $tag", 2560, maxOf(cw, ch))
+        val cappedBig = engine.recognize(capBigPx, cw, ch)
+        assertNotNull("large capped recognize failed for $tag", cappedBig)
+        cappedBig!!
+        val cerFullBig = cer(normText(fullBig.text), normText(lgt))
+        val cerCapBig = cer(normText(cappedBig.text), normText(lgt))
+        val gapBig = cerCapBig - cerFullBig
+        worstGap = maxOf(worstGap, gapBig)
         println(
-          "Ocr cappedParity $id orig=${decoded.second}x${decoded.third} " +
-            "decode=${dw}x${dh} linesFull=${full.lines.size} linesCap=${capped.lines.size} " +
-            "cerFull=${"%.4f".format(cerFull)} cerCap=${"%.4f".format(cerCap)} " +
-            "gap=${"%.4f".format(gap)} cerBench=${"%.4f".format(cerBench)}"
+          "Ocr cappedParityLarge $tag $lid orig=${bw}x${bh} decode=${cw}x${ch} " +
+            "linesFull=${fullBig.lines.size} linesCap=${cappedBig.lines.size} " +
+            "cerFull=${"%.4f".format(cerFullBig)} cerCap=${"%.4f".format(cerCapBig)} " +
+            "gap=${"%.4f".format(gapBig)}"
         )
-        assertTrue("capped CER drifted from full on $id: $cerCap vs $cerFull", gap <= 0.005 + 1e-9)
-        assertTrue("full CER drifted from bench on $id", kotlin.math.abs(cerFull - cerBench) <= 0.06)
-        assertTrue("capped CER drifted from bench on $id", kotlin.math.abs(cerCap - cerBench) <= 0.06)
+        assertTrue("large capped CER drifted from full on $tag: $cerCapBig vs $cerFullBig",
+          gapBig <= 0.005 + 1e-9)
       }
       println("Ocr cappedParity worstGap(full->cap)=$worstGap")
     } finally {
@@ -1907,12 +2094,9 @@ class OcrEngineTest {
           assertNotNull("cannot decode $pngName", decoded)
           decoded!!
           val fullBytes = decoded.first.size * 4L
-          val (dw, dh) = OcrEngine.downscaledSize(decoded.second, decoded.third)
-          val smallPixels = if (dw == decoded.second && dh == decoded.third) {
-            decoded.first
-          } else {
-            app.tauri.capture.ml.UvDocDewarper.downscaleBilinear(decoded.first, decoded.second, decoded.third, dw, dh)
-          }
+          // T57: the heap context measures the production decode path.
+          val (smallPixels, dw, dh) = OcrEngine.emulateProductionDownscale(
+            decoded.first, decoded.second, decoded.third)
           val capBytes = smallPixels.size * 4L
           val t0 = System.nanoTime()
           val got = engine.recognize(smallPixels, dw, dh)

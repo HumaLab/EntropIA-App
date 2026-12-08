@@ -1615,11 +1615,18 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           invoke.reject(OCR_ERR_FAILED)
           return@Thread
         }
-        // Original oriented page size (what a full decode would give); falls
-        // back to the decoded size when the bounds/EXIF read fails, so the
-        // scale below degrades to the identity instead of rejecting.
-        val origW = origSize?.first ?: dw
-        val origH = origSize?.second ?: dh
+        // T57 S4: the receipt keeps the original oriented size from the
+        // decoder bounds pass ([orientedOriginalSize] reads the same bounds
+        // + orientation the decode above baked), so boxes map back to
+        // full-page coordinates. When that read failed the size is truly
+        // unknowable — keep the decoded size but say so loudly instead of
+        // silently reporting decode-space boxes as original-space.
+        val receipt = OcrEngine.receiptSize(origSize, dw, dh)
+        if (receipt.usedDecodeFallback) {
+          Log.w(OCR_TAG, "recognize_text: original size unknown for ${src.name}; reporting decode size ${dw}x${dh}")
+        }
+        val origW = receipt.w
+        val origH = receipt.h
         val (scaleX, scaleY) = OcrEngine.decodeScales(origW, origH, dw, dh)
         val pixels = IntArray(dw * dh)
         bitmap.getPixels(pixels, 0, dw, 0, 0, dw, dh)
