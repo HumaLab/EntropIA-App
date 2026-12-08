@@ -1588,4 +1588,37 @@ class OcrEngineTest {
       OnnxEngine.releaseAll()
     }
   }
+
+  // ---- verifier: box-cap truncation flag + exhausted-budget empty run (pure, no ORT) ----
+
+  @Test
+  fun `box cap reports truncation only when it actually drops boxes`() {
+    val qHiBig = quadAt(0.0, 5.0, 100.0, 25.0, 0.95f)
+    val qHiSmall = quadAt(0.0, 100.0, 10.0, 110.0, 0.95f)
+    val qMid = quadAt(0.0, 50.0, 20.0, 60.0, 0.7f)
+    val qLo = quadAt(0.0, 0.0, 30.0, 10.0, 0.2f)
+    val all = listOf(qLo, qMid, qHiSmall, qHiBig)
+    // Nothing dropped: unflagged, same boxes as capBoxes.
+    val whole = OcrEngine.capBoxesWithTruncation(all, 99)
+    assertFalse(whole.truncated)
+    assertEquals(OcrEngine.capBoxes(all, 99), whole.boxes)
+    // Cap drops two: flagged, kept boxes match capBoxes.
+    val cut = OcrEngine.capBoxesWithTruncation(all, 2)
+    assertTrue("cap must flag dropped boxes", cut.truncated)
+    assertEquals(OcrEngine.capBoxes(all, 2), cut.boxes)
+    assertEquals(2, cut.boxes.size)
+  }
+
+  @Test
+  fun `exhausted budget before the first batch yields empty and truncated`() {
+    // Detection alone exceeded the budget: the loop stops before the
+    // first batch — zero outputs, truncated set (the caller then keeps
+    // the saved text instead of overwriting it with "").
+    var now = 1_000_000_000L
+    val res = OcrEngine.runWithBudget(listOf("a", "b"), 0L, 1L, { now }) { "r-$it" }
+    assertNotNull(res)
+    res!!
+    assertTrue(res.first.isEmpty())
+    assertTrue("must flag truncation", res.second)
+  }
 }

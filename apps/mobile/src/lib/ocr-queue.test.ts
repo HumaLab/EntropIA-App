@@ -510,3 +510,51 @@ describe("partial results (T52 S4/S7 truncated pass-through)", () => {
     expect(summary.truncated).toEqual(["a"]);
   });
 });
+
+describe("empty truncated results never overwrite saved text (verifier: budget exhausted)", () => {
+  it("does not save an empty truncated result and counts it as failed", async () => {
+    let setCalls = 0;
+    const summary = await runOcrQueue([target({ targetId: "a" })], {
+      // Fast saved text: the batch re-runs (upgrades) instead of skipping,
+      // so the empty truncated result reaches the save guard.
+      getFn: async () => savedText({ targetId: "a", text: "viejo", modelId: "ocr-fast" }),
+      recognizeFn: async () => ocrResult({ text: "", lines: [], truncated: true }),
+      setFn: async () => {
+        setCalls += 1;
+      },
+    });
+    expect(setCalls).toBe(0);
+    expect(summary.recognized).toEqual([]);
+    expect(summary.failed.map((f) => f.targetId)).toEqual(["a"]);
+    expect(String(summary.failed[0]?.error)).toMatch(/truncat|parcial|vacio|empty|kept|conserv/i);
+  });
+
+  it("fails an empty truncated result even with no saved text", async () => {
+    let setCalls = 0;
+    const summary = await runOcrQueue([target({ targetId: "a" })], {
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult({ text: "   ", lines: [], truncated: true }),
+      setFn: async () => {
+        setCalls += 1;
+      },
+    });
+    expect(setCalls).toBe(0);
+    expect(summary.recognized).toEqual([]);
+    expect(summary.failed).toHaveLength(1);
+  });
+
+  it("still saves a non-empty truncated result", async () => {
+    const saved: { targetId: string; text: string }[] = [];
+    const summary = await runOcrQueue([target({ targetId: "a" })], {
+      getFn: async () => savedText({ targetId: "a", text: "viejo", modelId: "ocr-fast" }),
+      recognizeFn: async () => ocrResult({ text: "parcial", truncated: true }),
+      setFn: async (targetId, text) => {
+        saved.push({ targetId, text });
+      },
+    });
+    expect(saved).toEqual([{ targetId: "a", text: "parcial" }]);
+    expect(summary.recognized).toEqual(["a"]);
+    expect(summary.truncated).toEqual(["a"]);
+    expect(summary.failed).toEqual([]);
+  });
+});

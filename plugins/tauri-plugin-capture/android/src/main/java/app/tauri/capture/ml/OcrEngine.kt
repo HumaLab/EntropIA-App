@@ -72,8 +72,10 @@ class OcrEngine(
    * Full-page result in the original image coordinates.
    *
    * T52 S4: [truncated] is true when the [REC_BUDGET_MS] wall-clock
-   * budget stopped the recognition loop early — [lines]/[text] hold
-   * only the lines recognized before the stop, in reading order. The
+   * budget stopped the recognition loop early or when
+   * [MAX_BOXES_PER_PAGE] dropped detector boxes — [lines]/[text]
+   * hold only the lines recognized before the stop (empty when the
+   * budget tripped before the first batch), in reading order. The
    * plugin/log wiring reads this flag (out of this file's surface).
    */
   data class Result(
@@ -95,9 +97,12 @@ class OcrEngine(
    * failure, never throws.
    *
    * T52 S4/S8: after detection at most [MAX_BOXES_PER_PAGE] boxes run
-   * (top detector scores, ties by area, reading order restored), the
-   * recognition loop stops at the [budgetMs] wall-clock budget
-   * ([Result.truncated] then marks the partial [Result]), and lines
+   * (top detector scores, ties by area, reading order restored; when
+   * the cap drops boxes [Result.truncated] is set so the UI partial
+   * note stays accurate), the recognition loop stops at the
+   * [budgetMs] wall-clock budget ([Result.truncated] then marks the
+   * partial [Result], empty when the budget already tripped before
+   * the first batch — e.g. detection alone exceeded it), and lines
    * whose recognition confidence falls below [REC_MIN_CONFIDENCE]
    * are dropped — same rule as PaddleOCR's TextRecognizer drop_score.
    * [nanoTime] is injectable only so tests can drive the budget with a
@@ -143,7 +148,12 @@ class OcrEngine(
       ) {
         return null
       }
-      val pageQuads = capBoxes(dbPostprocess(detOut.data, lb.dstW, lb.dstH)).map { q ->
+      // T52 S4: the cap drops silently without the flag below, so the
+      // box-cap truncation travels into [Result.truncated] (the UI
+      // partial note reads "too much text or took too long").
+      val capped = capBoxesWithTruncation(dbPostprocess(detOut.data, lb.dstW, lb.dstH))
+      val boxTruncated = capped.truncated
+      val pageQuads = capped.boxes.map { q ->
         Quad(
           DoubleArray(4) { i -> ((q.xs[i] - lb.padX) / lb.scale).coerceIn(0.0, (w - 1).toDouble()) },
           DoubleArray(4) { i -> ((q.ys[i] - lb.padY) / lb.scale).coerceIn(0.0, (h - 1).toDouble()) },
@@ -228,7 +238,7 @@ class OcrEngine(
       val lines = byJob.filterNotNull()
       Result(
         lines.joinToString("\n") { it.text },
-        lines, w, h, detMs, recMs, (nanoTime() - t0) / 1_000_000, truncated
+        lines, w, h, detMs, recMs, (nanoTime() - t0) / 1_000_000, truncated || boxTruncated
       )
     } catch (_: Throwable) {
       null
@@ -332,8 +342,10 @@ class OcrEngine(
      * capped 300-box page fits in ~45 s on S22-class hardware while a
      * pathological photo cannot stall the queue forever. On expiry
      * [recognize] returns the lines decoded so far with
-     * [Result.truncated] set. Never throws (a non-positive budget
-     * still runs the first batch, then truncates).
+     * [Result.truncated] set. The budget is checked before each
+     * batch, so an already-exhausted budget — e.g. detection alone
+     * exceeded it — yields zero batches with [Result.truncated] set.
+     * Never throws.
      */
     const val REC_BUDGET_MS = 45_000L
 
@@ -350,19 +362,41 @@ class OcrEngine(
     const val REC_MIN_CONFIDENCE = 0.54f
 
     /**
+     * T52 S4: capped boxes plus whether the cap dropped anything.
+     * [truncated] is true only when boxes were actually removed, so
+     * the caller can mark the partial [Result] (the UI partial note
+     * reads "too much text or took too long"). Pure; never throws.
+     */
+    data class CappedBoxes(val boxes: List<Quad>, val truncated: Boolean)
+
+    /**
+     * T52 S4: keeps at most [maxBoxes] quads and reports whether the
+     * cap dropped boxes — detector score first, ties by
+     * bounding-box area ([quadArea]), then reading order restored
+     * ([sortReadingOrder]). Below one box still keeps the single best
+     * box (the cap is a safety bound, never a filter). Pure; never
+     * throws.
+     */
+    fun capBoxesWithTruncation(quads: List<Quad>, maxBoxes: Int = MAX_BOXES_PER_PAGE): CappedBoxes {
+      val n = maxOf(1, maxBoxes)
+      if (quads.size <= n) return CappedBoxes(sortReadingOrder(quads), false)
+      return CappedBoxes(
+        sortReadingOrder(
+          quads.sortedWith(compareByDescending<Quad> { it.score }.thenByDescending { quadArea(it) }).take(n)
+        ),
+        true
+      )
+    }
+
+    /**
      * T52 S4: keeps at most [maxBoxes] quads — detector score first,
      * ties by bounding-box area ([quadArea]) — then restores reading
      * order ([sortReadingOrder]). Below one box still keeps the single
      * best box (the cap is a safety bound, never a filter). Pure;
      * never throws.
      */
-    fun capBoxes(quads: List<Quad>, maxBoxes: Int = MAX_BOXES_PER_PAGE): List<Quad> {
-      val n = maxOf(1, maxBoxes)
-      if (quads.size <= n) return sortReadingOrder(quads)
-      return sortReadingOrder(
-        quads.sortedWith(compareByDescending<Quad> { it.score }.thenByDescending { quadArea(it) }).take(n)
-      )
-    }
+    fun capBoxes(quads: List<Quad>, maxBoxes: Int = MAX_BOXES_PER_PAGE): List<Quad> =
+      capBoxesWithTruncation(quads, maxBoxes).boxes
 
     /** Bounding-box area of a detection quad (tie-break for [capBoxes]). */
     fun quadArea(q: Quad): Double =

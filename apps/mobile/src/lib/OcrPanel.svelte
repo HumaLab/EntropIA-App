@@ -118,6 +118,16 @@
     partial = false;
     try {
       const result = await recognizeFn(srcPath);
+      // Verifier S4/S7: an empty truncated result (budget exhausted
+      // before any batch) must never overwrite saved text — keep the
+      // shown text and surface a clear reason instead.
+      if (result.truncated === true && (result.text ?? "").trim() === "") {
+        error =
+          getLang() === "es"
+            ? "Reconocimiento parcial sin texto: se conservó el texto guardado."
+            : "Empty partial recognition: kept the saved text.";
+        return;
+      }
       await setFn(targetId, result.text, result.modelId, result.modelVersion, result.modelSha256);
       text = result.text;
       // T52 S4/S7: the partial note follows the fresh result only.

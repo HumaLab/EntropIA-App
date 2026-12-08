@@ -40,6 +40,17 @@ export interface OcrQueueTarget {
 }
 
 /**
+ * Verifier S4/S7: true when a recognition returned an empty partial
+ * page (`truncated` with no text — the budget tripped before the first
+ * batch, e.g. detection alone exceeded it). Empty partials must never
+ * be saved: callers fail them with a clear reason and keep the existing
+ * text instead. Pure, pinned in `ocr-queue.test.ts`.
+ */
+export function isEmptyTruncatedResult(result: OcrResult): boolean {
+  return result.truncated === true && (result.text ?? "").trim().length === 0;
+}
+
+/**
  * True when the saved text exempts the target (pure, pinned in
  * `ocr-queue.test.ts`). `batch` skips only good-model text (fast text is
  * upgraded with the full model); `auto` keeps good-model text; `manual`
@@ -90,10 +101,12 @@ export interface OcrQueueSummary {
   skipped: string[];
   failed: OcrQueueFailure[];
   /**
-   * T52 S4/S7 ids whose recognition returned a partial page
-   * (`truncated`: the budget cut the run or the box cap dropped
-   * lines). Their text saved as usual (a subset of `recognized`);
-   * empty when every page was whole.
+   * T52 S4/S7 ids whose recognition returned a saved partial page
+   * (`truncated` with text: the budget cut the run or the box cap
+   * dropped lines). Their text saved as usual (a subset of
+   * `recognized`); empty when every page was whole. Empty truncated
+   * results (no text) are never saved — they land in `failed` with
+   * the kept-text reason instead.
    */
   truncated: string[];
   cancelled: boolean;
@@ -302,6 +315,20 @@ export class OcrQueue {
           // an unrelated current item is untouched.
           if (this.cancelledIds.has(target.targetId)) {
             markCancelled(target.targetId);
+            continue;
+          }
+          // Verifier S4/S7: an empty truncated result (budget exhausted
+          // before any batch — detection alone may have exceeded it)
+          // must never overwrite saved text. It fails with a clear
+          // reason and the existing text stays; non-empty partials
+          // still save as usual below.
+          if (isEmptyTruncatedResult(result)) {
+            const reason = new Error(
+              `partial recognition with no text (truncated): kept the existing text for ${target.targetId}`,
+            );
+            failed.push({ targetId: target.targetId, error: reason });
+            done += 1;
+            this.emit({ targetId: target.targetId, kind: "failed", error: reason });
             continue;
           }
           if (target.source === "auto") {

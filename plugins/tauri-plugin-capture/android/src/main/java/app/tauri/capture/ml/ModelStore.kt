@@ -233,15 +233,6 @@ class ModelStore(
     return smoke.perFileInputs[file.name] ?: smoke.inputs
   }
 
-  /**
-   * R1 T18 load check: runs one dummy inference (zeros, [SmokeCheck]
-   * shapes) over every file of the just-verified [spec], so weights
-   * ORT cannot load never retire working legacy weights. Returns null
-   * when the new revision loads — or when there is nothing meaningful
-   * to check (specs without a smoke contract, or a runtime-less build
-   * where ORT is compiled out and size+sha are the only gate) — else a
-   * detail for the failure reason. Never throws.
-   */
   companion object {
     /**
      * T53 S4/S7 file-name matching for the multi-file picker install:
@@ -310,6 +301,15 @@ class ModelStore(
     }
   }
 
+  /**
+   * R1 T18 load check: runs one dummy inference (zeros, [SmokeCheck]
+   * shapes) over every file of the just-verified [spec], so weights
+   * ORT cannot load never retire working legacy weights. Returns null
+   * when the new revision loads — or when there is nothing meaningful
+   * to check (specs without a smoke contract, or a runtime-less build
+   * where ORT is compiled out and size+sha are the only gate) — else a
+   * detail for the failure reason. Never throws.
+   */
   private fun smokeCheck(spec: ModelSpec): String? {
     val smoke = spec.smoke ?: return null
     if (!OnnxEngine.isRuntimeAvailable()) return null
