@@ -36,7 +36,7 @@ What is checked (every rule of the spec that a single package can show):
   of ``package-v1.schema.json`` are re-implemented in plain Python below
   (``schema_violation``), including the optional ``recognized_text`` shape
   (``text``, ``model_id``, ``model_version``, ``model_sha256``,
-  ``updated_at`` with RFC 3339 zone). Covered schema keywords: ``type``, ``required``,
+  ``updated_at`` with RFC 3339 zone, item-level only on ``photo``). Covered schema keywords: ``type``, ``required``,
   ``enum``, ``const``/``false`` (prohibitions such as ``duration_ms`` outside
   ``audio`` or ``files`` on a ``document``), ``pattern``, ``minLength`` /
   ``maxLength``, ``minimum`` / ``maximum``, ``minItems`` / ``maxItems``,
@@ -778,9 +778,6 @@ class SchemaChecker:
                 self._add("%s/%s" % (base, field), "missing required field", index)
         if "id" in item:
             self._str(item["id"], base + "/id", index, 1, 64, ID_RE, "id")
-        if "recognized_text" in item:
-            self.check_recognized_text(item["recognized_text"],
-                                        base + "/recognized_text", index)
         if "revision" in item:
             self._int(item["revision"], base + "/revision", index, minimum=1, what="revision")
         kind = item.get("type")
@@ -795,7 +792,8 @@ class SchemaChecker:
         if kind == "document":
             if "pages" not in item:
                 self._add(base + "/pages", "missing required field", index)
-            for forbidden in ("files", "participants", "consent", "markers"):
+            for forbidden in ("files", "participants", "consent", "markers",
+                              "recognized_text"):
                 if forbidden in item:
                     self._add("%s/%s" % (base, forbidden),
                               "%s forbidden on document" % forbidden, index)
@@ -813,6 +811,9 @@ class SchemaChecker:
                 if forbidden in item:
                     self._add("%s/%s" % (base, forbidden),
                               "%s forbidden on photo" % forbidden, index)
+            if "recognized_text" in item:
+                self.check_recognized_text(item["recognized_text"],
+                                            base + "/recognized_text", index)
             self.check_files_list(item.get("files"), base, index)
         elif kind == "interview":
             if "files" not in item:
@@ -821,6 +822,9 @@ class SchemaChecker:
                 self._add(base + "/consent", "missing required field", index)
             if "pages" in item:
                 self._add(base + "/pages", "pages forbidden on interview", index)
+            if "recognized_text" in item:
+                self._add(base + "/recognized_text",
+                           "recognized_text forbidden on interview", index)
             self.check_files_list(item.get("files"), base, index)
             if "consent" in item:
                 self.check_consent(item["consent"], base + "/consent", index)
@@ -859,6 +863,10 @@ class SchemaChecker:
                             self._int(marker["ms"], sub + "/ms", index, minimum=0, what="ms")
                         if "text" in marker:
                             self._str(marker["text"], sub + "/text", index, 1, 500, None, "text")
+        else:
+            if "recognized_text" in item:
+                self.check_recognized_text(item["recognized_text"],
+                                            base + "/recognized_text", index)
 
     def check_files_list(self, files, base, index):
         if files is None:

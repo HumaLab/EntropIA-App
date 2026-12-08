@@ -127,7 +127,7 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 | `model_sha256` | uno o más sha256 en minúsculas, unidos por `+` | sí | Sha256 de los pesos del modelo, en el orden en que el productor lista los archivos del modelo (ej. detector y luego reconocedor), para que los modelos de varios archivos conserven la procedencia completa. |
 | `updated_at` | fecha-hora RFC 3339 con zona | sí | Cuándo se guardó el texto. |
 
-- Dónde va: en cada elemento de `pages[]` de los ítems `document`, y a nivel de ítem en los ítems `photo` (la foto no tiene `pages[]`). Solo está cuando el teléfono tiene texto guardado; ausente significa que nunca se reconoció.
+- Dónde va: en cada elemento de `pages[]` de los ítems `document`, y a nivel de ítem en los ítems `photo` (la foto no tiene `pages[]`). A nivel de ítem solo vale en `photo`: en `document` e `interview` se rechaza (`schema_violation`). Solo está cuando el teléfono tiene texto guardado; ausente significa que nunca se reconoció.
 - Es OCR local del teléfono, con la procedencia del modelo que lo produjo. Es informativo y no está revisado: los lectores conviene que lo muestren o lo usen para buscar, sin tratarlo como transcripción verificada.
 - No forma parte del digest del ítem: el texto se puede reconocer después de exportar sin subir la `revision`, así que no tiene que crear un `revision_content_conflict`.
 - No es una lista de archivos: no suma ningún archivo al paquete (la BagIt, el `Payload-Oxum` y las reglas de rutas no cambian).

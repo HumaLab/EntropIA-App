@@ -311,7 +311,8 @@
               "files": false,
               "participants": false,
               "consent": false,
-              "markers": false
+              "markers": false,
+              "recognized_text": false
             }
           }
         },
@@ -331,7 +332,10 @@
           "if": { "properties": { "type": { "const": "interview" } } },
           "then": {
             "required": ["files", "consent"],
-            "properties": { "pages": false }
+            "properties": {
+              "pages": false,
+              "recognized_text": false
+            }
           }
         }
       ]

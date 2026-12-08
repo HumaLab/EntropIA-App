@@ -971,6 +971,16 @@ def build_invalid(out_dir):
         expected={"result": "rejected", "code": "schema_violation",
                   "scope": "item", "item": "foto01"}))
 
+    # schema_violation (item-level recognized_text on an interview; only
+    # photo items carry it at item level, documents carry it per page).
+    def interview_with_text(manifest, files, audio, duration):
+        manifest["items"][0]["recognized_text"] = dict(RECOGNIZED_TEXT)
+    results.append(interview_package(
+        out_dir, "invalid/recognized-text-interview.entropia.zip",
+        mutate=interview_with_text,
+        expected={"result": "rejected", "code": "schema_violation",
+                  "scope": "item", "item": "ent01"}))
+
     return results
 
 
