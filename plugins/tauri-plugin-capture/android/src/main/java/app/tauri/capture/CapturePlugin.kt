@@ -1648,7 +1648,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
           scheduleNeuralRelease()
         } catch (_: Exception) {
         }
-        Log.i(OCR_TAG, ocrLogLine(spec.id, result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height))
+        Log.i(OCR_TAG, ocrLogLine(spec.id, result.ms, result.detMs, result.recMs, result.lines.size, result.width, result.height, result.truncated))
         val ret = JSObject()
         ret.put("text", result.text)
         val lines = JSArray()
@@ -1668,6 +1668,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         ret.put("modelVersion", spec.version)
         ret.put("modelSha256", engine.modelSha256)
         ret.put("ms", result.ms)
+        ret.put("truncated", result.truncated)
         invoke.resolve(ret)
       } catch (e: Exception) {
         Logger.error("recognizeText failed: ${e.message}")
@@ -3343,9 +3344,12 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
      *
      * T50 S6: carries the model id that ran (`ocr` | `ocr-fast`), so
      * the S22 log tells manual (full) and automatic (fast) runs apart.
+     *
+     * T52 S4: a truncated page (45 s budget cut or 300-box cap)
+     * appends ` truncated=1`, only when true.
      */
-    fun ocrLogLine(modelId: String, totalMs: Long, detMs: Long, recMs: Long, lines: Int, w: Int, h: Int): String =
-      "model=$modelId ms=$totalMs det=$detMs rec=$recMs lines=$lines w=$w h=$h"
+    fun ocrLogLine(modelId: String, totalMs: Long, detMs: Long, recMs: Long, lines: Int, w: Int, h: Int, truncated: Boolean = false): String =
+      "model=$modelId ms=$totalMs det=$detMs rec=$recMs lines=$lines w=$w h=$h" + if (truncated) " truncated=1" else ""
 
     /** T40 S6/S7 user-facing recognition errors (es, mirrored by the UI). */
     const val OCR_ERR_NOT_INSTALLED = "El modelo de reconocimiento de texto no está instalado"

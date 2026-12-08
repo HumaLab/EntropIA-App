@@ -59,6 +59,8 @@
   let text = $state<string | null>(null);
   /** T51 S7 true when the shown text came from the automatic fast run. */
   let fastText = $state(false);
+  /** T52 S4/S7 true when the last run returned a partial page. */
+  let partial = $state(false);
   let busy = $state(false);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -80,6 +82,10 @@
         ]);
         installed = isOcrInstalled(entries);
         text = saved?.text ?? null;
+        // T52 S4/S7: saved text carries no partial flag (the store
+        // keeps the text only), so reopening never shows the note;
+        // only a fresh partial run sets it below.
+        partial = false;
         // T51 S6/S7 the panel shows text from either model; fast text
         // gets the auto note, and «Volver a reconocer» below always
         // runs the full model (no `model` arg, like the manual action).
@@ -109,10 +115,13 @@
     busy = true;
     error = null;
     copied = false;
+    partial = false;
     try {
       const result = await recognizeFn(srcPath);
       await setFn(targetId, result.text, result.modelId, result.modelVersion, result.modelSha256);
       text = result.text;
+      // T52 S4/S7: the partial note follows the fresh result only.
+      partial = result.truncated === true;
       // Manual recognition always uses the full model, so the auto
       // note goes away even when fast text showed before (T51 S6:
       // the manual always replaces the auto).
@@ -159,6 +168,9 @@
       <p class="meta ocr-label">{s.ocrTextLabel}</p>
       {#if fastText}
         <p class="meta" role="note">{s.ocrAutoFastNote}</p>
+      {/if}
+      {#if partial}
+        <p class="meta" role="note">{s.ocrPartialNote}</p>
       {/if}
       <textarea
         class="ocr-text"

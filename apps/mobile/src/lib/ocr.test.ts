@@ -71,6 +71,18 @@ describe("recognizeText (T42 S7 contract)", () => {
       "No se pudo reconocer el texto",
     );
   });
+
+  it("passes the partial-page flag through (absent on older natives)", async () => {
+    // T52 S4: `truncated` marks a partial page (budget cut or box cap);
+    // older natives omit the key (undefined, never a fabricated false).
+    invokeMock.mockResolvedValueOnce({ ...nativeOcrResult(), truncated: true });
+    const partial = await recognizeText("/photos/page.jpg");
+    expect(partial.truncated).toBe(true);
+
+    invokeMock.mockResolvedValueOnce(nativeOcrResult());
+    const whole = await recognizeText("/photos/page.jpg");
+    expect(whole.truncated).toBeUndefined();
+  });
 });
 
 describe("ocr store wrappers (T42 S7 contract, snake_case like store.ts)", () => {
@@ -329,5 +341,16 @@ describe("Texto chip i18n strings (R13 S7 es/en)", () => {
   it("exposes the accessible label in both languages", () => {
     expect(es.ocrTextBadgeLabel).toBe("Tiene texto reconocido");
     expect(en.ocrTextBadgeLabel).toBe("Has recognized text");
+  });
+});
+
+describe("partial OCR result note (T52 S4/S7 es/en)", () => {
+  it("explains the saved partial text in both languages", () => {
+    expect(es.ocrPartialNote).toBe(
+      "Resultado parcial: la página tenía demasiado texto o tardó demasiado; se guardó lo leído.",
+    );
+    expect(en.ocrPartialNote).toBe(
+      "Partial result: the page had too much text or took too long; what was read was saved.",
+    );
   });
 });

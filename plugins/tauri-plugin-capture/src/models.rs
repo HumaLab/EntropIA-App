@@ -616,6 +616,11 @@ pub struct RecognizeTextResult {
     pub model_version: String,
     pub model_sha256: String,
     pub ms: u64,
+    /// T52 S4: true when the page is partial (the 45 s budget cut
+    /// the run or the 300-box cap dropped lines). Older payloads
+    /// omit it: false, the page is whole.
+    #[serde(default)]
+    pub truncated: bool,
 }
 /// T50 S4/S6: `recognize_text` payload: the image `path` plus the
 /// optional `model` (`"ocr"` default | `"ocr-fast"`). `None` omits
@@ -1636,6 +1641,25 @@ mod tests {
         assert_eq!(value["lines"][0]["box"][7], 8.0);
         assert_eq!(value["modelSha256"], "det+rec");
         assert_eq!(value["ms"], 2100);
+    }
+
+    #[test]
+    fn recognize_text_result_truncated_defaults_to_false() {
+        // T52 S4: `truncated` marks a partial page (the 45 s budget
+        // cut the run or the 300-box cap dropped lines). Older
+        // payloads omit it: the page is whole, never partial.
+        let legacy: RecognizeTextResult = serde_json::from_str(
+            r#"{"text":"hola","lines":[],"width":100,"height":200,"modelId":"ocr","modelVersion":"v","modelSha256":"s","ms":10}"#,
+        )
+        .unwrap();
+        assert!(!legacy.truncated);
+        let partial: RecognizeTextResult = serde_json::from_str(
+            r#"{"text":"hola","lines":[],"width":100,"height":200,"modelId":"ocr","modelVersion":"v","modelSha256":"s","ms":45000,"truncated":true}"#,
+        )
+        .unwrap();
+        assert!(partial.truncated);
+        let value = serde_json::to_value(&partial).unwrap();
+        assert_eq!(value["truncated"], true);
     }
 
     #[test]

@@ -812,6 +812,12 @@ export interface OcrResult {
   modelVersion: string;
   modelSha256: string;
   ms: number;
+  /**
+   * T52 S4 partial page: the 45 s budget cut the run or the 300-box
+   * cap dropped lines; `text` holds what was read. Absent on older
+   * natives (a missing key means a whole page, never partial).
+   */
+  truncated?: boolean;
 }
 
 /**

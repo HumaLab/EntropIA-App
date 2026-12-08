@@ -89,6 +89,13 @@ export interface OcrQueueSummary {
   recognized: string[];
   skipped: string[];
   failed: OcrQueueFailure[];
+  /**
+   * T52 S4/S7 ids whose recognition returned a partial page
+   * (`truncated`: the budget cut the run or the box cap dropped
+   * lines). Their text saved as usual (a subset of `recognized`);
+   * empty when every page was whole.
+   */
+  truncated: string[];
   cancelled: boolean;
   /** W-a S6/S7 per-target cancellations in this run (removed pending +
    * snapshot ids skipped). Empty when nothing was cancelled. */
@@ -257,6 +264,7 @@ export class OcrQueue {
     const total = snapshot.length;
     const recognized: string[] = [];
     const skipped: string[] = [];
+    const truncated: string[] = [];
     const failed: OcrQueueFailure[] = [];
     const cancelledThisRun: string[] = [];
     let done = 0;
@@ -330,6 +338,9 @@ export class OcrQueue {
             );
           }
           recognized.push(target.targetId);
+          // T52 S4/S7: the pass-through count of partial pages; the
+          // save above already kept the partial text as usual.
+          if (result.truncated === true) truncated.push(target.targetId);
           done += 1;
           this.emit({ targetId: target.targetId, kind: "recognized" });
         } catch (error) {
@@ -356,6 +367,7 @@ export class OcrQueue {
       recognized,
       skipped,
       failed,
+      truncated,
       cancelled: this.cancelledFlag || cancelledThisRun.length > 0,
       cancelledIds: cancelledThisRun,
       done,

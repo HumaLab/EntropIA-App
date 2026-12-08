@@ -479,3 +479,34 @@ describe("W-a S6/S7 targeted batch cancel (RED: only its own work)", () => {
     expect(batchSummary.recognized).toEqual([]);
   });
 });
+
+describe("partial results (T52 S4/S7 truncated pass-through)", () => {
+  it("saves partial text as usual and lists the target as truncated", async () => {
+    const saved: { targetId: string; text: string }[] = [];
+    const summary = await runOcrQueue([target({ targetId: "a" })], {
+      getFn: async () => null,
+      recognizeFn: async () => ocrResult({ text: "parcial", truncated: true }),
+      setFn: async (targetId, text) => {
+        saved.push({ targetId, text });
+      },
+    });
+    // No behavior change: the partial text saves exactly like a whole page.
+    expect(saved).toEqual([{ targetId: "a", text: "parcial" }]);
+    expect(summary.recognized).toEqual(["a"]);
+    expect(summary.truncated).toEqual(["a"]);
+  });
+
+  it("leaves whole pages out of the truncated list", async () => {
+    const summary = await runOcrQueue(
+      [target({ targetId: "a" }), target({ targetId: "b", imagePath: "/p2.jpg" })],
+      {
+        getFn: async () => null,
+        recognizeFn: async (path) =>
+          path === "/p1.jpg" ? ocrResult({ truncated: true }) : ocrResult(),
+        setFn: async () => {},
+      },
+    );
+    expect(summary.recognized).toEqual(["a", "b"]);
+    expect(summary.truncated).toEqual(["a"]);
+  });
+});
