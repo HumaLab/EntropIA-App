@@ -86,7 +86,8 @@ TRANSCRIPT_DIARIZED = {
     ],
     "models": [
         {"model_id": "moonshine-tiny-es", "model_version": "2026.01",
-         "model_sha256": "b" * 64},
+         "model_sha256": "+".join(["b" * 64, "c" * 64, "d" * 64,
+                                        "e" * 64, "f" * 64, "0" * 64])},
         {"model_id": "silero-vad", "model_version": "5",
          "model_sha256": "c" * 64},
     ],

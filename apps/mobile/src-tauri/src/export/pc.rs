@@ -267,6 +267,31 @@ fn transcript_time(ms: i64) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
+/// Collapse embedded line breaks/tabs in segment text to single spaces so
+/// every body line keeps its `[hh:mm:ss]` prefix. Runs of `\r`, `\n` and
+/// `\t` become one space; other characters pass through untouched.
+fn clean_transcript_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch == '\r' || ch == '\n' || ch == '\t' {
+            pending_space = true;
+        } else {
+            if pending_space {
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                pending_space = false;
+            }
+            out.push(ch);
+        }
+    }
+    if pending_space && !out.ends_with(' ') {
+        out.push(' ');
+    }
+    out
+}
+
 /// `transcripción.txt` (T4 S5): one line per segment
 /// `[hh:mm:ss] Hablante N: texto` (speaker part omitted when not
 /// diarized), plus a short header with the models used. UTF-8.
@@ -299,18 +324,19 @@ fn transcript_txt(t: &crate::store::models::Transcript, lang: &str) -> String {
     out.push_str("---\n");
     for seg in &t.segments {
         let time = transcript_time(seg.start_ms);
+        let text = clean_transcript_text(&seg.text);
         if t.diarized {
             if let Some(speaker) = &seg.speaker {
                 if en {
-                    out.push_str(&format!("[{time}] Speaker {speaker}: {}\n", seg.text));
+                    out.push_str(&format!("[{time}] Speaker {speaker}: {text}\n"));
                 } else {
-                    out.push_str(&format!("[{time}] Hablante {speaker}: {}\n", seg.text));
+                    out.push_str(&format!("[{time}] Hablante {speaker}: {text}\n"));
                 }
             } else {
-                out.push_str(&format!("[{time}] {}\n", seg.text));
+                out.push_str(&format!("[{time}] {text}\n"));
             }
         } else {
-            out.push_str(&format!("[{time}] {}\n", seg.text));
+            out.push_str(&format!("[{time}] {text}\n"));
         }
     }
     out

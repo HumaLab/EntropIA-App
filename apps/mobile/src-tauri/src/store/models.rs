@@ -192,7 +192,9 @@ pub struct TranscriptSegment {
 }
 
 /// One model that produced (part of) a transcript: id, version and the
-/// sha256 of its weights file(s) in producer order.
+/// sha256 of its weights file(s) in catalog file order, `+`-joined when
+/// the model ships several files (Moonshine ships 6). Same shape as
+/// `recognized_text` `model_sha256`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptModel {

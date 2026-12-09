@@ -132,7 +132,7 @@ MANIFEST_ZIP_PATH = "data/entropia-package.json"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 MODEL_SHA_RE = re.compile(r"^[0-9a-f]{64}(\+[0-9a-f]{64})*$")
-TRANSCRIPT_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+TRANSCRIPT_SHA_RE = re.compile(r"^[0-9a-f]{64}(\+[0-9a-f]{64})*$")
 # T4 S5: wall-clock vs frame-count tolerance for transcript segments,
 # same 1 500 ms the phone applies when saving (MARKER_OVERRUN). Segments
 # past duration + this tolerance are transcript_out_of_bounds.

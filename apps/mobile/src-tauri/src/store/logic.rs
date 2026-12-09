@@ -1392,11 +1392,17 @@ impl Store {
     // its item/batch. `set` replaces atomically (keeping the first
     // `created_at`, refreshing `updated_at`). Bounds mirror the existing
     // audio rules: 0 <= start < end <= duration + MARKER_OVERRUN tolerance.
+    // T4 S5: one sha256 per model file, `+`-joined in catalog file order
+    // (Moonshine ships 6 files). Same shape as `recognized_text`
+    // `model_sha256`: `^[0-9a-f]{64}(\+[0-9a-f]{64})*$`.
     fn check_transcript_sha256(sha: &str) -> bool {
-        if sha.len() != 64 {
+        if sha.is_empty() {
             return false;
         }
-        sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        sha.split('+').all(|part| {
+            part.len() == 64
+                && part.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
     }
 
     fn validate_transcript_segments(
@@ -1490,7 +1496,9 @@ impl Store {
             }
             let sha = m.model_sha256.trim();
             if !Self::check_transcript_sha256(sha) {
-                return Err("transcript model sha256 must be 64 lowercase hex".to_string());
+                return Err(
+                    "transcript model sha256 must be 64 lowercase hex (+-joined)".to_string(),
+                );
             }
             clean_models.push(TranscriptModel {
                 model_id: id.to_string(),
@@ -1524,15 +1532,19 @@ impl Store {
         if item_type != "interview" {
             return Err("transcript is interview-only".to_string());
         }
-        let duration: Option<i64> = conn
+        let duration_opt: Option<Option<i64>> = conn
             .query_row(
                 "SELECT duration_ms FROM files WHERE item_id = ?1 AND role = 'audio'",
                 rusqlite::params![item_id],
-                |row| row.get(0),
+                |row| row.get::<_, Option<i64>>(0),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let duration = duration.ok_or_else(|| "interview has no audio".to_string())?;
+        let duration = match duration_opt {
+            None => return Err("interview has no audio".to_string()),
+            Some(None) => return Err("audio duration unknown".to_string()),
+            Some(Some(d)) => d,
+        };
         let (clean_segments, clean_models) =
             Self::validate_transcript_segments(&segments, &models, diarized, duration)?;
         let segments_json =

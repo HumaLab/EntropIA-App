@@ -598,6 +598,137 @@ class TestTranscript(unittest.TestCase):
         codes = [i.get("code") for i in report.get("items", []) if i.get("code")]
         self.assertIn("schema_violation", codes)
 
+    def _diarized_package_with_mutation(self, tmpdir, mutate):
+        """Copy valid/interview-transcript-diarized with a manifest mutation."""
+        src = os.path.join(EXAMPLES_DIR, "valid",
+                           "interview-transcript-diarized.entropia.zip")
+        with zipfile.ZipFile(src, "r") as zin:
+            blobs = {info.filename: zin.read(info.filename)
+                     for info in zin.infolist()}
+        manifest = json.loads(blobs["data/entropia-package.json"].decode("utf-8"))
+        mutate(manifest)
+        blobs["data/entropia-package.json"] = json.dumps(
+            manifest, sort_keys=True, indent=2, ensure_ascii=False).encode("utf-8")
+        lines = []
+        for name in sorted(n for n in blobs if n.startswith("data/")):
+            lines.append("%s  %s\n" % (hashlib.sha256(blobs[name]).hexdigest(), name))
+        blobs["manifest-sha256.txt"] = "".join(lines).encode("utf-8")
+        payload_names = [n for n in blobs if n.startswith("data/")]
+        oxum = "%d.%d" % (sum(len(blobs[n]) for n in payload_names), len(payload_names))
+        info_lines = []
+        for line in blobs["bag-info.txt"].decode("utf-8").splitlines():
+            if line.startswith("Payload-Oxum:"):
+                info_lines.append("Payload-Oxum: %s" % oxum)
+            else:
+                info_lines.append(line)
+        blobs["bag-info.txt"] = ("\n".join(info_lines) + "\n").encode("utf-8")
+        tag_lines = "".join(
+            "%s  %s\n" % (hashlib.sha256(blobs[t]).hexdigest(), t)
+            for t in ("bagit.txt", "bag-info.txt", "manifest-sha256.txt")
+        )
+        blobs["tagmanifest-sha256.txt"] = tag_lines.encode("utf-8")
+        dst = os.path.join(tmpdir, "mutated.entropia.zip")
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_STORED) as zout:
+            for name in sorted(blobs):
+                info = zipfile.ZipInfo(name, date_time=(2020, 1, 2, 3, 4, 5))
+                info.compress_type = zipfile.ZIP_STORED
+                info.external_attr = 0o644 << 16
+                zout.writestr(info, blobs[name])
+        return dst
+
+    def _assert_item_code(self, path, item_id, code):
+        proc = run([VALIDATE, path, "--json"])
+        self.assertEqual(proc.returncode, 1, "expected exit 1: %s" % path)
+        report = json.loads(proc.stdout.decode("utf-8"))
+        self.assertFalse(report["valid"], "expected invalid: %s" % report)
+        item_errors = [i for i in report.get("items", []) if i.get("id") == item_id]
+        self.assertEqual(len(item_errors), 1, "expected %s rejection: %s" % (item_id, report))
+        self.assertEqual(item_errors[0].get("code"), code,
+                         "expected %s, got: %s" % (code, report))
+
+    def test_swapped_segments_rejected_as_invalid(self):
+        def mutate(manifest):
+            segs = manifest["items"][0]["transcript"]["segments"]
+            segs[0], segs[1] = segs[1], segs[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
+    def test_overlapping_segments_rejected_as_invalid(self):
+        def mutate(manifest):
+            segs = manifest["items"][0]["transcript"]["segments"]
+            segs[1]["start_ms"] = segs[0]["start_ms"] + 50
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
+    def test_missing_speaker_while_diarized_rejected(self):
+        def mutate(manifest):
+            del manifest["items"][0]["transcript"]["segments"][0]["speaker"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
+    def test_speakers_without_diarized_rejected(self):
+        def mutate(manifest):
+            manifest["items"][0]["transcript"]["diarized"] = False
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
+    def test_blank_text_rejected_as_invalid(self):
+        def mutate(manifest):
+            manifest["items"][0]["transcript"]["segments"][0]["text"] = "   "
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
+    def test_recognized_text_on_diarized_interview_rejected(self):
+        def mutate(manifest):
+            manifest["items"][0]["recognized_text"] = dict({
+                "text": "x",
+                "model_id": "ocr",
+                "model_version": "1",
+                "model_sha256": "0" * 64,
+                "updated_at": "2026-11-23T10:25:00-03:00",
+            })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "schema_violation")
+
+    def test_transcript_joined_sha_validates(self):
+        def mutate(manifest):
+            manifest["items"][0]["transcript"]["models"][0]["model_sha256"] = \
+                "a" * 64 + "+" + "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            proc = run([VALIDATE, path, "--json"])
+            report = json.loads(proc.stdout.decode("utf-8"))
+            self.assertEqual(proc.returncode, 0, "expected exit 0: %s" % report)
+            self.assertTrue(report["valid"], "expected valid: %s" % report)
+
+    def test_transcript_malformed_sha_rejected(self):
+        bad_values = [
+            ("short", "a" * 63),
+            ("long", "a" * 65),
+            ("uppercase", "A" * 64),
+            ("trailing-plus", "a" * 64 + "+"),
+            ("empty", ""),
+        ]
+        for label, bad in bad_values:
+            with self.subTest(sha=label):
+                def mutate(manifest, bad=bad):
+                    manifest["items"][0]["transcript"]["models"][0]["model_sha256"] = bad
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._diarized_package_with_mutation(tmp, mutate)
+                    proc = run([VALIDATE, path, "--json"])
+                    self.assertEqual(proc.returncode, 1, "expected exit 1 for %s" % label)
+                    report = json.loads(proc.stdout.decode("utf-8"))
+                    self.assertFalse(report["valid"], "expected invalid for %s" % label)
+                    codes = [e["code"] for e in report["package"]["errors"]]
+                    codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
+                    self.assertIn("schema_violation", codes, "%s: %s" % (label, report))
+
 
 if __name__ == "__main__":
     unittest.main()

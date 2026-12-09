@@ -283,8 +283,8 @@
         "model_version": { "type": "string", "minLength": 1, "maxLength": 200 },
         "model_sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "Lowercase hex sha256 of the model weights file."
+          "pattern": "^[0-9a-f]{64}(\\+[0-9a-f]{64})*$",
+          "description": "One or more lowercase sha256, joined by \"+\" in the order the model files are listed by the producer (e.g. the six Moonshine graphs in catalog order)."
         }
       },
       "additionalProperties": true
