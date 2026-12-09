@@ -177,6 +177,8 @@ export function transcriptionErrorMessage(
       return strings.transcriptionErrorCancelled;
     case "out_of_memory":
       return strings.transcriptionErrorOutOfMemory;
+    case "time_limit":
+      return strings.transcriptionErrorTimeLimit;
     case "internal":
       return strings.transcriptionErrorInternal;
   }

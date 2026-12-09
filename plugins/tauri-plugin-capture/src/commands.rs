@@ -235,7 +235,10 @@ pub(crate) async fn recording_level<R: Runtime>(app: AppHandle<R>) -> Result<Rec
 
 /// T5 S6: starts one on-device interview transcription (rejects while
 /// busy; rejects `models_missing:<ids>` when installs are missing).
-/// `diarize` (missing = false) separates speakers.
+/// `diarize` (missing = false) separates speakers. The audio path is
+/// confined natively to `recordings/*.aac` (`audio_unreadable`
+/// otherwise); the 6 h/day `mediaProcessing` cap ends the job as
+/// `time_limit` (mapped in JS later; the status just carries the code).
 #[command]
 pub(crate) async fn transcribe_interview<R: Runtime>(
     app: AppHandle<R>,

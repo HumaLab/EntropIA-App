@@ -30,6 +30,8 @@ import app.tauri.capture.transcribe.TranscriptionController
 import app.tauri.capture.transcribe.TranscriptionErrors
 import app.tauri.capture.transcribe.TranscriptionResult
 import app.tauri.capture.transcribe.TranscriptionService
+import app.tauri.capture.transcribe.isValidTranscriptionItemId
+import app.tauri.capture.transcribe.resolveTranscribableAudio
 import app.tauri.capture.transcribe.transcriptionModelIds
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
@@ -2058,12 +2060,7 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
   /** Only files inside the recordings dir, never segments or sidecars. */
   private fun resolveInRecordings(arg: String): File? {
     return try {
-      val base = recordingsDir().canonicalPath
-      val candidate = if (File(arg).isAbsolute) File(arg) else File(recordingsDir(), arg)
-      val canonical = candidate.canonicalPath
-      if (!canonical.startsWith(base + File.separator)) return null
-      if (!canonical.endsWith(".aac") || canonical.endsWith(".segment.aac")) return null
-      File(canonical)
+      resolveTranscribableAudio(activity.filesDir, arg)
     } catch (_: Exception) {
       null
     }
@@ -3279,12 +3276,11 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (_: Exception) {
       false
     }
-    if (itemId.isNullOrEmpty() || audioPath.isNullOrEmpty()) {
+    // D5: modest item-id shape (store key, never a path) and
+    // canonical confinement to recordings (absolute, traversal,
+    // symlink escape and .segment.aac all reject as unreadable).
+    if (itemId.isNullOrEmpty() || audioPath.isNullOrEmpty() || !isValidTranscriptionItemId(itemId)) {
       invoke.reject(TranscriptionErrors.INTERNAL)
-      return
-    }
-    if (TranscriptionController.isBusy()) {
-      invoke.reject(TranscriptionErrors.BUSY)
       return
     }
     val want = transcriptionModelIds(diarize)
@@ -3300,12 +3296,23 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
     val file = try {
-      File(audioPath)
+      resolveTranscribableAudio(activity.filesDir, audioPath)
     } catch (_: Exception) {
       null
     }
     if (file == null || !file.isFile || !file.canRead()) {
       invoke.reject(TranscriptionErrors.AUDIO_UNREADABLE)
+      return
+    }
+    // D3: atomic reservation ahead of the intent; a second quick
+    // start rejects busy synchronously instead of resolving started.
+    val held = try {
+      TranscriptionController.tryReserve()
+    } catch (_: Throwable) {
+      false
+    }
+    if (!held) {
+      invoke.reject(TranscriptionErrors.BUSY)
       return
     }
     val intent = Intent(activity, TranscriptionService::class.java)
@@ -3322,6 +3329,17 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
       }
     } catch (e: Exception) {
       Logger.error("transcribeInterview failed: ${e.message}")
+      try {
+        TranscriptionController.releaseReservation()
+      } catch (_: Throwable) {
+      }
+      invoke.reject(TranscriptionErrors.INTERNAL)
+      return
+    } catch (_: Throwable) {
+      try {
+        TranscriptionController.releaseReservation()
+      } catch (_: Throwable) {
+      }
       invoke.reject(TranscriptionErrors.INTERNAL)
       return
     }

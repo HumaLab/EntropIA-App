@@ -41,6 +41,7 @@ object TranscriptionErrors {
   const val MODELS_MISSING = "models_missing"
   const val AUDIO_UNREADABLE = "audio_unreadable"
   const val CANCELLED = "cancelled"
+  const val TIME_LIMIT = "time_limit"
   const val OUT_OF_MEMORY = "out_of_memory"
   const val INTERNAL = "internal"
   const val BUSY = "busy"

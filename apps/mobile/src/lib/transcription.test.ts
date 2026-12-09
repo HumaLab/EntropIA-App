@@ -76,6 +76,7 @@ describe("TRANSCRIPTION_ERROR_KEYS", () => {
       "audio_unreadable",
       "cancelled",
       "out_of_memory",
+      "time_limit",
       "internal",
     ];
     for (const code of codes) {

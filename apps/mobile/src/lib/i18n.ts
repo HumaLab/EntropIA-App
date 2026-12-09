@@ -124,6 +124,8 @@ export const es = {
   transcriptionErrorCancelled: "Transcripción cancelada",
   transcriptionErrorOutOfMemory:
     "No hay memoria para transcribir. Cerrá otras aplicaciones e intentá de nuevo.",
+  transcriptionErrorTimeLimit:
+    "Android detuvo la transcripción por el límite diario de trabajo en segundo plano. Probá de nuevo más tarde.",
   transcriptionErrorInternal: "No se pudo transcribir.",
   transcriptEmpty: "No se detectó habla en el audio.",
   transcriptCopy: "Copiar texto",
@@ -562,6 +564,8 @@ export const en: Strings = {
   transcriptionErrorCancelled: "Transcription cancelled",
   transcriptionErrorOutOfMemory:
     "Not enough memory to transcribe. Close other apps and try again.",
+  transcriptionErrorTimeLimit:
+    "Android stopped the transcription at its daily background work limit. Try again later.",
   transcriptionErrorInternal: "Could not transcribe.",
   transcriptEmpty: "No speech detected in the audio.",
   transcriptCopy: "Copy text",

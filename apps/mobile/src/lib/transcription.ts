@@ -30,6 +30,7 @@ export type TranscriptionErrorCode =
   | "audio_unreadable"
   | "cancelled"
   | "out_of_memory"
+  | "time_limit"
   | "internal";
 
 export interface TranscriptionSegment {
@@ -77,6 +78,7 @@ export const TRANSCRIPTION_ERROR_KEYS: Record<TranscriptionErrorCode, string> = 
   audio_unreadable: "transcriptionErrorAudioUnreadable",
   cancelled: "transcriptionErrorCancelled",
   out_of_memory: "transcriptionErrorOutOfMemory",
+  time_limit: "transcriptionErrorTimeLimit",
   internal: "transcriptionErrorInternal",
 };
 
@@ -86,6 +88,7 @@ const KNOWN_CODES: readonly TranscriptionErrorCode[] = [
   "audio_unreadable",
   "cancelled",
   "out_of_memory",
+  "time_limit",
   "internal",
 ];
 
