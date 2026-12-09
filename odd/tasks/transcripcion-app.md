@@ -15,10 +15,10 @@ Integra en la app la combinación medida en `odd/tasks/transcripcion-local.md` (
 ## Tasks
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 |---|---|---|---|---|---|
-| T1 | Catálogo de los 4 modelos + motores Kotlin de Silero VAD y Moonshine sobre OnnxEngine, con tokenizador y paridad | S3, S4, S8 | worker | en curso | — |
-| T2 | Decodificador AAC ADTS → PCM 16 kHz mono por tramos (Kotlin) | S4, S8 | worker | en curso | — |
-| T3 | Motor Kotlin de separación de hablantes (pyannote + WeSpeaker + agrupamiento) con paridad contra sherpa | S4, S8 | worker | en curso | — |
-| T4 | Base (esquema v6 `transcript`) + comandos Rust + exportación (paquete v1 `transcript`, PC `transcripción.txt`) + especificación | S5, S7, S8 | worker | en curso | — |
+| T1 | Catálogo de los 4 modelos + motores Kotlin de Silero VAD y Moonshine sobre OnnxEngine, con tokenizador y paridad | S3, S4, S8 | worker | hecha | 4bfddf5 |
+| T2 | Decodificador AAC ADTS → PCM 16 kHz mono por tramos (Kotlin) | S4, S8 | worker | hecha | 82dc9ce |
+| T3 | Motor Kotlin de separación de hablantes (pyannote + WeSpeaker + agrupamiento) con paridad contra sherpa | S4, S8 | worker | hecha | ec77111 |
+| T4 | Base (esquema v6 `transcript`) + comandos Rust + exportación (paquete v1 `transcript`, PC `transcripción.txt`) + especificación | S5, S7, S8 | worker | hecha | 85df5b2 |
 | T5 | Trabajo de transcripción: servicio en primer plano, comandos del plugin, progreso y cancelación, une T1–T3 y guarda con T4 | S4, S5, S6 | worker | pendiente | — |
 | T6 | Pantalla: botón, casilla, progreso, visor, copiar, textos es/en, licencias | S2, S6 | worker | pendiente | — |
 | T7 | E2E `interview`, prueba en el S22, versión | S8 | parent + usuario | pendiente | — |
@@ -28,3 +28,7 @@ Integra en la app la combinación medida en `odd/tasks/transcripcion-local.md` (
 - L2 Decisiones (ask_user_question): «Con un botón «Transcribir» (Recomendado)»; «Opcional al transcribir (Recomendado)»; «No: es local, no sale del teléfono (Recomendado)»; «Revisar solo el programa de Moonshine (Recomendado)».
 - L3 Revisión del runner C++ de Moonshine (review-7e6fd7656fb0a884): aprobada. Avisos que aplican al port a Kotlin: R3-004 (un WAV truncado se acepta con ceros), R3-006 (vocabulario fijo 12288: tomarlo de la forma de los logits), R3-008 (la paridad con el escritorio solo estaba afirmada: probarla). Rama del bench subida a main (1c54d44).
 - L4 Exploración: graba AAC ADTS 48 kHz mono 128 kbps (RecordingService.kt:767-771); no hay decodificador de audio ni VAD en la app; OnnxEngine con ORT 1.32.0; patrón de OCR (cola, `ocr_text` fuera del digest, exportación) para copiar; el paquete v1 prohíbe `recognized_text` en entrevistas; SCHEMA_VERSION=5.
+- L5 T1 (4bfddf5): catálogo con asr-moonshine-tiny-es, vad-silero-v5, diar-pyannote-seg-3 (tarball de k2-fsa: hay que extraer model.onnx al instalar) y diar-wespeaker-resnet34, URLs verificadas por sha; SileroVad y MoonshineAsr en Kotlin con un ayudante ORT propio para entradas int64 (AsrOrt); paridad 20/20 transcripciones idénticas y WER 0,0339; VAD: silencio 3/3 vacío, tramos de audio largo idénticos al bench. Kotlin 786, 0 fallos.
+- L6 T2 (82dc9ce): Pcm16kResampler puro (FIR de 120 taps, corte 7,3 kHz, por 3; por tramos idéntico a una sola pasada; 10 kHz atenuado ≥ 40 dB) y Pcm16kDecoder con MediaExtractor/MediaCodec (sin test en JVM; se prueba en el emulador con T5).
+- L7 T3 (ec77111): port de la diarización de sherpa-onnx v2.0.3 a Kotlin (fbank propio compatible con kaldi, agrupamiento completo con umbral 0,65, posproceso); en 4 entrevistas del bench el resultado es idéntico al de sherpa (DER entre ambos 0,0000), RTF 0,33–0,36 en escritorio; lee el audio por ventanas desde una fuente re-leíble (no todo en memoria).
+- L8 T4 (85df5b2): esquema v6 con tabla de transcripciones, comandos set/get/clear con validación, sin tocar revisión ni digest; paquete v1 con `transcript` opcional en entrevistas (esquema, especificación, 2 ejemplos válidos y 4 inválidos, validador); PC con «transcripción.txt». El worker quedó fuera de sus superficies con un test nuevo de migración v5→v6 (se conserva) y los 4 tests de migración viejos esperaban v5: el parent los actualizó (versiones 1..6 y la prueba de «versión más nueva» pasó de 6 a 7). cargo: 115 + integración en verde; spec 22. Riesgo: ítem 1 (migración de la base) → verificación independiente y revisión escalada.
