@@ -263,8 +263,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 5000,
-          "description": "Segment text, trimmed."
+          "description": "Segment text; 1-5000 characters after trimming border blanks (length checked outside the schema)."
         },
         "speaker": {
           "type": "string",

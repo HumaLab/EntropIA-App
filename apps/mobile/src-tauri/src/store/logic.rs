@@ -1448,6 +1448,15 @@ impl Store {
                     if label.chars().count() > MAX_TRANSCRIPT_SPEAKER_CHARS {
                         return Err("transcript speaker is too long".to_string());
                     }
+                    // R1-001: control characters (Cc) in a speaker label
+                    // used to reach storage and transcripción.txt verbatim;
+                    // reject them at the door (the PC export still sanitizes
+                    // whatever old rows hold).
+                    if label.chars().any(|c| c.is_control()) {
+                        return Err(
+                            "transcript speaker has control characters".to_string()
+                        );
+                    }
                     Some(label.to_string())
                 }
                 None => None,

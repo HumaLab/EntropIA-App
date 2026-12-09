@@ -10,7 +10,8 @@ import kotlin.concurrent.withLock
 
 /**
  * T1 S3/S4: the ASR side of the on-device neural engine (same ORT 1.32.0
- * the app already uses, CPU only, intra-op 2 like [OnnxEngine]).
+ * the app already uses, CPU only, intra-op min(4, procs) for the Moonshine
+ * sessions and 2 for VAD and everything else — see [intraOpThreadsFor]).
  *
  * Why a separate helper instead of [OnnxEngine] itself: every ASR graph
  * with state (Silero VAD `sr`, Moonshine frontend `sample_len` /
@@ -27,6 +28,49 @@ import kotlin.concurrent.withLock
  * compiled out.
  */
 internal object AsrOrt {
+
+  /**
+   * transcripcion S4: intra-op thread budget per engine id. The Moonshine
+   * ASR sessions (the catalog id plus the five graphs [MoonshineAsr] runs
+   * under) may use up to 4 threads (the S22 bench measured ASR t4 ~= t2,
+   * never worse); VAD (`vad-silero-v5`) keeps 1-2 (here: 2, its session
+   * shape never benefited) and every other id keeps 2. Pure and
+   * JVM-tested. Never throws.
+   */
+  const val ASR_INTRA_OP_THREADS_MAX = 4
+
+  fun intraOpThreadsFor(modelId: String): Int {
+    return try {
+      if (isMoonshineEngineId(modelId)) {
+        minOf(
+          ASR_INTRA_OP_THREADS_MAX,
+          maxOf(1, Runtime.getRuntime().availableProcessors())
+        )
+      } else {
+        OnnxEngine.DEFAULT_INTRA_OP_THREADS
+      }
+    } catch (_: Throwable) {
+      OnnxEngine.DEFAULT_INTRA_OP_THREADS
+    }
+  }
+
+  /**
+   * transcripcion S4: true for the Moonshine ASR engine ids — the catalog
+   * id plus the five graph ids [MoonshineAsr] runs under. Pure and
+   * JVM-tested. Never throws.
+   */
+  fun isMoonshineEngineId(modelId: String): Boolean {
+    return try {
+      modelId == MoonshineAsr.MODEL_ID ||
+        modelId == MoonshineAsr.ENGINE_FRONTEND ||
+        modelId == MoonshineAsr.ENGINE_ENCODER ||
+        modelId == MoonshineAsr.ENGINE_ADAPTER ||
+        modelId == MoonshineAsr.ENGINE_CROSS_KV ||
+        modelId == MoonshineAsr.ENGINE_DECODER
+    } catch (_: Throwable) {
+      false
+    }
+  }
 
   /** One model input: float32 ([F32]) or int64 ([I64]), row-major. */
   sealed interface OrtInput {
@@ -177,7 +221,7 @@ internal object AsrOrt {
           closeQuietly(s)
           sessions.remove(k)
         }
-        session = openSession(canonical)
+        session = openSession(canonical, modelId)
           ?: return OnnxEngine.Outcome.Err(OnnxEngine.Failure.Load("could not create session for $modelId"))
         sessions[key] = session
       }
@@ -196,11 +240,13 @@ internal object AsrOrt {
     return e
   }
 
-  private fun openSession(canonical: String): ai.onnxruntime.OrtSession? {
+  private fun openSession(canonical: String, modelId: String): ai.onnxruntime.OrtSession? {
     return try {
       val opts = ai.onnxruntime.OrtSession.SessionOptions()
       try {
-        opts.setIntraOpNumThreads(OnnxEngine.DEFAULT_INTRA_OP_THREADS)
+        // transcripcion S4: Moonshine scales to more threads (t4 ~= t2 on
+        // the S22 bench, never worse); VAD and the rest stay at 2.
+        opts.setIntraOpNumThreads(intraOpThreadsFor(modelId))
         opts.setInterOpNumThreads(1)
         opts.setExecutionMode(ai.onnxruntime.OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
         opts.setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)

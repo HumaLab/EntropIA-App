@@ -1,5 +1,6 @@
 package app.tauri.capture.ml
 
+import app.tauri.capture.ml.diar.SpeakerDiarizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume
@@ -131,6 +132,23 @@ class OnnxEngineTest {
     assertEquals(2, OnnxEngine.intraOpThreadsFor("pp-lcnet-doc-ori"))
     assertEquals(2, OnnxEngine.intraOpThreadsFor("pp-lcnet-textline-ori"))
     assertEquals(2, OnnxEngine.intraOpThreadsFor("something-else"))
+  }
+
+  // ---- transcripcion S4: diarization sessions use up to 4 threads ----
+
+  @Test
+  fun `diarization engine ids use more threads, vad stays at two`() {
+    // S22 bench: diarization t4 clearly best (RTF 0.35-0.54 vs 0.68-0.74).
+    // Both the catalog ids and the engine ids SpeakerDiarizer actually
+    // runs under get min(4, procs); VAD keeps 1-2 (here: 2).
+    val procs = maxOf(1, Runtime.getRuntime().availableProcessors())
+    val diarThreads = minOf(4, procs)
+    assertEquals(diarThreads, OnnxEngine.intraOpThreadsFor("diar-pyannote-seg-3"))
+    assertEquals(diarThreads, OnnxEngine.intraOpThreadsFor("diar-wespeaker-resnet34"))
+    assertEquals(diarThreads, OnnxEngine.intraOpThreadsFor(SpeakerDiarizer.SEG_MODEL_ID))
+    assertEquals(diarThreads, OnnxEngine.intraOpThreadsFor(SpeakerDiarizer.EMB_MODEL_ID))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("vad-silero-v5"))
+    assertEquals(2, OnnxEngine.intraOpThreadsFor("asr-moonshine-tiny-es"))
   }
 
   // ---- T48 S4: infer-and-consume-first-output (OCR rec in-place decode) ----

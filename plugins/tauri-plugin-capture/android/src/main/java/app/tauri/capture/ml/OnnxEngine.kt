@@ -1,5 +1,6 @@
 package app.tauri.capture.ml
 
+import app.tauri.capture.ml.diar.SpeakerDiarizer
 import java.io.File
 import java.nio.FloatBuffer
 import java.security.MessageDigest
@@ -10,7 +11,10 @@ import kotlin.concurrent.withLock
  * T5 S4: the single on-device neural engine (D1): ONNX Runtime Android,
  * CPU only (no NNAPI), intra-op threads = 2 by default ([DEFAULT_INTRA_OP_THREADS]),
  * inter-op = 1. T47 S4 lets the OCR sessions (ocr-det, ocr-rec) use more
- * intra-op threads ([intraOpThreadsFor]); every other model keeps 2.
+ * intra-op threads ([intraOpThreadsFor]); transcripcion S4 extends the
+ * same budget to the diarization sessions, and to the Moonshine ASR
+ * sessions (see [AsrOrt.intraOpThreadsFor]). VAD keeps 1-2 and every
+ * other model keeps 2.
  *
  * - Sessions load lazily from model files ([infer] validates the sha256
  *   before the first load) and are cached by (model id, canonical path,
@@ -63,21 +67,27 @@ object OnnxEngine {
   data class TensorOutput(val data: FloatArray, val shape: LongArray)
 
   /**
-   * T47 S4: intra-op thread budget per engine id. The OCR sessions
+   * transcripcion S4: intra-op thread budget per engine id. The OCR sessions
    * (`ocr`, `ocr-det`, `ocr-rec`) may use up to 4 threads (the S22 in
    * L97 spent ~0.26-0.38 s/line with 2 threads and one inference per
-   * line; desktop T47 measures 1.2-1.7x on rec going 2 -> 4). Every
-   * other model keeps exactly 2, so uvdoc/docquad/orientation behavior
-   * (and session bytes) stay bit identical. Pure and JVM-tested. Never
-   * throws. Thread count is a pure function of the engine id, so the
-   * session cache key needs no thread field.
+   * line; desktop T47 measures 1.2-1.7x on rec going 2 -> 4), and so may
+   * the diarization sessions: the S22 bench measured diarization clearly
+   * best with 4 threads (RTF 0.35-0.54 vs 0.68-0.74 at 2). VAD and every
+   * other model keep exactly 2, so their behavior (and session bytes)
+   * stays bit identical. Pure and JVM-tested. Never throws. Thread count
+   * is a pure function of the engine id, so the session cache key needs
+   * no thread field.
    */
   const val DEFAULT_INTRA_OP_THREADS = 2
   const val OCR_INTRA_OP_THREADS_MAX = 4
 
+  /** transcripcion S4: catalog ids of the two diarization nets. */
+  const val DIAR_SEG_CATALOG_ID = "diar-pyannote-seg-3"
+  const val DIAR_EMB_CATALOG_ID = "diar-wespeaker-resnet34"
+
   fun intraOpThreadsFor(modelId: String): Int {
     return try {
-      if (OcrEngine.isOcrEngineId(modelId)) {
+      if (OcrEngine.isOcrEngineId(modelId) || isDiarEngineId(modelId)) {
         minOf(
           OCR_INTRA_OP_THREADS_MAX,
           maxOf(1, Runtime.getRuntime().availableProcessors())
@@ -87,6 +97,20 @@ object OnnxEngine {
       }
     } catch (_: Throwable) {
       DEFAULT_INTRA_OP_THREADS
+    }
+  }
+
+  /**
+   * transcripcion S4: true for the diarization engine ids — both the
+   * catalog ids and the `diar-seg`/`diar-emb` ids [SpeakerDiarizer] runs
+   * under. Pure and JVM-tested. Never throws.
+   */
+  fun isDiarEngineId(modelId: String): Boolean {
+    return try {
+      modelId == DIAR_SEG_CATALOG_ID || modelId == DIAR_EMB_CATALOG_ID ||
+        modelId == SpeakerDiarizer.SEG_MODEL_ID || modelId == SpeakerDiarizer.EMB_MODEL_ID
+    } catch (_: Throwable) {
+      false
     }
   }
 
@@ -334,7 +358,8 @@ object OnnxEngine {
       val opts = ai.onnxruntime.OrtSession.SessionOptions()
       try {
         // D1: CPU only (NNAPI is deprecated and ~12x slower on Pixel 7a).
-        // T47 S4: OCR sessions scale to more threads; the rest stay at 2.
+        // T47 S4 + transcripcion S4: OCR and diarization sessions scale to
+        // more threads; the rest stay at 2.
         opts.setIntraOpNumThreads(intraOpThreadsFor(modelId))
         opts.setInterOpNumThreads(1)
         opts.setExecutionMode(ai.onnxruntime.OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)

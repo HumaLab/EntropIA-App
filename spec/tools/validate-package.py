@@ -791,7 +791,10 @@ class SchemaChecker:
                     if "text" in seg:
                         if not isinstance(seg["text"], str):
                             self._add(sub + "/text", "expected string for text", item)
-                        elif not (1 <= len(seg["text"]) <= 5000):
+                        elif len(seg["text"]) < 1:
+                            # R3-002: shape only (schema minLength 1). The 1-5000
+                            # bound counts after trimming border blanks and is
+                            # enforced by the semantic check below.
                             self._add(sub + "/text", "text length out of range", item)
                     if "speaker" in seg:
                         self._str(seg["speaker"], sub + "/speaker", item, 1, 200, None, "speaker")
@@ -1493,7 +1496,9 @@ def validate(path, limits):
                                                         % (k, s, e, limit)))
                                     prev_start, prev_end = s, e
                                     continue
-                                if not isinstance(text, str) or not text.strip() or len(text) > 5000:
+                                # R3-002: 1-5000 chars after trimming border blanks,
+                                # like the phone store counts (package-v1.md).
+                                if not isinstance(text, str) or not text.strip() or len(text.strip()) > 5000:
                                     errors.append(Issue("transcript_invalid",
                                                         "segment %d text must be 1..5000 chars" % k))
                                 if diarized:

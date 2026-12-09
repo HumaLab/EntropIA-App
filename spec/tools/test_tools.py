@@ -683,6 +683,28 @@ class TestTranscript(unittest.TestCase):
             path = self._diarized_package_with_mutation(tmp, mutate)
             self._assert_item_code(path, "ent21", "transcript_invalid")
 
+    def test_bordered_5000_char_text_accepted(self):
+        # R3-002: the 1-5000 text bound counts after trimming border
+        # blanks, like the phone store does; 5000 chars plus blanks fits.
+        def mutate(manifest):
+            manifest["items"][0]["transcript"]["segments"][0]["text"] = \
+                "  " + "x" * 5000 + "  "
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            proc = run([VALIDATE, path, "--json"])
+            report = json.loads(proc.stdout.decode("utf-8"))
+            self.assertEqual(proc.returncode, 0, "expected exit 0: %s" % report)
+            self.assertTrue(report["valid"], "expected valid: %s" % report)
+
+    def test_bordered_5001_char_text_rejected(self):
+        # R3-002: 5001 chars after trimming still exceeds the bound.
+        def mutate(manifest):
+            manifest["items"][0]["transcript"]["segments"][0]["text"] = \
+                "  " + "x" * 5001 + "  "
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._diarized_package_with_mutation(tmp, mutate)
+            self._assert_item_code(path, "ent21", "transcript_invalid")
+
     def test_recognized_text_on_diarized_interview_rejected(self):
         def mutate(manifest):
             manifest["items"][0]["recognized_text"] = dict({

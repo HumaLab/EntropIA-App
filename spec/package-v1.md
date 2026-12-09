@@ -361,7 +361,9 @@ el importador/validador, no el schema:
   `duration_ms` contra las tramas con `|declarado − contado| ≤ 22 ms`.
 - Tiempos: tramo de consentimiento y marcadores dentro del audio; segmentos
   de `transcript` en orden sin solaparse dentro del audio + 1 500 ms, con
-  `speaker` coherente con `diarized` (`transcript_invalid` / `transcript_out_of_bounds`).
+  `speaker` coherente con `diarized` (`transcript_invalid` / `transcript_out_of_bounds`)
+  y `text` de 1–5 000 caracteres contados tras recortar los blancos de los bordes
+  (como guarda el teléfono).
 - Zip: rutas, enlaces, cifrado, duplicados, choques de mayúsculas/Unicode,
   topes de entradas y tamaños, espacio libre.
 - Versión futura (`schema_version` mayor) y combinación de revisiones.

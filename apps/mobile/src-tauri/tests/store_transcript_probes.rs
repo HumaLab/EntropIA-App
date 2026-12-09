@@ -513,6 +513,175 @@ fn version_7_refused_with_bytes_unchanged() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// --- R1-001: speaker labels with control chars are rejected ---------------
+
+#[test]
+fn speaker_control_chars_rejected() {
+    let f = Fixture::new();
+    let batch = f.batch("caja");
+    let iv = f.interview_with_audio(&batch, 60_000, "ctl");
+    // Cc anywhere in the label (C0, DEL, C1) must not reach storage:
+    // old rows with these labels are what R1-001 found in transcripción.txt.
+    // Border Cc that trim() already eats (e.g. NEL, which is White_Space)
+    // needs no rejection; interior ones do.
+    for label in [
+        "1\u{0}",
+        "2\u{7}",
+        "3\u{1f}",
+        "4\u{7f}",
+        "5\u{9f}",
+        "6a\u{85}b",
+    ] {
+        let segs = vec![TranscriptSegment {
+            start_ms: 0,
+            end_ms: 100,
+            text: "hola".to_string(),
+            speaker: Some(label.to_string()),
+        }];
+        assert!(
+            f.store
+                .set_transcript(&iv, segs, single_model(), true)
+                .is_err(),
+            "control label rejected: {label:?}"
+        );
+    }
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+}
+
+// --- R3-001: the count and string bounds pinned at both sides -------------
+
+#[test]
+fn transcript_count_bounds_reject_and_accept_at_max() {
+    let f = Fixture::new();
+    let batch = f.batch("caja");
+    let iv = f.interview_with_audio(&batch, 60_000, "bounds");
+    // 10 001 segments rejected, 10 000 accepted.
+    let many: Vec<TranscriptSegment> = (0..10_001i64)
+        .map(|i| TranscriptSegment {
+            start_ms: i,
+            end_ms: i + 1,
+            text: "x".to_string(),
+            speaker: None,
+        })
+        .collect();
+    assert!(f
+        .store
+        .set_transcript(&iv, many, single_model(), false)
+        .is_err());
+    let max: Vec<TranscriptSegment> = (0..10_000i64)
+        .map(|i| TranscriptSegment {
+            start_ms: i,
+            end_ms: i + 1,
+            text: "x".to_string(),
+            speaker: None,
+        })
+        .collect();
+    assert!(f
+        .store
+        .set_transcript(&iv, max, single_model(), false)
+        .is_ok());
+    // 11 models rejected, 10 accepted; the rejected set changes nothing.
+    let eleven: Vec<TranscriptModel> = (0..11)
+        .map(|_| TranscriptModel {
+            model_id: "m".to_string(),
+            model_version: "v".to_string(),
+            model_sha256: "a".repeat(64),
+        })
+        .collect();
+    assert!(f
+        .store
+        .set_transcript(&iv, plain_segments(), eleven, false)
+        .is_err());
+    let ten: Vec<TranscriptModel> = (0..10)
+        .map(|_| TranscriptModel {
+            model_id: "m".to_string(),
+            model_version: "v".to_string(),
+            model_sha256: "a".repeat(64),
+        })
+        .collect();
+    assert!(f
+        .store
+        .set_transcript(&iv, plain_segments(), ten, false)
+        .is_ok());
+    let kept = f.store.get_transcript(&iv).unwrap().expect("stored");
+    assert_eq!(kept.models.len(), 10);
+}
+
+#[test]
+fn transcript_string_bounds_reject_and_accept_at_max() {
+    let f = Fixture::new();
+    let batch = f.batch("caja");
+    let iv = f.interview_with_audio(&batch, 60_000, "strbounds");
+    // 201-char speaker label rejected, 200 accepted.
+    let bad_speaker = vec![TranscriptSegment {
+        start_ms: 0,
+        end_ms: 100,
+        text: "hola".to_string(),
+        speaker: Some("s".repeat(201)),
+    }];
+    assert!(f
+        .store
+        .set_transcript(&iv, bad_speaker, single_model(), true)
+        .is_err());
+    let max_speaker = vec![TranscriptSegment {
+        start_ms: 0,
+        end_ms: 100,
+        text: "hola".to_string(),
+        speaker: Some("s".repeat(200)),
+    }];
+    assert!(f
+        .store
+        .set_transcript(&iv, max_speaker, single_model(), true)
+        .is_ok());
+    // 201-char model id/version rejected, 200 accepted.
+    for models in [
+        vec![TranscriptModel {
+            model_id: "m".repeat(201),
+            model_version: "v".to_string(),
+            model_sha256: "a".repeat(64),
+        }],
+        vec![TranscriptModel {
+            model_id: "m".to_string(),
+            model_version: "v".repeat(201),
+            model_sha256: "a".repeat(64),
+        }],
+    ] {
+        assert!(f
+            .store
+            .set_transcript(&iv, plain_segments(), models, false)
+            .is_err());
+    }
+    let max_models = vec![TranscriptModel {
+        model_id: "m".repeat(200),
+        model_version: "v".repeat(200),
+        model_sha256: "a".repeat(64),
+    }];
+    assert!(f
+        .store
+        .set_transcript(&iv, plain_segments(), max_models, false)
+        .is_ok());
+}
+
+// --- R3-002: the 5000-char bound counts after trimming border blanks ------
+
+#[test]
+fn bordered_5000_char_text_accepted_after_trim() {
+    let f = Fixture::new();
+    let batch = f.batch("caja");
+    let iv = f.interview_with_audio(&batch, 60_000, "bordered");
+    let bordered = vec![TranscriptSegment {
+        start_ms: 0,
+        end_ms: 100,
+        text: format!("  {}  ", "ñ".repeat(5000)),
+        speaker: None,
+    }];
+    let saved = f
+        .store
+        .set_transcript(&iv, bordered, single_model(), false)
+        .expect("5000 chars with border blanks fit the bound");
+    assert_eq!(saved.segments[0].text.chars().count(), 5000);
+}
+
 // --- PC: every line keeps its [hh:mm:ss] prefix ------------------------------
 
 #[test]
@@ -574,4 +743,87 @@ fn pc_transcripcion_txt_collapses_newlines_and_tabs() {
         "embedded breaks collapse to single spaces, got: {text}"
     );
     assert!(!body.contains('\t'), "no raw tabs survive, got: {text}");
+}
+
+#[test]
+fn pc_transcripcion_txt_drops_control_characters() {
+    // R1-001: rows stored before the speaker-label rejection may still
+    // hold Cc in speaker labels or segment text; the export must sanitize
+    // whatever validation can no longer reach, so transcripción.txt stays
+    // clean text. Inserted straight via SQL, the way a pre-R1-001 row
+    // already sits in the table.
+    use entropia_app_lib::export::pc::build_pc_package;
+    let base = tmp_base("pc-ctl");
+    let files_dir = base.join("files");
+    let db_path = base.join("store.db");
+    std::fs::create_dir_all(&files_dir).unwrap();
+    let cache = base.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let store = Store::open(&db_path, &files_dir).unwrap();
+    store.set_cache_dir(&cache);
+    let batch = store.create_batch("Lote ctl").unwrap();
+    let iv = store
+        .create_item(
+            &batch.id,
+            "interview",
+            "2026-11-23T11:05:00-03:00",
+            r#"{"title":"Entrevista","language":"es"}"#,
+            Some(r#"[{"name":"Ana","role":"interviewer"}]"#),
+            None,
+        )
+        .unwrap();
+    let src = files_dir.join("a.aac");
+    std::fs::write(&src, [1, 2, 3, 4]).unwrap();
+    store
+        .register_file(&iv.id, None, "audio", &src.to_string_lossy(), Some(60_000))
+        .unwrap();
+    store
+        .set_consent(
+            &iv.id,
+            entropia_app_lib::store::ConsentUpdate {
+                status: Some("granted".to_string()),
+                end_ms: Some(10_000),
+                formula: Some("Soy Ana, del proyecto. ¿Aceptás?".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        // Control chars embedded as JSON escapes; serde restores them.
+        let segs_json = "[{\"startMs\":0,\"endMs\":1000,\"text\":\"a\\u0007b\\u0085c\\nd\",\"speaker\":\"1\\u0007\"},{\"startMs\":1000,\"endMs\":2000,\"text\":\"segunda\",\"speaker\":\"\\u0007\"}]";
+        let models_json = format!(
+            "[{{\"modelId\":\"m\",\"modelVersion\":\"v\",\"modelSha256\":\"{}\"}}]",
+            "a".repeat(64)
+        );
+        conn.execute(
+            "INSERT INTO transcripts (item_id, segments_json, models_json, diarized, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, '2026-11-24T10:00:00-03:00', '2026-11-24T10:01:00-03:00')",
+            rusqlite::params![iv.id, segs_json, models_json],
+        )
+        .unwrap();
+    }
+    let built = build_pc_package(&store, &batch.id, &cache, Some(u64::MAX), "es").unwrap();
+    let file = std::fs::File::open(cache.join(&built.zip_rel)).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let name = (0..zip.len())
+        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .find(|n| n.ends_with("/transcripción.txt"))
+        .expect("transcript txt travels");
+    let mut text = String::new();
+    use std::io::Read;
+    zip.by_name(&name).unwrap().read_to_string(&mut text).unwrap();
+    assert!(
+        text.contains("[00:00:00] Hablante 1: abc d"),
+        "speaker sanitized, text collapsed: {text:?}"
+    );
+    assert!(
+        text.contains("[00:00:01] segunda"),
+        "control-only label leaves no empty speaker slot: {text:?}"
+    );
+    assert!(
+        text.chars().all(|c| c == '\n' || !c.is_control()),
+        "no control chars survive except line breaks, got: {text:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

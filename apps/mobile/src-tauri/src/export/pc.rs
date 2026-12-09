@@ -269,13 +269,17 @@ fn transcript_time(ms: i64) -> String {
 
 /// Collapse embedded line breaks/tabs in segment text to single spaces so
 /// every body line keeps its `[hh:mm:ss]` prefix. Runs of `\r`, `\n` and
-/// `\t` become one space; other characters pass through untouched.
+/// `\t` become one space; R1-001 control characters left over from rows
+/// stored before the store-side rejection are dropped; other characters
+/// pass through untouched.
 fn clean_transcript_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in text.chars() {
         if ch == '\r' || ch == '\n' || ch == '\t' {
             pending_space = true;
+        } else if ch.is_control() {
+            // R1-001 leftover (Cc): drop it, it never renders as text.
         } else {
             if pending_space {
                 if !out.ends_with(' ') {
@@ -290,6 +294,13 @@ fn clean_transcript_text(text: &str) -> String {
         out.push(' ');
     }
     out
+}
+
+/// Drop Unicode control characters (Cc) from a stored speaker label.
+/// The store rejects them in new labels (R1-001); old rows may still hold
+/// them, and they must not reach `transcripción.txt` verbatim.
+fn sanitize_transcript_speaker(label: &str) -> String {
+    label.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// `transcripción.txt` (T4 S5): one line per segment
@@ -326,7 +337,12 @@ fn transcript_txt(t: &crate::store::models::Transcript, lang: &str) -> String {
         let time = transcript_time(seg.start_ms);
         let text = clean_transcript_text(&seg.text);
         if t.diarized {
-            if let Some(speaker) = &seg.speaker {
+            let speaker = seg
+                .speaker
+                .as_deref()
+                .map(sanitize_transcript_speaker)
+                .filter(|s| !s.is_empty());
+            if let Some(speaker) = speaker {
                 if en {
                     out.push_str(&format!("[{time}] Speaker {speaker}: {text}\n"));
                 } else {
