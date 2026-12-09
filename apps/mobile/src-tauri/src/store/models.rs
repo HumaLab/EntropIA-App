@@ -20,7 +20,12 @@ use serde::{Deserialize, Serialize};
 /// (documents) or per item (photos) with the recognizing model
 /// (T41 S6). T45 S6 exports it as optional `recognized_text` in the
 /// package manifest and as a .txt sibling in the PC export.
-pub const SCHEMA_VERSION: i64 = 5;
+/// v6 adds `transcripts`: one phone-local interview transcript per
+/// interview item (T4 S5). Segments carry start/end ms, text and an
+/// optional speaker label; models list every model used; diarized flags
+/// speaker separation. Exported as optional `transcript` (package v1,
+/// digest-excluded) and as `transcripción.txt` (PC export).
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Expected receipt code: first 8 hex chars of the sha256 over the sorted
 /// `item.id` + `revision` list. Serialization (contract): one line per item,
@@ -169,6 +174,43 @@ pub struct OcrText {
 pub struct OcrTarget {
     pub target_id: String,
     pub model_id: String,
+}
+
+/// T4 S5 phone-local interview transcript: one row per interview item.
+/// Segments are sorted by start time and never overlap; speaker labels
+/// appear on every segment when `diarized` is true and on none when it
+/// is false. `models` lists every model used (transcriber, VAD,
+/// diarization). Phone-local like `ocr_text`: storing or clearing it
+/// never bumps the item revision and never enters the item digest.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSegment {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+    pub speaker: Option<String>,
+}
+
+/// One model that produced (part of) a transcript: id, version and the
+/// sha256 of its weights file(s) in producer order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptModel {
+    pub model_id: String,
+    pub model_version: String,
+    pub model_sha256: String,
+}
+
+/// Stored transcript row for one interview item.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcript {
+    pub item_id: String,
+    pub segments: Vec<TranscriptSegment>,
+    pub models: Vec<TranscriptModel>,
+    pub diarized: bool,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

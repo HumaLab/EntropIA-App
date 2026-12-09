@@ -2823,3 +2823,347 @@ fn list_ocr_targets_empty_batch_and_unknown_batch() {
     assert!(f.store.list_ocr_targets(&batch).unwrap().is_empty());
     assert!(f.store.list_ocr_targets("missing-batch").is_err());
 }
+
+// T4 S5: interview transcripts live in the additive v6 table, one per
+// interview item. Phone-local like OCR: no revision bump, no digest
+// change; `set` replaces atomically. Swept with its item/batch.
+fn transcript_segments_plain() -> Vec<super::models::TranscriptSegment> {
+    vec![
+        super::models::TranscriptSegment {
+            start_ms: 0,
+            end_ms: 1500,
+            text: "hola mundo".to_string(),
+            speaker: None,
+        },
+        super::models::TranscriptSegment {
+            start_ms: 1500,
+            end_ms: 3000,
+            text: "segundo tramo".to_string(),
+            speaker: None,
+        },
+    ]
+}
+
+fn transcript_segments_diarized() -> Vec<super::models::TranscriptSegment> {
+    vec![
+        super::models::TranscriptSegment {
+            start_ms: 0,
+            end_ms: 1200,
+            text: "pregunta".to_string(),
+            speaker: Some("1".to_string()),
+        },
+        super::models::TranscriptSegment {
+            start_ms: 1200,
+            end_ms: 2600,
+            text: "respuesta".to_string(),
+            speaker: Some("2".to_string()),
+        },
+    ]
+}
+
+fn transcript_models() -> Vec<super::models::TranscriptModel> {
+    vec![super::models::TranscriptModel {
+        model_id: "moonshine-tiny-es".to_string(),
+        model_version: "2026.01".to_string(),
+        model_sha256: "a".repeat(64),
+    }]
+}
+
+fn interview_with_audio(f: &Fixture, batch: &str, duration_ms: i64) -> String {
+    let iv = f.interview(batch);
+    let audio = f.capture(&format!("iv-{iv}.aac"), &[1, 2, 3, 4]);
+    f.store
+        .register_file(&iv, None, "audio", &audio, Some(duration_ms))
+        .unwrap();
+    iv
+}
+
+#[test]
+fn transcript_round_trips_without_touching_the_revision() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    let rev = f.store.get_item(&iv).unwrap().revision;
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+    let saved = f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), false)
+        .unwrap();
+    assert_eq!(saved.item_id, iv);
+    assert_eq!(saved.segments.len(), 2);
+    assert!(!saved.created_at.is_empty());
+    assert!(!saved.updated_at.is_empty());
+    let got = f.store.get_transcript(&iv).unwrap().expect("stored");
+    assert_eq!(got.segments[0].text, "hola mundo");
+    assert_eq!(got.models[0].model_id, "moonshine-tiny-es");
+    assert!(!got.diarized);
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, rev);
+    // Contract for the UI worker: serde camelCase.
+    let json = serde_json::to_value(&got).unwrap();
+    assert_eq!(json["itemId"], serde_json::Value::String(iv.clone()));
+    assert!(json.get("createdAt").and_then(|v| v.as_str()).is_some());
+    // Replace is atomic and keeps the first created_at.
+    let created = got.created_at.clone();
+    let saved2 = f
+        .store
+        .set_transcript(&iv, transcript_segments_diarized(), transcript_models(), true)
+        .unwrap();
+    assert_eq!(saved2.created_at, created);
+    assert!(saved2.diarized);
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, rev);
+    f.store.clear_transcript(&iv).unwrap();
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, rev);
+    f.store.clear_transcript(&iv).unwrap();
+}
+
+#[test]
+fn transcript_rejects_non_interview_missing_item_and_missing_audio() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let doc = f.doc(&batch);
+    assert!(f
+        .store
+        .set_transcript(&doc, transcript_segments_plain(), transcript_models(), false)
+        .is_err());
+    assert!(f
+        .store
+        .set_transcript("missing", transcript_segments_plain(), transcript_models(), false)
+        .is_err());
+    // Interview without audio yet cannot validate durations.
+    let bare = f.interview(&batch);
+    assert!(f
+        .store
+        .set_transcript(&bare, transcript_segments_plain(), transcript_models(), false)
+        .is_err());
+    assert!(f.store.get_transcript(&bare).unwrap().is_none());
+}
+
+#[test]
+fn transcript_rejects_bad_segments_models_and_order() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 5_000);
+    let models = transcript_models();
+    // Empty segments.
+    assert!(f.store.set_transcript(&iv, vec![], models.clone(), false).is_err());
+    // Empty models.
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), vec![], false)
+        .is_err());
+    // end <= start.
+    let bad = vec![super::models::TranscriptSegment {
+        start_ms: 100,
+        end_ms: 100,
+        text: "x".to_string(),
+        speaker: None,
+    }];
+    assert!(f.store.set_transcript(&iv, bad, models.clone(), false).is_err());
+    // Negative start.
+    let bad = vec![super::models::TranscriptSegment {
+        start_ms: -10,
+        end_ms: 100,
+        text: "x".to_string(),
+        speaker: None,
+    }];
+    assert!(f.store.set_transcript(&iv, bad, models.clone(), false).is_err());
+    // Past the audio + tolerance (5 000 + 1 500).
+    let bad = vec![super::models::TranscriptSegment {
+        start_ms: 0,
+        end_ms: 7_000,
+        text: "x".to_string(),
+        speaker: None,
+    }];
+    assert!(f.store.set_transcript(&iv, bad, models.clone(), false).is_err());
+    // Within tolerance is accepted (wall-clock vs frame count).
+    let ok = vec![super::models::TranscriptSegment {
+        start_ms: 0,
+        end_ms: 6_000,
+        text: "x".to_string(),
+        speaker: None,
+    }];
+    assert!(f.store.set_transcript(&iv, ok, models.clone(), false).is_ok());
+    // Unsorted.
+    let unsorted = vec![
+        super::models::TranscriptSegment {
+            start_ms: 1500,
+            end_ms: 2000,
+            text: "b".to_string(),
+            speaker: None,
+        },
+        super::models::TranscriptSegment {
+            start_ms: 0,
+            end_ms: 1000,
+            text: "a".to_string(),
+            speaker: None,
+        },
+    ];
+    assert!(f.store.set_transcript(&iv, unsorted, models.clone(), false).is_err());
+    // Overlapping (touching at the edge is allowed).
+    let overlapping = vec![
+        super::models::TranscriptSegment {
+            start_ms: 0,
+            end_ms: 1500,
+            text: "a".to_string(),
+            speaker: None,
+        },
+        super::models::TranscriptSegment {
+            start_ms: 1000,
+            end_ms: 2000,
+            text: "b".to_string(),
+            speaker: None,
+        },
+    ];
+    assert!(f.store.set_transcript(&iv, overlapping, models.clone(), false).is_err());
+    // Empty text and bad sha.
+    let bad_text = vec![super::models::TranscriptSegment {
+        start_ms: 0,
+        end_ms: 100,
+        text: "   ".to_string(),
+        speaker: None,
+    }];
+    assert!(f.store.set_transcript(&iv, bad_text, models.clone(), false).is_err());
+    let bad_models = vec![super::models::TranscriptModel {
+        model_id: "m".to_string(),
+        model_version: "v".to_string(),
+        model_sha256: "ZZZ".to_string(),
+    }];
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), bad_models, false)
+        .is_err());
+    assert!(f.store.get_transcript(&iv).unwrap().is_some());
+}
+
+#[test]
+fn transcript_speaker_labels_must_match_diarized() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    // Diarized=false with a speaker is rejected.
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_diarized(), transcript_models(), false)
+        .is_err());
+    // Diarized=true without speakers is rejected.
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), true)
+        .is_err());
+    // Consistent pairs pass.
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), false)
+        .is_ok());
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_diarized(), transcript_models(), true)
+        .is_ok());
+}
+
+#[test]
+fn delete_item_drops_its_transcript() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    f.store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), false)
+        .unwrap();
+    f.store.delete_item(&iv).unwrap();
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+}
+
+#[test]
+fn delete_batch_purges_transcripts_of_its_tombstones() {
+    let f = Fixture::new();
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    f.store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), false)
+        .unwrap();
+    // delete_item drops the transcript with its item.
+    f.store.delete_item(&iv).unwrap();
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+    // Setting on a tombstone is rejected (unlike OCR stray rows).
+    assert!(f
+        .store
+        .set_transcript(&iv, transcript_segments_plain(), transcript_models(), false)
+        .is_err());
+    f.store.delete_batch(&batch).unwrap();
+    assert!(f.store.get_transcript(&iv).unwrap().is_none());
+}
+
+// T4 S5/S7: the granted interview manifest carries `transcript`
+// {segments, models, diarized, created_at, updated_at} (snake_case),
+// absent when there is no row. Revision and receipt never move; the
+// fingerprint does (manifest bytes change). `recognized_text` stays
+// forbidden on interviews.
+#[test]
+fn transcript_appears_on_granted_interview_with_exact_provenance() {
+    use crate::export::build_package;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("caja 12");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    f.consent_grant(&iv, 10_000);
+    let before = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_before = read_export_manifest(&cache, &before.zip_rel);
+    let item_before = manifest_before["items"].as_array().unwrap().iter().find(|i| i["id"] == iv).unwrap();
+    assert!(item_before.get("transcript").is_none());
+    assert!(item_before.get("recognized_text").is_none());
+    f.store.set_transcript(&iv, transcript_segments_diarized(), transcript_models(), true).unwrap();
+    let rev = f.store.get_item(&iv).unwrap().revision;
+    let after = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    let manifest_after = read_export_manifest(&cache, &after.zip_rel);
+    let item = manifest_after["items"].as_array().unwrap().iter().find(|i| i["id"] == iv).unwrap();
+    let tr = &item["transcript"];
+    assert!(tr.is_object(), "interview carries transcript, got: {item}");
+    assert_eq!(tr["segments"][0]["start_ms"], serde_json::json!(0));
+    assert_eq!(tr["segments"][0]["text"], serde_json::json!("pregunta"));
+    assert_eq!(tr["segments"][0]["speaker"], serde_json::json!("1"));
+    assert_eq!(tr["models"][0]["model_id"], serde_json::json!("moonshine-tiny-es"));
+    assert_eq!(tr["diarized"], serde_json::json!(true));
+    assert!(tr.get("created_at").and_then(|v| v.as_str()).is_some());
+    assert!(tr.get("updated_at").and_then(|v| v.as_str()).is_some());
+    assert!(item.get("recognized_text").is_none(), "recognized_text stays forbidden on interviews");
+    assert_eq!(f.store.get_item(&iv).unwrap().revision, rev);
+    assert_ne!(before.fingerprint, after.fingerprint);
+    assert_eq!(before.expected_receipt, after.expected_receipt);
+    f.store.clear_transcript(&iv).unwrap();
+    let restored = build_package(&f.store, &batch, &cache, Some(u64::MAX)).unwrap();
+    assert_eq!(manifest_before, read_export_manifest(&cache, &restored.zip_rel));
+}
+
+// T4 S7: the PC export writes `transcripción.txt` next to the interview
+// audio when a transcript exists, one `[hh:mm:ss]` line per segment.
+#[test]
+fn transcript_pc_writes_transcripcion_txt_next_to_audio() {
+    use crate::export::pc::build_pc_package;
+    let f = Fixture::new();
+    let cache = f._tmp.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    f.store.set_cache_dir(&cache);
+    let batch = f.batch("Lote txt");
+    let iv = interview_with_audio(&f, &batch, 60_000);
+    f.consent_grant(&iv, 10_000);
+    let plain = interview_with_audio(&f, &batch, 60_000);
+    f.consent_grant(&plain, 10_000);
+    f.store.set_transcript(&iv, transcript_segments_diarized(), transcript_models(), true).unwrap();
+    let built = build_pc_package(&f.store, &batch, &cache, Some(u64::MAX), "es").unwrap();
+    let names = zip_entry_names(&cache, &built.zip_rel);
+    let txt_name = names.iter().find(|n| n.ends_with("/transcripción.txt")).expect("transcript txt travels");
+    let dir = txt_name.rsplit_once('/').unwrap().0;
+    assert!(names.contains(&format!("{dir}/audio.aac")), "txt sits next to its audio");
+    assert_eq!(names.iter().filter(|n| n.ends_with("/transcripción.txt")).count(), 1, "interview without transcript has no txt");
+    let file = std::fs::File::open(cache.join(&built.zip_rel)).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut text = String::new();
+    use std::io::Read;
+    zip.by_name(txt_name).unwrap().read_to_string(&mut text).unwrap();
+    assert!(text.contains("Transcripción local"), "header: {text}");
+    assert!(text.contains("moonshine-tiny-es 2026.01"), "models: {text}");
+    assert!(text.contains("[00:00:00] Hablante 1: pregunta"), "line 1: {text}");
+}

@@ -64,6 +64,37 @@ RECOGNIZED_TEXT = {
     "updated_at": "2026-11-23T10:25:00-03:00",
 }
 
+# T4 S5: example transcripts (package v1 `transcript` on interviews).
+TRANSCRIPT_PLAIN = {
+    "segments": [
+        {"start_ms": 0, "end_ms": 100, "text": "hola mundo"},
+        {"start_ms": 100, "end_ms": 200, "text": "segundo tramo"},
+    ],
+    "models": [
+        {"model_id": "moonshine-tiny-es", "model_version": "2026.01",
+         "model_sha256": "a" * 64},
+    ],
+    "diarized": False,
+    "created_at": "2026-11-23T12:00:00-03:00",
+    "updated_at": "2026-11-23T12:01:00-03:00",
+}
+
+TRANSCRIPT_DIARIZED = {
+    "segments": [
+        {"start_ms": 0, "end_ms": 100, "text": "pregunta", "speaker": "1"},
+        {"start_ms": 100, "end_ms": 200, "text": "respuesta", "speaker": "2"},
+    ],
+    "models": [
+        {"model_id": "moonshine-tiny-es", "model_version": "2026.01",
+         "model_sha256": "b" * 64},
+        {"model_id": "silero-vad", "model_version": "5",
+         "model_sha256": "c" * 64},
+    ],
+    "diarized": True,
+    "created_at": "2026-11-23T12:00:00-03:00",
+    "updated_at": "2026-11-23T12:01:00-03:00",
+}
+
 DQT_LUMA = (
     16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
     14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
@@ -416,6 +447,40 @@ def build_valid_interview(out_dir):
                           {"name": "J. G.", "role": "interviewee"}]),
     ])
     rel = "valid/interview-granted.entropia.zip"
+    assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
+    return rel, valid_entry(manifest)
+
+
+def build_valid_interview_transcript_plain(out_dir):
+    import copy
+    audio = adts_bytes(10)
+    duration = adts_duration_ms(10)
+    files = {"data/items/ent20/interview.aac": audio}
+    item = interview_item(
+        "ent20", 1,
+        file_entry("items/ent20/interview.aac", "audio", audio, duration),
+        granted_consent(0, 100), title="Entrevista transcripta")
+    item["transcript"] = copy.deepcopy(TRANSCRIPT_PLAIN)
+    manifest = base_manifest("ej-ent-20", "Entrevistas 2026", [item])
+    rel = "valid/interview-transcript-plain.entropia.zip"
+    assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
+    return rel, valid_entry(manifest)
+
+
+def build_valid_interview_transcript_diarized(out_dir):
+    import copy
+    audio = adts_bytes(10)
+    duration = adts_duration_ms(10)
+    files = {"data/items/ent21/interview.aac": audio}
+    item = interview_item(
+        "ent21", 1,
+        file_entry("items/ent21/interview.aac", "audio", audio, duration),
+        granted_consent(0, 100), title="Entrevista con hablantes",
+        participants=[{"name": "Ana", "role": "interviewer"}],
+        markers=[{"ms": 50, "text": "inicio"}])
+    item["transcript"] = copy.deepcopy(TRANSCRIPT_DIARIZED)
+    manifest = base_manifest("ej-ent-21", "Entrevistas 2026", [item])
+    rel = "valid/interview-transcript-diarized.entropia.zip"
     assemble(os.path.join(out_dir, rel), manifest=manifest, files=files)
     return rel, valid_entry(manifest)
 
@@ -1001,6 +1066,55 @@ def build_invalid(out_dir):
     results.append((rel, {"result": "rejected", "code": "schema_violation",
                           "scope": "item", "item": "doc01"}))
 
+    # T4 S5 transcript placement: transcript on a document (only interviews).
+    import copy as _copy
+    doc_tr_content = jpeg_bytes(8, 8, seed=0x44)
+    doc_tr_files = {"data/items/doc01/page-001.jpg": doc_tr_content}
+    doc_tr_manifest = base_manifest("ej-doc01", "Lote doc01", [
+        doc_item("doc01", 1, [
+            {"page_id": "doc01-p1",
+             "files": [
+                file_entry("items/doc01/page-001.jpg", "original",
+                           doc_tr_content)]}],
+            title="Carta de 1923")])
+    doc_tr_manifest["items"][0]["transcript"] = _copy.deepcopy(TRANSCRIPT_PLAIN)
+    rel = "invalid/transcript-document.entropia.zip"
+    assemble(os.path.join(out_dir, rel), manifest=doc_tr_manifest,
+             files=doc_tr_files)
+    results.append((rel, {"result": "rejected", "code": "schema_violation",
+                          "scope": "item", "item": "doc01"}))
+
+    # T4 S5 transcript placement: transcript on a photo (only interviews).
+    def photo_with_transcript(manifest, files):
+        manifest["items"][0]["transcript"] = _copy.deepcopy(TRANSCRIPT_PLAIN)
+    results.append(photo_package(
+        out_dir, "invalid/transcript-photo.entropia.zip",
+        mutate=photo_with_transcript,
+        expected={"result": "rejected", "code": "schema_violation",
+                  "scope": "item", "item": "foto01"}))
+
+    # T4 S5 transcript_out_of_bounds: segment end before start.
+    def transcript_end_before_start(manifest, files, audio, duration):
+        bad = _copy.deepcopy(TRANSCRIPT_PLAIN)
+        bad["segments"] = [{"start_ms": 200, "end_ms": 100, "text": "al revés"}]
+        manifest["items"][0]["transcript"] = bad
+    results.append(interview_package(
+        out_dir, "invalid/transcript-end-before-start.entropia.zip",
+        mutate=transcript_end_before_start,
+        expected={"result": "rejected", "code": "transcript_out_of_bounds",
+                  "scope": "item", "item": "ent01"}))
+
+    # T4 S5 transcript_out_of_bounds: segment beyond duration + tolerance.
+    def transcript_beyond_duration(manifest, files, audio, duration):
+        bad = _copy.deepcopy(TRANSCRIPT_PLAIN)
+        bad["segments"] = [{"start_ms": 0, "end_ms": duration + 5000, "text": "lejos"}]
+        manifest["items"][0]["transcript"] = bad
+    results.append(interview_package(
+        out_dir, "invalid/transcript-beyond-duration.entropia.zip",
+        mutate=transcript_beyond_duration,
+        expected={"result": "rejected", "code": "transcript_out_of_bounds",
+                  "scope": "item", "item": "ent01"}))
+
     return results
 
 
@@ -1037,6 +1151,8 @@ def build_all(out_dir):
     results.append(build_valid_doc_multipage(out_dir))
     results.append(build_valid_photo(out_dir))
     results.append(build_valid_interview(out_dir))
+    results.append(build_valid_interview_transcript_plain(out_dir))
+    results.append(build_valid_interview_transcript_diarized(out_dir))
     results.append(build_valid_mixed_pending(out_dir))
     results.append(build_valid_doc_revision2(out_dir))
     results.extend(build_invalid(out_dir))

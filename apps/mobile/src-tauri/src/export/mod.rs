@@ -201,6 +201,9 @@ struct ExportItemWork {
     /// T45 S6: phone-saved OCR text for photo items (target = item id).
     /// Documents carry it per page instead; interviews never carry it.
     ocr: Option<crate::store::models::OcrText>,
+    /// T4 S5: phone-local interview transcript (target = item id).
+    /// Only interviews carry it; documents and photos never do.
+    transcript: Option<crate::store::models::Transcript>,
 }
 
 /// Manifest metadata for one item: unconfirmed capture-sourced fields
@@ -228,6 +231,47 @@ struct PageWork {
     /// T45 S6: phone-saved OCR text for this document page
     /// (target = page id). Absent when no row exists.
     ocr: Option<crate::store::models::OcrText>,
+}
+
+/// T4 S5: `transcript` manifest object (snake_case like the rest of the
+/// manifest). Present only when a row exists; segments keep their stored
+/// order. Speaker labels appear on every segment when diarized, on none
+/// otherwise. Digest-excluded like `recognized_text`: re-transcribing
+/// never bumps the revision.
+fn transcript_json(t: &crate::store::models::Transcript) -> serde_json::Value {
+    let segments: Vec<serde_json::Value> = t
+        .segments
+        .iter()
+        .map(|s| {
+            let mut obj = serde_json::json!({
+                "start_ms": s.start_ms,
+                "end_ms": s.end_ms,
+                "text": s.text,
+            });
+            if let Some(speaker) = &s.speaker {
+                obj["speaker"] = serde_json::Value::String(speaker.clone());
+            }
+            obj
+        })
+        .collect();
+    let models: Vec<serde_json::Value> = t
+        .models
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "model_id": m.model_id,
+                "model_version": m.model_version,
+                "model_sha256": m.model_sha256,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "segments": segments,
+        "models": models,
+        "diarized": t.diarized,
+        "created_at": t.created_at,
+        "updated_at": t.updated_at,
+    })
 }
 
 /// T45 S6: `recognized_text` manifest object (snake_case like the rest of
@@ -341,6 +385,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     pages,
                     files,
                     ocr: None,
+                    transcript: None,
                 });
             }
             "photo" => {
@@ -391,6 +436,7 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     files,
                     // T45 S6: photo text at the item level (target = item id).
                     ocr: store.get_ocr_text(&detail.id).map_err(|e| e.to_string())?,
+                    transcript: None,
                 });
             }
             "interview" => {
@@ -442,6 +488,8 @@ fn collect_work(store: &Store, batch_id: &str) -> Result<(crate::store::models::
                     pages: vec![],
                     files,
                     ocr: None,
+                    // T4 S5: interview transcript only; documents/photos never carry it.
+                    transcript: store.get_transcript(&detail.id).map_err(|e| e.to_string())?,
                 });
             }
             _ => {
@@ -579,6 +627,10 @@ fn manifest_json(batch: &crate::store::models::Batch, work: &[ExportItemWork]) -
                         .map(|m| serde_json::json!({ "ms": m.ms, "text": m.text }))
                         .collect();
                     item["markers"] = serde_json::Value::Array(markers);
+                }
+                // T4 S5: phone-saved transcript, digest-excluded like recognized_text.
+                if let Some(t) = &w.transcript {
+                    item["transcript"] = transcript_json(t);
                 }
                 items.push(item);
             }
@@ -876,5 +928,42 @@ mod tests {
             format_bytes(3 * 1024 * 1024 * 1024)
         );
         assert!(msg.contains("Espacio insuficiente"));
+    }
+
+    #[test]
+    fn transcript_json_keeps_snake_case_and_optional_speaker() {
+        use crate::store::models::{Transcript, TranscriptModel, TranscriptSegment};
+        let t = Transcript {
+            item_id: "e1".to_string(),
+            segments: vec![
+                TranscriptSegment {
+                    start_ms: 0,
+                    end_ms: 1200,
+                    text: "hola".to_string(),
+                    speaker: None,
+                },
+                TranscriptSegment {
+                    start_ms: 1200,
+                    end_ms: 2600,
+                    text: "chau".to_string(),
+                    speaker: Some("2".to_string()),
+                },
+            ],
+            models: vec![TranscriptModel {
+                model_id: "moonshine-tiny-es".to_string(),
+                model_version: "2026.01".to_string(),
+                model_sha256: "c".repeat(64),
+            }],
+            diarized: true,
+            created_at: "2026-11-24T10:00:00-03:00".to_string(),
+            updated_at: "2026-11-24T10:01:00-03:00".to_string(),
+        };
+        let v = transcript_json(&t);
+        assert_eq!(v["segments"][0]["start_ms"], serde_json::json!(0));
+        assert_eq!(v["segments"][0]["text"], serde_json::json!("hola"));
+        assert!(v["segments"][0].get("speaker").is_none());
+        assert_eq!(v["segments"][1]["speaker"], serde_json::json!("2"));
+        assert_eq!(v["models"][0]["model_id"], serde_json::json!("moonshine-tiny-es"));
+        assert_eq!(v["diarized"], serde_json::json!(true));
     }
 }

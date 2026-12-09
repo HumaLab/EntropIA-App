@@ -258,6 +258,64 @@ fn consent_status_text(status: Option<&str>, lang: &str) -> String {
     .to_string()
 }
 
+/// `ms` as `[hh:mm:ss]` for transcript lines (T4 S5).
+fn transcript_time(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+/// `transcripción.txt` (T4 S5): one line per segment
+/// `[hh:mm:ss] Hablante N: texto` (speaker part omitted when not
+/// diarized), plus a short header with the models used. UTF-8.
+fn transcript_txt(t: &crate::store::models::Transcript, lang: &str) -> String {
+    let en = is_en(lang);
+    let models: Vec<String> = t
+        .models
+        .iter()
+        .map(|m| {
+            let short: String = m.model_sha256.chars().take(8).collect();
+            format!("{} {} ({short})", m.model_id, m.model_version)
+        })
+        .collect();
+    let mut out = String::new();
+    if en {
+        out.push_str("Local transcription (unreviewed)\n");
+        out.push_str(&format!("Models: {}\n", models.join(", ")));
+        out.push_str(&format!(
+            "Speakers: {}\n",
+            if t.diarized { "yes" } else { "no" }
+        ));
+    } else {
+        out.push_str("Transcripción local (sin revisar)\n");
+        out.push_str(&format!("Modelos: {}\n", models.join(", ")));
+        out.push_str(&format!(
+            "Hablantes: {}\n",
+            if t.diarized { "sí" } else { "no" }
+        ));
+    }
+    out.push_str("---\n");
+    for seg in &t.segments {
+        let time = transcript_time(seg.start_ms);
+        if t.diarized {
+            if let Some(speaker) = &seg.speaker {
+                if en {
+                    out.push_str(&format!("[{time}] Speaker {speaker}: {}\n", seg.text));
+                } else {
+                    out.push_str(&format!("[{time}] Hablante {speaker}: {}\n", seg.text));
+                }
+            } else {
+                out.push_str(&format!("[{time}] {}\n", seg.text));
+            }
+        } else {
+            out.push_str(&format!("[{time}] {}\n", seg.text));
+        }
+    }
+    out
+}
+
 /// `ms` audio time as `m:ss` (or `h:mm:ss` past the hour) for markers.
 fn marker_time(ms: i64) -> String {
     let total = ms.max(0) / 1000;
@@ -444,8 +502,8 @@ fn leeme_txt(
     if is_en(lang) {
         out.push_str(&format!("{batch_name} — files for the PC\n"));
         out.push_str(&format!("Exported: {today}\n"));
-        out.push_str("This zip opens on the computer: one folder per item with its record (ficha.txt), document pages and photos as JPG, interviews as AAC, and the fichas.csv spreadsheet (opens in Excel). When recognized text exists, it travels in a .txt next to its page or photo (página-01.txt, foto.txt).\n");
-        out.push_str("Folders: documents hold página-01.jpg (the edited version when there is one; the original stays in originales/) and página-01.txt with the recognized text when present, photos hold foto.jpg (same rule) and foto.txt with the recognized text when present, interviews hold audio.aac.\n");
+        out.push_str("This zip opens on the computer: one folder per item with its record (ficha.txt), document pages and photos as JPG, interviews as AAC, and the fichas.csv spreadsheet (opens in Excel). When recognized text exists, it travels in a .txt next to its page or photo (página-01.txt, foto.txt). When a transcript exists, it travels next to its interview audio (transcripción.txt).\n");
+        out.push_str("Folders: documents hold página-01.jpg (the edited version when there is one; the original stays in originales/) and página-01.txt with the recognized text when present, photos hold foto.jpg (same rule) and foto.txt with the recognized text when present, interviews hold audio.aac and transcripción.txt with the transcript when present.\n");
         if excluded.is_empty() {
             out.push_str(&format!("Excluded: none (every captured item travels, {exported} in total).\n"));
         } else {
@@ -462,8 +520,8 @@ fn leeme_txt(
     } else {
         out.push_str(&format!("{batch_name} — archivos para la PC\n"));
         out.push_str(&format!("Exportado: {today}\n"));
-        out.push_str("Este zip abre en la computadora: una carpeta por ítem con su ficha (ficha.txt), las páginas y fotos en JPG, las entrevistas en AAC y la planilla fichas.csv (abre en Excel). Cuando hay texto reconocido, viaja en un .txt junto a su página o foto (página-01.txt, foto.txt).\n");
-        out.push_str("Carpetas: los documentos traen página-01.jpg (la versión editada cuando hay; la original queda en originales/) y página-01.txt con el texto reconocido cuando hay; las fotos traen foto.jpg (igual) y foto.txt con el texto reconocido cuando hay; las entrevistas traen audio.aac.\n");
+        out.push_str("Este zip abre en la computadora: una carpeta por ítem con su ficha (ficha.txt), las páginas y fotos en JPG, las entrevistas en AAC y la planilla fichas.csv (abre en Excel). Cuando hay texto reconocido, viaja en un .txt junto a su página o foto (página-01.txt, foto.txt). Cuando hay transcripción, viaja junto al audio de su entrevista (transcripción.txt).\n");
+        out.push_str("Carpetas: los documentos traen página-01.jpg (la versión editada cuando hay; la original queda en originales/) y página-01.txt con el texto reconocido cuando hay; las fotos traen foto.jpg (igual) y foto.txt con el texto reconocido cuando hay; las entrevistas traen audio.aac y transcripción.txt con la transcripción cuando hay.\n");
         if excluded.is_empty() {
             out.push_str(&format!(
                 "No incluidos: ninguno (viaja todo lo capturado, {exported} en total).\n"
@@ -631,6 +689,16 @@ pub fn build_pc_package(
                     bytes: audio.bytes,
                 });
                 media.push("audio.aac".to_string());
+                // T4 S5: transcript next to its audio (transcripción.txt, UTF-8).
+                if let Some(t) = &w.transcript {
+                    let text_bytes = transcript_txt(t, lang).into_bytes();
+                    entries.push(PcEntry {
+                        bytes: text_bytes.len() as u64,
+                        name: format!("{root}/{dir}/transcripción.txt"),
+                        source: PcSource::Bytes(text_bytes),
+                    });
+                    media.push("transcripción.txt".to_string());
+                }
             }
         }
 
@@ -892,5 +960,57 @@ mod tests {
         assert_eq!(marker_time(0), "0:00");
         assert_eq!(marker_time(50_000), "0:50");
         assert_eq!(marker_time(3_661_000), "1:01:01");
+    }
+
+    #[test]
+    fn transcript_time_formats_hh_mm_ss() {
+        assert_eq!(transcript_time(0), "00:00:00");
+        assert_eq!(transcript_time(12_000), "00:00:12");
+        assert_eq!(transcript_time(3_661_000), "01:01:01");
+    }
+
+    #[test]
+    fn transcript_txt_renders_header_and_speaker_lines() {
+        use crate::store::models::{Transcript, TranscriptModel, TranscriptSegment};
+        let diarized = Transcript {
+            item_id: "e1".to_string(),
+            segments: vec![
+                TranscriptSegment {
+                    start_ms: 12_000,
+                    end_ms: 15_000,
+                    text: "hola".to_string(),
+                    speaker: Some("1".to_string()),
+                },
+                TranscriptSegment {
+                    start_ms: 15_000,
+                    end_ms: 18_000,
+                    text: "chau".to_string(),
+                    speaker: Some("2".to_string()),
+                },
+            ],
+            models: vec![TranscriptModel {
+                model_id: "moonshine-tiny-es".to_string(),
+                model_version: "2026.01".to_string(),
+                model_sha256: "a".repeat(64),
+            }],
+            diarized: true,
+            created_at: "2026-11-24T10:00:00-03:00".to_string(),
+            updated_at: "2026-11-24T10:01:00-03:00".to_string(),
+        };
+        let es = transcript_txt(&diarized, "es");
+        assert!(es.contains("Transcripción local"), "header: {es}");
+        assert!(es.contains("moonshine-tiny-es 2026.01 (aaaaaaaa)"), "models: {es}");
+        assert!(es.contains("Hablantes: sí"), "diarized flag: {es}");
+        assert!(es.contains("[00:00:12] Hablante 1: hola"), "line 1: {es}");
+        assert!(es.contains("[00:00:15] Hablante 2: chau"), "line 2: {es}");
+        let en = transcript_txt(&diarized, "en");
+        assert!(en.contains("[00:00:12] Speaker 1: hola"), "en line: {en}");
+        let plain = Transcript { diarized: false, segments: vec![TranscriptSegment {
+            start_ms: 0, end_ms: 1000, text: "solo".to_string(), speaker: None,
+        }], ..diarized };
+        let plain_es = transcript_txt(&plain, "es");
+        assert!(plain_es.contains("Hablantes: no"), "plain flag: {plain_es}");
+        assert!(plain_es.contains("[00:00:00] solo"), "plain line omits speaker: {plain_es}");
+        assert!(!plain_es.contains("Hablante 1"), "no speaker part: {plain_es}");
     }
 }

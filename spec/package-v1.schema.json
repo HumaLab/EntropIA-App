@@ -254,6 +254,68 @@
       },
       "additionalProperties": true
     },
+    "transcript_segment": {
+      "type": "object",
+      "required": ["start_ms", "end_ms", "text"],
+      "properties": {
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000,
+          "description": "Segment text, trimmed."
+        },
+        "speaker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Speaker label, e.g. 1. Required on every segment when diarized, forbidden otherwise (checked outside the schema)."
+        }
+      },
+      "additionalProperties": true
+    },
+    "transcript_model": {
+      "type": "object",
+      "required": ["model_id", "model_version", "model_sha256"],
+      "properties": {
+        "model_id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "model_version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex sha256 of the model weights file."
+        }
+      },
+      "additionalProperties": true
+    },
+    "transcript": {
+      "type": "object",
+      "required": ["segments", "models", "diarized", "created_at", "updated_at"],
+      "properties": {
+        "segments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": { "$ref": "#/$defs/transcript_segment" },
+          "description": "Voice segments in start order, never overlapping. Bounds checked outside the schema."
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/transcript_model" },
+          "description": "Every model used, in application order."
+        },
+        "diarized": {
+          "type": "boolean",
+          "description": "True when speakers were separated; then every segment carries speaker."
+        },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": true
+    },
     "item": {
       "type": "object",
       "required": ["id", "revision", "type", "captured_at", "metadata"],
@@ -296,6 +358,10 @@
           "$ref": "#/$defs/recognized_text",
           "description": "On-device OCR text of the photo, present only when the phone has saved recognized text. Photos have no pages[]; documents carry it per page instead."
         },
+        "transcript": {
+          "$ref": "#/$defs/transcript",
+          "description": "On-device interview transcript, present only when the phone has saved a transcript. Interviews only; documents and photos must not carry it."
+        },
         "markers": {
           "type": "array",
           "items": { "$ref": "#/$defs/marker" }
@@ -312,7 +378,8 @@
               "participants": false,
               "consent": false,
               "markers": false,
-              "recognized_text": false
+              "recognized_text": false,
+              "transcript": false
             }
           }
         },
@@ -324,7 +391,8 @@
               "pages": false,
               "participants": false,
               "consent": false,
-              "markers": false
+              "markers": false,
+              "transcript": false
             }
           }
         },

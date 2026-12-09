@@ -22,6 +22,17 @@ const MAX_FORMULA_CHARS: usize = 2000;
 /// instead of rejecting, so exports never trip `marker_out_of_bounds`.
 const MARKER_OVERRUN_TOLERANCE_MS: i64 = 1_500;
 
+/// T4 S5 transcript bounds: at most 10 000 segments (24 h of 30 s chunks
+/// is 2 880; VAD splits stay far below this), each text 1–5 000 chars,
+/// each speaker label 1–200 chars like a participant name, 1–10 models.
+/// Segments must arrive sorted by start (then end) and never overlap
+/// (`next.start >= prev.end`); speaker labels appear on every segment
+/// when `diarized` is true and on none when it is false.
+const MAX_TRANSCRIPT_SEGMENTS: usize = 10_000;
+const MAX_TRANSCRIPT_TEXT_CHARS: usize = 5_000;
+const MAX_TRANSCRIPT_SPEAKER_CHARS: usize = 200;
+const MAX_TRANSCRIPT_MODELS: usize = 10;
+
 /// T32 S6 per-interview pointer prefixes. The key bodies live in the
 /// frontend (`interviewRecordingKey` / `interview.join.<id>` in
 /// `interview.ts` / `InterviewScreen.svelte`). They are never ownership
@@ -574,6 +585,12 @@ impl Store {
             rusqlite::params![id],
         )
         .map_err(|e| e.to_string())?;
+        // T4 S5: transcripts die with their interview items.
+        tx.execute(
+            "DELETE FROM transcripts WHERE item_id IN (SELECT id FROM items WHERE batch_id = ?1)",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM items WHERE batch_id = ?1", rusqlite::params![id])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM batches WHERE id = ?1", rusqlite::params![id])
@@ -940,6 +957,12 @@ impl Store {
         tx.execute(
             "DELETE FROM ocr_text WHERE target_id = ?1
              OR target_id IN (SELECT page_id FROM pages WHERE item_id = ?1)",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        // T4 S5: the interview transcript dies with its item.
+        tx.execute(
+            "DELETE FROM transcripts WHERE item_id = ?1",
             rusqlite::params![item_id],
         )
         .map_err(|e| e.to_string())?;
@@ -1359,6 +1382,227 @@ impl Store {
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
         Ok(rows)
+    }
+
+    // -- Interview transcripts (T4 S5, export S7) ------------------------
+    // One phone-local transcript per interview item: sorted, non-overlapping
+    // segments plus every model used, whether speakers were separated, and
+    // timestamps. Like `ocr_text`, storing or clearing it never bumps the
+    // item revision and never enters the item digest; the row dies with
+    // its item/batch. `set` replaces atomically (keeping the first
+    // `created_at`, refreshing `updated_at`). Bounds mirror the existing
+    // audio rules: 0 <= start < end <= duration + MARKER_OVERRUN tolerance.
+    fn check_transcript_sha256(sha: &str) -> bool {
+        if sha.len() != 64 {
+            return false;
+        }
+        sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }
+
+    fn validate_transcript_segments(
+        segments: &[TranscriptSegment],
+        models: &[TranscriptModel],
+        diarized: bool,
+        duration_ms: i64,
+    ) -> StoreResult<(Vec<TranscriptSegment>, Vec<TranscriptModel>)> {
+        if segments.is_empty() {
+            return Err("transcript needs at least one segment".to_string());
+        }
+        if segments.len() > MAX_TRANSCRIPT_SEGMENTS {
+            return Err("transcript has too many segments".to_string());
+        }
+        if models.is_empty() {
+            return Err("transcript needs at least one model".to_string());
+        }
+        if models.len() > MAX_TRANSCRIPT_MODELS {
+            return Err("transcript has too many models".to_string());
+        }
+        let limit = duration_ms + MARKER_OVERRUN_TOLERANCE_MS;
+        let mut clean_segments = Vec::with_capacity(segments.len());
+        for seg in segments {
+            if seg.start_ms < 0 || seg.end_ms <= seg.start_ms {
+                return Err("transcript segment needs 0 <= start < end".to_string());
+            }
+            if seg.start_ms > limit || seg.end_ms > limit {
+                return Err("transcript segment is past the audio".to_string());
+            }
+            let text = seg.text.trim();
+            if text.is_empty() {
+                return Err("transcript segment text is required".to_string());
+            }
+            if text.chars().count() > MAX_TRANSCRIPT_TEXT_CHARS {
+                return Err("transcript segment text is too long".to_string());
+            }
+            let speaker = match &seg.speaker {
+                Some(raw) => {
+                    let label = raw.trim();
+                    if label.is_empty() {
+                        return Err("transcript speaker is empty".to_string());
+                    }
+                    if label.chars().count() > MAX_TRANSCRIPT_SPEAKER_CHARS {
+                        return Err("transcript speaker is too long".to_string());
+                    }
+                    Some(label.to_string())
+                }
+                None => None,
+            };
+            if !diarized && speaker.is_some() {
+                return Err("transcript speaker needs diarized".to_string());
+            }
+            if diarized && speaker.is_none() {
+                return Err("transcript speaker is required when diarized".to_string());
+            }
+            clean_segments.push(TranscriptSegment {
+                start_ms: seg.start_ms,
+                end_ms: seg.end_ms,
+                text: text.to_string(),
+                speaker,
+            });
+        }
+        // Sorted by start (then end) and non-overlapping in that order.
+        for i in 1..clean_segments.len() {
+            let prev = &clean_segments[i - 1];
+            let cur = &clean_segments[i];
+            let ordered = cur.start_ms > prev.start_ms
+                || (cur.start_ms == prev.start_ms && cur.end_ms > prev.end_ms);
+            if !ordered {
+                return Err("transcript segments must be sorted".to_string());
+            }
+            if cur.start_ms < prev.end_ms {
+                return Err("transcript segments must not overlap".to_string());
+            }
+        }
+        let mut clean_models = Vec::with_capacity(models.len());
+        for m in models {
+            let id = m.model_id.trim();
+            if id.is_empty() {
+                return Err("transcript model id is required".to_string());
+            }
+            if id.chars().count() > 200 {
+                return Err("transcript model id is too long".to_string());
+            }
+            let version = m.model_version.trim();
+            if version.is_empty() {
+                return Err("transcript model version is required".to_string());
+            }
+            if version.chars().count() > 200 {
+                return Err("transcript model version is too long".to_string());
+            }
+            let sha = m.model_sha256.trim();
+            if !Self::check_transcript_sha256(sha) {
+                return Err("transcript model sha256 must be 64 lowercase hex".to_string());
+            }
+            clean_models.push(TranscriptModel {
+                model_id: id.to_string(),
+                model_version: version.to_string(),
+                model_sha256: sha.to_string(),
+            });
+        }
+        Ok((clean_segments, clean_models))
+    }
+
+    pub fn set_transcript(
+        &self,
+        item_id: &str,
+        segments: Vec<TranscriptSegment>,
+        models: Vec<TranscriptModel>,
+        diarized: bool,
+    ) -> StoreResult<Transcript> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let (item_type, deleted): (String, i64) = conn
+            .query_row(
+                "SELECT type, deleted FROM items WHERE id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "item not found".to_string())?;
+        if deleted != 0 {
+            return Err("item is deleted".to_string());
+        }
+        if item_type != "interview" {
+            return Err("transcript is interview-only".to_string());
+        }
+        let duration: Option<i64> = conn
+            .query_row(
+                "SELECT duration_ms FROM files WHERE item_id = ?1 AND role = 'audio'",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let duration = duration.ok_or_else(|| "interview has no audio".to_string())?;
+        let (clean_segments, clean_models) =
+            Self::validate_transcript_segments(&segments, &models, diarized, duration)?;
+        let segments_json =
+            serde_json::to_string(&clean_segments).map_err(|e| e.to_string())?;
+        let models_json = serde_json::to_string(&clean_models).map_err(|e| e.to_string())?;
+        let existing_created: Option<String> = conn
+            .query_row(
+                "SELECT created_at FROM transcripts WHERE item_id = ?1",
+                rusqlite::params![item_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let now = now_rfc3339();
+        let created = existing_created.unwrap_or_else(|| now.clone());
+        conn.execute(
+            "INSERT INTO transcripts (item_id, segments_json, models_json, diarized, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(item_id) DO UPDATE SET segments_json = excluded.segments_json,
+             models_json = excluded.models_json, diarized = excluded.diarized,
+             updated_at = excluded.updated_at",
+            rusqlite::params![item_id, segments_json, models_json, diarized as i64, created, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Transcript {
+            item_id: item_id.to_string(),
+            segments: clean_segments,
+            models: clean_models,
+            diarized,
+            created_at: created,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_transcript(&self, item_id: &str) -> StoreResult<Option<Transcript>> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        let row: Option<(String, String, i64, String, String)> = conn
+            .query_row(
+                "SELECT segments_json, models_json, diarized, created_at, updated_at
+                 FROM transcripts WHERE item_id = ?1",
+                rusqlite::params![item_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((segments_json, models_json, diarized, created_at, updated_at)) = row else {
+            return Ok(None);
+        };
+        let segments: Vec<TranscriptSegment> =
+            serde_json::from_str(&segments_json).map_err(|e| e.to_string())?;
+        let models: Vec<TranscriptModel> =
+            serde_json::from_str(&models_json).map_err(|e| e.to_string())?;
+        Ok(Some(Transcript {
+            item_id: item_id.to_string(),
+            segments,
+            models,
+            diarized: diarized != 0,
+            created_at,
+            updated_at,
+        }))
+    }
+
+    pub fn clear_transcript(&self, item_id: &str) -> StoreResult<()> {
+        let conn = self.conn.lock().map_err(lock_err)?;
+        conn.execute(
+            "DELETE FROM transcripts WHERE item_id = ?1",
+            rusqlite::params![item_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// «Restablecer» for a document page: drops the page's edited file

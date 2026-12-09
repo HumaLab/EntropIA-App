@@ -108,6 +108,7 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 | `consent` | objeto | solo `interview` | Consentimiento oral (ver tabla). |
 | `markers` | lista de `{ms, text}` | solo `interview`, opcional | `ms` entero ≥ 0, `text` 1–500. |
 | `recognized_text` | objeto, opcional | solo `photo` | Texto reconocido en el teléfono (ver tabla). Solo está cuando el teléfono tiene texto guardado. |
+| `transcript` | objeto, opcional | solo `interview` | Transcripción de la entrevista en el teléfono (ver tabla). Solo está cuando el teléfono tiene transcripción guardada. |
 
 ### `pages[]` (documento)
 
@@ -130,6 +131,22 @@ Campos no listados en cualquier objeto se ignoran (el importador no los lee).
 - Dónde va: en cada elemento de `pages[]` de los ítems `document`, y a nivel de ítem en los ítems `photo` (la foto no tiene `pages[]`). A nivel de ítem solo vale en `photo`: en `document` e `interview` se rechaza (`schema_violation`). Solo está cuando el teléfono tiene texto guardado; ausente significa que nunca se reconoció.
 - Es OCR local del teléfono, con la procedencia del modelo que lo produjo. Es informativo y no está revisado: los lectores conviene que lo muestren o lo usen para buscar, sin tratarlo como transcripción verificada.
 - No forma parte del digest del ítem: el texto se puede reconocer después de exportar sin subir la `revision`, así que no tiene que crear un `revision_content_conflict`.
+- No es una lista de archivos: no suma ningún archivo al paquete (la BagIt, el `Payload-Oxum` y las reglas de rutas no cambian).
+
+### `transcript` (transcripción de la entrevista en el teléfono)
+
+| Campo | Tipo | Req. | Significado y reglas |
+|---|---|---|---|
+| `segments` | lista 1–10 000 de `{start_ms, end_ms, text, speaker?}` | sí | Un segmento por tramo con voz, en orden de `start_ms` (y `end_ms` en caso de empate), sin solaparse (`siguiente.start_ms >= anterior.end_ms`). Cada uno cumple `0 ≤ start_ms < end_ms ≤ duration_ms + 1 500` (tolerancia de relojes como en marcadores, ver «Tiempos»), `text` 1–5 000 caracteres (sin contar blancos de los bordes). |
+| `segments[].speaker` | texto 1–200, opcional | no | Etiqueta del hablante (ej. `1`, `2`). Cuando `diarized` es `true`, todos los segmentos la traen; cuando es `false`, ninguno la trae. |
+| `models` | lista 1–10 de `{model_id, model_version, model_sha256}` | sí | Todos los modelos usados (transcriptor, VAD, diarización), en el orden en que se aplicaron. `model_id` y `model_version` 1–200, `model_sha256` un sha256 en minúsculas (un archivo por modelo). |
+| `diarized` | bool | sí | `true` si se separaron hablantes al transcribir; entonces cada segmento trae `speaker`. |
+| `created_at` | fecha-hora RFC 3339 con zona | sí | Cuándo se guardó la primera transcripción. Volver a transcribir conserva este valor. |
+| `updated_at` | fecha-hora RFC 3339 con zona | sí | Cuándo se guardó esta transcripción (reemplazo atómico). |
+
+- Dónde va: a nivel de ítem en los ítems `interview`. En `document` y `photo` se rechaza (`schema_violation`). Solo está cuando el teléfono tiene transcripción guardada; ausente significa que nunca se transcribió. `recognized_text` sigue prohibido en entrevistas.
+- Es transcripción local del teléfono, con la procedencia de cada modelo que la produjo. Es informativa y no está revisada: los lectores conviene que la muestren o la usen para buscar, sin tratarla como transcripción verificada.
+- No forma parte del digest del ítem: se puede transcribir después de exportar sin subir la `revision`, así que no tiene que crear un `revision_content_conflict`.
 - No es una lista de archivos: no suma ningún archivo al paquete (la BagIt, el `Payload-Oxum` y las reglas de rutas no cambian).
 
 ### `files[]`
@@ -199,7 +216,9 @@ la ficha: van en `participants` (equivalen a `contributor` como
   los 22 ms cubren la trama más el redondeo al milisegundo.
 - **Tiempos:** los `ms` se miden sobre la línea de tramas, sin contar pausas.
   En `granted` tiene que cumplirse `0 ≤ start_ms < end_ms ≤ duration_ms`, y
-  cada marcador `0 ≤ ms ≤ duration_ms`.
+  cada marcador `0 ≤ ms ≤ duration_ms`. Cada segmento de `transcript` cumple
+  `0 ≤ start_ms < end_ms ≤ duration_ms + 1 500` (1 500 ms de tolerancia de
+  relojes, la misma que el teléfono aplica al guardar), en orden sin solaparse.
 - **Revisiones:** cada ítem lleva `revision`. Si en una revisión nueva cambian
   el original de un `page_id` o el sha256 del audio, ese ítem da error
   (`original_changed`, `audio_changed`): los originales y el audio no cambian.
@@ -253,6 +272,9 @@ margen (zip temporal + copia en destino, fase 0).
 - v1 suma `recognized_text` (texto reconocido en el teléfono, en `pages[]` y
   en el ítem `photo`) como campo opcional de esta clase: `schema_version`
   sigue en 1 y los lectores que no lo conocen lo ignoran.
+- v1 suma `transcript` (transcripción de la entrevista en el teléfono, a
+  nivel de ítem `interview`) como campo opcional de la misma clase:
+  `schema_version` sigue en 1 y los lectores que no lo conocen lo ignoran.
 
 ## Códigos de error
 
@@ -301,6 +323,8 @@ entrevista `pending`/`denied` no es error: se salta y se lista.
 | `duration_mismatch` | `duration_ms` con `|declarado − contado| > 22 ms` | ítem |
 | `consent_out_of_bounds` | En `granted`: falta `end_ms` o no cumple `0 ≤ start_ms < end_ms ≤ duration_ms` | ítem |
 | `marker_out_of_bounds` | Marcador con `ms` fuera de `0 ≤ ms ≤ duration_ms` | ítem |
+| `transcript_invalid` | `transcript` con segmentos desordenados o solapados, texto vacío o muy largo, `speaker` que no corresponde con `diarized`, o `models` vacíos o mal formados | ítem |
+| `transcript_out_of_bounds` | Segmento de `transcript` con `end_ms ≤ start_ms` o fuera de `0 ≤ start_ms < end_ms ≤ duration_ms + 1 500` | ítem |
 | `revision_content_conflict` | Misma `revision` con distinto contenido (importador) | ítem |
 | `original_changed` | Cambió el original de un `page_id` entre revisiones (importador) | ítem |
 | `audio_changed` | Cambió el sha256 del audio entre revisiones (importador) | ítem |
@@ -335,7 +359,9 @@ el importador/validador, no el schema:
   entrevista con exactamente un `audio`.
 - Formatos: JPEG decodificado entero ≤ 100 MP; audio AAC-LC ADTS 48 kHz mono;
   `duration_ms` contra las tramas con `|declarado − contado| ≤ 22 ms`.
-- Tiempos: tramo de consentimiento y marcadores dentro del audio.
+- Tiempos: tramo de consentimiento y marcadores dentro del audio; segmentos
+  de `transcript` en orden sin solaparse dentro del audio + 1 500 ms, con
+  `speaker` coherente con `diarized` (`transcript_invalid` / `transcript_out_of_bounds`).
 - Zip: rutas, enlaces, cifrado, duplicados, choques de mayúsculas/Unicode,
   topes de entradas y tamaños, espacio libre.
 - Versión futura (`schema_version` mayor) y combinación de revisiones.
@@ -379,6 +405,9 @@ importador para decidir si una misma `revision` cambió de contenido.
 - **`recognized_text` no entra en el digest aunque esta spec lo define**: el
   texto se puede reconocer después de exportar sin subir la `revision`, así
   que no tiene que crear un `revision_content_conflict`.
+- **`transcript` tampoco entra en el digest aunque esta spec lo define**: se
+  puede transcribir después de exportar sin subir la `revision`, así que no
+  tiene que crear un `revision_content_conflict`.
 3. Serializar el resultado como JSON canónico (RFC 8785, JCS): claves
    ordenadas, sin espacios, UTF-8 sin escapar lo que no sea ASCII. Para los
    tipos de este schema (texto, enteros, booleanos, sin decimales) equivale a

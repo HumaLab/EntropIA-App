@@ -291,6 +291,12 @@ EXAMPLE_VECTORS = {
     "valid/photo.entropia.zip": (
         "dff94b51",
         {"foto01": "01395ebb2ddf5b59a673242d7335d0763e4ba74a31ba3d824e057bb91dcc8011"}),
+    "valid/interview-transcript-plain.entropia.zip": (
+        "0b360e65",
+        {"ent20": "376f3def0174ccbad61e9befece35a6d68bd2039a94162be86bb947bf9368d08"}),
+    "valid/interview-transcript-diarized.entropia.zip": (
+        "e7dea250",
+        {"ent21": "bc831b2a9b8f73478d8bca60f235a3c77fb3f0e061324161dcb2bf3463300348"}),
 }
 
 
@@ -495,6 +501,102 @@ class TestRecognizedText(unittest.TestCase):
                     codes = [e["code"] for e in report["package"]["errors"]]
                     codes += [i.get("code") for i in report.get("items", []) if i.get("code")]
                     self.assertIn("schema_violation", codes, "%s: %s" % (label, report))
+
+
+class TestTranscript(unittest.TestCase):
+    TRANSCRIPT = {
+        "segments": [
+            {"start_ms": 0, "end_ms": 100, "text": "hola"},
+        ],
+        "models": [
+            {"model_id": "moonshine-tiny-es", "model_version": "2026.01",
+             "model_sha256": "0" * 64},
+        ],
+        "diarized": False,
+        "created_at": "2026-11-23T12:00:00-03:00",
+        "updated_at": "2026-11-23T12:01:00-03:00",
+    }
+
+    def test_digest_ignores_transcript(self):
+        mod = load_item_digest()
+        base = {"id": "e", "revision": 1, "type": "interview",
+                "captured_at": "2026-11-23T11:05:00-03:00", "metadata": {},
+                "files": [{"role": "audio", "sha256": "2" * 64, "bytes": 3,
+                           "duration_ms": 4}],
+                "consent": {"status": "pending", "start_ms": 0}}
+        with_text = json.loads(json.dumps(base))
+        with_text["transcript"] = json.loads(json.dumps(self.TRANSCRIPT))
+        self.assertEqual(mod.item_digest(base), mod.item_digest(with_text))
+
+    def test_valid_examples_carry_transcript(self):
+        for rel, want_diarized in (
+            ("valid/interview-transcript-plain.entropia.zip", False),
+            ("valid/interview-transcript-diarized.entropia.zip", True),
+        ):
+            with self.subTest(package=rel):
+                path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+                with zipfile.ZipFile(path) as zin:
+                    manifest = json.loads(
+                        zin.read("data/entropia-package.json").decode("utf-8"))
+                tr = manifest["items"][0]["transcript"]
+                for key in ("segments", "models", "diarized",
+                            "created_at", "updated_at"):
+                    self.assertIn(key, tr, "missing %s in %s" % (key, rel))
+                self.assertEqual(tr["diarized"], want_diarized)
+                self.assertTrue(tr["segments"], "segments empty in %s" % rel)
+                for seg in tr["segments"]:
+                    for key in ("start_ms", "end_ms", "text"):
+                        self.assertIn(key, seg)
+                if want_diarized:
+                    self.assertTrue(all("speaker" in s for s in tr["segments"]))
+                else:
+                    self.assertTrue(all("speaker" not in s for s in tr["segments"]))
+
+    def test_transcript_on_document_and_photo_rejected(self):
+        for rel, item_id in (
+            ("invalid/transcript-document.entropia.zip", "doc01"),
+            ("invalid/transcript-photo.entropia.zip", "foto01"),
+        ):
+            with self.subTest(package=rel):
+                path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+                self.assertTrue(os.path.isfile(path), "missing %s" % rel)
+                proc = run([VALIDATE, path, "--json"])
+                self.assertEqual(proc.returncode, 1, "expected exit 1: %s" % rel)
+                report = json.loads(proc.stdout.decode("utf-8"))
+                self.assertFalse(report["valid"])
+                item_errors = [i for i in report.get("items", []) if i.get("id") == item_id]
+                self.assertEqual(len(item_errors), 1, "expected %s rejection: %s" % (item_id, report))
+                self.assertEqual(item_errors[0].get("code"), "schema_violation")
+                details = [e["detail"] for e in item_errors[0].get("errors", [])]
+                self.assertTrue(
+                    any(d.startswith("/items/0/transcript") for d in details),
+                    "expected /items/0/transcript pointer: %s" % details,
+                )
+
+    def test_transcript_time_violations_rejected(self):
+        for rel in (
+            "invalid/transcript-end-before-start.entropia.zip",
+            "invalid/transcript-beyond-duration.entropia.zip",
+        ):
+            with self.subTest(package=rel):
+                path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+                self.assertTrue(os.path.isfile(path), "missing %s" % rel)
+                proc = run([VALIDATE, path, "--json"])
+                self.assertEqual(proc.returncode, 1, "expected exit 1: %s" % rel)
+                report = json.loads(proc.stdout.decode("utf-8"))
+                self.assertFalse(report["valid"])
+                item_errors = [i for i in report.get("items", []) if i.get("id") == "ent01"]
+                self.assertEqual(len(item_errors), 1, "expected ent01 rejection: %s" % report)
+                self.assertEqual(item_errors[0].get("code"), "transcript_out_of_bounds")
+
+    def test_recognized_text_still_forbidden_on_interviews(self):
+        rel = "invalid/recognized-text-interview.entropia.zip"
+        path = os.path.join(EXAMPLES_DIR, rel.replace("/", os.sep))
+        proc = run([VALIDATE, path, "--json"])
+        self.assertEqual(proc.returncode, 1)
+        report = json.loads(proc.stdout.decode("utf-8"))
+        codes = [i.get("code") for i in report.get("items", []) if i.get("code")]
+        self.assertIn("schema_violation", codes)
 
 
 if __name__ == "__main__":

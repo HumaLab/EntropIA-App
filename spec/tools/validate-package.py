@@ -132,6 +132,11 @@ MANIFEST_ZIP_PATH = "data/entropia-package.json"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 MODEL_SHA_RE = re.compile(r"^[0-9a-f]{64}(\+[0-9a-f]{64})*$")
+TRANSCRIPT_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+# T4 S5: wall-clock vs frame-count tolerance for transcript segments,
+# same 1 500 ms the phone applies when saving (MARKER_OVERRUN). Segments
+# past duration + this tolerance are transcript_out_of_bounds.
+TRANSCRIPT_OVERRUN_TOLERANCE_MS = 1500
 PATH_RE = re.compile(
     r"^items/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})+\.(jpg|aac)$"
 )
@@ -741,6 +746,69 @@ class SchemaChecker:
                 self._add(pointer + "/updated_at",
                            "expected RFC 3339 date-time with zone", item)
 
+    def check_transcript_model(self, model, pointer, item):
+        if not isinstance(model, dict):
+            self._add(pointer, "transcript model must be an object", item)
+            return
+        for field in ("model_id", "model_version", "model_sha256"):
+            if field not in model:
+                self._add("%s/%s" % (pointer, field), "missing required field", item)
+        for field in ("model_id", "model_version"):
+            if field in model:
+                self._str(model[field], "%s/%s" % (pointer, field), item,
+                          1, 200, None, field)
+        if "model_sha256" in model and not (
+                isinstance(model["model_sha256"], str)
+                and TRANSCRIPT_SHA_RE.fullmatch(model["model_sha256"])):
+            self._add(pointer + "/model_sha256",
+                       "model_sha256 does not match pattern", item)
+
+    def check_transcript(self, tr, pointer, item):
+        if not isinstance(tr, dict):
+            self._add(pointer, "transcript must be an object", item)
+            return
+        for field in ("segments", "models", "diarized",
+                      "created_at", "updated_at"):
+            if field not in tr:
+                self._add("%s/%s" % (pointer, field), "missing required field", item)
+        segments = tr.get("segments")
+        if "segments" in tr:
+            if not isinstance(segments, list) or not (1 <= len(segments) <= 10000):
+                self._add(pointer + "/segments", "segments length out of range 1..10000", item)
+            else:
+                for k, seg in enumerate(segments):
+                    sub = "%s/segments/%d" % (pointer, k)
+                    if not isinstance(seg, dict):
+                        self._add(sub, "segment must be an object", item)
+                        continue
+                    for field in ("start_ms", "end_ms", "text"):
+                        if field not in seg:
+                            self._add("%s/%s" % (sub, field), "missing required field", item)
+                    if "start_ms" in seg:
+                        self._int(seg["start_ms"], sub + "/start_ms", item, minimum=0, what="start_ms")
+                    if "end_ms" in seg:
+                        self._int(seg["end_ms"], sub + "/end_ms", item, minimum=1, what="end_ms")
+                    if "text" in seg:
+                        if not isinstance(seg["text"], str):
+                            self._add(sub + "/text", "expected string for text", item)
+                        elif not (1 <= len(seg["text"]) <= 5000):
+                            self._add(sub + "/text", "text length out of range", item)
+                    if "speaker" in seg:
+                        self._str(seg["speaker"], sub + "/speaker", item, 1, 200, None, "speaker")
+        models = tr.get("models")
+        if "models" in tr:
+            if not isinstance(models, list) or not (1 <= len(models) <= 10):
+                self._add(pointer + "/models", "models length out of range 1..10", item)
+            else:
+                for k, model in enumerate(models):
+                    self.check_transcript_model(model, "%s/models/%d" % (pointer, k), item)
+        if "diarized" in tr:
+            self._bool(tr["diarized"], pointer + "/diarized", item, "diarized")
+        for field in ("created_at", "updated_at"):
+            if field in tr:
+                if not isinstance(tr[field], str) or parse_rfc3339(tr[field]) is None:
+                    self._add(pointer + "/" + field, "expected RFC 3339 date-time with zone", item)
+
     def check_consent(self, consent, pointer, item):
         if not isinstance(consent, dict):
             self._add(pointer, "consent must be an object", item)
@@ -793,7 +861,7 @@ class SchemaChecker:
             if "pages" not in item:
                 self._add(base + "/pages", "missing required field", index)
             for forbidden in ("files", "participants", "consent", "markers",
-                              "recognized_text"):
+                              "recognized_text", "transcript"):
                 if forbidden in item:
                     self._add("%s/%s" % (base, forbidden),
                               "%s forbidden on document" % forbidden, index)
@@ -807,7 +875,8 @@ class SchemaChecker:
         elif kind == "photo":
             if "files" not in item:
                 self._add(base + "/files", "missing required field", index)
-            for forbidden in ("pages", "participants", "consent", "markers"):
+            for forbidden in ("pages", "participants", "consent", "markers",
+                              "transcript"):
                 if forbidden in item:
                     self._add("%s/%s" % (base, forbidden),
                               "%s forbidden on photo" % forbidden, index)
@@ -825,6 +894,8 @@ class SchemaChecker:
             if "recognized_text" in item:
                 self._add(base + "/recognized_text",
                            "recognized_text forbidden on interview", index)
+            if "transcript" in item:
+                self.check_transcript(item["transcript"], base + "/transcript", index)
             self.check_files_list(item.get("files"), base, index)
             if "consent" in item:
                 self.check_consent(item["consent"], base + "/consent", index)
@@ -1397,6 +1468,51 @@ def validate(path, limits):
                                     errors.append(Issue("marker_out_of_bounds",
                                                         "marker ms %d outside 0..%d"
                                                         % (marker["ms"], counted_duration)))
+                    # T4 S5 transcript semantic checks (shape already covered
+                    # by the schema; skipped interviews returned earlier).
+                    tr = item.get("transcript")
+                    if isinstance(tr, dict) and counted_duration is not None and audio_ok:
+                        segments = tr.get("segments") if isinstance(tr.get("segments"), list) else []
+                        models = tr.get("models") if isinstance(tr.get("models"), list) else []
+                        diarized = tr.get("diarized")
+                        if isinstance(diarized, bool) and isinstance(models, list) and models:
+                            limit = counted_duration + TRANSCRIPT_OVERRUN_TOLERANCE_MS
+                            prev_end = None
+                            prev_start = None
+                            for k, seg in enumerate(segments):
+                                if not isinstance(seg, dict):
+                                    continue
+                                s, e = seg.get("start_ms"), seg.get("end_ms")
+                                text = seg.get("text")
+                                speaker = seg.get("speaker")
+                                if not is_int(s) or not is_int(e):
+                                    continue
+                                if e <= s or s < 0 or s > limit or e > limit:
+                                    errors.append(Issue("transcript_out_of_bounds",
+                                                        "segment %d [%r, %r] outside 0..%d"
+                                                        % (k, s, e, limit)))
+                                    prev_start, prev_end = s, e
+                                    continue
+                                if not isinstance(text, str) or not text.strip() or len(text) > 5000:
+                                    errors.append(Issue("transcript_invalid",
+                                                        "segment %d text must be 1..5000 chars" % k))
+                                if diarized:
+                                    if not isinstance(speaker, str) or not speaker.strip() or len(speaker) > 200:
+                                        errors.append(Issue("transcript_invalid",
+                                                            "segment %d speaker required when diarized" % k))
+                                else:
+                                    if "speaker" in seg and speaker is not None:
+                                        errors.append(Issue("transcript_invalid",
+                                                            "segment %d speaker needs diarized" % k))
+                                if prev_start is not None:
+                                    ordered = s > prev_start or (s == prev_start and e > prev_end)
+                                    if not ordered:
+                                        errors.append(Issue("transcript_invalid",
+                                                            "segment %d not sorted" % k))
+                                    elif s < prev_end:
+                                        errors.append(Issue("transcript_invalid",
+                                                            "segment %d overlaps previous" % k))
+                                prev_start, prev_end = s, e
 
                 status = "rejected" if errors else "ok"
                 items_out.append({

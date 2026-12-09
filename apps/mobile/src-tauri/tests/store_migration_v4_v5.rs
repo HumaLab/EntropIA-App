@@ -198,7 +198,7 @@ fn v4_file_database_migrates_with_every_row_intact() {
     let before = dump_all(&db.db_path);
 
     let store = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5, 6]);
 
     // Every pre-existing row survives the migration untouched; only the
     // version row grows by the v5 entry.
@@ -211,6 +211,7 @@ fn v4_file_database_migrates_with_every_row_intact() {
             "Integer(3)".to_string(),
             "Integer(4)".to_string(),
             "Integer(5)".to_string(),
+            "Integer(6)".to_string(),
         ],
     );
     assert_eq!(dump_all(&db.db_path), expected);
@@ -241,7 +242,7 @@ fn v4_file_database_migrates_with_every_row_intact() {
     // migrate() stays idempotent on the migrated database.
     drop(store);
     let again = Store::open(&db.db_path, &db.files_dir).unwrap();
-    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5]);
+    assert_eq!(db.versions(), vec![1, 2, 3, 4, 5, 6]);
     assert_eq!(dump_all(&db.db_path), expected);
     assert_eq!(db.ocr_row_count(), 1);
     assert_eq!(

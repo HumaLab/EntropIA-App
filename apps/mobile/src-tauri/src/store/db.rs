@@ -115,6 +115,23 @@ CREATE TABLE IF NOT EXISTS ocr_text (
 );
 "#;
 
+// T4 S5: `transcripts`, one phone-local interview transcript per
+// interview item. Additive only: no existing table is touched. The
+// segments and models travel as canonical JSON blobs; the export
+// manifest (`transcript`) and the PC export (`transcripción.txt`) read
+// this table. `CREATE TABLE IF NOT EXISTS` resumes a half-applied
+// migration on its own, like v4/v5.
+const MIGRATION_V6: &str = r#"
+CREATE TABLE IF NOT EXISTS transcripts (
+    item_id TEXT PRIMARY KEY,
+    segments_json TEXT NOT NULL,
+    models_json TEXT NOT NULL,
+    diarized INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"#;
+
 const SEED_SETTINGS: &[(&str, &str)] = &[
     ("language", "es"),
     ("gps.enabled", "false"),
@@ -222,6 +239,18 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    // v6 (T4 S5): `transcripts`, one phone-local transcript per interview
+    // item. Same additive resume pattern as v4/v5; existing rows are
+    // untouched. The package-v1 (`transcript`) and PC (`transcripción.txt`)
+    // exports read this table.
+    if version < 6 {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(MIGRATION_V6)
+            .map_err(|e| e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (6)", [])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -251,11 +280,11 @@ mod tests {
     }
 
     #[test]
-    fn fresh_migrate_reaches_schema_v5_with_filter_provisional_edit_state_and_ocr() {
+    fn fresh_migrate_reaches_schema_v6_with_filter_provisional_edit_state_ocr_and_transcripts() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(files)")
             .unwrap()
@@ -285,6 +314,8 @@ mod tests {
         assert!(tables.contains(&"edit_state".to_string()), "tables: {tables:?}");
         // The v5 table exists on a fresh database too.
         assert!(tables.contains(&"ocr_text".to_string()), "tables: {tables:?}");
+        // The v6 table exists on a fresh database too.
+        assert!(tables.contains(&"transcripts".to_string()), "tables: {tables:?}");
     }
 
     #[test]
@@ -310,7 +341,7 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 5);
+        assert_eq!(stored_version(&conn).unwrap(), 6);
         let filter: String = conn
             .query_row("SELECT filter FROM files WHERE id = 'f1'", [], |row| {
                 row.get(0)
@@ -335,9 +366,11 @@ mod tests {
         assert!(tables.contains(&"edit_state".to_string()), "tables: {tables:?}");
         // The v5 table exists even when migrating from v1.
         assert!(tables.contains(&"ocr_text".to_string()), "tables: {tables:?}");
+        // The v6 table exists even when migrating from v1.
+        assert!(tables.contains(&"transcripts".to_string()), "tables: {tables:?}");
         // migrate() stays idempotent on the migrated database.
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 5);
+        assert_eq!(stored_version(&conn).unwrap(), 6);
     }
 
     #[test]
@@ -345,8 +378,8 @@ mod tests {
         // T41 S6: fresh databases land on v5 with the additive ocr_text table.
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 5);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(stored_version(&conn).unwrap(), 6);
+        assert_eq!(SCHEMA_VERSION, 6);
         let cols: Vec<String> = conn
             .prepare("PRAGMA table_info(ocr_text)")
             .unwrap()
@@ -395,7 +428,7 @@ mod tests {
         ).unwrap();
         conn.execute("INSERT INTO schema_version (version) VALUES (4)", []).unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 5);
+        assert_eq!(stored_version(&conn).unwrap(), 6);
         let title: String = conn
             .query_row("SELECT name FROM batches WHERE id = 'b1'", [], |row| row.get(0))
             .unwrap();
@@ -412,8 +445,77 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM ocr_text", [], |row| row.get(0))
             .unwrap();
         assert_eq!(ocr_count, 0);
+        let transcript_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcripts", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(transcript_count, 0);
         // migrate() stays idempotent on the migrated database.
         migrate(&mut conn).unwrap();
-        assert_eq!(stored_version(&conn).unwrap(), 5);
+        assert_eq!(stored_version(&conn).unwrap(), 6);
+    }
+
+    #[test]
+    fn v5_database_gains_transcripts_keeping_all_data() {
+        // A v5 database (with ocr rows) migrates to v6: every row survives
+        // and the new table starts empty.
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 0);
+        conn.execute_batch(MIGRATION_V1).unwrap();
+        conn.execute_batch(MIGRATION_V5).unwrap();
+        conn.execute("INSERT INTO batches (id, name, created_at) VALUES ('b1', 'caja', '2026-11-24T10:00:00-03:00')", []).unwrap();
+        conn.execute(
+            "INSERT INTO items (id, batch_id, type, revision, captured_at, created_at)
+             VALUES ('i1', 'b1', 'interview', 3, '2026-11-24T10:00:00-03:00', '2026-11-24T10:00:00-03:00')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO ocr_text (target_id, text, model_id, model_version, model_sha256, updated_at)
+             VALUES ('i1', 'hola', 'ocr', 'v1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-11-24T10:00:00-03:00')",
+            [],
+        ).unwrap();
+        conn.execute("INSERT INTO schema_version (version) VALUES (1), (2), (3), (4), (5)", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 6);
+        let revision: i64 = conn
+            .query_row("SELECT revision FROM items WHERE id = 'i1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(revision, 3);
+        let ocr: String = conn
+            .query_row("SELECT text FROM ocr_text WHERE target_id = 'i1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ocr, "hola");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcripts", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 6);
+    }
+
+    #[test]
+    fn fresh_migrate_creates_transcripts_table() {
+        // T4 S5: fresh databases land on v6 with the additive transcripts table.
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), 6);
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(transcripts)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            cols,
+            vec![
+                "item_id".to_string(),
+                "segments_json".to_string(),
+                "models_json".to_string(),
+                "diarized".to_string(),
+                "created_at".to_string(),
+                "updated_at".to_string(),
+            ],
+            "transcripts cols: {cols:?}"
+        );
     }
 }

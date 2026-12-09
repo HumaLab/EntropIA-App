@@ -234,6 +234,30 @@
         "--max-total-bytes=10"
       ]
     },
+    "invalid/transcript-beyond-duration.entropia.zip": {
+      "code": "transcript_out_of_bounds",
+      "item": "ent01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/transcript-document.entropia.zip": {
+      "code": "schema_violation",
+      "item": "doc01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/transcript-end-before-start.entropia.zip": {
+      "code": "transcript_out_of_bounds",
+      "item": "ent01",
+      "result": "rejected",
+      "scope": "item"
+    },
+    "invalid/transcript-photo.entropia.zip": {
+      "code": "schema_violation",
+      "item": "foto01",
+      "result": "rejected",
+      "scope": "item"
+    },
     "invalid/unexpected-entry.entropia.zip": {
       "code": "unexpected_entry",
       "result": "rejected",
@@ -268,6 +292,20 @@
       "ack": "b748d4d3",
       "digests": {
         "ent01": "ba206e745c9a7785df84b08f1ac72d8cfd7cfdc81bac4c19b97cad52f7083f4d"
+      },
+      "result": "valid"
+    },
+    "valid/interview-transcript-diarized.entropia.zip": {
+      "ack": "e7dea250",
+      "digests": {
+        "ent21": "bc831b2a9b8f73478d8bca60f235a3c77fb3f0e061324161dcb2bf3463300348"
+      },
+      "result": "valid"
+    },
+    "valid/interview-transcript-plain.entropia.zip": {
+      "ack": "0b360e65",
+      "digests": {
+        "ent20": "376f3def0174ccbad61e9befece35a6d68bd2039a94162be86bb947bf9368d08"
       },
       "result": "valid"
     },

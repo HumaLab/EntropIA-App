@@ -6,7 +6,8 @@ use tauri::{AppHandle, Manager, State};
 use crate::store::logic::{ConsentUpdate, Store};
 use crate::store::models::{
     Batch, BatchSummary, BulkCandidate, ConsentFormula, ConsentState, ExportListEntry, ExportRecord,
-    FileRow, ItemDetail, ItemSummary, Marker, OcrTarget, OcrText, PageDetail,
+    FileRow, ItemDetail, ItemSummary, Marker, OcrTarget, OcrText, PageDetail, Transcript,
+    TranscriptModel, TranscriptSegment,
 };
 
 fn store(app: &AppHandle<tauri::Wry>) -> Result<State<'_, Store>, String> {
@@ -210,6 +211,35 @@ pub fn store_list_ocr_targets(
     batch_id: String,
 ) -> Result<Vec<OcrTarget>, String> {
     store(&app).map_err(err)?.list_ocr_targets(&batch_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_set_transcript(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+    segments: Vec<TranscriptSegment>,
+    models: Vec<TranscriptModel>,
+    diarized: bool,
+) -> Result<Transcript, String> {
+    store(&app)
+        .map_err(err)?
+        .set_transcript(&item_id, segments, models, diarized)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_get_transcript(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+) -> Result<Option<Transcript>, String> {
+    store(&app).map_err(err)?.get_transcript(&item_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn store_clear_transcript(
+    app: AppHandle<tauri::Wry>,
+    item_id: String,
+) -> Result<(), String> {
+    store(&app).map_err(err)?.clear_transcript(&item_id)
 }
 
 #[tauri::command(rename_all = "snake_case")]
