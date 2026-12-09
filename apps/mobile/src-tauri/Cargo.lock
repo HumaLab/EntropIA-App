@@ -804,7 +804,7 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 
 [[package]]
 name = "entropia-app"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "chrono",
  "fs2",
