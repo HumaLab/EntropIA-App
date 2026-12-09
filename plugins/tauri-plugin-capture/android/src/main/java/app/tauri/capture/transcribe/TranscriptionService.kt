@@ -19,32 +19,37 @@ import java.util.Locale
 
 /**
  * T5 S6: foreground service so a long transcription survives
- * screen-off. `mediaProcessing` type on API 35+ and `dataSync` below
+ * screen-off. `mediaProcessing` on API 35+ and `dataSync` below
  * (the matching `FOREGROUND_SERVICE_*` permissions and this service
  * are declared in the plugin manifest).
  *
- * D3: one job at a time without races. The plugin reserves atomically
- * ([TranscriptionController.tryReserve]) before the intent; the
- * service tracks its own [jobStartId] synchronously on the main
- * thread, so a second start while busy returns without touching the
- * held wake lock and without `stopSelf` (which would kill the running
- * job). The controller consumes the reservation in `start`.
+ * Ownership lives in [ServiceOwnership] (pure, see
+ * `ServiceOwnershipTest` for the REG-001 interleavings):
  *
- * D4: the service always stops after the job ends. Every
- * `onStartCommand` records [latestStartId] (including `CANCEL`, which
- * never stops directly); the terminal release uses plain `stopSelf()`
- * once idle (never `stopSelf(oldId)`, which is a no-op after a later
- * `CANCEL`), and only while still owning the service.
- *
- * D1: Android 15+ caps `mediaProcessing` at 6 h/day and calls
- * `onTimeout(startId, fgsType)` (API 34 `dataSync` calls
- * `onTimeout(startId)`); both cancel the job (which then ends as
- * `time_limit`) and stop the service promptly, or the system crashes
- * the app (`ForegroundServiceDidNotStopInTimeException`).
+ * - D3: the plugin reserves atomically ([TranscriptionController.tryReserve])
+ *   before the intent; the service claims synchronously on the main
+ *   thread ([ServiceOwnership.claim]). Refusal is `busy || launching`,
+ *   where `launching` covers the window between the claim and
+ *   `controller.start` returning (during which `isBusy()` is still
+ *   false). A start arriving while `!busy && !launching` takes over
+ *   ownership; the old worker's release then skips. A refused start
+ *   never touches [notifyLang], always frees the reservation, and
+ *   stops (`stopSelf(startId)`) only while the service owns nothing.
+ * - D4: every `onStartCommand` records its id
+ *   ([ServiceOwnership.noteStart], including `CANCEL`); the terminal
+ *   release ([ServiceOwnership.release]) clears the owner and, only
+ *   while the controller is idle, stops by the latest id
+ *   (`stopSelf(latest)`, never plain `stopSelf()`), so a newer queued
+ *   start survives.
+ * - D1: Android 15+ caps `mediaProcessing` at 6 h/day and calls
+ *   `onTimeout(startId, fgsType)` (API 34 `dataSync` calls
+ *   `onTimeout(startId)`); the service cancels the job (which then
+ *   ends as `time_limit`) and always stops promptly, or the system
+ *   crashes the app (`ForegroundServiceDidNotStopInTimeException`).
  *
  * Ongoing notification in Spanish/English with progress and a Cancel
  * action; a partial wake lock is held for the whole job, never
- * overwritten while held, and released in `finally`/`onDestroy`.
+ * overwritten while held, and released in `releaseForeground`/`onDestroy`.
  */
 class TranscriptionService : Service() {
 
@@ -52,24 +57,29 @@ class TranscriptionService : Service() {
   @Volatile private var worker: Thread? = null
   @Volatile private var notifyLang: String? = null
 
-  /** Start id owning the current job (0 = none). Guarded by `this`. */
-  private var jobStartId: Int = 0
-
-  /** Latest start id seen (every action). Guarded by `this`. */
-  private var latestStartId: Int = 0
+  /** Pure ownership gate (REG-001). Guarded internally. */
+  private val ownership = ServiceOwnership()
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    synchronized(this) { latestStartId = startId }
+    ownership.noteStart(startId)
     when (intent?.action) {
       ACTION_CANCEL -> {
-        // D4: never stop here: this CANCEL becomes the latest start
-        // id, so a later stopSelf(oldId) would be a no-op. The
-        // terminal release stops once idle.
+        // D4: CANCEL becomes the latest start id so the terminal
+        // stop covers it; never stop here while owned (that would
+        // kill the running job). While idle (owning nothing) tear
+        // down, or a fresh instance started via startForegroundService
+        // without startForeground crashes the app.
         try {
           TranscriptionController.requestCancel()
         } catch (_: Throwable) {
+        }
+        if (!ownership.hasOwner()) {
+          try {
+            stopSelf(startId)
+          } catch (_: Throwable) {
+          }
         }
         return START_NOT_STICKY
       }
@@ -77,42 +87,53 @@ class TranscriptionService : Service() {
         val itemId = intent?.getStringExtra(EXTRA_ITEM_ID)
         val audioPath = intent?.getStringExtra(EXTRA_AUDIO_PATH)
         val diarize = intent?.getBooleanExtra(EXTRA_DIARIZE, false) == true
-        notifyLang = intent?.getStringExtra(EXTRA_LANG)?.takeIf { it == "es" || it == "en" }
+        // Defect 1: never touch notifyLang before the refusal checks.
+        val lang = intent?.getStringExtra(EXTRA_LANG)?.takeIf { it == "es" || it == "en" }
         if (itemId.isNullOrEmpty() || audioPath.isNullOrEmpty()) {
           // D5: invalid extras never belong to a reservation: stop
-          // only when nothing runs, never a running job.
+          // only when nothing runs, never a running job. A fresh idle
+          // instance still needs the teardown (else
+          // ForegroundServiceDidNotStartInTimeException).
           val busy = try {
             TranscriptionController.isBusy()
           } catch (_: Throwable) {
             false
           }
-          val owned = synchronized(this) { jobStartId != 0 }
-          if (busy || owned) return START_NOT_STICKY
+          if (busy || ownership.hasOwner()) return START_NOT_STICKY
           try {
             stopSelf(startId)
           } catch (_: Throwable) {
           }
           return START_NOT_STICKY
         }
-        // D3: synchronous ownership claim (main thread): a second
-        // start while busy returns without touching the wake lock
-        // and without stopSelf (which would kill the running job).
-        val second = synchronized(this) {
-          if (jobStartId != 0) true
-          else {
-            val busy = try {
-              TranscriptionController.isBusy()
+        // D3/REG-001: synchronous ownership claim (main thread).
+        val busy = try {
+          TranscriptionController.isBusy()
+        } catch (_: Throwable) {
+          false
+        }
+        val claimed = try {
+          ownership.claim(startId, busy)
+        } catch (_: Throwable) {
+          false
+        }
+        if (!claimed) {
+          // Refused: no lang change, free the plugin reservation so a
+          // later start can reserve; stop only while owning nothing
+          // (fresh instance teardown), never a running job.
+          try {
+            TranscriptionController.releaseReservation()
+          } catch (_: Throwable) {
+          }
+          if (!ownership.hasOwner()) {
+            try {
+              stopSelf(startId)
             } catch (_: Throwable) {
-              false
-            }
-            if (busy) true
-            else {
-              jobStartId = startId
-              false
             }
           }
+          return START_NOT_STICKY
         }
-        if (second) return START_NOT_STICKY
+        notifyLang = lang
         startJob(startId, itemId, audioPath, diarize)
         return START_STICKY
       }
@@ -121,7 +142,7 @@ class TranscriptionService : Service() {
 
   /**
    * D1: 6 h/day `mediaProcessing` cap (API 35+). Cancels the owned job
-   * (it ends as `time_limit`) and stops promptly.
+   * (it ends as `time_limit`) and always stops promptly.
    */
   override fun onTimeout(startId: Int, fgsType: Int) {
     handleTimeout(startId)
@@ -137,16 +158,19 @@ class TranscriptionService : Service() {
 
   private fun handleTimeout(timeoutStartId: Int) {
     try {
-      val owner = synchronized(this) {
-        jobStartId != 0 && (timeoutStartId == jobStartId || timeoutStartId == latestStartId)
-      }
-      if (!owner) return
       try {
         TranscriptionController.requestTimeout()
       } catch (_: Throwable) {
       }
+      // Advisory 4: after onTimeout the service must stop, even when
+      // ids mismatch or nothing is owned.
+      val stopId = try {
+        ownership.timeoutStopId(timeoutStartId)
+      } catch (_: Throwable) {
+        timeoutStartId
+      }
       try {
-        stopSelf()
+        stopSelf(stopId)
       } catch (_: Throwable) {
       }
     } catch (_: Throwable) {
@@ -192,25 +216,39 @@ class TranscriptionService : Service() {
       }
     } catch (e: Exception) {
       Logger.error("transcription startForeground failed: ${e.message}")
-      clearOwner(startId)
+      // Failed before any wake/foreground state: free the reservation,
+      // clear the claim via release, and stop by the latest id.
       try {
         TranscriptionController.releaseReservation()
       } catch (_: Throwable) {
       }
-      try {
-        stopSelf(startId)
+      val stopId = try {
+        ownership.release(startId, busy = false)
       } catch (_: Throwable) {
+        startId
+      }
+      if (stopId != null) {
+        try {
+          stopSelf(stopId)
+        } catch (_: Throwable) {
+        }
       }
       return
     } catch (_: Throwable) {
-      clearOwner(startId)
       try {
         TranscriptionController.releaseReservation()
       } catch (_: Throwable) {
       }
-      try {
-        stopSelf(startId)
+      val stopId = try {
+        ownership.release(startId, busy = false)
       } catch (_: Throwable) {
+        startId
+      }
+      if (stopId != null) {
+        try {
+          stopSelf(stopId)
+        } catch (_: Throwable) {
+        }
       }
       return
     }
@@ -243,7 +281,9 @@ class TranscriptionService : Service() {
       ModelStore(File(context.noBackupFilesDir, "models"))
     } catch (e: Exception) {
       Logger.error("transcription store failed: ${e.message}")
-      clearOwner(startId)
+      // Defect 2: release (which clears the owner) before anything
+      // else — never clearOwner-then-release, which early-returns and
+      // leaks the wake lock, foreground, and stop.
       try {
         TranscriptionController.releaseReservation()
       } catch (_: Throwable) {
@@ -251,7 +291,6 @@ class TranscriptionService : Service() {
       releaseForeground(startId)
       return
     } catch (_: Throwable) {
-      clearOwner(startId)
       try {
         TranscriptionController.releaseReservation()
       } catch (_: Throwable) {
@@ -278,10 +317,24 @@ class TranscriptionService : Service() {
           TranscriptionController.start(itemId, audioFile, diarize, cacheDir, store)
         } catch (_: OutOfMemoryError) {
           Logger.error("transcription start failed: out of memory")
+          try {
+            ownership.launched()
+          } catch (_: Throwable) {
+          }
           return@Thread
         } catch (_: Throwable) {
           Logger.error("transcription start failed")
+          try {
+            ownership.launched()
+          } catch (_: Throwable) {
+          }
           return@Thread
+        }
+        // Launch window over: controller state (busy or refused) is
+        // now authoritative; later starts are gated on isBusy().
+        try {
+          ownership.launched()
+        } catch (_: Throwable) {
         }
         if (refused != null) {
           Logger.error("transcription refused: $refused")
@@ -342,21 +395,27 @@ class TranscriptionService : Service() {
     }, "transcription-service").apply { isDaemon = true; start() }
   }
 
-  private fun clearOwner(myStartId: Int) {
-    synchronized(this) {
-      if (jobStartId == myStartId) jobStartId = 0
-    }
-  }
-
   /**
-   * D4: terminal stop. Only the owning job releases the lock and
-   * stops, and only once idle (`shouldStopAfterJob`); the stop uses
-   * plain `stopSelf()` so a `CANCEL` that became the latest start id
-   * cannot strand an idle service.
+   * D4/REG-001 terminal stop. Only the owning job releases the lock
+   * and foreground, and only once idle; the stop uses the latest start
+   * id (`stopSelf(latest)`) so a `CANCEL` — or any newer queued start —
+   * that became latest cannot strand an idle service, and a newer
+   * queued start is never killed (a stale id is a no-op). Takeover
+   * wins: when a new start claimed ownership first, this returns
+   * without touching anything. Never plain `stopSelf()`.
    */
   private fun releaseForeground(myStartId: Int) {
-    val mine = synchronized(this) { jobStartId == myStartId && myStartId != 0 }
-    if (!mine) return
+    val busy = try {
+      TranscriptionController.isBusy()
+    } catch (_: Throwable) {
+      false
+    }
+    val stopId: Int? = try {
+      ownership.release(myStartId, busy)
+    } catch (_: Throwable) {
+      null
+    }
+    if (stopId == null) return
     try {
       wakeLock?.let { lock ->
         try {
@@ -372,25 +431,9 @@ class TranscriptionService : Service() {
       stopForeground(STOP_FOREGROUND_REMOVE)
     } catch (_: Throwable) {
     }
-    val busy = try {
-      TranscriptionController.isBusy()
+    try {
+      stopSelf(stopId)
     } catch (_: Throwable) {
-      false
-    }
-    // Re-check ownership under the lock with the fresh busy read, so
-    // a start racing the terminal release cannot be killed: either it
-    // claimed first (not mine -> skip) or it waits and restarts clean.
-    val (stillMine, stillIdle) = synchronized(this) {
-      Pair(jobStartId == myStartId && myStartId != 0, busy)
-    }
-    if (shouldStopAfterJob(controllerBusy = stillIdle, stillOwner = stillMine)) {
-      try {
-        stopSelf()
-      } catch (_: Throwable) {
-      }
-    }
-    synchronized(this) {
-      if (jobStartId == myStartId) jobStartId = 0
     }
   }
 
