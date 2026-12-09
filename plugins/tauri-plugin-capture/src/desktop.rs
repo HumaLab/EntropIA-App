@@ -6,7 +6,7 @@ use crate::{
     EditFilter, EditQuad, EditedPhoto, InstallFilesOutcome, LocationPermission, ModelEntry, ModelsUsage,
     RecognizeTextResult,
     RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult, StopResult,
-    SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    SuggestCornersResult, TestSaveReport, ThumbnailInfo, TranscriptionStart, TranscriptionStatus,
 };
 
 /// Initializes the desktop stub: every command reports unsupported.
@@ -213,6 +213,26 @@ impl<R: Runtime> Capture<R> {
 
     /// T33 S7 desktop stub: the TS side falls back to `window.open`.
     pub async fn open_url(&self, _url: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    /// T5 S6 desktop stub: transcription needs the Android service.
+    pub async fn transcribe_interview(
+        &self,
+        _item_id: &str,
+        _audio_path: &str,
+        _diarize: bool,
+    ) -> Result<TranscriptionStart> {
+        Self::unsupported().await
+    }
+
+    /// T5 S6 desktop stub: transcription needs the Android service.
+    pub async fn transcription_status(&self, _item_id: Option<&str>) -> Result<TranscriptionStatus> {
+        Self::unsupported().await
+    }
+
+    /// T5 S6 desktop stub: transcription needs the Android service.
+    pub async fn cancel_transcription(&self) -> Result<()> {
         Self::unsupported().await
     }
 }

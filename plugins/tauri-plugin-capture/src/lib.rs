@@ -27,7 +27,8 @@ pub use models::{
     LocationPermission, ModelEntry, ModelFileEntry, ModelStatus, ModelTier, ModelsUsage, RecognizeTextLine,
     RecognizeTextResult, RecoveryEntry, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingState, RecordingStatus, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
-    ThumbnailInfo,
+    ThumbnailInfo, TranscriptionModel, TranscriptionResult, TranscriptionSegment, TranscriptionStart,
+    TranscriptionStatus,
 };
 
 pub use models::{InstallFilesOutcome, InstallFilesStatus};
@@ -177,6 +178,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::list_recordings,
             commands::recovery_report,
             commands::resume_interrupted,
+            commands::transcribe_interview,
+            commands::transcription_status,
+            commands::cancel_transcription,
             commands::share_export,
             commands::save_export,
             commands::open_url,

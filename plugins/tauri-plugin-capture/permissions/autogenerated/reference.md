@@ -14,6 +14,9 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-list-recordings`
 - `allow-recovery-report`
 - `allow-resume-interrupted`
+- `allow-transcribe-interview`
+- `allow-transcription-status`
+- `allow-cancel-transcription`
 - `allow-capture-document-session`
 - `allow-capture-photo`
 - `allow-capture-photos`
@@ -120,6 +123,32 @@ Enables the cancel_model_download command without any pre-configured scope.
 <td>
 
 Denies the cancel_model_download command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-cancel-transcription`
+
+</td>
+<td>
+
+Enables the cancel_transcription command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-cancel-transcription`
+
+</td>
+<td>
+
+Denies the cancel_transcription command without any pre-configured scope.
 
 </td>
 </tr>
@@ -874,6 +903,58 @@ Enables the thumbnail_photo command without any pre-configured scope.
 <td>
 
 Denies the thumbnail_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-transcribe-interview`
+
+</td>
+<td>
+
+Enables the transcribe_interview command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-transcribe-interview`
+
+</td>
+<td>
+
+Denies the transcribe_interview command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:allow-transcription-status`
+
+</td>
+<td>
+
+Enables the transcription_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`capture:deny-transcription-status`
+
+</td>
+<td>
+
+Denies the transcription_status command without any pre-configured scope.
 
 </td>
 </tr>

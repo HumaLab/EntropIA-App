@@ -7,7 +7,7 @@ use crate::{
     LocationPermission,
     ModelEntry, ModelsUsage, RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingList,
     RecordingStatus, Result, StartResult, StopResult, SuggestCornersResult, TestSaveReport,
-    ThumbnailInfo,
+    ThumbnailInfo, TranscriptionStart, TranscriptionStatus,
 };
 
 #[cfg(target_os = "android")]
@@ -375,6 +375,34 @@ impl<R: Runtime> Capture<R> {
         let _: serde_json::Value = self
             .invoke("openUrl", serde_json::json!({ "url": url }))
             .await?;
+        Ok(())
+    }
+
+    /// T5 S6: starts one on-device interview transcription (rejects
+    /// while busy; rejects `models_missing:<ids>` when installs are
+    /// missing). `diarize` separates speakers.
+    pub async fn transcribe_interview(
+        &self,
+        item_id: &str,
+        audio_path: &str,
+        diarize: bool,
+    ) -> Result<TranscriptionStart> {
+        self.invoke(
+            "transcribeInterview",
+            serde_json::json!({ "itemId": item_id, "audioPath": audio_path, "diarize": diarize }),
+        )
+        .await
+    }
+
+    /// T5 S6: transcription state/progress/phase/result-or-error.
+    pub async fn transcription_status(&self, item_id: Option<&str>) -> Result<TranscriptionStatus> {
+        self.invoke("transcriptionStatus", serde_json::json!({ "itemId": item_id }))
+            .await
+    }
+
+    /// T5 S6: cancels the running transcription (best-effort).
+    pub async fn cancel_transcription(&self) -> Result<()> {
+        let _: serde_json::Value = self.invoke("cancelTranscription", serde_json::json!({})).await?;
         Ok(())
     }
 }

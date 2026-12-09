@@ -646,6 +646,72 @@ pub struct SuggestCornersResult {
     pub confidence: f64,
 }
 
+/// T5 S5: one transcript segment (absolute ms, trimmed text, optional
+/// speaker label; present on every segment iff `diarized`). Mirrors
+/// the store `TranscriptSegment` (camelCase) so `persistTranscript`
+/// can forward it unchanged to `store_set_transcript`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionSegment {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+    #[serde(default)]
+    pub speaker: Option<String>,
+}
+
+/// T5 S5: one model that produced (part of) a transcript (multi-file
+/// models join file shas with "+" in catalog file order, like
+/// `recognized_text`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionModel {
+    pub model_id: String,
+    pub model_version: String,
+    pub model_sha256: String,
+}
+
+/// T5 S5: the finished transcription delivered to JS (persisted via
+/// the existing `store_set_transcript` command).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionResult {
+    pub segments: Vec<TranscriptionSegment>,
+    pub models: Vec<TranscriptionModel>,
+    pub diarized: bool,
+}
+
+/// T5 S6: `transcribe_interview` receipt (the job itself polls via
+/// `transcription_status`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionStart {
+    pub started: bool,
+    pub state: String,
+}
+
+/// T5 S6: `transcription_status` snapshot: state/progress/phase plus
+/// the result or the stable error code (`models_missing`,
+/// `audio_unreadable`, `cancelled`, `out_of_memory`, `internal`,
+/// `busy` — mapped to i18n keys in `transcription.ts`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionStatus {
+    pub state: String,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub progress: i64,
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub result: Option<TranscriptionResult>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub missing_model_ids: Option<Vec<String>>,
+}
+
 /// Result of starting a recording: the file being written.
 /// T4 S2: photo captures reuse this shape with an optional `location`
 /// report (`"written" | "none"`); recordings leave it empty.
@@ -1726,6 +1792,40 @@ mod tests {
         assert_eq!(on["mlFlattenAuto"], true);
         let missing = auto_correct_payload("/p.jpg", None, None, None, None, None, None);
         assert!(missing["mlFlattenAuto"].is_null());
+    }
+
+    #[test]
+    fn transcription_status_keeps_the_contract_keys() {
+        // T5 S6: the Kotlin `transcriptionStatus` snapshot resolves
+        // exactly {state, itemId?, progress, phase?, result?, error?,
+        // missingModelIds?}; the typed bridge must keep every key.
+        let status: TranscriptionStatus = serde_json::from_str(
+            r#"{"state":"done","itemId":"it-1","progress":100,"phase":"diarizing","result":{"segments":[{"startMs":500,"endMs":2000,"text":"hola","speaker":"1"}],"models":[{"modelId":"asr-moonshine-tiny-es","modelVersion":"8779ea4","modelSha256":"aa+bb"}],"diarized":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(status.state, "done");
+        assert_eq!(status.item_id.as_deref(), Some("it-1"));
+        let result = status.result.as_ref().unwrap();
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].start_ms, 500);
+        assert_eq!(result.segments[0].speaker.as_deref(), Some("1"));
+        assert_eq!(result.models[0].model_sha256, "aa+bb");
+        assert!(result.diarized);
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["result"]["segments"][0]["startMs"], 500);
+        assert_eq!(value["result"]["models"][0]["modelSha256"], "aa+bb");
+        // Error payloads carry the stable code; missing ids travel
+        // only on models_missing.
+        let err: TranscriptionStatus = serde_json::from_str(
+            r#"{"state":"error","progress":12,"phase":"decoding","error":"models_missing:vad-silero-v5","missingModelIds":["vad-silero-v5"]}"#,
+        )
+        .unwrap();
+        assert_eq!(err.error.as_deref(), Some("models_missing:vad-silero-v5"));
+        assert!(err.result.is_none());
+        let idle: TranscriptionStatus =
+            serde_json::from_str(r#"{"state":"idle","progress":0}"#).unwrap();
+        assert!(idle.item_id.is_none());
+        assert!(idle.phase.is_none());
     }
 
     #[test]

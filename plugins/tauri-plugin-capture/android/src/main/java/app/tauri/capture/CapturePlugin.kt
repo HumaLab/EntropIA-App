@@ -26,6 +26,11 @@ import app.tauri.capture.ml.OnnxEngine
 import app.tauri.capture.ml.PageDewarpA7
 import app.tauri.capture.ml.UvDocDewarper
 import app.tauri.capture.ml.UvDocGate
+import app.tauri.capture.transcribe.TranscriptionController
+import app.tauri.capture.transcribe.TranscriptionErrors
+import app.tauri.capture.transcribe.TranscriptionResult
+import app.tauri.capture.transcribe.TranscriptionService
+import app.tauri.capture.transcribe.transcriptionModelIds
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import kotlin.math.roundToInt
@@ -3243,6 +3248,158 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------------
+  // T5 S4/S5/S6: on-demand interview transcription (Moonshine + Silero
+  // VAD + optional pyannote/WeSpeaker diarization, all on-device).
+  // `transcribe_interview` pre-checks models/audio and fires the
+  // foreground service (never blocks the plugin thread); progress and
+  // the result-or-error poll via `transcription_status`, cancellation
+  // via `cancel_transcription`. Rejections and the `error` status use
+  // the stable [TranscriptionErrors] codes (`models_missing` carries
+  // the missing ids after a colon), which `transcription.ts` maps to
+  // i18n keys. No event stream: polling `status` is the contract.
+  // ------------------------------------------------------------------
+
+  @Command
+  fun transcribeInterview(invoke: Invoke) {
+    val itemId = try {
+      invoke.getArgs().getString("itemId", null)
+    } catch (_: Exception) {
+      null
+    }
+    val audioPath = try {
+      invoke.getArgs().getString("audioPath", null)
+    } catch (_: Exception) {
+      null
+    }
+    val diarize = try {
+      invoke.getArgs().optBoolean("diarize", false)
+    } catch (_: Exception) {
+      false
+    }
+    if (itemId.isNullOrEmpty() || audioPath.isNullOrEmpty()) {
+      invoke.reject(TranscriptionErrors.INTERNAL)
+      return
+    }
+    if (TranscriptionController.isBusy()) {
+      invoke.reject(TranscriptionErrors.BUSY)
+      return
+    }
+    val want = transcriptionModelIds(diarize)
+    val missing = want.filter { id ->
+      try {
+        modelStore.activeSpec(id) == null
+      } catch (_: Exception) {
+        true
+      }
+    }
+    if (missing.isNotEmpty()) {
+      invoke.reject(TranscriptionErrors.MODELS_MISSING + ":" + missing.joinToString(","))
+      return
+    }
+    val file = try {
+      File(audioPath)
+    } catch (_: Exception) {
+      null
+    }
+    if (file == null || !file.isFile || !file.canRead()) {
+      invoke.reject(TranscriptionErrors.AUDIO_UNREADABLE)
+      return
+    }
+    val intent = Intent(activity, TranscriptionService::class.java)
+      .setAction(TranscriptionService.ACTION_START)
+      .putExtra(TranscriptionService.EXTRA_ITEM_ID, itemId)
+      .putExtra(TranscriptionService.EXTRA_AUDIO_PATH, file.absolutePath)
+      .putExtra(TranscriptionService.EXTRA_DIARIZE, diarize)
+      .putExtra(TranscriptionService.EXTRA_LANG, readAppLang(invoke))
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        activity.startForegroundService(intent)
+      } else {
+        activity.startService(intent)
+      }
+    } catch (e: Exception) {
+      Logger.error("transcribeInterview failed: ${e.message}")
+      invoke.reject(TranscriptionErrors.INTERNAL)
+      return
+    }
+    val ret = JSObject()
+    ret.put("started", true)
+    ret.put("state", TranscriptionController.STATE_RUNNING)
+    invoke.resolve(ret)
+  }
+
+  @Command
+  fun transcriptionStatus(invoke: Invoke) {
+    try {
+      val filter = try {
+        invoke.getArgs().getString("itemId", null)?.takeIf { it.isNotBlank() }
+      } catch (_: Exception) {
+        null
+      }
+      val snap = TranscriptionController.snapshot()
+      val ret = JSObject()
+      // A status filtered by another item never leaks this job: the
+      // service runs one job at a time, so anything else reads idle.
+      if (filter != null && snap.itemId != null && snap.itemId != filter) {
+        ret.put("state", TranscriptionController.STATE_IDLE)
+        ret.put("progress", 0)
+        invoke.resolve(ret)
+        return
+      }
+      ret.put("state", snap.state)
+      if (snap.itemId != null) ret.put("itemId", snap.itemId)
+      ret.put("progress", snap.progress)
+      if (snap.phase != null) ret.put("phase", snap.phase)
+      val result = snap.result
+      if (result != null) ret.put("result", transcriptionResultJson(result))
+      if (snap.errorCode != null) ret.put("error", snap.errorCode)
+      if (snap.missingModelIds.isNotEmpty()) {
+        val missing = JSArray()
+        for (id in snap.missingModelIds) missing.put(id)
+        ret.put("missingModelIds", missing)
+      }
+      invoke.resolve(ret)
+    } catch (e: Exception) {
+      Logger.error("transcriptionStatus failed: ${e.message}")
+      invoke.reject(TranscriptionErrors.INTERNAL)
+    }
+  }
+
+  @Command
+  fun cancelTranscription(invoke: Invoke) {
+    try {
+      TranscriptionController.requestCancel()
+    } catch (_: Exception) {
+    }
+    invoke.resolve()
+  }
+
+  private fun transcriptionResultJson(result: TranscriptionResult): JSObject {
+    val ret = JSObject()
+    val segments = JSArray()
+    for (seg in result.segments) {
+      val entry = JSObject()
+      entry.put("startMs", seg.startMs)
+      entry.put("endMs", seg.endMs)
+      entry.put("text", seg.text)
+      if (seg.speaker != null) entry.put("speaker", seg.speaker)
+      segments.put(entry)
+    }
+    ret.put("segments", segments)
+    val models = JSArray()
+    for (m in result.models) {
+      val entry = JSObject()
+      entry.put("modelId", m.id)
+      entry.put("modelVersion", m.version)
+      entry.put("modelSha256", m.sha256)
+      models.put(entry)
+    }
+    ret.put("models", models)
+    ret.put("diarized", result.diarized)
+    return ret
   }
 
   /**

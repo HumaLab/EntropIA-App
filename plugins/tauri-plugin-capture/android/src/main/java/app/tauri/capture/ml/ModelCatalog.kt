@@ -397,17 +397,16 @@ object ModelCatalog {
       )
     ),
     ModelSpec(
-      // T1 S3/S4/S8: pyannote segmentation 3.0 (MIT upstream) as the
-      // k2-fsa release tarball it ships in (no direct model.onnx URL
-      // exists; see `scripts/ml-bench/diar/fetch_models.py`), pinned
-      // to the fixed `speaker-segmentation-models` release asset
-      // (verified 2026-12-09 with curl: byte-identical to
-      // /tmp/entropia-ml/asr/models, 6 958 444 B, sha256 below).
-      // The diarization engine (T3) extracts `model.onnx` from it at
-      // runtime (5992913 B, sha256
-      // 220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079).
-      // No smoke contract: a tarball is not an ONNX net (`ModelStore`
-      // skips non-onnx files the same way) — size AND sha256 gate it.
+      // T5 S3: pyannote segmentation 3.0 (MIT upstream) as a directly
+      // downloadable `model.onnx`, pinned to the fixed Hugging Face
+      // commit below (verified 2026-12-09 with curl to /tmp:
+      // 5 992 913 B, sha256 below, byte-identical to the tarball's
+      // inner `model.onnx` the T3 bench extracts from the k2-fsa
+      // release). The previous tarball entry is gone: the app cannot
+      // extract bz2, so it never installed. The diarization engine
+      // (T3) reads this file directly. No smoke contract: the 10 s
+      // segmentation window inference is skipped at install time —
+      // size AND sha256 still gate every install.
       id = "diar-pyannote-seg-3",
       version = "3.0",
       task = "speaker-segmentation",
@@ -416,14 +415,14 @@ object ModelCatalog {
       format = "onnx",
       license = "MIT",
       licenseUrl = "https://github.com/pyannote/pyannote-audio/blob/develop/LICENSE",
-      sourceUrl = "https://github.com/k2-fsa/sherpa-onnx",
+      sourceUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0",
       files = listOf(
         ModelFile(
-          name = "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-          url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
-            "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-          bytes = 6958444L,
-          sha256 = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065862db5b02e76e4996488"
+          name = "model.onnx",
+          url = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0" +
+            "/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+          bytes = 5992913L,
+          sha256 = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
         )
       )
     ),

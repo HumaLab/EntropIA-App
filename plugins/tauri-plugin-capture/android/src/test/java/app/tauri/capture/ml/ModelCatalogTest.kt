@@ -437,11 +437,16 @@ class ModelCatalogTest {
   }
 
   @Test
-  fun `t1 ships diar-pyannote-seg-3 as the pinned k2-fsa release tarball`() {
-    // T1 S3/S4/S8: no direct model.onnx URL exists, so the catalog pins
-    // the release tarball the bench extracts it from (verified
-    // 2026-12-09 with curl: byte-identical to /tmp/entropia-ml/asr).
-    // No smoke contract: a tarball is not a net.
+  fun `t5 ships diar-pyannote-seg-3 as a directly downloadable model onnx`() {
+    // T5 S3: the k2-fsa release tarball is not installable on the
+    // phone (the app cannot extract bz2), so the catalog pins the
+    // extracted `model.onnx` itself, served directly from Hugging
+    // Face `csukuangfj/sherpa-onnx-pyannote-segmentation-3-0` at the
+    // fixed commit below (verified 2026-12-09 with curl to /tmp:
+    // 5 992 913 B, sha256 below, byte-identical to the tarball's
+    // inner `model.onnx` the T3 bench extracts). No smoke contract:
+    // the 10 s segmentation window inference is skipped at install
+    // time — size AND sha256 still gate every install.
     val spec = ModelCatalog.byId("diar-pyannote-seg-3")
     assertNotNull(spec)
     spec!!
@@ -451,19 +456,19 @@ class ModelCatalogTest {
     assertEquals("MIT", spec.license)
     assertEquals(1, spec.files.size)
     val file = spec.files.single()
-    assertEquals("sherpa-onnx-pyannote-segmentation-3-0.tar.bz2", file.name)
+    assertEquals("model.onnx", file.name)
     assertEquals(
-      "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
-        "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+      "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0" +
+        "/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
       file.url
     )
-    assertEquals(6958444L, file.bytes)
+    assertEquals(5992913L, file.bytes)
     assertEquals(
-      "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065862db5b02e76e4996488",
+      "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
       file.sha256
     )
-    assertEquals(6958444L, spec.totalBytes)
-    assertNull("tarballs never smoke", spec.smoke)
+    assertEquals(5992913L, spec.totalBytes)
+    assertNull("segmentation window inference is skipped at install", spec.smoke)
   }
 
   @Test

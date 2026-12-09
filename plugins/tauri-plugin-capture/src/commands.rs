@@ -5,7 +5,7 @@ use crate::{
     EditCrop,
     EditFilter, EditQuad, EditedPhoto, InputDevice, InstallFilesOutcome, LocationPermission, ModelEntry, ModelsUsage,
     RecognizeTextResult, RecoveryReport, RecordingInfo, RecordingLevel, RecordingStatus, Result, StartResult,
-    StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo,
+    StopResult, SuggestCornersResult, TestSaveReport, ThumbnailInfo, TranscriptionStart, TranscriptionStatus,
 };
 
 /// T6 S5b L1: `lang` (`"es"`/`"en"`) drives the notification language;
@@ -231,6 +231,38 @@ pub(crate) async fn recording_status<R: Runtime>(app: AppHandle<R>) -> Result<Re
 #[command]
 pub(crate) async fn recording_level<R: Runtime>(app: AppHandle<R>) -> Result<RecordingLevel> {
     app.capture().recording_level().await
+}
+
+/// T5 S6: starts one on-device interview transcription (rejects while
+/// busy; rejects `models_missing:<ids>` when installs are missing).
+/// `diarize` (missing = false) separates speakers.
+#[command]
+pub(crate) async fn transcribe_interview<R: Runtime>(
+    app: AppHandle<R>,
+    item_id: String,
+    audio_path: String,
+    diarize: Option<bool>,
+) -> Result<TranscriptionStart> {
+    app.capture()
+        .transcribe_interview(&item_id, &audio_path, diarize.unwrap_or(false))
+        .await
+}
+
+/// T5 S6: transcription state/progress/phase/result-or-error (`item_id`
+/// filters: another item reads idle; missing reads the running job).
+#[command]
+pub(crate) async fn transcription_status<R: Runtime>(
+    app: AppHandle<R>,
+    item_id: Option<String>,
+) -> Result<TranscriptionStatus> {
+    app.capture().transcription_status(item_id.as_deref()).await
+}
+
+/// T5 S6: cancels the running transcription (best-effort, never throws
+/// for an idle job).
+#[command]
+pub(crate) async fn cancel_transcription<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    app.capture().cancel_transcription().await
 }
 
 /// Automatic corner suggestion (T10 S6c): pure-Kotlin detector over a
