@@ -6,7 +6,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { repairInterviewAudio, resolveFilePath, unconfirmReceipt } from "./store";
+import {
+  clearTranscript,
+  getTranscript,
+  repairInterviewAudio,
+  resolveFilePath,
+  setTranscript,
+  unconfirmReceipt,
+} from "./store";
 
 beforeEach(() => {
   invokeMock.mockReset();
@@ -61,5 +68,61 @@ describe("unconfirmReceipt (T28 S7)", () => {
   it("propagates the backend rejection for unknown exports", async () => {
     invokeMock.mockRejectedValueOnce(new Error("export not found"));
     await expect(unconfirmReceipt("missing")).rejects.toThrow("export not found");
+  });
+});
+
+describe("transcript wrappers (T6 S6)", () => {
+  const segments = [
+    { startMs: 500, endMs: 2000, text: "hola", speaker: "1" },
+    { startMs: 2000, endMs: 3500, text: "mundo", speaker: null },
+  ];
+  const models = [
+    {
+      modelId: "asr-moonshine-tiny-es",
+      modelVersion: "8779ea4",
+      modelSha256: "aa+bb",
+    },
+  ];
+
+  it("setTranscript sends snake_case args with camelCase rows", async () => {
+    invokeMock.mockResolvedValueOnce({
+      itemId: "it-1",
+      segments,
+      models,
+      diarized: true,
+      createdAt: "t",
+      updatedAt: "t",
+    });
+    const out = await setTranscript("it-1", segments, models, true);
+    expect(invokeMock).toHaveBeenCalledWith("store_set_transcript", {
+      item_id: "it-1",
+      segments,
+      models,
+      diarized: true,
+    });
+    expect(out.itemId).toBe("it-1");
+  });
+
+  it("getTranscript reads the saved row (null when never transcribed)", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+    await expect(getTranscript("it-1")).resolves.toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith("store_get_transcript", {
+      item_id: "it-1",
+    });
+  });
+
+  it("clearTranscript drops the saved row", async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await clearTranscript("it-1");
+    expect(invokeMock).toHaveBeenCalledWith("store_clear_transcript", {
+      item_id: "it-1",
+    });
+  });
+
+  it("propagates the backend validation rejection", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("interview has no audio"));
+    await expect(setTranscript("it-1", [], [], false)).rejects.toThrow(
+      "interview has no audio",
+    );
   });
 });

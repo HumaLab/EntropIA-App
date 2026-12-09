@@ -18,6 +18,7 @@
   import FichaForm from "./FichaForm.svelte";
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
+  import TranscriptPanel from "./TranscriptPanel.svelte";
   import Icon from "./ui/Icon.svelte";
   import { currentStrings, getLang, lang, stringsFor } from "./i18n";
   import { friendlyBackendError } from "./errors";
@@ -177,6 +178,10 @@
   let currentPosMs = $state(0);
   let playing = $state(false);
   let markedBy = $state("");
+  // Granted-branch player: the transcript viewer seeks here and
+  // highlights the segment under this position.
+  let playerEl = $state<HTMLAudioElement | null>(null);
+  let playerPosMs = $state(0);
 
   // L5: an interview left before anything was recorded leaves no record.
   let recordedRef = $state(false);
@@ -701,6 +706,24 @@
     playing = false;
   }
 
+  /** Transcript tap: take the granted-branch player to that moment. */
+  function onPlayerTimeUpdate(): void {
+    const el = playerEl;
+    if (!el) return;
+    playerPosMs = Math.max(0, Math.floor(el.currentTime * 1000));
+  }
+
+  function seekPlayer(ms: number): void {
+    const el = playerEl;
+    if (!el) return;
+    try {
+      el.currentTime = Math.max(0, ms / 1000);
+      playerPosMs = Math.max(0, Math.floor(ms));
+    } catch (failure) {
+      if (!isCancelled(failure)) error = failureMessage(failure);
+    }
+  }
+
   async function markHere(): Promise<void> {
     if (busy || !markGate.enabled) return;
     busy = true;
@@ -763,6 +786,7 @@
     listenedMs = 0;
     currentPosMs = 0;
     playing = false;
+    playerPosMs = 0;
     markedBy = "";
     markerText = "";
     recordedRef = false;
@@ -808,6 +832,7 @@
             playing = false;
             listenedMs = 0;
             currentPosMs = 0;
+            playerPosMs = 0;
           }
         },
       );
@@ -1282,7 +1307,14 @@
           {/if}
           {#if shouldShowInterviewPlayer(consent?.status, hasAudio)}
             {#if audioSrc}
-              <audio src={audioSrc} controls preload="metadata" aria-label={s.listenRecording}></audio>
+              <audio
+                bind:this={playerEl}
+                src={audioSrc}
+                controls
+                preload="metadata"
+                aria-label={s.listenRecording}
+                ontimeupdate={onPlayerTimeUpdate}
+              ></audio>
             {:else if audioPending}
               <p class="hint" role="status">{s.loading}</p>
             {:else}
@@ -1293,6 +1325,16 @@
           {/if}
         {/if}
       </section>
+      {#if recorder.state !== "recording" && recorder.state !== "paused" && !starting && audioFile}
+        {#key item.id}
+          <TranscriptPanel
+            itemId={item.id}
+            audioRelPath={audioFile.relPath}
+            positionMs={playerPosMs}
+            onSeek={seekPlayer}
+          />
+        {/key}
+      {/if}
       <section class="iv-card" aria-label={s.markersTitle}>
         <h3 class="eyebrow">{s.markersTitle}</h3>
         {#if item.markers.length === 0}

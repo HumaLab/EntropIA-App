@@ -518,3 +518,60 @@ export function listOcrTargets(batchId: string): Promise<OcrTarget[]> {
     batch_id: batchId,
   });
 }
+
+/**
+ * T6 S6 phone-local interview transcript (one row per interview item).
+ * Saved by the transcription job (`persistTranscript`), read back by
+ * the interview screen viewer; storing or clearing never bumps the
+ * item revision and never enters the item digest (like `ocr_text`).
+ */
+export interface TranscriptSegment {
+  startMs: number;
+  endMs: number;
+  text: string;
+  speaker: string | null;
+}
+
+export interface TranscriptModel {
+  modelId: string;
+  modelVersion: string;
+  modelSha256: string;
+}
+
+export interface StoredTranscript {
+  itemId: string;
+  segments: TranscriptSegment[];
+  models: TranscriptModel[];
+  diarized: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Saves the transcript of one interview (overwrites any previous). */
+export function setTranscript(
+  itemId: string,
+  segments: TranscriptSegment[],
+  models: TranscriptModel[],
+  diarized: boolean,
+): Promise<StoredTranscript> {
+  return invoke<StoredTranscript>("store_set_transcript", {
+    item_id: itemId,
+    segments,
+    models,
+    diarized,
+  });
+}
+
+/** Reads the saved transcript of one interview (null when never transcribed). */
+export function getTranscript(itemId: string): Promise<StoredTranscript | null> {
+  return invoke<StoredTranscript | null>("store_get_transcript", {
+    item_id: itemId,
+  });
+}
+
+/** Drops the saved transcript of one interview (best-effort, never throws). */
+export function clearTranscript(itemId: string): Promise<void> {
+  return invoke<void>("store_clear_transcript", {
+    item_id: itemId,
+  });
+}

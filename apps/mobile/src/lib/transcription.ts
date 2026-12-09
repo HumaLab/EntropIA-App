@@ -13,6 +13,10 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
+import type { StoredTranscript } from "./store";
+
+export type { StoredTranscript };
+
 /** Native pipeline phase (Kotlin `TranscriptionPhases`). */
 export type TranscriptionPhase = "decoding" | "transcribing" | "diarizing";
 
@@ -60,16 +64,6 @@ export interface TranscriptionStatus {
   result?: TranscriptionResult | null;
   error?: string | null;
   missingModelIds?: string[] | null;
-}
-
-/** Stored transcript row behind `store_get_transcript`. */
-export interface StoredTranscript {
-  itemId: string;
-  segments: TranscriptionSegment[];
-  models: TranscriptionModel[];
-  diarized: boolean;
-  createdAt: string;
-  updatedAt: string;
 }
 
 /**
