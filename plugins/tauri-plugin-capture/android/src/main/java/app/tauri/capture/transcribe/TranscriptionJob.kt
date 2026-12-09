@@ -103,10 +103,18 @@ interface TranscriptionDecoder {
   )
 }
 
-/** Streaming VAD over 16 kHz chunks (real: SileroVad + postProcess). */
+/** Streaming VAD over 16 kHz chunks (real: SileroVad + postProcess).
+ *
+ * R3-002: `accept` returns the raw spans completed during that chunk
+ * and `finish` returns only the undelivered tail (raw, not
+ * post-processed). The job accumulates both and post-processes the
+ * unified history once (see [postProcessVad]) — deriving everything
+ * from `finish` alone silently drops all speech before the final
+ * flush (flush is tail-only: empty when the file ends in silence).
+ */
 interface VadSession {
   fun accept(chunk: FloatArray): List<RawSpeech>
-  fun finish(): List<TimedSpeech>
+  fun finish(): List<RawSpeech>
 }
 
 /** One Moonshine run over a <= 30 s 16 kHz slice (real: MoonshineAsr). */
@@ -137,6 +145,43 @@ const val MAX_SEGMENT_S = 30.0
 
 /** 16 kHz mono float PCM this job streams. */
 const val TRANSCRIPTION_SAMPLE_RATE = 16000
+
+/** VAD tail: pad each raw span, merge small gaps, drop crumbs. */
+const val VAD_PAD_S = 0.15
+const val VAD_MERGE_GAP_S = 0.25
+const val VAD_MIN_LEN_S = 0.2
+
+/**
+ * The `vad_segment.py` tail over the unified drained raws (accept
+ * spans + flush tail): pad 0.15 s (clamped at zero), merge gaps
+ * < 0.25 s, drop crumbs < 0.2 s. Pure. Mirrors
+ * [app.tauri.capture.ml.asr.SileroVad.postProcess] (same params) so
+ * the job stays ORT-free; parity is pinned by the gated real-engines
+ * test (WER) and the pure post-process equality test.
+ */
+fun postProcessVad(
+  segments: List<RawSpeech>,
+  sampleRate: Int = TRANSCRIPTION_SAMPLE_RATE,
+  padS: Double = VAD_PAD_S,
+  mergeGapS: Double = VAD_MERGE_GAP_S,
+  minLenS: Double = VAD_MIN_LEN_S
+): List<TimedSpeech> {
+  val padded = segments.map { s ->
+    val a = maxOf(0.0, s.startSample.toDouble() / sampleRate - padS)
+    val b = s.endSample.toDouble() / sampleRate + padS
+    a to b
+  }
+  val merged = mutableListOf<Pair<Double, Double>>()
+  for ((a, b) in padded) {
+    val last = merged.lastOrNull()
+    if (last != null && a - last.second < mergeGapS) {
+      merged[merged.lastIndex] = last.first to maxOf(last.second, b)
+    } else {
+      merged.add(a to b)
+    }
+  }
+  return merged.filter { (a, b) -> b - a >= minLenS }.map { (a, b) -> TimedSpeech(a, b) }
+}
 
 /**
  * Splits `[startS, endS)` into sequential windows of at most
@@ -261,6 +306,9 @@ class TranscriptionJob(
       emit(0, TranscriptionPhases.DECODING)
       if (isCancelled()) return TranscriptionOutcome.Err(TranscriptionErrors.CANCELLED)
       var totalSamples = 0L
+      // R3-002: accumulate every raw span completed during decode;
+      // flush alone is only the undelivered tail.
+      val allRaws = mutableListOf<RawSpeech>()
       try {
         DataOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { out ->
           decoder.decode(
@@ -271,7 +319,7 @@ class TranscriptionJob(
               for (v in chunk) buf.putFloat(v)
               out.write(buf.array())
               totalSamples += chunk.size
-              vad.accept(chunk)
+              allRaws += vad.accept(chunk)
             },
             onProgress = { decodedMs, totalMs ->
               if (totalMs > 0) {
@@ -298,7 +346,8 @@ class TranscriptionJob(
       emit(decodeEnd, TranscriptionPhases.DECODING)
 
       val timed = try {
-        vad.finish()
+        allRaws += vad.finish()
+        postProcessVad(allRaws, sampleRate)
       } catch (_: OutOfMemoryError) {
         return TranscriptionOutcome.Err(TranscriptionErrors.OUT_OF_MEMORY)
       } catch (_: Exception) {

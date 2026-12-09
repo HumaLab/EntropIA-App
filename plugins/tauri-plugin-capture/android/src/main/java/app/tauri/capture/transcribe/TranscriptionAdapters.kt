@@ -42,9 +42,15 @@ class SileroVadSession(private val vad: SileroVad) : VadSession {
     }
   }
 
-  override fun finish(): List<TimedSpeech> {
-    val raws = vad.flush().map { SileroVad.RawSegment(it.startSample, it.endSample) }
-    return SileroVad.postProcess(raws).map { TimedSpeech(it.startS, it.endS) }
+  /**
+   * R3-002: flush is tail-only (the undelivered open segment, empty
+   * when the stream ends in silence). The job accumulates every
+   * [accept] span and post-processes the unified history once, so
+   * this must stay raw — post-processing the tail alone here would
+   * reintroduce the boundary merge/pad split.
+   */
+  override fun finish(): List<RawSpeech> {
+    return vad.flush().map { RawSpeech(it.startSample, it.endSample) }
   }
 }
 
