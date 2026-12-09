@@ -21,7 +21,7 @@ Integra en la app la combinación medida en `odd/tasks/transcripcion-local.md` (
 | T4 | Base (esquema v6 `transcript`) + comandos Rust + exportación (paquete v1 `transcript`, PC `transcripción.txt`) + especificación | S5, S7, S8 | worker | hecha | 85df5b2 |
 | T5 | Trabajo de transcripción: servicio en primer plano, comandos del plugin, progreso y cancelación, une T1–T3 y guarda con T4 | S4, S5, S6 | worker | hecha | 77f4718 |
 | T6 | Pantalla: botón, casilla, progreso, visor, copiar, textos es/en, licencias | S2, S6 | worker | hecha | 9d82c35 |
-| T7 | E2E `interview`, prueba en el S22, versión | S8 | parent + usuario | en curso | — |
+| T7 | E2E `interview`, prueba en el S22, versión | S8 | parent + usuario | hecha | — |
 
 ## Log
 - L1 El usuario: «vamos con Integrar la transcripción en la app: Moonshine + VAD + separación de hablantes, empezando por la revisión pendiente.»
@@ -50,3 +50,4 @@ Integra en la app la combinación medida en `odd/tasks/transcripcion-local.md` (
 - L24 E2E smoke+interview con la corrección: 6/6 (run-20261209-173902). Revisión nativa no requerida (assess: riesgo medio, bajo el umbral). Subido a main; 0.1.38.
 - L25 0.1.38 (1038) publicada en la prueba interna e instalada en el S22 con permiso del usuario.
 - L26 Prueba del usuario en el S22 con 0.1.38: el reconocimiento corrió. Servicio en primer plano 19,7 s sin separar hablantes y 71 s con separación, para la misma entrevista de ~86 s; sin OOM, FATAL ni ANR; heap máximo 77/108 MB. Pendiente: la opinión del usuario sobre el texto y el visor.
+- L27 El usuario, tras probar la 0.1.38 en el S22: «todo perfecto» (texto, hablantes, salto del reproductor y «Copiar texto»). Transcripción de entrevistas cerrada.
