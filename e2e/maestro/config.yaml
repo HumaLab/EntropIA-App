@@ -17,3 +17,5 @@ order:
   - flows/08_permissions_denied.yaml
   - flows/09_settings_persistence.yaml
   - flows/10_receipts.yaml
+  - flows/11_transcription.yaml
+  - flows/12_transcription_models.yaml

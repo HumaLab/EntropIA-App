@@ -73,11 +73,13 @@ tags:
     centerElement: true
 - waitForAnimationToEnd
 - tapOn: "Título"
-- scrollUntilVisible:
-    element: "q"
-    direction: DOWN
+# No scroll gesture here: swiping over the open Gboard perturbs its
+# accessibility tree and the "q" key stops matching (the keyboard is
+# demonstrably up — see 04_title_refocused.png). Poll without touching,
+# exactly like the first focus above.
+- extendedWaitUntil:
+    visible: "q"
     timeout: 10000
-    centerElement: true
 - takeScreenshot: 04_title_refocused.png
 - eraseText
 - hideKeyboard

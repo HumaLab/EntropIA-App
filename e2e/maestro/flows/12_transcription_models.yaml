@@ -1,0 +1,335 @@
+# (f) Transcription with models (S6/S8): install the four transcription
+# models through the app's own «Instalar desde archivo» picker, then
+# record an interview, transcribe it, leave and re-enter mid-run (the
+# progress must reattach, never cancel), and transcribe once more with
+# «Separar hablantes» checked.
+#
+# GATING: the harness runs scripts/e2e/stage-transcription-models.sh
+# before this flow, which pushes the nine catalog files (sha256-verified
+# against ModelCatalog) to /sdcard/Download. When the /tmp/entropia-ml
+# sources are absent the harness SKIPS this flow with a clear message and
+# the suite stays green. Never run this flow without staged files.
+#
+# Deterministic outcome: the emulator mic captures near-silence, so both
+# runs must end with «No se detectó habla en el audio.» — no speech is the
+# expected result, not a failure. Feeding real speech (mic injection) is
+# not supported by the headless emulator (started with -no-audio; adb has
+# no mic-injection API), and the release build is not debuggable so
+# `run-as` cannot plant audio either; engine parity itself is covered by
+# the Kotlin bench tests (T1/T3).
+#
+# Timings (emulator-5554, measured Dec 2026): installs ~3 min
+# (WeSpeaker ORT smoke check included); silence jobs plain ~16-23 s,
+# diarized ~5 s. The leave/re-enter round trip takes ~15 s too, so the
+# reattach-to-progress subflow runs only when the job is still going on
+# return; either way the empty notice below proves leaving never
+# cancelled the job.
+appId: com.entropia.app
+tags:
+  - interview
+  - regression
+---
+- runFlow: ../subflows/launch_fresh_allow.yaml
+# Models first: install before recording so the interview below is fresh.
+- runFlow: ../subflows/goto_ajustes.yaml
+- scrollUntilVisible:
+    element: 'Gestionar modelos.*'
+    direction: DOWN
+    centerElement: true
+- tapOn: 'Gestionar modelos.*'
+- extendedWaitUntil:
+    visible: "Modelos"
+    timeout: 30000
+# Model cards are in catalog order and every card shows its own
+# «Instalar desde archivo», so each install button is pinned with
+# below:/above: anchors on the neighbouring card titles (indexes are
+# viewport-dependent and do not work). One file per picker round: single
+# taps only (no long-press multi-select), and each
+# round but the last lands the resumable «Instalados N de 6» receipt.
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "frontend.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "frontend.onnx"
+- scrollUntilVisible:
+    element: 'Instalados [0-9] de 6 archivos.*'
+    direction: DOWN
+    timeout: 300000
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "encoder_int8.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "encoder_int8.onnx"
+- scrollUntilVisible:
+    element: 'Instalados [0-9] de 6 archivos.*'
+    direction: DOWN
+    timeout: 300000
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "adapter_int8.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "adapter_int8.onnx"
+- scrollUntilVisible:
+    element: 'Instalados [0-9] de 6 archivos.*'
+    direction: DOWN
+    timeout: 300000
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "cross_kv_int8.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "cross_kv_int8.onnx"
+- scrollUntilVisible:
+    element: 'Instalados [0-9] de 6 archivos.*'
+    direction: DOWN
+    timeout: 300000
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "decoder_kv_int8.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "decoder_kv_int8.onnx"
+- scrollUntilVisible:
+    element: 'Instalados [0-9] de 6 archivos.*'
+    direction: DOWN
+    timeout: 300000
+- scrollUntilVisible:
+    element: "Detección de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "tokenizer.json"
+    direction: DOWN
+    centerElement: true
+- tapOn: "tokenizer.json"
+- scrollUntilVisible:
+    element: 'Modelo instalado\..*'
+    direction: DOWN
+    timeout: 300000
+- takeScreenshot: 12_moonshine_installed.png
+# Silero VAD (single file).
+- scrollUntilVisible:
+    element: "Segmentación de hablantes"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Detección de voz"
+    above: "Segmentación de hablantes"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "silero_vad.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "silero_vad.onnx"
+- scrollUntilVisible:
+    element: 'Modelo instalado\..*'
+    direction: DOWN
+    timeout: 300000
+# pyannote segmentation (single file).
+- scrollUntilVisible:
+    element: "Huellas de voz"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Segmentación de hablantes"
+    above: "Huellas de voz"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "model.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "model.onnx"
+- scrollUntilVisible:
+    element: 'Modelo instalado\..*'
+    direction: DOWN
+    timeout: 300000
+# WeSpeaker embeddings (single file + ORT smoke check on install).
+- scrollUntilVisible:
+    element: "Reconocimiento rápido de texto"
+    direction: UP
+    centerElement: true
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Huellas de voz"
+    above: "Reconocimiento rápido de texto"
+- runFlow: ../subflows/pick_from_downloads.yaml
+- scrollUntilVisible:
+    element: "wespeaker_en_voxceleb_resnet34.onnx"
+    direction: DOWN
+    centerElement: true
+- tapOn: "wespeaker_en_voxceleb_resnet34.onnx"
+- scrollUntilVisible:
+    element: 'Modelo instalado\..*'
+    direction: DOWN
+    timeout: 300000
+- takeScreenshot: 12_models_installed.png
+# Back to the cover, then a fresh batch + interview.
+- scrollUntilVisible:
+    element: "Volver a Ajustes"
+    direction: UP
+    centerElement: true
+- tapOn: "Volver a Ajustes"
+- scrollUntilVisible:
+    element: "Fórmula de consentimiento"
+    direction: UP
+    centerElement: true
+- tapOn: "Volver a la portada"
+- extendedWaitUntil:
+    visible: "Lotes"
+    timeout: 15000
+- runFlow: ../subflows/create_batch.yaml
+- tapOn: "Entrevista Audio y consentimiento"
+- extendedWaitUntil:
+    visible: "Empezar a grabar"
+    timeout: 15000
+- tapOn: "Empezar a grabar"
+- extendedWaitUntil:
+    visible: "Detener"
+    timeout: 30000
+- tapOn: "Consentimiento registrado"
+- extendedWaitUntil:
+    visible: '.*Otorgado hasta.*'
+    timeout: 15000
+# Stretch the recording with a pause/resume cycle and then wait past the
+# 20 s mark (~25 s of audio). Measured physics: the silence job takes a
+# fixed ~15 s on the emulator regardless of audio length (21 s and 65 s
+# recordings behave identically), so longer audio cannot slow it down;
+# the conditional reattach subflow below covers both orders instead.
+# The 20 s target is far enough ahead that the timer cannot have skipped
+# past it here (~15 s elapsed at this point).
+- tapOn: "Pausar"
+- extendedWaitUntil:
+    visible: "Reanudar"
+    timeout: 15000
+- takeScreenshot: 12_paused.png
+- tapOn: "Reanudar"
+- extendedWaitUntil:
+    visible: "Pausar"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: '00:00:2[0-9]'
+    timeout: 60000
+- takeScreenshot: 12_recording.png
+- tapOn: "Detener"
+- extendedWaitUntil:
+    visible: 'Audio · [0-9]+:[0-9]{2}'
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Guardar ficha"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Guardar ficha"
+- extendedWaitUntil:
+    visible: "Ficha guardada."
+    timeout: 15000
+# The panel sits above the ficha: scroll back up to it.
+- scrollUntilVisible:
+    element: "Transcribir"
+    direction: UP
+    centerElement: true
+- assertVisible: "Separar hablantes"
+- takeScreenshot: 12_panel.png
+# Plain run: progress appears, leaving never cancels.
+- tapOn: "Transcribir"
+- extendedWaitUntil:
+    visible: '.*[0-9]+ %.*'
+    timeout: 120000
+- assertVisible: "Cancelar"
+- scrollUntilVisible:
+    element: "Volver a Lotes"
+    direction: UP
+    centerElement: true
+    speed: 80
+- tapOn: "Volver a Lotes"
+- extendedWaitUntil:
+    visible: 'Entrevista 0000[0-9]'
+    timeout: 15000
+- tapOn: 'Entrevista 0000[0-9]'
+- extendedWaitUntil:
+    visible: 'Audio · [0-9]+:[0-9]{2}'
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Transcripción"
+    direction: DOWN
+# Reattach, both orders: the silence job (~15 s for a minute of audio on
+# the emulator) usually finishes across the ~15 s round trip, so the
+# progress may already be gone. When it is still running, the subflow
+# proves the live reattach (progress + Cancelar after returning) and
+# rides it to completion; otherwise it is skipped and the wait below
+# covers the completed state. Leaving never cancels either way: a
+# cancel-on-leave regression would surface «Transcripción cancelada»
+# and this wait would time out.
+- runFlow:
+    file: ../subflows/transcription_progress_reattached.yaml
+    when:
+      visible: '.*[0-9]+ %.*'
+# Near-silence carries no speech: the empty notice is the pass.
+- extendedWaitUntil:
+    visible: '.*No se detectó habla en el audio\..*'
+    timeout: 300000
+- takeScreenshot: 12_empty.png
+# Diarized run on the same audio, same expected outcome.
+- scrollUntilVisible:
+    element: "Transcribir"
+    direction: UP
+    centerElement: true
+- tapOn: "Separar hablantes"
+- tapOn: "Transcribir"
+- extendedWaitUntil:
+    visible: '.*[0-9]+ %.*'
+    timeout: 120000
+- takeScreenshot: 12_progress_diarized.png
+- extendedWaitUntil:
+    visible: '.*No se detectó habla en el audio\..*'
+    timeout: 300000
+- takeScreenshot: 12_empty_diarized.png

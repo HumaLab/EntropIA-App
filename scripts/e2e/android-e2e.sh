@@ -187,6 +187,19 @@ for rel in "${ORDER[@]}"; do
     done
     if [ "$match" -eq 0 ]; then echo "SKIP $name (tags: $ftags)" | tee -a "$OUT/summary.txt"; continue; fi
   fi
+  # Flow 12 installs the transcription models through the picker from
+  # files staged on /sdcard/Download. Without the /tmp/entropia-ml
+  # sources there is nothing to install: skip with a clear message and
+  # keep the suite green (flow 11 already covers the no-models path).
+  if [ "$name" = "12_transcription_models" ]; then
+    echo "== staging transcription models for $name ==" | tee -a "$OUT/summary.txt"
+    if ! ANDROID_SERIAL="$SERIAL" "$REPO/scripts/e2e/stage-transcription-models.sh" >"$OUT/stage-models.log" 2>&1; then
+      tail -5 "$OUT/stage-models.log" | tee -a "$OUT/summary.txt"
+      echo "SKIP $name (transcription models unavailable; see $OUT/stage-models.log)" | tee -a "$OUT/summary.txt"
+      continue
+    fi
+    cat "$OUT/stage-models.log" | tee -a "$OUT/summary.txt"
+  fi
   echo "== flow $name ==" | tee -a "$OUT/summary.txt"
   start=$SECONDS
   # Screenshots land in Maestro's debug output; copy them flat into OUT.

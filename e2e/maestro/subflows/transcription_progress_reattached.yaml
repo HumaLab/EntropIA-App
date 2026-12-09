@@ -1,0 +1,14 @@
+# Conditional tail of flow 12: runs only when the transcription is still
+# going after the leave/re-enter round trip. Proves the reattach (live
+# progress + Cancelar after returning), then rides it to completion.
+# When the silence job already finished across the navigation, this file
+# is skipped and the flow's unconditional empty-notice wait below covers
+# the completed state instead.
+appId: com.entropia.app
+---
+- assertVisible: '.*[0-9]+ %.*'
+- assertVisible: "Cancelar"
+- takeScreenshot: 12_progress_reattached.png
+- extendedWaitUntil:
+    visible: '.*No se detectó habla en el audio\..*'
+    timeout: 300000

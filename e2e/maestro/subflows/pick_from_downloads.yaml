@@ -1,0 +1,25 @@
+# System file picker (ACTION_OPEN_DOCUMENT) to /sdcard/Download.
+# Expects the picker already open (right after tapping
+# «Instalar desde archivo»). Ends on the Downloads list, so the caller
+# taps the staged file next. The staged transcription files keep their
+# exact catalog names (scripts/e2e/stage-transcription-models.sh).
+appId: com.entropia.app
+---
+- extendedWaitUntil:
+    visible: "Show roots"
+    timeout: 30000
+- tapOn: "Show roots"
+# Settle: the device-root entry only lays out once the drawer is fully
+# open; tapping "Downloads" mid-animation misses and just closes it.
+- extendedWaitUntil:
+    visible: "sdk_gphone64_x86_64"
+    timeout: 30000
+# The drawer item and the header breadcrumb share the text: pin the
+# drawer row (android:id/title) or the tap lands on the breadcrumb and
+# goes nowhere (flaky no-op observed).
+- tapOn:
+    text: "Downloads"
+    id: "android:id/title"
+- extendedWaitUntil:
+    visible: "Files in Downloads"
+    timeout: 30000
