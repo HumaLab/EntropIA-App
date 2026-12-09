@@ -5,6 +5,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.tauri.capture.ml.asr.MoonshineAsr
+import app.tauri.capture.ml.asr.SileroVad
 
 /**
  * T4 S4 catalog integrity (JVM, no Android imports): every entry pins
@@ -18,8 +20,11 @@ class ModelCatalogTest {
   private val shaPattern = Regex("[0-9a-f]{64}")
   // Fixed-revision pins: Hugging Face `/resolve/<sha>/` or GitHub
   // `/raw/<sha>/` (the DocQuad weights live in a git repo, whose raw
-  // route pins the blob to the commit). Both keep the no-branch rule.
-  private val pinnedRevision = Regex("/(?:resolve|raw)/[0-9a-f]{7,40}/")
+  // route pins the blob to the commit), plus k2-fsa release assets
+  // (`/releases/download/<fixed-tag>/`, T1 S3: pyannote-seg-3 and
+  // wespeaker ship only as release artefacts, never as git blobs).
+  // All keep the no-branch rule (no `latest`, no branch names).
+  private val pinnedRevision = Regex("/(?:resolve|raw)/[0-9a-f]{7,40}/|/releases/download/[^/]+/")
 
   @Test
   fun `phase 1 ships the doc orientation model with measured values`() {
@@ -142,7 +147,8 @@ class ModelCatalogTest {
         // segments (docquad lives under app/src/main/assets).
         val branchRoutes = listOf(
           "/raw/main/", "/raw/master/", "/resolve/main/", "/resolve/master/",
-          "/blob/main/", "/blob/master/", "/tree/main/", "/tree/master/"
+          "/blob/main/", "/blob/master/", "/tree/main/", "/tree/master/",
+          "/releases/download/latest", "/releases/download/main/", "/releases/download/master/"
         )
         assertTrue(
           "${spec.id}/${file.name} must not track a branch, got ${file.url}",
@@ -352,6 +358,146 @@ class ModelCatalogTest {
     assertEquals(1, fastRecSmoke.size)
     assertEquals("x", fastRecSmoke.single().name)
     assertEquals(listOf(1L, 3L, 48L, 320L), fastRecSmoke.single().shape.toList())
+  }
+
+  @Test
+  fun `t1 ships asr-moonshine-tiny-es with the five benched graphs plus tokenizer`() {
+    // T1 S3/S4/S8: Masterx export @8779ea4 (front fp32 + 4 int8 graphs
+    // + tokenizer.json), verified 2026-12-09 with curl: sizes and
+    // sha256 byte-identical to /tmp/entropia-ml/asr/models. No smoke
+    // contract: frontend/adapter/decoder need int64 tensors the
+    // float32-only OnnxEngine install check cannot feed.
+    val spec = ModelCatalog.byId("asr-moonshine-tiny-es")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("8779ea4", spec.version)
+    assertEquals("speech-transcription", spec.task)
+    assertEquals("Transcripci\u00f3n de voz", spec.displayName)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("MIT", spec.license)
+    assertEquals(
+      "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE",
+      spec.licenseUrl
+    )
+    assertEquals(
+      "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX",
+      spec.sourceUrl
+    )
+    assertEquals(6, spec.files.size)
+    val base = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+      "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/"
+    val expected = listOf(
+      Triple(MoonshineAsr.FILE_FRONTEND, 8307058L, "7c4841836f757f9fb599aa3883e280412b8da369ceb4f6eb8f339c438fdf4352"),
+      Triple(MoonshineAsr.FILE_ENCODER, 7937712L, "2704f7f16da468185770a3b597f4c1160e10b0ec99012aaae7efdb1798a7d22c"),
+      Triple(MoonshineAsr.FILE_ADAPTER, 5249620L, "4452db64e64a3f40fd57d82733a972b677dbeaccc20ca57a7df56957d1c6efbe"),
+      Triple(MoonshineAsr.FILE_CROSS_KV, 1283179L, "31d060c8959fce3d4c5f052ac3594e57c172869eb1175d6abeb93d5298f78ea2"),
+      Triple(MoonshineAsr.FILE_DECODER, 27416345L, "1f29a09e63982fe3f730db0a29c24b18428e9b58efacb3df90c6bf061c85ece6"),
+      Triple(MoonshineAsr.FILE_TOKENIZER, 476245L, "e8dae7af9c2b6e5a1f413819db1eb70837ff4cf53b5a482a37f2ffc608b8b977")
+    )
+    assertEquals(expected.map { it.first }, spec.files.map { it.name })
+    for ((file, want) in spec.files.zip(expected)) {
+      assertEquals(base + want.first, file.url)
+      assertEquals(want.second, file.bytes)
+      assertEquals(want.third, file.sha256)
+    }
+    assertEquals(expected.sumOf { it.second }, spec.totalBytes)
+    assertNull("int64 graphs cannot smoke via OnnxEngine", spec.smoke)
+  }
+
+  @Test
+  fun `t1 ships vad-silero-v5 pinned to the v5-0 tag commit`() {
+    // T1 S3/S4/S8: snakers4/silero-vad v5.0 tag commit, verified
+    // 2026-12-09 with curl: byte-identical to
+    // /tmp/entropia-ml/models/silero-vad-v5/silero_vad.onnx. No smoke
+    // contract: the `sr` input is int64.
+    val spec = ModelCatalog.byId("vad-silero-v5")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("5cd2ba5", spec.version)
+    assertEquals("voice-activity-detection", spec.task)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("MIT", spec.license)
+    assertEquals(1, spec.files.size)
+    val file = spec.files.single()
+    assertEquals(SileroVad.FILE_NAME, file.name)
+    assertEquals(
+      "https://github.com/snakers4/silero-vad" +
+        "/raw/5cd2ba54db059f961e7545d4f211b44f005a6dfb/files/silero_vad.onnx",
+      file.url
+    )
+    assertEquals(2313101L, file.bytes)
+    assertEquals(
+      "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396",
+      file.sha256
+    )
+    assertEquals(2313101L, spec.totalBytes)
+    assertNull("int64 sr cannot smoke via OnnxEngine", spec.smoke)
+  }
+
+  @Test
+  fun `t1 ships diar-pyannote-seg-3 as the pinned k2-fsa release tarball`() {
+    // T1 S3/S4/S8: no direct model.onnx URL exists, so the catalog pins
+    // the release tarball the bench extracts it from (verified
+    // 2026-12-09 with curl: byte-identical to /tmp/entropia-ml/asr).
+    // No smoke contract: a tarball is not a net.
+    val spec = ModelCatalog.byId("diar-pyannote-seg-3")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("3.0", spec.version)
+    assertEquals("speaker-segmentation", spec.task)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+    assertEquals("MIT", spec.license)
+    assertEquals(1, spec.files.size)
+    val file = spec.files.single()
+    assertEquals("sherpa-onnx-pyannote-segmentation-3-0.tar.bz2", file.name)
+    assertEquals(
+      "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+        "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+      file.url
+    )
+    assertEquals(6958444L, file.bytes)
+    assertEquals(
+      "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065862db5b02e76e4996488",
+      file.sha256
+    )
+    assertEquals(6958444L, spec.totalBytes)
+    assertNull("tarballs never smoke", spec.smoke)
+  }
+
+  @Test
+  fun `t1 ships diar-wespeaker-resnet34 with the float-only smoke`() {
+    // T1 S3/S4/S8: k2-fsa `speaker-recongition-models` release asset
+    // (upstream tag typo kept), verified 2026-12-09 with curl.
+    // Float-only, so the zeros smoke runs like every other net.
+    val spec = ModelCatalog.byId("diar-wespeaker-resnet34")
+    assertNotNull(spec)
+    spec!!
+    assertEquals("resnet34", spec.version)
+    assertEquals("speaker-embedding", spec.task)
+    assertEquals(ModelTier.ADVANCED, spec.tier)
+    assertEquals("onnx", spec.format)
+    assertEquals("Apache-2.0", spec.license)
+    assertEquals(1, spec.files.size)
+    val file = spec.files.single()
+    assertEquals("wespeaker_en_voxceleb_resnet34.onnx", file.name)
+    assertEquals(
+      "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+        "speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx",
+      file.url
+    )
+    assertEquals(26534404L, file.bytes)
+    assertEquals(
+      "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8",
+      file.sha256
+    )
+    assertEquals(26534404L, spec.totalBytes)
+    val smoke = spec.smoke!!
+    assertEquals(listOf("embs"), smoke.outputNames)
+    assertEquals(1, smoke.inputs.size)
+    assertEquals("feats", smoke.inputs.single().name)
+    assertEquals(listOf(1L, 10L, 80L), smoke.inputs.single().shape.toList())
   }
 
 }

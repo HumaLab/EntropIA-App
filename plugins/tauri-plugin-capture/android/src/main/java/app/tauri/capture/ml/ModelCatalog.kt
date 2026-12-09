@@ -1,5 +1,8 @@
 package app.tauri.capture.ml
 
+import app.tauri.capture.ml.asr.MoonshineAsr
+import app.tauri.capture.ml.asr.SileroVad
+
 /**
  * T4 S4 download tier: which capture mode may pull the model
  * (D4: models are downloaded on demand, never bundled in the APK).
@@ -294,6 +297,165 @@ object ModelCatalog {
           OcrEngine.REC_FILE_NAME to
             listOf(SmokeInput("x", longArrayOf(1L, 3L, 48L, 320L)))
         )
+      )
+    ),
+    ModelSpec(
+      // T1 S3/S4/S8: Moonshine streaming tiny-es int8 (the five benched
+      // graphs: fp32 frontend + int8 encoder/adapter/cross_kv/decoder_kv
+      // + tokenizer.json), pinned to the T1 bench revision
+      // (Masterx/moonshine-streaming-tiny-es-ONNX@8779ea4, verified
+      // 2026-12-09 with curl: every URL below served byte-identical
+      // content to /tmp/entropia-ml/asr/models). Greedy int8 decode of
+      // FLEURS es_419 is the phone path (see `MoonshineAsr`); the file
+      // roles are shared with the engine via its FILE_* constants. No
+      // smoke contract: frontend/adapter/decoder take int64 tensors
+      // (`sample_len`, `pos_offset`, `token`) which the float32-only
+      // `OnnxEngine` install check cannot feed — size AND sha256 still
+      // gate every install, and `MoonshineAsr` drives the graphs via
+      // `AsrOrt`.
+      id = "asr-moonshine-tiny-es",
+      version = "8779ea4",
+      task = "speech-transcription",
+      displayName = "Transcripci\u00f3n de voz",
+      tier = ModelTier.ADVANCED,
+      format = "onnx",
+      license = "MIT",
+      licenseUrl = "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE",
+      sourceUrl = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX",
+      files = listOf(
+        ModelFile(
+          name = MoonshineAsr.FILE_FRONTEND,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/frontend.onnx",
+          bytes = 8307058L,
+          sha256 = "7c4841836f757f9fb599aa3883e280412b8da369ceb4f6eb8f339c438fdf4352"
+        ),
+        ModelFile(
+          name = MoonshineAsr.FILE_ENCODER,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/encoder_int8.onnx",
+          bytes = 7937712L,
+          sha256 = "2704f7f16da468185770a3b597f4c1160e10b0ec99012aaae7efdb1798a7d22c"
+        ),
+        ModelFile(
+          name = MoonshineAsr.FILE_ADAPTER,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/adapter_int8.onnx",
+          bytes = 5249620L,
+          sha256 = "4452db64e64a3f40fd57d82733a972b677dbeaccc20ca57a7df56957d1c6efbe"
+        ),
+        ModelFile(
+          name = MoonshineAsr.FILE_CROSS_KV,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/cross_kv_int8.onnx",
+          bytes = 1283179L,
+          sha256 = "31d060c8959fce3d4c5f052ac3594e57c172869eb1175d6abeb93d5298f78ea2"
+        ),
+        ModelFile(
+          name = MoonshineAsr.FILE_DECODER,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/decoder_kv_int8.onnx",
+          bytes = 27416345L,
+          sha256 = "1f29a09e63982fe3f730db0a29c24b18428e9b58efacb3df90c6bf061c85ece6"
+        ),
+        ModelFile(
+          name = MoonshineAsr.FILE_TOKENIZER,
+          url = "https://huggingface.co/Masterx/moonshine-streaming-tiny-es-ONNX" +
+            "/resolve/8779ea4b55053cb4ed0343399e2f30d02ba2f994/tokenizer.json",
+          bytes = 476245L,
+          sha256 = "e8dae7af9c2b6e5a1f413819db1eb70837ff4cf53b5a482a37f2ffc608b8b977"
+        )
+      )
+    ),
+    ModelSpec(
+      // T1 S3/S4/S8: Silero VAD v5 (the `silero_vad.onnx` the bench
+      // feeds in `vad_segment.py`), pinned to the v5.0 tag commit
+      // (snakers4/silero-vad@5cd2ba5, verified 2026-12-09 with curl:
+      // the commit-sha raw URL below served byte-identical content
+      // to /tmp/entropia-ml/models/silero-vad-v5). Driven by
+      // `SileroVad` with the bench params (threshold/min-speech/
+      // min-silence/max-speech). No smoke contract: the `sr` input is
+      // int64, which the float32-only `OnnxEngine` install check
+      // cannot feed — size AND sha256 still gate every install.
+      id = "vad-silero-v5",
+      version = "5cd2ba5",
+      task = "voice-activity-detection",
+      displayName = "Detecci\u00f3n de voz",
+      tier = ModelTier.ADVANCED,
+      format = "onnx",
+      license = "MIT",
+      licenseUrl = "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+      sourceUrl = "https://github.com/snakers4/silero-vad",
+      files = listOf(
+        ModelFile(
+          name = SileroVad.FILE_NAME,
+          url = "https://github.com/snakers4/silero-vad" +
+            "/raw/5cd2ba54db059f961e7545d4f211b44f005a6dfb/files/silero_vad.onnx",
+          bytes = 2313101L,
+          sha256 = "6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396"
+        )
+      )
+    ),
+    ModelSpec(
+      // T1 S3/S4/S8: pyannote segmentation 3.0 (MIT upstream) as the
+      // k2-fsa release tarball it ships in (no direct model.onnx URL
+      // exists; see `scripts/ml-bench/diar/fetch_models.py`), pinned
+      // to the fixed `speaker-segmentation-models` release asset
+      // (verified 2026-12-09 with curl: byte-identical to
+      // /tmp/entropia-ml/asr/models, 6 958 444 B, sha256 below).
+      // The diarization engine (T3) extracts `model.onnx` from it at
+      // runtime (5992913 B, sha256
+      // 220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079).
+      // No smoke contract: a tarball is not an ONNX net (`ModelStore`
+      // skips non-onnx files the same way) — size AND sha256 gate it.
+      id = "diar-pyannote-seg-3",
+      version = "3.0",
+      task = "speaker-segmentation",
+      displayName = "Segmentaci\u00f3n de hablantes",
+      tier = ModelTier.ADVANCED,
+      format = "onnx",
+      license = "MIT",
+      licenseUrl = "https://github.com/pyannote/pyannote-audio/blob/develop/LICENSE",
+      sourceUrl = "https://github.com/k2-fsa/sherpa-onnx",
+      files = listOf(
+        ModelFile(
+          name = "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+          url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+            "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+          bytes = 6958444L,
+          sha256 = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065862db5b02e76e4996488"
+        )
+      )
+    ),
+    ModelSpec(
+      // T1 S3/S4/S8: WeSpeaker ResNet34 embeddings (voxceleb) from
+      // the k2-fsa release both bench scripts pin (note the upstream
+      // `speaker-recongition-models` tag typo), verified 2026-12-09
+      // with curl: the release asset below is byte-identical to
+      // /tmp/entropia-ml/asr/models/wespeaker_en_voxceleb_resnet34.onnx.
+      // Float-only (`feats` [B,T,80] -> `embs` [B,256]), so the dummy
+      // zeros smoke runs on the install path like every other net.
+      id = "diar-wespeaker-resnet34",
+      version = "resnet34",
+      task = "speaker-embedding",
+      displayName = "Huellas de voz",
+      tier = ModelTier.ADVANCED,
+      format = "onnx",
+      license = "Apache-2.0",
+      licenseUrl = "https://github.com/wenet-e2e/wespeaker/blob/master/LICENSE",
+      sourceUrl = "https://github.com/wenet-e2e/wespeaker",
+      files = listOf(
+        ModelFile(
+          name = "wespeaker_en_voxceleb_resnet34.onnx",
+          url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+            "speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx",
+          bytes = 26534404L,
+          sha256 = "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8"
+        )
+      ),
+      smoke = SmokeCheck(
+        inputs = listOf(SmokeInput("feats", longArrayOf(1L, 10L, 80L))),
+        outputNames = listOf("embs")
       )
     ),
     ModelSpec(
