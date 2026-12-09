@@ -13,7 +13,8 @@ import kotlin.math.roundToLong
  *
  * - Input is 16 kHz mono float PCM supplied as a re-readable
  *   [PcmSource]: a whole interview (~230 MB/h as float) is never held
- *   in memory; segmentation windows stream through one 10 s buffer
+ *   in memory (clustering keeps one condensed float matrix per block of
+ *   up to 4000 pairs, ~32 MB); segmentation windows stream through one 10 s buffer
  *   and each (chunk, local speaker) interval is read on demand.
  * - Windows: 10 s (160000 samples) every 1 s (16000), last partial
  *   window zero-padded; segmentation output `[1, R, 7]` argmaxed
@@ -179,16 +180,11 @@ object SpeakerDiarizer {
       if (embeddings.isEmpty()) return Outcome.Ok(emptyList())
 
       val known = if (numSpeakers != null && numSpeakers > 0) numSpeakers else -1
-      val clusterLabels = if (known > 0) {
-        DiarCluster.cluster(embeddings.toTypedArray(), known, threshold)
-      } else {
-        DiarCluster.clusterPartial(
-          embeddings.toTypedArray(),
-          keptCounts.toIntArray(),
-          (MIN_ACTIVE_RATIO * SEG_WINDOW).toInt(),
-          -1,
-          threshold
-        )
+      val clusterLabels = try {
+        if (known > 0) DiarCluster.cluster(embeddings.toTypedArray(), known, threshold, isCancelled, { d, t -> onProgress?.invoke("clustering", d, t) })
+        else DiarCluster.clusterPartial(embeddings.toTypedArray(), keptCounts.toIntArray(), (MIN_ACTIVE_RATIO * SEG_WINDOW).toInt(), -1, threshold, isCancelled, { d, t -> onProgress?.invoke("clustering", d, t) })
+      } catch (e: DiarCluster.Cancelled) {
+        return Outcome.Err("cancelled")
       }
       val maxCluster = clusterLabels.maxOrNull() ?: return Outcome.Ok(emptyList())
       val chunkToCluster = keptPairs.zip(clusterLabels.asList()).toMap()

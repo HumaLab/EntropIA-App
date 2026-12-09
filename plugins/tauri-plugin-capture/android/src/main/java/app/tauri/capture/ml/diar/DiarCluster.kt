@@ -17,45 +17,59 @@ package app.tauri.capture.ml.diar
  *   embeddings with at least [minSamples] clean samples are
  *   clustered; the rest join the closest cluster centroid by cosine
  *   similarity, and reliably clustered rows keep their own labels.
+ * - Distances use a condensed `FloatArray` (n(n-1)/2, as in sherpa C++);
+ *   above [MAX_DIRECT] rows consecutive blocks are clustered and only
+ *   their L2-normalized mean centroids are linked (~32 MB per run).
  *
  * Pure Kotlin, deterministic. Output labels are renumbered by order
  * of first appearance; DER is invariant to that numbering.
  */
 object DiarCluster {
 
-  fun cluster(embeddings: Array<FloatArray>, numClusters: Int, threshold: Float): IntArray {
+  const val MAX_DIRECT = 4000 // max rows per direct run: 4000*3999/2 floats (~32 MB)
+  class Cancelled : RuntimeException() // thrown when isCancelled fires; diarizer maps it to Err("cancelled")
+  /** True when the last [cluster]/[clusterPartial] call used the block path. */
+  var lastWasBlocked = false
+    private set
+
+  fun cluster(embeddings: Array<FloatArray>, numClusters: Int, threshold: Float, isCancelled: (() -> Boolean)? = null, onProgress: ((done: Int, total: Int) -> Unit)? = null): IntArray {
+    lastWasBlocked = embeddings.size > MAX_DIRECT
     val n = embeddings.size
     if (n == 0) return IntArray(0)
     if (n == 1) return intArrayOf(0)
-    return clusterNormalized(normalizeRows(embeddings), numClusters, threshold)
+    return clusterNormalized(normalizeRows(embeddings), numClusters, threshold, isCancelled, onProgress)
   }
 
-  private fun clusterNormalized(normed: Array<DoubleArray>, numClusters: Int, threshold: Float): IntArray {
+  private fun clusterNormalized(normed: Array<DoubleArray>, numClusters: Int, threshold: Float,
+      isCancelled: (() -> Boolean)? = null, onProgress: ((done: Int, total: Int) -> Unit)? = null): IntArray {
     val n = normed.size
-    val merges = completeLinkage(normed)
-    return if (numClusters > 0) {
-      cutK(merges, n, numClusters)
-    } else {
-      cutThreshold(merges, n, threshold.toDouble())
+    if (n <= MAX_DIRECT) return cut(completeLinkage(normed, isCancelled, onProgress), n, numClusters, threshold)
+    val labels = IntArray(n); val cents = mutableListOf<DoubleArray>(); var base = 0
+    for (off in 0 until n step MAX_DIRECT) { if (isCancelled?.invoke() == true) throw Cancelled()
+      val sub = normed.copyOfRange(off, minOf(off + MAX_DIRECT, n))
+      val lab = cut(completeLinkage(sub, isCancelled, null), sub.size, numClusters, threshold)
+      val k = (lab.maxOrNull() ?: 0) + 1; val sums = Array(k) { DoubleArray(normed[0].size) }
+      for (i in lab.indices) { val r = normed[off + i]; val s = sums[lab[i]]; for (d in s.indices) s[d] += r[d]; labels[off + i] = base + lab[i] }
+      for (s in sums) { var ss = 0.0; for (d in s.indices) ss += s[d] * s[d]; val iv = if (ss > 0) 1.0 / Math.sqrt(ss) else 0.0; for (d in s.indices) s[d] *= iv; cents.add(s) }
+      base += k
     }
+    if (cents.size == n) return labels // nothing merged anywhere; keep block-local labels
+    val top = clusterNormalized(cents.toTypedArray(), numClusters, threshold, isCancelled, onProgress); for (i in labels.indices) labels[i] = top[labels[i]]; return labels
   }
+  private fun cut(merges: List<Merge>, n: Int, numClusters: Int, threshold: Float): IntArray = if (numClusters > 0) cutK(merges, n, numClusters) else cutThreshold(merges, n, threshold.toDouble())
 
-  fun clusterPartial(
-    embeddings: Array<FloatArray>,
-    sampleCounts: IntArray,
-    minSamples: Int,
-    numClusters: Int,
-    threshold: Float
-  ): IntArray {
+  fun clusterPartial(embeddings: Array<FloatArray>, sampleCounts: IntArray, minSamples: Int, numClusters: Int, threshold: Float,
+      isCancelled: (() -> Boolean)? = null, onProgress: ((done: Int, total: Int) -> Unit)? = null): IntArray {
+    lastWasBlocked = embeddings.size > MAX_DIRECT
     val n = embeddings.size
     if (n == 0) return IntArray(0)
     val keep = (0 until n).filter { sampleCounts[it] >= minSamples }
     if (keep.size == n || keep.size <= maxOf(2, numClusters)) {
-      return cluster(embeddings, numClusters, threshold)
+      return cluster(embeddings, numClusters, threshold, isCancelled, onProgress)
     }
     val normed = normalizeRows(embeddings)
     val kept = Array(keep.size) { normed[keep[it]] }
-    val keptLabels = clusterNormalized(kept, numClusters, threshold)
+    val keptLabels = clusterNormalized(kept, numClusters, threshold, isCancelled, onProgress)
     val dim = normed[0].size
     val k = (keptLabels.maxOrNull() ?: 0) + 1
     // Centroids are sums of the normalized kept rows (sherpa normalizes
@@ -70,7 +84,7 @@ object DiarCluster {
       counts[c]++
     }
     val labels = IntArray(n)
-    for (i in 0 until n) {
+    for (i in 0 until n) { if (i % 64 == 0 && isCancelled?.invoke() == true) throw Cancelled()
       var best = 0
       var bestSim = Double.NEGATIVE_INFINITY
       for (c in 0 until k) {
@@ -110,48 +124,29 @@ object DiarCluster {
   /** One agglomerative step: representative leaves of the two merged clusters plus the merge height. */
   private data class Merge(val repA: Int, val repB: Int, val height: Double)
 
-  private fun completeLinkage(normed: Array<DoubleArray>): List<Merge> {
+  private fun completeLinkage(normed: Array<DoubleArray>, isCancelled: (() -> Boolean)? = null,
+      onProgress: ((done: Int, total: Int) -> Unit)? = null): List<Merge> {
     val n = normed.size
-    // Cluster distance matrix indexed by active position.
-    val dist = Array(n) { i ->
-      DoubleArray(n) { j ->
-        if (i == j) {
-          Double.POSITIVE_INFINITY
-        } else {
-          var dot = 0.0
-          for (d in normed[i].indices) dot += normed[i][d] * normed[j][d]
-          maxOf(0.0, 1.0 - dot)
-        }
-      }
+    val dist = FloatArray(n * (n - 1) / 2) // condensed upper-triangular cosine distances
+    for (i in 0 until n) { if (isCancelled?.invoke() == true) throw Cancelled()
+      for (j in i + 1 until n) { var dot = 0.0; for (d in normed[i].indices) dot += normed[i][d] * normed[j][d]; dist[i * n - i * (i + 1) / 2 + (j - i - 1)] = maxOf(0.0, 1.0 - dot).toFloat() }
     }
-    val rep = (0 until n).toMutableList()
-    val active = (0 until n).toMutableList()
-    val merges = mutableListOf<Merge>()
-    while (active.size > 1) {
-      var bp = 0
-      var bq = 1
-      var best = Double.POSITIVE_INFINITY
-      for (p in active.indices) {
-        for (q in p + 1 until active.size) {
-          val d = dist[active[p]][active[q]]
-          if (d < best) {
-            best = d
-            bp = p
-            bq = q
-          }
-        }
-      }
-      val ap = active[bp]
-      val aq = active[bq]
-      merges.add(Merge(rep[ap], rep[aq], best))
-      // Merge aq into ap (complete linkage: max of distances).
-      for (k in active) {
-        if (k == ap) continue
-        val d = maxOf(dist[ap][k], dist[aq][k])
-        dist[ap][k] = d
-        dist[k][ap] = d
-      }
-      active.removeAt(bq)
+    fun idx(a: Int, b: Int): Int { val x = minOf(a, b); return x * n - x * (x + 1) / 2 + (maxOf(a, b) - x - 1) }
+    // NN minima merge the same pair a full rescan would; only rows aimed at a merged cluster refresh.
+    val alive = BooleanArray(n) { true }; val nn = IntArray(n); val nnD = FloatArray(n)
+    fun refresh(x: Int) { nnD[x] = Float.POSITIVE_INFINITY; for (y in 0 until n) { if (y == x || !alive[y]) continue; val v = dist[idx(x, y)]; if (v < nnD[x]) { nnD[x] = v; nn[x] = y } } }
+    for (x in 0 until n) refresh(x); val merges = mutableListOf<Merge>()
+    var remaining = n; var done = 0
+    while (remaining > 1) {
+      var ax = -1; for (x in 0 until n) if (alive[x] && (ax < 0 || nnD[x] < nnD[ax])) ax = x
+      val ap = minOf(ax, nn[ax]); val aq = maxOf(ax, nn[ax])
+      merges.add(Merge(ap, aq, nnD[ax].toDouble()))
+      alive[aq] = false; remaining--
+      for (y in 0 until n) if (alive[y] && y != ap) dist[idx(ap, y)] = maxOf(dist[idx(ap, y)], dist[idx(aq, y)])
+      refresh(ap)
+      for (y in 0 until n) if (alive[y] && (nn[y] == ap || nn[y] == aq)) refresh(y)
+      if (isCancelled?.invoke() == true) throw Cancelled()
+      if (++done % 64 == 0 || remaining == 1) onProgress?.invoke(done, n - 1)
     }
     return merges
   }
