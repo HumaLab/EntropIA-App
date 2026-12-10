@@ -30,7 +30,7 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 | P7 | Propuesta 07 «Archivo nocturno refinado» `design/rediseno-ux-movil/07-archivo-refinado.html` | S11, S5-S7, S10 | en curso |
 | I0 | Terminar la corrección del prototipo 07 (es la especificación) | S12, S11 | hecha (autoverificada; la verificación independiente se cortó por cuota) |
 | I1 | Tokens del 07 (oscuro ajustado + tema claro nuevo), escala de 6 tamaños, íconos redibujados (41, cesto nuevo), selector de tema | S12 | hecha (255d003) |
-| I2 | Componentes: aviso con Deshacer, hoja inferior, pestañas, chips de estado, interruptor, botón «armado», reproductor | S12 | pendiente |
+| I2 | Componentes: aviso con Deshacer, hoja inferior, pestañas, chips de estado, interruptor, botón «armado», reproductor | S12 | hecha (d762b3c) |
 | I3 | Portada, Lotes y Lote (barra de captura abajo, filas con estado, menú del lote en hoja) | S12 | pendiente |
 | I4 | Documento, Foto, Visor, Editor y Ficha (pestañas Contenido·Texto·Ficha, ficha agrupada, borrar con Deshacer) | S12 | pendiente |
 | I5 | Entrevista, transcripción y reproductor | S12 | pendiente |
@@ -51,3 +51,4 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 - L8 Mapa de implementación del 07 (explorador): ocho etapas I1-I8. Requieren algo más que interfaz: borrar con Deshacer (borrado diferido de ítems y modelos), la cámara nativa (Kotlin) y las rutas de permisos. Las pruebas E2E que seleccionan por texto se actualizan en I8.
 - L9 Rama `feat/rediseno-07`. Las capturas del S22 (`auditoria-s22/`) quedan fuera del repositorio porque muestran datos reales del usuario.
 - L10 I1 (255d003): tokens del 07 en `app.css` (oscuro ajustado, claro completo, 6 tamaños, 180 ms), `theme.ts` (Sistema/Claro/Oscuro, sigue el cambio del sistema en vivo, sin parpadeo al arrancar) con 9 tests, fila «Tema» en Ajustes, íconos redibujados con los nombres viejos como alias. vitest 974, svelte-check 0, E2E smoke 3/3. Pendiente para I7: en tema oscuro los íconos de la barra de estado del sistema quedan oscuros (hace falta ajustar la apariencia de las barras desde Kotlin).
+- L11 I2 (d762b3c): `snackbar.ts` + `Snackbar.svelte` (Deshacer 10 s, uno a la vez), `pending-deletes.ts` (borrado diferido persistente con recuperación al arrancar, S14), `BottomSheet`, `Tabs`, `Chip`, `Player` + `player-math.ts`; 44 tests nuevos. vitest 1017, svelte-check 0, E2E smoke 3/3 (un primer intento falló por el driver de Maestro, sin aserción de la app). Las pantallas se conectan en I3-I6.
