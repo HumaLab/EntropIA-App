@@ -489,6 +489,7 @@
     <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
     {@const p = plan}
+    <h2 class="eyebrow">{s.exportStep1}</h2>
     <section class="card" aria-label={s.exportTitle}>
       <h3 class="eyebrow">{s.exportTitle}</h3>
       <p class="summary">{exportSummaryLine(p, lang)}</p>
@@ -547,6 +548,7 @@
       {/if}
     </section>
 
+    <h2 class="eyebrow">{s.exportStep2}</h2>
     <section class="card choice choice-primary" aria-label={s.exportPcChoice}>
       <h3 class="eyebrow">{s.exportPcChoice}</h3>
       <p class="hint">{s.exportPcHint}</p>
@@ -696,6 +698,7 @@
     {/if}
     </section>
 
+    <h2 class="eyebrow">{s.exportStep3}</h2>
     <h3 class="eyebrow">{s.packagesTitle} ({packages.length})</h3>
     {#if packagesNote}
       <div class="banner banner-success" role="status">

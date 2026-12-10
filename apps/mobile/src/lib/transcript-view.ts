@@ -211,3 +211,58 @@ export function resolveTranscriptMode(
 export function needsReplaceConfirm(saved: StoredTranscript | null): boolean {
   return saved != null;
 }
+
+/**
+ * I5 speaker-rename sheet: unique non-null speaker ids in first-seen
+ * order. Empty when the transcript carries no diarization.
+ */
+export function transcriptSpeakerIds(segments: TranscriptViewSegment[]): string[] {
+  const ids: string[] = [];
+  for (const segment of segments) {
+    if (segment.speaker == null) continue;
+    if (!ids.includes(segment.speaker)) ids.push(segment.speaker);
+  }
+  return ids;
+}
+
+/**
+ * I5 speaker rename: every segment whose speaker equals `oldSpeaker`
+ * takes the trimmed `newName`. Blank names and unknown speakers leave
+ * the list unchanged (new array either way; times and texts untouched).
+ */
+export function renameTranscriptSpeaker(
+  segments: TranscriptViewSegment[],
+  oldSpeaker: string,
+  newName: string,
+): TranscriptViewSegment[] {
+  const name = newName.trim();
+  if (!name) return segments.map((segment) => ({ ...segment }));
+  let touched = false;
+  const next = segments.map((segment) => {
+    if (segment.speaker === oldSpeaker) {
+      touched = true;
+      return { ...segment, speaker: name };
+    }
+    return { ...segment };
+  });
+  return touched ? next : segments.map((segment) => ({ ...segment }));
+}
+
+/**
+ * I5 transcript editor: replace segment texts with the edited lines
+ * (already split, one per line), keeping start/end times and speakers.
+ * Blank lines never wipe a segment: an empty `texts` (or all-blank)
+ * list returns the original texts untouched. Extra lines are ignored;
+ * missing lines keep their previous text.
+ */
+export function applyTranscriptEdit(
+  segments: TranscriptViewSegment[],
+  texts: string[],
+): TranscriptViewSegment[] {
+  const cleaned = texts.map((text) => text.trim()).filter((text) => text.length > 0);
+  if (cleaned.length === 0) return segments.map((segment) => ({ ...segment }));
+  return segments.map((segment, index) => ({
+    ...segment,
+    text: index < cleaned.length ? cleaned[index] : segment.text,
+  }));
+}

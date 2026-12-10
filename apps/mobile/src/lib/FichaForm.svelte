@@ -31,9 +31,14 @@
     /** Section heading; defaults to the ficha title. Interview screens
         pass their pre/final heading so the ficha renders once, flat. */
     heading?: string;
+    /** I5 entrevista previa: `stickySave={false}` renders the save
+        button inline (in flow) so it never competes with the screen's
+        own sticky primary action («Empezar a grabar»). Defaults to
+        the sticky bar everywhere else. */
+    stickySave?: boolean;
   }
 
-  let { item, itemType, onSaved, heading }: Props = $props();
+  let { item, itemType, onSaved, heading, stickySave = true }: Props = $props();
   const s = currentStrings();
   const title = $derived(heading ?? s.fichaTitle);
 
@@ -316,8 +321,11 @@
   {/if}
   <!-- Sticky «Guardar»: in normal flow at the end, pinned to the
     viewport bottom while the groups scroll (never hides content: the
-    bar reserves its own space and the page keeps bottom padding). -->
-  <div class="savebar">
+    bar reserves its own space and the page keeps bottom padding).
+    With `stickySave={false}` (I5 entrevista previa) the same button
+    renders inline: the screen's sticky «Empezar a grabar» bar owns
+    the viewport bottom. -->
+  <div class={stickySave ? "savebar" : "savebar-inline"}>
     <button
       type="button"
       class="btn btn-primary save-btn"
@@ -420,6 +428,13 @@
     bottom: 0;
     padding-block: var(--sp-2);
     background: linear-gradient(transparent, var(--bg) 30%);
+  }
+
+  /* I5 entrevista previa (`stickySave={false}`): same button, in
+     flow — the screen's sticky «Empezar a grabar» bar owns the
+     viewport bottom, so two sticky bars never compete. */
+  .savebar-inline {
+    padding-block: var(--sp-2);
   }
 
   .pgroup {

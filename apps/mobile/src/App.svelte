@@ -32,6 +32,7 @@
   import BottomSheet from "./lib/ui/BottomSheet.svelte";
   import Chip from "./lib/ui/Chip.svelte";
   import BottomCaptureBar from "./lib/ui/BottomCaptureBar.svelte";
+  import PermissionScreen from "./lib/PermissionScreen.svelte";
   import { recoverPendingDeletes, subscribePending, type PendingRecord } from "./lib/pending-deletes";
   import { isRecordPending } from "./lib/item-delete";
   import { deleteModel } from "./lib/models";
@@ -156,6 +157,9 @@
   let batchError = $state<string | null>(null);
   let itemBusy = $state(false);
   let captureNotice = $state<string | null>(null);
+  // I6 S12: a camera-denied capture renders the reusable denied
+  // screen (instead of only the banner) in the batch body below.
+  let captureDenied = $state(false);
   let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
   // Batch rows show the cached 512 px thumbnail (edited when present)
   // inside the same fixed box as the type icon: rows never jump while
@@ -537,8 +541,19 @@
 
   function syncFromHash(): void {
     closeMenu();
+    captureDenied = false;
     route = parseHash(window.location.hash);
     loadRoute(route);
+  }
+
+  /**
+   * I6 S12: camera-denied capture failures render the denied screen.
+   * Matches the native reject ("Permiso de cámara denegado") and its
+   * friendly mapping in both languages, never a generic capture error.
+   */
+  function isCameraDeniedFailure(failure: unknown): boolean {
+    const raw = failure instanceof Error ? failure.message : String(failure ?? "");
+    return /c[aá]mara.*denegad|Camera permission denied/i.test(`${raw} ${message(failure)}`);
   }
 
   async function submitCreate(): Promise<void> {
@@ -765,6 +780,7 @@
     itemBusy = true;
     batchError = null;
     captureNotice = null;
+    captureDenied = false;
     try {
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
@@ -774,7 +790,14 @@
       if (created.route) go(created.route);
     } catch (error) {
       if (isCancelled(error)) return;
-      batchError = message(error);
+      if (isCameraDeniedFailure(error)) {
+        // I6 S12 denied screen instead of the banner; the batch list
+        // below stays usable.
+        captureDenied = true;
+        batchError = null;
+      } else {
+        batchError = message(error);
+      }
     } finally {
       itemBusy = false;
     }
@@ -1195,6 +1218,13 @@
           {#if route.screen === "export"}
             <ExportScreen batchId={detail.id} />
           {:else}
+            {#if captureDenied}
+              <PermissionScreen
+                kind="camera"
+                backLabel={s.permBackBatch}
+                onBack={() => (captureDenied = false)}
+              />
+            {/if}
             {#if batchError}
               <div class="banner banner-danger" role="alert">
                 <Icon name="warning" size={18} /><span>{batchError}</span>

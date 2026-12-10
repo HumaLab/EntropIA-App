@@ -1,25 +1,44 @@
+<!-- I6 S12 compact 9-row catalog (07 `s-modelos` + `ov-model`): one row
+  per model with a status dot and a single ⋯ opening the BottomSheet
+  (Descargar / Actualizar / Instalar desde archivo / Borrar), inline
+  progress + Cancelar, «Descargar lo que falta» and the total space.
+  Model delete is named + «Deshacer» 10 s through `pending-deletes`
+  kind 'model' (S14); packages keep their armed confirmation. -->
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
+  import BottomSheet from "./ui/BottomSheet.svelte";
   import {
     cancelModelDownload,
     deleteModel,
     downloadModel,
-    downloadFraction,
     formatModelBytes,
     installFilesCounts,
     installModelFilesFromPicker,
     installModelFromFile,
     isDeleteVisible,
+    isDownloadMissing,
     isModelUsable,
     listModels,
+    missingModelsBytes,
     modelsUsage,
-    modelTaskLabel,
+    selectMissingModels,
     type ModelInfo,
   } from "./models";
-  import { deletionSucceeded, isDownloadActive, isUpdateOffer, showUpdateBanner } from "./models-download";
+  import {
+    deletionSucceeded,
+    isDownloadActive,
+    showUpdateBanner,
+    isUpdateOffer,
+  } from "./models-download";
+  import {
+    schedulePendingDelete,
+    subscribePending,
+    type PendingRecord,
+  } from "./pending-deletes";
+  import { isRecordPending } from "./item-delete";
 
   const s = currentStrings();
 
@@ -42,10 +61,21 @@
   let usage = $state<number | null>(null);
   let busy = $state<Record<string, boolean>>({});
   let downloading = new SvelteSet<string>();
-  let armedDelete = $state<string | null>(null);
+  let sheetId = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  // I4/I6 S14: rows hiding behind a deferred delete filter out until
+  // expiry, undo or recovery settles them (same marks App filters).
+  let pendingList = $state<PendingRecord[]>([]);
+  let downloadAllBusy = $state(false);
+
+  const visibleModels = $derived(
+    models.filter((model) => !isRecordPending(pendingList, "model", model.id)),
+  );
+  const installedCount = $derived(models.filter((model) => model.status === "installed").length);
+  const missingList = $derived(selectMissingModels(models));
+  const sheetModel = $derived(models.find((model) => model.id === sheetId) ?? null);
 
   function statusLabel(model: ModelInfo): string {
     switch (model.status) {
@@ -65,7 +95,42 @@
   }
 
   function progressPercent(model: ModelInfo): number {
-    return Math.round(downloadFraction(model) * 100);
+    return Math.round(
+      (model.status === "partial" && model.totalBytes > 0
+        ? Math.min(1, Math.max(0, model.bytesDone / model.totalBytes))
+        : model.status === "installed"
+          ? 1
+          : 0) * 100,
+    );
+  }
+
+  /** Status-dot class for the compact row (07 `dotst`). */
+  function dotClass(model: ModelInfo): "ok" | "upd" | "no" {
+    if (model.status === "installed" && !isUpdateOffer(model)) return "ok";
+    if (model.status === "installed" || model.status === "partial") return "upd";
+    return "no";
+  }
+
+  /** Sheet primary action label: Descargar (size) / Actualizar / none. */
+  function primaryLabel(model: ModelInfo): string | null {
+    if (isUpdateOffer(model)) return s.modelUpdate;
+    if (isDownloadMissing(model)) {
+      return `${s.modelDownload} (${formatModelBytes(model.totalBytes)})`;
+    }
+    return null;
+  }
+
+  function modelMenuLabel(model: ModelInfo): string {
+    return s.modelMenuLabel.replace("{name}", model.displayName);
+  }
+
+  function statusLine(): string {
+    const missing = models.length - installedCount;
+    if (models.length > 0 && missing === 0) return s.modelsAllInstalled;
+    return s.modelsSomeMissing
+      .replace("{done}", String(installedCount))
+      .replace("{total}", String(models.length))
+      .replace("{missing}", String(missing));
   }
 
   async function refresh(): Promise<void> {
@@ -137,12 +202,16 @@
     busy = { ...busy, [id]: on };
   }
 
+  function closeSheet(): void {
+    sheetId = null;
+  }
+
   async function startDownload(id: string): Promise<void> {
     if (busy[id]) return;
     setBusy(id, true);
     error = null;
     notice = null;
-    armedDelete = null;
+    if (sheetId === id) closeSheet();
     downloading.add(id);
     startPolling();
     try {
@@ -158,6 +227,25 @@
       downloading.delete(id);
       setBusy(id, false);
       await refresh();
+    }
+  }
+
+  /** I6 S12 «Descargar lo que falta»: every missing entry in order. */
+  async function downloadMissing(): Promise<void> {
+    if (downloadAllBusy) return;
+    const targets = selectMissingModels(models).filter(
+      (entry) => !isDownloadActive(entry, downloading),
+    );
+    if (targets.length === 0) return;
+    downloadAllBusy = true;
+    error = null;
+    notice = null;
+    try {
+      for (const target of targets) {
+        await startDownload(target.id);
+      }
+    } finally {
+      downloadAllBusy = false;
     }
   }
 
@@ -177,7 +265,7 @@
     setBusy(id, true);
     error = null;
     notice = null;
-    armedDelete = null;
+    closeSheet();
     try {
       const outcome = await installModelFromFile(id);
       if (outcome.status === "installed") {
@@ -207,7 +295,7 @@
     setBusy(id, true);
     error = null;
     notice = null;
-    armedDelete = null;
+    closeSheet();
     try {
       const outcome = await installModelFilesFromPicker(id);
       const { done, total } = installFilesCounts(outcome);
@@ -243,37 +331,39 @@
     }
   }
 
-  async function removeModel(id: string): Promise<void> {
-    if (busy[id]) return;
-    if (armedDelete !== id) {
-      armedDelete = id;
-      return;
-    }
-    armedDelete = null;
-    setBusy(id, true);
+  /**
+   * I6 S14 named model delete with real «Deshacer» (10 s): the row
+   * hides at once, expiry runs the real delete, «Deshacer» restores
+   * it. A kill mid-window completes at the next startup (App wires
+   * the model executor in `recoverPendingDeletes`).
+   */
+  async function removeModel(model: ModelInfo): Promise<void> {
+    if (busy[model.id] || isRecordPending(pendingList, "model", model.id)) return;
+    const label = model.displayName;
+    closeSheet();
     error = null;
     notice = null;
-    try {
+    await schedulePendingDelete("model", model.id, label, async () => {
       // R3-003 the `deleted` flag is the success signal: the backend
       // answers `{deleted:false}` when it removed nothing, which must
       // read as a failure and refresh the usage, never as «borrado».
-      const outcome = await deleteModel(id);
-      if (deletionSucceeded(outcome)) {
-        notice = s.modelDeleted;
-      } else {
+      const outcome = await deleteModel(model.id);
+      if (!deletionSucceeded(outcome)) {
         error = friendlyBackendError("No se pudo borrar el modelo", getLang());
       }
-    } catch (failure) {
-      error = friendlyBackendError(failure, getLang());
-    } finally {
-      setBusy(id, false);
       await refresh();
-    }
+    });
   }
 
   $effect(() => {
     void load();
-    return () => stopPolling();
+    const unsubscribe = subscribePending((records) => {
+      pendingList = records;
+    });
+    return () => {
+      stopPolling();
+      unsubscribe();
+    };
   });
 </script>
 
@@ -284,6 +374,9 @@
     </button>
     <h3 class="eyebrow">{s.modelsTitle}</h3>
   </div>
+  {#if usage !== null}
+    <p class="meta" role="status">{s.spaceUsed}: {formatModelBytes(usage)}</p>
+  {/if}
 
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>
@@ -294,96 +387,75 @@
     </div>
     <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
-    {#each models as model (model.id)}
-      {@const pct = progressPercent(model)}
-      <section class="card" aria-label={model.displayName}>
-        <h4 class="model-name">{model.displayName}</h4>
-        <p class="meta">{modelTaskLabel(model.task, getLang())} · {tierLabel(model)} · {formatModelBytes(model.totalBytes)}</p>
-        <p class="meta">{s.modelLicenseLabel}: {model.license}</p>
-        <p class="model-status" role="status">
-          {#if model.status === "installed"}
-            <Icon name="check" size={16} />
-          {:else if model.status === "corrupt"}
-            <Icon name="warning" size={16} />
-          {:else}
-            <Icon name="info" size={16} />
-          {/if}
-          <span>{statusLabel(model)}</span>
-        </p>
-        {#if model.status === "partial"}
-          <div
-            class="meter"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={pct}
-            aria-label={model.displayName}
-          >
-            <i style={`width: ${pct}%`}></i>
-          </div>
-          <p class="meta progress-line" aria-live="polite">{pct} %</p>
-        {/if}
-        {#if showUpdateBanner(model, downloading)}
-          <p class="meta update-line" role="status">
-            {s.modelUpdateAvailable} · {formatModelBytes(model.totalBytes)}
-          </p>
-        {/if}
-        <div class="model-actions">
+    <div class="banner banner-info" role="status">
+      <Icon name="info" size={18} /><span>{statusLine()}</span>
+    </div>
+    <ul class="mlist">
+      {#each visibleModels as model (model.id)}
+        {@const pct = progressPercent(model)}
+        <li class="mrow">
+          <span class="dotst {dotClass(model)}" aria-hidden="true"></span>
+          <span class="row-text">
+            <strong>{model.displayName}</strong>
+            <small>
+              {tierLabel(model)} · {formatModelBytes(model.totalBytes)} · {model.license} · {statusLabel(model)}
+            </small>
+            {#if showCancel(model)}
+              <span class="mprog">
+                <span
+                  class="meter"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pct}
+                  aria-label={model.displayName}
+                >
+                  <i style={`width: ${pct}%`}></i>
+                </span>
+                <small class="meta" aria-live="polite">{pct} %</small>
+              </span>
+            {/if}
+            {#if showUpdateBanner(model, downloading)}
+              <small class="meta" role="status">
+                {s.modelUpdateAvailable} · {formatModelBytes(model.totalBytes)}
+              </small>
+            {/if}
+          </span>
           {#if showCancel(model)}
             <button
               type="button"
-              class="btn btn-secondary"
+              class="btn btn-secondary mcancel"
               onclick={() => void cancelDownload(model.id)}
             >
               <Icon name="close" size={18} />{s.modelCancel}
             </button>
-          {:else if isUpdateOffer(model)}
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void startDownload(model.id)}
-              disabled={busy[model.id] === true}
-            >
-              {s.modelUpdate}
-            </button>
-          {:else if !isModelUsable(model)}
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void startDownload(model.id)}
-              disabled={busy[model.id] === true}
-            >
-              {s.modelDownload}
-            </button>
           {/if}
           <button
             type="button"
-            class="btn btn-ghost"
-            onclick={() =>
-              void (model.files.length > 1
-                ? installFilesFromPicker(model.id)
-                : installFromFile(model.id))
-            }
+            class="icon-btn"
+            aria-label={modelMenuLabel(model)}
+            aria-haspopup="dialog"
+            onclick={() => (sheetId = model.id)}
             disabled={busy[model.id] === true}
           >
-            {s.modelInstallFile}
+            <Icon name="dots" />
           </button>
-          {#if isDeleteVisible(model)}
-            <button
-              type="button"
-              class="btn btn-ghost btn-danger"
-              onclick={() => void removeModel(model.id)}
-              disabled={busy[model.id] === true}
-            >
-              <Icon name="trash" size={18} />{armedDelete === model.id ? s.deleteModelArmed : s.modelDelete}
-            </button>
-          {/if}
-        </div>
-      </section>
-    {/each}
+        </li>
+      {/each}
+    </ul>
 
-    {#if usage !== null}
-      <p class="meta" role="status">{s.spaceUsed}: {formatModelBytes(usage)}</p>
+    {#if missingList.length > 0}
+      <button
+        type="button"
+        class="btn btn-primary block"
+        onclick={() => void downloadMissing()}
+        disabled={downloadAllBusy}
+      >
+        <Icon name="down" size={20} />{s.modelsDownloadMissing.replace(
+          "{size}",
+          formatModelBytes(missingModelsBytes(models)),
+        )}
+      </button>
     {/if}
     {#if error}
       <div class="banner banner-danger" role="alert">
@@ -398,6 +470,54 @@
   {/if}
 </div>
 
+<BottomSheet open={sheetId !== null} label={sheetModel?.displayName ?? s.modelsTitle} onClose={closeSheet}>
+  {#if sheetModel}
+    {@const target = sheetModel}
+    <h3 class="sheet-title">{target.displayName}</h3>
+    <p class="meta sheet-meta">
+      {tierLabel(target)} · {formatModelBytes(target.totalBytes)} · {target.license}
+    </p>
+    {#if primaryLabel(target)}
+      <button
+        type="button"
+        class="btn btn-primary block"
+        onclick={() => void startDownload(target.id)}
+        disabled={busy[target.id] === true}
+      >
+        {primaryLabel(target)}
+      </button>
+      <div class="sheet-gap"></div>
+    {/if}
+    <button
+      type="button"
+      class="btn btn-secondary block"
+      onclick={() =>
+        void (target.files.length > 1
+          ? installFilesFromPicker(target.id)
+          : installFromFile(target.id))
+      }
+      disabled={busy[target.id] === true}
+    >
+      {s.modelInstallFile}
+    </button>
+    <div class="sheet-gap"></div>
+    {#if isDeleteVisible(target)}
+      <button
+        type="button"
+        class="btn btn-danger block"
+        onclick={() => void removeModel(target)}
+        disabled={busy[target.id] === true}
+      >
+        <Icon name="trash" size={20} />{s.modelDelete}
+      </button>
+      <div class="sheet-gap"></div>
+    {/if}
+    <button type="button" class="btn btn-ghost block" onclick={closeSheet}>
+      {s.cancel}
+    </button>
+  {/if}
+</BottomSheet>
+
 <style>
   .models {
     display: flex;
@@ -411,22 +531,69 @@
     gap: var(--sp-2);
   }
 
-  .model-name {
-    margin: 0 0 var(--sp-1);
-    font-size: var(--fs-base);
+  .mlist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
   }
 
-  .model-status {
+  .mrow {
     display: flex;
     align-items: center;
-    gap: var(--sp-1);
-    font-size: var(--fs-sm);
+    gap: var(--sp-2);
+    min-height: var(--touch-min);
+    padding: var(--sp-2) var(--sp-1);
+    border-top: 1px solid var(--hair);
   }
 
-  .model-actions {
+  .mrow .row-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* Status dot (07 `dotst`): green installed, amber update/partial, red missing. */
+  .dotst {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--rfull);
+  }
+
+  .dotst.ok {
+    background: var(--ok);
+  }
+
+  .dotst.upd {
+    background: var(--warn);
+  }
+
+  .dotst.no {
+    background: var(--bad);
+  }
+
+  .mprog {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: var(--sp-2);
-    margin-top: var(--sp-2);
+    margin-top: var(--sp-1);
+  }
+
+  .mprog .meter {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .mcancel {
+    flex: none;
+  }
+
+  .sheet-meta {
+    margin: 0 0 var(--sp-3);
+  }
+
+  .sheet-gap {
+    height: var(--sp-2);
   }
 </style>

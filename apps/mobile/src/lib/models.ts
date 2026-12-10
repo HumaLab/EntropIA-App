@@ -134,6 +134,41 @@ export function isModelUsable(info: ModelInfo): boolean {
 }
 
 /**
+ * I6 S12 true when the entry still needs downloading: not installed
+ * and not corrupt-checked-out — anything neither usable nor already
+ * arriving (`partial` owns its progress + Cancel instead, whether the
+ * job started here or from the Settings hint). Drives the compact
+ * row action and the «Descargar lo que falta» selection.
+ */
+export function isDownloadMissing(info: ModelInfo): boolean {
+  return !isModelUsable(info) && info.status !== "partial";
+}
+
+/**
+ * I6 S12 the entries «Descargar lo que falta» downloads, in catalog
+ * order: every missing entry, never an installed model or an active
+ * (`partial`) download.
+ */
+export function selectMissingModels(models: readonly ModelInfo[]): ModelInfo[] {
+  return models.filter(isDownloadMissing);
+}
+
+/**
+ * I6 S12 total bytes behind the «Descargar lo que falta (X MB)»
+ * label: the summed catalog size of the missing entries. Guards
+ * garbage sizes the same way `formatModelBytes` does.
+ */
+export function missingModelsBytes(models: readonly ModelInfo[]): number {
+  return selectMissingModels(models).reduce((total, entry) => {
+    const bytes =
+      typeof entry.totalBytes === "number" && Number.isFinite(entry.totalBytes)
+        ? Math.max(0, entry.totalBytes)
+        : 0;
+    return total + bytes;
+  }, 0);
+}
+
+/**
  * R3-001 true when the entry offers Delete: installed (usable), a
  * partial download, or a corrupt install. The update offer never
  * replaces it: an update-available entry is installed, so both the

@@ -31,6 +31,10 @@ tags:
 - extendedWaitUntil:
     visible: "Tamaño del paquete"
     timeout: 60000
+# The PC result card sits below the fold under the new step headers.
+- scrollUntilVisible:
+    element: "Guardar en carpeta"
+    direction: DOWN
 - assertVisible: "Compartir"
 - assertVisible: "Guardar en carpeta"
 - takeScreenshot: 07_pc_built.png
