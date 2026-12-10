@@ -14,7 +14,7 @@
  *            .thumb-zone   bottom-anchored primary-action area (thumb reach)
  *            .thumb-hint   small muted line under the primary action
  *   Type     .hello        editorial serif greeting (+ <small> subtitle)
- *            .eyebrow      11px caps section label (e.g. "Lotes")
+ *            .eyebrow      12px caps section label (e.g. "Lotes")
  *            .meta         muted secondary line (space, dates, counts)
  *            .version      tiny muted version line
  *            .empty        muted empty-state paragraph
@@ -55,23 +55,47 @@
  * ========================================================================== */
 
 :root {
-  /* ---- color ---- */
+  /* ---- color · Archivo nocturno refinado (07): dark base ---- */
   --bg: #07080c;
   --ambient: #0a0c11;
   --surface: #0d1017;
-  --raised: #12151d;
-  --elevated: #171a23;
-  --text: #e2e6ee;
-  --secondary: #a5adbc;
-  --muted: #7d8596;
+  --raised: #131722;
+  --elevated: #1b2130;
+  /* Canonical artboard names … */
+  --ink: #e9edf5;
+  --sec: #b7bdcf;
+  --mut: #a3aabd;
+  --acc: #9aa4c7;
+  --acc-hov: #bcc4dd;
+  --acc-ink: #0a0c12;
+  --acc-soft: rgba(154, 164, 199, 0.15);
+  --ok: #8fd3ab;
+  --warn: #e3c07c;
+  --info: #9dbcf5;
+  --bad: #ec8f9b;
+  --bad-ink: #0a0c12;
+  --hair: rgba(233, 237, 245, 0.16);
+  --line: rgba(233, 237, 245, 0.24);
+  /* … with the pre-07 names kept as aliases so older screens keep working. */
+  --text: #e9edf5;
+  --secondary: #b7bdcf;
+  --muted: #a3aabd;
   --accent: #9aa4c7;
-  --accent-hover: #b2bbd8;
-  --accent-soft: rgba(154, 164, 199, 0.13);
-  --danger: #e26f7f;
-  --success: #79c39f;
-  --warning: #d8ad6a;
-  --info: #86aef4;
-  --hair: rgba(226, 230, 238, 0.14);
+  --accent-hover: #bcc4dd;
+  --accent-soft: rgba(154, 164, 199, 0.15);
+  --danger: #ec8f9b;
+  --success: #8fd3ab;
+  --warning: #e3c07c;
+  /* Soft fills + hairlines per semantic color (themed below). */
+  --ok-soft: rgba(143, 211, 171, 0.08);
+  --ok-line: rgba(143, 211, 171, 0.45);
+  --warn-soft: rgba(227, 192, 124, 0.1);
+  --warn-line: rgba(227, 192, 124, 0.45);
+  --info-soft: rgba(157, 188, 245, 0.1);
+  --info-line: rgba(157, 188, 245, 0.45);
+  --bad-soft: rgba(236, 143, 155, 0.12);
+  --bad-line: rgba(236, 143, 155, 0.5);
+  --scrim: rgba(7, 8, 12, 0.85);
 
   /* ---- radius ---- */
   --r6: 6px;
@@ -89,21 +113,30 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* ---- type scale (11–30) ---- */
-  --fs-xs: 11px;
+  /* ---- type scale (07): six sizes, 24/20/16/14/13/12, nothing below 12 ---- */
+  --fs-d: 24px;
+  --fs-t: 20px;
+  --fs-s: 16px;
+  --fs-b: 14px;
+  --fs-c: 13px;
+  --fs-m: 12px;
+  /* Pre-07 names kept as aliases onto the six sizes above. */
+  --fs-xs: 12px;
   --fs-sm: 12px;
   --fs-base: 14px;
   --fs-md: 16px;
-  --fs-lg: 18px;
-  --fs-xl: 22px;
-  --fs-xxl: 30px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-xxl: 24px;
   --lh-tight: 1.22;
   --lh-body: 1.46;
   --tracking-caps: 0.075em;
 
-  /* ---- motion ---- */
-  --dur-fast: 0.12s;
-  --dur-med: 0.2s;
+  /* ---- motion (07): single 180ms duration + emphasized easing ---- */
+  --dur: 0.18s;
+  --ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --dur-fast: 0.18s;
+  --dur-med: 0.18s;
 
   /* ---- focus + touch ---- */
   --focus-ring: 3px solid var(--accent-hover);
@@ -115,6 +148,49 @@
     sans-serif;
 
   color-scheme: dark;
+}
+
+/* ---- light theme (07): same names, verified AA pairs ---- */
+:root[data-theme="light"] {
+  --bg: #f3f4f8;
+  --ambient: #ffffff;
+  --surface: #ffffff;
+  --raised: #eceef4;
+  --elevated: #e0e3ec;
+  --ink: #141722;
+  --sec: #3c4254;
+  --mut: #4e5569;
+  --acc: #3d4a7d;
+  --acc-hov: #2f3a66;
+  --acc-ink: #ffffff;
+  --acc-soft: rgba(61, 74, 125, 0.12);
+  --ok: #1c6b3c;
+  --warn: #7a5200;
+  --info: #1d4fa3;
+  --bad: #b3261e;
+  --bad-ink: #ffffff;
+  --hair: rgba(20, 23, 34, 0.16);
+  --line: rgba(20, 23, 34, 0.26);
+  --text: #141722;
+  --secondary: #3c4254;
+  --muted: #4e5569;
+  --accent: #3d4a7d;
+  --accent-hover: #2f3a66;
+  --accent-soft: rgba(61, 74, 125, 0.12);
+  --danger: #b3261e;
+  --success: #1c6b3c;
+  --warning: #7a5200;
+  --ok-soft: rgba(28, 107, 60, 0.08);
+  --ok-line: rgba(28, 107, 60, 0.45);
+  --warn-soft: rgba(122, 82, 0, 0.1);
+  --warn-line: rgba(122, 82, 0, 0.45);
+  --info-soft: rgba(29, 79, 163, 0.1);
+  --info-line: rgba(29, 79, 163, 0.45);
+  --bad-soft: rgba(179, 38, 30, 0.08);
+  --bad-line: rgba(179, 38, 30, 0.5);
+  --scrim: rgba(20, 23, 34, 0.85);
+
+  color-scheme: light;
 }
 
 * {
@@ -295,7 +371,7 @@ label {
 
 .topbar-text small {
   display: block;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -346,7 +422,7 @@ label {
 
 .brand-text small {
   display: block;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
   color: var(--muted);
@@ -371,7 +447,7 @@ label {
 
 .eyebrow {
   font-family: var(--sans);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   font-weight: 600;
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
@@ -451,7 +527,7 @@ label {
 .btn-primary {
   background: var(--accent);
   border: 1px solid transparent;
-  color: #07080c;
+  color: var(--acc-ink);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -477,8 +553,8 @@ label {
 }
 
 .btn-danger {
-  background: rgba(226, 111, 127, 0.12);
-  border: 1px solid rgba(226, 111, 127, 0.5);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   color: var(--danger);
 }
 
@@ -651,7 +727,7 @@ button.row:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   margin-top: var(--sp-1);
   padding: 3px var(--sp-2);
   border-radius: var(--rfull);
@@ -665,7 +741,7 @@ button.row:hover:not(:disabled) {
 
 .chip.ok {
   color: var(--success);
-  border-color: rgba(121, 195, 159, 0.4);
+  border-color: var(--ok-line);
 }
 
 .thumb {
@@ -703,10 +779,10 @@ button.row:hover:not(:disabled) {
   height: 20px;
   padding: 0 5px;
   border-radius: var(--rfull);
-  background: rgba(7, 8, 12, 0.85);
+  background: var(--scrim);
   border: 1px solid var(--hair);
   color: var(--text);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -747,7 +823,7 @@ button.row:hover:not(:disabled) {
 }
 
 .cap small {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-m);
   color: var(--muted);
   font-weight: 400;
   overflow-wrap: anywhere;
@@ -818,8 +894,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-info {
-  border-color: rgba(134, 174, 244, 0.45);
-  background: rgba(134, 174, 244, 0.1);
+  border-color: var(--info-line);
+  background: var(--info-soft);
 }
 
 .banner-info svg {
@@ -827,8 +903,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-warning {
-  border-color: rgba(216, 173, 106, 0.45);
-  background: rgba(216, 173, 106, 0.1);
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
 }
 
 .banner-warning svg {
@@ -836,8 +912,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-danger {
-  border-color: rgba(226, 111, 127, 0.45);
-  background: rgba(226, 111, 127, 0.1);
+  border-color: var(--bad-line);
+  background: var(--bad-soft);
 }
 
 .banner-danger svg {
@@ -845,8 +921,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-success {
-  border-color: rgba(121, 195, 159, 0.45);
-  background: rgba(121, 195, 159, 0.08);
+  border-color: var(--ok-line);
+  background: var(--ok-soft);
 }
 
 .banner-success svg {
@@ -878,8 +954,8 @@ button.row:hover:not(:disabled) {
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  background: rgba(226, 111, 127, 0.06);
-  border: 1px solid rgba(226, 111, 127, 0.5);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-line);
   border-radius: var(--r12);
 }
 
@@ -934,7 +1010,7 @@ button.row:hover:not(:disabled) {
 .seg button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--text);
-  box-shadow: 0 0 0 1px rgba(154, 164, 199, 0.35) inset;
+  box-shadow: 0 0 0 1px var(--line) inset;
 }
 
 .seg button:disabled {
@@ -974,7 +1050,7 @@ button.row:hover:not(:disabled) {
   background: var(--elevated);
   position: relative;
   cursor: pointer;
-  transition: background-color var(--dur-fast) ease-out;
+  transition: background-color var(--dur) var(--ease);
 }
 
 .switch::after {
@@ -986,7 +1062,7 @@ button.row:hover:not(:disabled) {
   height: 24px;
   border-radius: 50%;
   background: var(--secondary);
-  transition: transform var(--dur-fast) ease-out;
+  transition: transform var(--dur) var(--ease);
 }
 
 .switch:checked {

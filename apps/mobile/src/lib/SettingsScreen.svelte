@@ -6,6 +6,11 @@
   import Icon from "./ui/Icon.svelte";
   import Logo from "./ui/Logo.svelte";
   import {
+    loadThemePreference,
+    switchTheme,
+    type ThemePreference,
+  } from "./theme";
+  import {
     applyLanguage,
     clampMlCropLevel,
     disableNativeGps,
@@ -107,6 +112,11 @@
   let languageSaved = $state(languageNotice);
   let languageCard = $state<HTMLElement | null>(null);
 
+  // I1 S13 «Tema»: Sistema/Claro/Oscuro, next to the language switch.
+  let theme = $state<ThemePreference>("system");
+  let themeBusy = $state(false);
+  let themeError = $state<string | null>(null);
+
   // T6 S7 phase-1c neural processing: mode + per-feature toggle.
   let mlMode = $state<MlMode>("classic");
   let mlDocOrientation = $state(true);
@@ -176,7 +186,7 @@
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, storedOcrAuto, version] =
+      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, storedOcrAuto, storedTheme, version] =
         await Promise.all([
           loadConsentFormula(),
           loadFichaDefaultsForm(),
@@ -185,6 +195,7 @@
           loadLanguage(),
           loadMlSettings(),
           loadOcrAutoRecognize(),
+          loadThemePreference(),
           getVersion().catch(() => "dev"),
         ]);
       savedFormula = storedFormula.formula;
@@ -201,6 +212,7 @@
       cropLevel = storedMl.cropLevel;
       savedCropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
+      theme = storedTheme;
       // T34 S7: prefill the standard formula when none was saved (the
       // saved text itself is never overwritten here).
       formula = displayConsentFormula(savedFormula, language);
@@ -480,6 +492,20 @@
     modelsOpen = false;
     pendingModelDownload = null;
     void refreshModelsProbe();
+  }
+
+  async function switchAppTheme(next: ThemePreference): Promise<void> {
+    if (themeBusy || next === theme) return;
+    themeBusy = true;
+    themeError = null;
+    try {
+      await switchTheme(next);
+      theme = next;
+    } catch (failure) {
+      themeError = friendlyBackendError(failure, getLang());
+    } finally {
+      themeBusy = false;
+    }
   }
 
   async function switchLanguage(next: Lang): Promise<void> {
@@ -912,6 +938,41 @@
       {#if languageSaved}
         <div class="banner banner-success" role="status">
           <Icon name="check" size={18} /><span>{s.languageSaved}</span>
+        </div>
+      {/if}
+    </section>
+
+    <section class="card" aria-label={s.themeLabel}>
+      <h3 class="eyebrow">{s.themeLabel}</h3>
+      <div class="seg" role="group" aria-label={s.themeLabel}>
+        <button
+          type="button"
+          aria-pressed={theme === "system"}
+          onclick={() => void switchAppTheme("system")}
+          disabled={themeBusy}
+        >
+          {s.themeSystem}
+        </button>
+        <button
+          type="button"
+          aria-pressed={theme === "light"}
+          onclick={() => void switchAppTheme("light")}
+          disabled={themeBusy}
+        >
+          {s.themeLight}
+        </button>
+        <button
+          type="button"
+          aria-pressed={theme === "dark"}
+          onclick={() => void switchAppTheme("dark")}
+          disabled={themeBusy}
+        >
+          {s.themeDark}
+        </button>
+      </div>
+      {#if themeError}
+        <div class="banner banner-danger" role="alert">
+          <Icon name="warning" size={18} /><span>{themeError}</span>
         </div>
       {/if}
     </section>

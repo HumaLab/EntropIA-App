@@ -20,6 +20,7 @@
   import Icon, { type IconName } from "./lib/ui/Icon.svelte";
   import TopBar from "./lib/ui/TopBar.svelte";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
+  import { initTheme } from "./lib/theme";
   import { friendlyBackendError } from "./lib/errors";
   import {
     ensureAutoCorrectDocumentsDefault,
@@ -79,6 +80,9 @@
     type ItemSummary,
     type OcrTarget,
   } from "./lib/store";
+
+  // I1 S13 theme: unsubscribe for the OS-scheme watcher (see initTheme).
+  let stopThemeWatch: (() => void) | null = null;
 
   // Reactive language: `s` follows the runtime switch, and the keyed
   // content below remounts screens (they read `currentStrings()` once).
@@ -765,6 +769,13 @@
       } catch {
         // The strict parse already defaults OFF; the next load retries.
       }
+      // I1 S13: apply the stored theme (system/light/dark) and follow
+      // the OS scheme while the preference is `system`.
+      try {
+        stopThemeWatch = await initTheme();
+      } catch {
+        // The dark defaults stand; the next startup retries.
+      }
       syncFromHash();
       // R9b one-time repair: drops edited files left by the bogus
       // trim-only auto edits and re-enqueues the fixed correction.
@@ -792,6 +803,8 @@
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
+      stopThemeWatch?.();
+      stopThemeWatch = null;
       unsubscribeLang();
       unsubscribeAutoCorrect();
       unsubscribeOcrQueue();
