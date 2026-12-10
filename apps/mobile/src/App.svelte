@@ -19,6 +19,9 @@
   import Logo from "./lib/ui/Logo.svelte";
   import Icon, { type IconName } from "./lib/ui/Icon.svelte";
   import TopBar from "./lib/ui/TopBar.svelte";
+  import Snackbar from "./lib/ui/Snackbar.svelte";
+  import { recoverPendingDeletes } from "./lib/pending-deletes";
+  import { deleteModel } from "./lib/models";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { initTheme } from "./lib/theme";
   import { friendlyBackendError } from "./lib/errors";
@@ -68,6 +71,8 @@
     createBatch,
     createItem,
     deleteBatch,
+    deleteItem,
+    deletePage,
     getItem,
     getSetting,
     listBatches,
@@ -776,6 +781,21 @@
       } catch {
         // The dark defaults stand; the next startup retries.
       }
+      // I2 S14: complete any deferred deletes left by an app kill.
+      // Fire-and-forget: the pending marks apply when the store
+      // answers and screens filter them reactively; a slow delete
+      // never blocks the first paint. Screens pass their own delete
+      // functions here so this module never touches store/Rust rules.
+      void recoverPendingDeletes({
+        item: (id) => deleteItem(id),
+        page: (id) => deletePage(id),
+        model: async (id) => {
+          await deleteModel(id);
+        },
+      }).catch(() => {
+        // A failed recovery keeps its marks for the next startup;
+        // the items stay visible and deletable by hand meanwhile.
+      });
       syncFromHash();
       // R9b one-time repair: drops edited files left by the bogus
       // trim-only auto edits and re-enqueues the fixed correction.
@@ -1238,4 +1258,5 @@
     </section>
   {/if}
   {/key}
+  <Snackbar />
 </main>

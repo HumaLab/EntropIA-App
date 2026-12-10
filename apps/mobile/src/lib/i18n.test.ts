@@ -178,6 +178,43 @@ describe("T15 P2 recording and burst strings", () => {
   });
 });
 
+/** I2 S14: the deferred-delete strings («Deshacer» / «Se deshizo»). */
+describe("I2 undo strings", () => {
+  it("labels undo and its confirmation in both languages", () => {
+    expect(es.undo).toBe("Deshacer");
+    expect(en.undo).toBe("Undo");
+    expect(es.undone).toBe("Se deshizo.");
+    expect(en.undone).toBe("Undone.");
+  });
+
+  it("templates the deleted notice with the record name", () => {
+    expect(es.deletedUndo.replace("{name}", "Acta 014")).toBe("«Acta 014» borrado.");
+    expect(en.deletedUndo.replace("{name}", "Acta 014")).toBe("«Acta 014» deleted.");
+  });
+});
+
+/** I2 player controls in both languages. */
+describe("I2 player strings", () => {
+  it("labels play, pause, restart and the ±10 s jumps", () => {
+    expect([es.play, es.pause, es.fromStart]).toEqual([
+      "Reproducir",
+      "Pausar",
+      "Desde el inicio",
+    ]);
+    expect([en.play, en.pause, en.fromStart]).toEqual([
+      "Play",
+      "Pause",
+      "From the start",
+    ]);
+    expect(es.back10s).toBe("-10 s");
+    expect(es.fwd10s).toBe("+10 s");
+    expect(en.back10s).toBe("-10 s");
+    expect(en.fwd10s).toBe("+10 s");
+    expect(es.seekLabel).toBe("Posición de reproducción");
+    expect(en.seekLabel).toBe("Playback position");
+  });
+});
+
 describe("crop level overview help (T27 honesty)", () => {
   it("never claims levels 1 and 2 lose nothing", () => {
     for (const table of [es, en]) {
