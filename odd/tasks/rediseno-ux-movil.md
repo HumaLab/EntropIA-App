@@ -66,3 +66,4 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 - L20 0.1.39 (1039, main 960c9b3) publicada en la prueba interna e instalada en el S22 con permiso del usuario. Handoff del canvas: implemented.
 - L21 S17: rama `revert-to-0138`, commit 1d1de25 devuelve apps/, plugins/, e2e/ y scripts/ al estado de 75f81a1 (0.1.38) salvo `ic_cam_trash.xml`; versión 0.1.40. Se pierden también las correcciones invisibles hechas en el rediseño (idioma del aviso de GPS, abrir ajustes de la app, márgenes del sistema); se pueden volver a aplicar aparte si el usuario quiere.
 - L22 S17 hecho (8edbdb4): cesto vectorial de 26 dp con ícono de 16 dp en la esquina superior derecha de la miniatura, dentro de la barra inferior; zona táctil de 48 dp sin agrandar el dibujo; resto igual a 0.1.38 (pastilla «¿ELIMINAR?», 5 s, dos toques). Kotlin 832, E2E 04/05/05b pasan.
+- L23 0.1.40 (1040) publicada en la prueba interna e instalada en el S22 con permiso del usuario.
