@@ -10,7 +10,7 @@ tags:
 - runFlow: ../subflows/launch_fresh_allow.yaml
 - runFlow: ../subflows/create_batch.yaml
 # Empty batch: deterministic no-content message, nothing to build.
-- tapOn: "Exportar"
+- tapOn: "Exportar este lote"
 - extendedWaitUntil:
     visible: "No hay contenido para exportar: agregá páginas, fotos o entrevistas con consentimiento otorgado."
     timeout: 15000
@@ -23,7 +23,7 @@ tags:
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'
     timeout: 15000
-- tapOn: "Exportar"
+- tapOn: "Exportar este lote"
 - scrollUntilVisible:
     element: "Generar archivos para la PC"
     direction: DOWN

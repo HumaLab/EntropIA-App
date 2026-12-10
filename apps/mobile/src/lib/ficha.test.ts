@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  FICHA_ESSENTIAL,
   FICHA_FIELDS,
   applyFichaDefaults,
   editedProvisionalFields,
+  fichaExtraFields,
   normalizeFicha,
   parseProvisionalFields,
   parseSubjects,
@@ -175,5 +177,40 @@ describe("applyFichaDefaults", () => {
   it("never applies a default for a field outside the item type", () => {
     const out = applyFichaDefaults({ title: "F" }, { language: "es" }, "photo");
     expect(out).not.toHaveProperty("language");
+  });
+});
+
+describe("ficha groups (07 s-doc/s-foto: Esencial + Más detalles)", () => {
+  it("keeps title, date and coverage as the essential group", () => {
+    expect(FICHA_ESSENTIAL).toEqual(["title", "date", "coverage"]);
+  });
+
+  it("lists every remaining document field as extra details", () => {
+    expect(fichaExtraFields("document")).toEqual([
+      "description",
+      "creator",
+      "language",
+      "source",
+      "subject",
+      "rights",
+    ]);
+  });
+
+  it("skips language for photos like the flat form does", () => {
+    expect(fichaExtraFields("photo")).toEqual([
+      "description",
+      "creator",
+      "source",
+      "subject",
+      "rights",
+    ]);
+  });
+
+  it("essential + extra covers every field of each type", () => {
+    for (const itemType of ["document", "photo", "interview"] as const) {
+      expect([...FICHA_ESSENTIAL, ...fichaExtraFields(itemType)].sort()).toEqual(
+        [...FICHA_FIELDS[itemType]].sort(),
+      );
+    }
   });
 });

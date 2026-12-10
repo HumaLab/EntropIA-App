@@ -3,12 +3,15 @@
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import {
+    FICHA_ESSENTIAL,
     FICHA_FIELDS,
     applyFichaDefaults,
+    fichaExtraFields,
     normalizeFicha,
     parseProvisionalFields,
     resolveClearProvisional,
     validateFicha,
+    type FichaField,
     type FichaInput,
     type ItemType,
   } from "./ficha";
@@ -95,6 +98,8 @@
   // documents and photos); `confirmed` stages «Confirmar» taps.
   const marked: string[] = $derived(parseProvisionalFields(item.provisionalFields));
   let confirmed = $state<string[]>([]);
+  /** I4 S12: the «Más detalles» group for this item type. */
+  const extraFields = $derived(fichaExtraFields(itemType));
 
   // Refresh when the item changes: always on an item switch, otherwise
   // only when the form is clean. A dirty draft survives a revision-only
@@ -269,7 +274,7 @@
       </button>
     </div>
   {/if}
-  {#each FICHA_FIELDS[itemType] as field (field)}
+  {#snippet fieldRow(field: FichaField)}
     <div class="field">
       <label class="field-label" for={`ficha-${item.id}-${field}`}>{FIELD_LABEL[field]}</label>
       {#if (field === "date" || field === "coverage") && marked.includes(field) && !confirmed.includes(field)}
@@ -291,15 +296,37 @@
         <input id={`ficha-${item.id}-${field}`} type="text" bind:value={values[field]} disabled={saving} />
       {/if}
     </div>
-  {/each}
-  <button
-    type="button"
-    class="btn btn-primary save-btn"
-    onclick={() => void submitSave()}
-    disabled={saving}
-  >
-    {s.saveFicha}
-  </button>
+  {/snippet}
+  <!-- I4 S12 (07 `s-doc`/`s-foto` ficha tab): «Esencial» always visible,
+    the rest folds into «Más detalles». Per-field «De la captura ·
+    revisar» + Confirmar stays on date/coverage (R6 S6c). -->
+  <div class="fgroup">
+    <h3>{s.fichaEssential}</h3>
+    {#each FICHA_ESSENTIAL as field (field)}
+      {@render fieldRow(field)}
+    {/each}
+  </div>
+  {#if extraFields.length > 0}
+    <details class="fgroup">
+      <summary>{s.fichaMoreDetails}<Icon name="chev" size={16} /></summary>
+      {#each extraFields as field (field)}
+        {@render fieldRow(field)}
+      {/each}
+    </details>
+  {/if}
+  <!-- Sticky «Guardar»: in normal flow at the end, pinned to the
+    viewport bottom while the groups scroll (never hides content: the
+    bar reserves its own space and the page keeps bottom padding). -->
+  <div class="savebar">
+    <button
+      type="button"
+      class="btn btn-primary save-btn"
+      onclick={() => void submitSave()}
+      disabled={saving}
+    >
+      {s.saveFicha}
+    </button>
+  </div>
   {#if error}
     <div class="banner banner-danger" role="alert">
       <Icon name="warning" size={18} /><span>{error}</span>
@@ -313,12 +340,13 @@
 </section>
 
 <style>
-  /* Flat group: one section heading plus hairline-separated fields.
-     No card, no fieldset: the embedding screen owns the single level. */
+  /* I4 S12 (07 `s-doc`/`s-foto` ficha tab): grouped card, one section
+     heading plus hairline-separated fields. The embedding screen owns
+     the single level. */
   .ficha {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-3);
+    gap: var(--sp-2);
     margin-top: var(--sp-2);
   }
 
@@ -327,9 +355,71 @@
     margin-bottom: 0;
   }
 
-  .ficha > .field {
+  /* Card group (07 `.fgroup`): surface card with an h3, fields
+     separated by hairlines like the flat form was. */
+  .fgroup {
+    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: var(--r12);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+
+  .fgroup > h3 {
+    margin: 0;
+    font-family: var(--sans);
+    font-size: var(--fs-base);
+    font-weight: 600;
+  }
+
+  .fgroup > .field {
     padding-top: var(--sp-3);
     border-top: 1px solid var(--hair);
+  }
+
+  .fgroup > h3 + .field {
+    padding-top: var(--sp-2);
+    border-top: 0;
+  }
+
+  /* Collapsed «Más detalles» (07 `details.fgroup summary`): full-width
+     ≥48 px toggle with the list chevron. */
+  details.fgroup summary {
+    cursor: pointer;
+    min-height: var(--touch-min);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    font-weight: 600;
+    font-size: var(--fs-base);
+    list-style: none;
+  }
+
+  details.fgroup summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details.fgroup summary::marker {
+    content: "";
+  }
+
+  details.fgroup[open] summary {
+    padding-bottom: var(--sp-2);
+    border-bottom: 1px solid var(--hair);
+  }
+
+  /* Sticky «Guardar» (07 `.savebar`): reserves its own space in flow
+     and pins to the viewport bottom while the groups scroll, so it
+     never hides content behind it. */
+  .savebar {
+    position: sticky;
+    bottom: 0;
+    padding-block: var(--sp-2);
+    background: linear-gradient(transparent, var(--bg) 30%);
   }
 
   .pgroup {

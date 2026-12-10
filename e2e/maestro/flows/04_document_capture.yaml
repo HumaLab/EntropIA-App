@@ -24,16 +24,18 @@ tags:
     timeout: 30000
 - takeScreenshot: 04_camera_two_pages.png
 - tapOn: 'Listo \(2\)'
-# Back in the app on the document screen: both pages listed.
+# Back in the app on the document screen: both page cards listed
+# (Contenido tab: «Página i de N» card titles + Ver/Editar actions).
 - extendedWaitUntil:
-    visible: "Página 1 de 2 · Ver en grande"
+    visible: "Página 1 de 2"
     timeout: 20000
-- assertVisible: "Página 2 de 2 · Ver en grande"
+- assertVisible: "Página 2 de 2"
 - takeScreenshot: 04_document_pages.png
-# Ficha: fill the title on this fresh screen, then save.
+# Ficha: open the Ficha tab, fill the title on this fresh screen, save.
 # (Focus taps only happen on freshly loaded screens: tapping static text
 # hides the keyboard without side effects; hideKeyboard would send back =
 # navigate away. Each edit below runs on a fresh load for determinism.)
+- tapOn: "Ficha"
 - scrollUntilVisible:
     element: "Título"
     direction: DOWN
@@ -62,10 +64,12 @@ tags:
 - tapOn: "Volver a Lotes"
 - tapOn: "FichaE2E"
 - extendedWaitUntil:
-    visible: "Página 1 de 2 · Ver en grande"
+    visible: "Página 1 de 2"
     timeout: 15000
-# Page images load asynchronously after the restart and push the form down:
-# let the screen settle, center the field, then look for its value.
+# The title field lives in the Ficha tab now: open it, let the screen
+# settle (page images load asynchronously and push the form down),
+# center the field, then look for its value.
+- tapOn: "Ficha"
 - waitForAnimationToEnd
 - scrollUntilVisible:
     element: "Título"
@@ -104,7 +108,7 @@ tags:
 - tapOn: "Lote E2E"
 - tapOn: "FichaE2E"
 - extendedWaitUntil:
-    visible: "Página 1 de 2 · Ver en grande"
+    visible: "Página 1 de 2"
     timeout: 15000
 - assertVisible: "FichaE2E"
 - takeScreenshot: 04_title_persists.png

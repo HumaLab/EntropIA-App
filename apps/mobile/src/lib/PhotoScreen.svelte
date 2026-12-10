@@ -1,3 +1,13 @@
+<!-- I4 S12 (07 `s-foto`): Foto with «Contenido · Texto · Ficha» tabs.
+
+  Contenido: hero card (Original/Editada, Texto chip) with Ver en
+  grande (viewer), Editar (touch editor), Corregir automáticamente
+  (replace confirm when edited) and Reconocer texto (→ Texto tab).
+  Texto: the OCR panel (copy, re-run, missing-model notice). Ficha:
+  grouped FichaForm + move + named photo delete (deferred, Deshacer,
+  back to batch). No «Volver a sacar»: photos hold a single original
+  (backend rule `page already has its original`), so a retake cannot
+  append — reported as an I4 deviation. -->
 <script lang="ts">
   import { untrack } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -7,6 +17,9 @@
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
+  import Tabs from "./ui/Tabs.svelte";
+  import BottomSheet from "./ui/BottomSheet.svelte";
+  import Chip from "./ui/Chip.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
@@ -75,6 +88,36 @@
   let { item, refresh, goBatch }: Props = $props();
   const s = currentStrings();
 
+  /** I4 S12 (07 `s-foto` tabs): same mounting rules as Documento —
+      Contenido and Ficha stay mounted, Texto mounts per visit. */
+  let tab = $state("contenido");
+  let textoNonce = $state(0);
+  /** Texto tab one-tap run (set by «Reconocer texto»). */
+  let ocrAutoRun = $state(false);
+
+  const tabs = [
+    { id: "contenido", label: s.tabContent },
+    { id: "texto", label: s.tabText },
+    { id: "ficha", label: s.fichaTitle },
+  ];
+
+  function selectTab(id: string): void {
+    tab = id;
+    if (id === "texto") {
+      textoNonce += 1;
+    } else {
+      ocrAutoRun = false;
+    }
+  }
+
+  /** «Reconocer texto»: jump to the Texto tab and one-tap run the
+      panel (saved text just shows). */
+  function gotoOcr(): void {
+    ocrAutoRun = true;
+    textoNonce += 1;
+    tab = "texto";
+  }
+
   let thumbs = $state<Record<string, string>>({});
   let thumbsLoading = $state(false);
   /** Latest started thumbnail load: only it may settle the spinner.
@@ -102,14 +145,8 @@
   let deferredPhoto = $state(false);
   /** Persisted edit params per photo (`undefined` = not fetched yet). */
   let photoParams = $state<Record<string, string | null | undefined>>({});
-  /** R9e: photo «Más opciones» menu + armed «Reemplaza la edición actual». */
-  let photoMenuOpen = $state(false);
+  /** R9e armed «Reemplaza la edición actual» for the photo. */
   let armedRecorrect = $state(false);
-  /** T42 S7: open «Reconocer texto» panel (targetId = item id). */
-  let ocrOpen = $state(false);
-  /** One-tap run: true only while the panel was opened by the user's
-   * menu tap (D2: opening it any other way never auto-starts). */
-  let ocrAutoRun = $state(false);
   // R13 S7 «Texto» chip: one bulk read per item view refresh (the
   // same single query as the batch list), reloaded when this item's
   // batch changes, on queue events (batch/auto runs) and after a
@@ -181,6 +218,8 @@
 
   /** Real ficha title (never «sin título» while one exists). */
   const title = $derived(resolveItemTitle(item.itemType, metadataTitle(item.metadata), lang));
+  /** Current image for the Texto panel (edited wins, else original). */
+  const ocrSrc = $derived(resolveOcrSourcePath(item.files));
 
   function original(): FileRow | undefined {
     return item.files.find((file) => file.role === "original");
@@ -503,7 +542,6 @@
 
   async function runRecorrect(): Promise<void> {
     const source = original();
-    photoMenuOpen = false;
     armedRecorrect = false;
     if (source === undefined) return;
     // Manual: bypasses the Documents/Photos toggle; the chip shows progress.
@@ -517,130 +555,85 @@
 </script>
 
 <div class="photo">
-  <p class="meta">
-    {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
-  </p>
-  {#if error && !editing}
-    <div class="banner banner-danger" role="alert">
-      <Icon name="warning" size={18} /><span>{error}</span>
-    </div>
-  {/if}
-  {#if gpsNotice}
-    <div class="banner banner-warning" role="status">
-      <Icon name="warning" size={18} /><span>{gpsNotice}</span>
-    </div>
-  {/if}
-  {#if !original()}
-    <button
-      type="button"
-      class="btn btn-secondary capture-btn"
-      onclick={() => void takePhoto()}
-      disabled={busy}
-    >
-      <Icon name="photo" size={20} />{s.takePhoto}
-    </button>
-  {:else}
-    {@const badge = edited() ? s.editedBadge : s.originalBadge}
-    {#if thumbsLoading && !heroSrc}
-      <p class="loading" role="status">{s.thumbnailLoading}</p>
+  <Tabs {tabs} active={tab} label={s.photoSections} onSelect={selectTab} />
+  <div role="tabpanel" id="contenido-panel" aria-labelledby="tab-contenido" hidden={tab !== "contenido"}>
+    <p class="meta">
+      {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
+    </p>
+    {#if error && !editing}
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{error}</span>
+      </div>
     {/if}
-    <ul class="list">
-      <li>
-        <button
-          type="button"
-          class="row photo-main photo-hero"
-          onclick={() => (viewerOpen = true)}
-          disabled={busy || !heroSrc}
-          aria-label={`${title} · ${s.viewPhoto}`}
-        >
-          <span class="photo-hero-frame" aria-hidden="true">
+    {#if gpsNotice}
+      <div class="banner banner-warning" role="status">
+        <Icon name="warning" size={18} /><span>{gpsNotice}</span>
+      </div>
+    {/if}
+    {#if !original()}
+      <button
+        type="button"
+        class="btn btn-primary block capture-btn"
+        onclick={() => void takePhoto()}
+        disabled={busy}
+      >
+        <Icon name="photo" size={20} />{s.takePhoto}
+      </button>
+    {:else}
+      {@const badge = edited() ? s.editedBadge : s.originalBadge}
+      {#if thumbsLoading && !heroSrc}
+        <p class="loading" role="status">{s.thumbnailLoading}</p>
+      {/if}
+      <div class="pagecard">
+        <div class="phead">
+          <span class="thumb" aria-hidden="true">
             {#if heroSrc}
-              <img
-                src={heroSrc}
-                alt=""
-              />
+              <img src={heroSrc} alt="" />
             {:else}
-              <Icon name="photo" size={28} />
+              <Icon name="photo" size={24} />
             {/if}
           </span>
-          <span class="photo-hero-meta">
-            <span class="row-text">
-              <strong>{title}</strong>
-              <span class="chip">
-                {#if edited()}<Icon name="check" size={12} />{/if}{badge}
-              </span>
+          <span class="pmeta">
+            <b>{title}</b>
+            <span class="chiprow">
+              <Chip
+                variant={edited() ? "ok" : "neutral"}
+                icon={edited() ? "check" : "photo"}
+                text={badge}
+              />
               {#if ocrLookup.hasText(item.id)}
-                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
-                  {s.ocrTextBadge}
+                <span role="status" aria-label={s.ocrTextBadgeLabel}>
+                  <Chip variant="ok" icon="check" text={s.ocrTextBadge} />
                 </span>
               {/if}
               {#if autoCorrectStatuses.get(item.id) === "working"}
-                <span class="chip" role="status">{s.autoCorrecting}</span>
+                <Chip variant="neutral" text={s.autoCorrecting} />
               {:else if autoCorrectStatuses.get(item.id) === "done"}
-                <span class="chip ok" role="status">
-                  <Icon name="check" size={12} />{s.autoCorrected}
-                </span>
+                <Chip variant="ok" icon="check" text={s.autoCorrected} />
               {/if}
             </span>
-            <span class="chev" aria-hidden="true"><Icon name="back" /></span>
           </span>
-        </button>
-        {#if editing}
-          {@const originalFile = original()}
-          {@const storedParams = photoParams[item.id]}
-          {#if originalFile && storedParams !== undefined}
-            {#key item.id}
-            <PageEditor
-              targetId={item.id}
-              originalSrcPath={originalFile.relPath}
-              originalPreviewSrc={thumbs[originalFile.relPath] ?? null}
-              initialParamsJson={storedParams}
-              hasEditedFile={edited() !== undefined}
-              hasPrev={photoNeighbors.prevId !== null}
-              hasNext={photoNeighbors.nextId !== null}
-              prevLabel={s.prevPhoto}
-              nextLabel={s.nextPhoto}
-              onSwipeNavigate={(direction) => goSibling(direction)}
-              onClose={() => {
-                editing = false;
-                // Drop the cached params so reopening refetches the
-                // stored edit, then show the new badge/revision.
-                photoParams[item.id] = undefined;
-                // S9d: a correction deferred while the editor owned the
-                // photo lands now (the refresh below picks it up).
-                deferredPhoto = false;
-                void (async () => {
-                  await refresh();
-                  await loadThumbs();
-                })();
-              }}
-              persistEdited={(editedPath, filter) => persistPhotoEdit(editedPath, filter)}
-              removeEdited={() => resetPhotoEdit()}
-            />
-            {/key}
-          {:else}
-            <p class="loading" role="status">{s.loading}</p>
-          {/if}
-        {/if}
-      </li>
-    </ul>
-  {/if}
-  {#if original()}
-    <button
-      type="button"
-      class="btn btn-ghost capture-btn"
-      onclick={() => {
-        photoMenuOpen = !photoMenuOpen;
-        armedRecorrect = false;
-      }}
-      aria-expanded={photoMenuOpen}
-      disabled={busy}
-    >
-      <Icon name="dots" size={20} />{s.moreOptions}
-    </button>
-    {#if photoMenuOpen}
-      <div class="photo-menu">
-        <div class="row-actions">
+        </div>
+        <div class="pacts">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => (viewerOpen = true)}
+            disabled={busy || !heroSrc}
+            aria-label={`${title} · ${s.viewPhoto}`}
+          >
+            {s.viewPhoto}
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void openEditor()}
+            disabled={busy}
+          >
+            {s.editPage}
+          </button>
+        </div>
+        <div class="pacts">
           <button
             type="button"
             class="btn btn-ghost"
@@ -653,17 +646,8 @@
           <button
             type="button"
             class="btn btn-ghost"
-            onclick={() => {
-              if (ocrOpen) {
-                ocrOpen = false;
-                ocrAutoRun = false;
-              } else {
-                ocrOpen = true;
-                ocrAutoRun = true;
-              }
-            }}
+            onclick={gotoOcr}
             disabled={busy}
-            aria-expanded={ocrOpen}
           >
             <Icon name="document" size={18} />{s.recognizeText}
           </button>
@@ -689,37 +673,94 @@
           </div>
         {/if}
       </div>
+      {#if editing}
+        {@const originalFile = original()}
+        {@const storedParams = photoParams[item.id]}
+        {#if originalFile && storedParams !== undefined}
+          {#key item.id}
+          <PageEditor
+            targetId={item.id}
+            originalSrcPath={originalFile.relPath}
+            originalPreviewSrc={thumbs[originalFile.relPath] ?? null}
+            initialParamsJson={storedParams}
+            hasEditedFile={edited() !== undefined}
+            hasPrev={photoNeighbors.prevId !== null}
+            hasNext={photoNeighbors.nextId !== null}
+            prevLabel={s.prevPhoto}
+            nextLabel={s.nextPhoto}
+            onSwipeNavigate={(direction) => goSibling(direction)}
+            onClose={() => {
+              editing = false;
+              // Drop the cached params so reopening refetches the
+              // stored edit, then show the new badge/revision.
+              photoParams[item.id] = undefined;
+              // S9d: a correction deferred while the editor owned the
+              // photo lands now (the refresh below picks it up).
+              deferredPhoto = false;
+              void (async () => {
+                await refresh();
+                await loadThumbs();
+              })();
+            }}
+            persistEdited={(editedPath, filter) => persistPhotoEdit(editedPath, filter)}
+            removeEdited={() => resetPhotoEdit()}
+          />
+          {/key}
+        {:else}
+          <p class="loading" role="status">{s.loading}</p>
+        {/if}
+      {/if}
+      <button
+        type="button"
+        class="btn btn-ghost block capture-btn"
+        onclick={() => (moveOpen = !moveOpen)}
+        aria-expanded={moveOpen}
+        disabled={busy}
+      >
+        <Icon name="dots" size={20} />{s.moveItem}
+      </button>
     {/if}
-    {#if ocrOpen}
-      {@const ocrSrc = resolveOcrSourcePath(item.files)}
+  </div>
+  {#if tab === "texto"}
+    {#key textoNonce}
+      <div role="tabpanel" id="texto-panel" aria-labelledby="tab-texto">
       {#if ocrSrc}
         <OcrPanel
           targetId={item.id}
           srcPath={ocrSrc}
           autoRun={ocrAutoRun}
-          onClose={() => {
-            ocrOpen = false;
-            ocrAutoRun = false;
-            // Manual save lands through the panel: reload the chip
-            // (one bulk query, no item refresh needed).
-            void refreshOcrLookup(item.batchId);
-          }}
+          closable={false}
+          onClose={() => {}}
         />
       {/if}
-    {/if}
+      </div>
+    {/key}
   {/if}
-  <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+  <div role="tabpanel" id="ficha-panel" aria-labelledby="tab-ficha" hidden={tab !== "ficha"}>
+    <FichaForm item={item} itemType="photo" onSaved={() => void refresh()} />
+    {#if original()}
+      <h2 class="eyebrow eyebrow-danger">{s.dangerZone}</h2>
+      <ItemDelete
+        itemId={item.id}
+        revision={item.revision}
+        batchId={item.batchId}
+        label={s.deletePhotoItem}
+        title={title}
+        beforeDelete={() => {
+          // S9d: deleting the item drops its pending correction job.
+          cancelAutoCorrectFor(item.id);
+        }}
+        onDeleted={goBatch}
+      />
+    {/if}
+  </div>
   {#if original()}
-    <button
-      type="button"
-      class="btn btn-ghost capture-btn"
-      onclick={() => (moveOpen = !moveOpen)}
-      aria-expanded={moveOpen}
-      disabled={busy}
+    <!-- I4 S12 (07 `ov-mover`): the move sheet lives in a BottomSheet. -->
+    <BottomSheet
+      open={moveOpen}
+      label={s.moveToBatch}
+      onClose={() => (moveOpen = false)}
     >
-      <Icon name="dots" size={20} />{s.moveItem}
-    </button>
-    {#if moveOpen}
       <MoveItemSheet
         itemId={item.id}
         currentBatchId={item.batchId}
@@ -732,20 +773,7 @@
         }}
         onClosed={() => (moveOpen = false)}
       />
-    {/if}
-  {/if}
-  {#if original()}
-    <ItemDelete
-      itemId={item.id}
-      revision={item.revision}
-      batchId={item.batchId}
-      label={s.deletePhotoItem}
-      onDeleted={() => {
-        // S9d: deleting the item drops its pending correction job.
-        cancelAutoCorrectFor(item.id);
-        goBatch();
-      }}
-    />
+    </BottomSheet>
   {/if}
   {#if viewerOpen}
     <PhotoViewer
@@ -753,6 +781,9 @@
       alt={`${title} (${edited() ? s.editedBadge : s.originalBadge})`}
       closeLabel={s.closeViewer}
       loadingLabel={s.loading}
+      zoomInLabel={s.zoomIn}
+      zoomOutLabel={s.zoomOut}
+      zoomResetLabel={s.zoomReset}
       onClose={() => (viewerOpen = false)}
       editLabel={s.editPage}
       onEdit={() => {
@@ -778,65 +809,5 @@
 
   .capture-btn {
     width: 100%;
-  }
-
-  /* Hero preview: the thumbnail grows to ~80% of the screen width,
-     centered, aspect preserved and capped so the ficha and the actions
-     stay usable; landscape narrows the frame instead. */
-  .row.photo-main.photo-hero {
-    flex-direction: column;
-    align-items: stretch;
-    min-height: 0;
-  }
-
-  .photo-hero-frame {
-    width: 80%;
-    max-width: 26rem;
-    margin-inline: auto;
-    border-radius: var(--r8);
-    overflow: hidden;
-    background: var(--elevated);
-    border: 1px solid var(--hair);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--accent);
-    min-height: 96px;
-  }
-
-  .photo-hero-frame img {
-    width: 100%;
-    height: auto;
-    max-height: 40dvh;
-    object-fit: contain;
-    display: block;
-  }
-
-  .photo-hero-meta {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    width: 100%;
-  }
-
-  @media (orientation: landscape) {
-    .photo-hero-frame {
-      width: 46%;
-    }
-
-    .photo-hero-frame img {
-      max-height: 56dvh;
-    }
-  }
-
-  /* R9e per-photo «Más opciones» menu (mirrors the document page menu). */
-  .photo-menu {
-    display: grid;
-    gap: var(--sp-1);
-    padding-bottom: var(--sp-2);
-  }
-
-  .photo-menu .row-actions {
-    padding-bottom: 0;
   }
 </style>

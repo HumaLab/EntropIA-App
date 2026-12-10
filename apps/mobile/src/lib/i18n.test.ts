@@ -35,6 +35,33 @@ describe("i18n key parity", () => {
     }
   });
 
+  it("labels the I4 item tabs, ficha groups and visor zoom", () => {
+    expect(es.tabContent).toBe("Contenido");
+    expect(en.tabContent).toBe("Content");
+    expect(es.tabText).toBe("Texto");
+    expect(en.tabText).toBe("Text");
+    expect(es.fichaEssential).toBe("Esencial");
+    expect(en.fichaEssential).toBe("Essential");
+    expect(es.fichaMoreDetails).toBe("Más detalles");
+    expect(en.fichaMoreDetails).toBe("More details");
+    expect(es.zoomIn).toBe("Ampliar");
+    expect(en.zoomIn).toBe("Zoom in");
+    expect(es.zoomOut).toBe("Reducir");
+    expect(en.zoomOut).toBe("Zoom out");
+    expect(es.zoomReset).toBe("100 %");
+    expect(en.zoomReset).toBe("100 %");
+    expect(es.resetEditArmed).toBe("¿Seguro? Tocá de nuevo");
+    expect(en.resetEditArmed).toBe("Sure? Tap again");
+    expect(es.dangerZone).toBe("Zona de peligro");
+    expect(en.dangerZone).toBe("Danger zone");
+    expect(es.docSections).toBe("Secciones del documento");
+    expect(en.docSections).toBe("Document sections");
+    expect(es.photoSections).toBe("Secciones de la foto");
+    expect(en.photoSections).toBe("Photo sections");
+    expect(es.documentPages).toBe("Páginas del documento");
+    expect(en.documentPages).toBe("Document pages");
+  });
+
   it("labels previous/next photo and page navigation", () => {
     expect(es.prevPhoto).toBe("Foto anterior");
     expect(es.nextPhoto).toBe("Foto siguiente");

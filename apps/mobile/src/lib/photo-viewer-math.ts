@@ -72,3 +72,27 @@ export function zoomByPinch(current: number, ratio: number): number {
   }
   return clampScale(current * ratio);
 }
+
+/**
+ * I4 S12 (07 `s-visor`): double-tap toggles 100 % <-> 200 %; any other
+ * zoom double-taps back to the 200 % step (artboard prototype rule).
+ */
+export const DOUBLE_TAP_ZOOM = 2;
+
+export function toggleDoubleTapZoom(scale: number): number {
+  return clampScale(scale) === DOUBLE_TAP_ZOOM ? MIN_ZOOM : DOUBLE_TAP_ZOOM;
+}
+
+/** I4 S12 (07 `s-visor`): −/+ buttons step ±50 %, clamped to [1, 4]. */
+export const ZOOM_STEP = 0.5;
+
+export function stepZoom(scale: number, direction: 1 | -1): number {
+  const stepped = clampScale(scale) + direction * ZOOM_STEP;
+  // Halves stay exact in binary; round anyway so 1.5 − 0.5 reads 1.
+  return clampScale(Math.round(stepped * 2) / 2);
+}
+
+/** I4 S12 (07 `s-visor`): zoom tag text, e.g. `100 %`, `200 %`. */
+export function formatZoomPercent(scale: number): string {
+  return `${Math.round(clampScale(scale) * 100)} %`;
+}

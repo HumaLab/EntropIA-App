@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canMoveDown,
   canMoveUp,
+  canDeletePage,
   movePage,
   pageLabel,
   validateReorder,
@@ -68,5 +69,17 @@ describe("pageLabel", () => {
 
   it("numbers pages in English when asked", () => {
     expect(pageLabel(0, 3, "en")).toBe("Page 1 of 3");
+  });
+});
+
+describe("canDeletePage (07 ov-page-menu: last page protected)", () => {
+  it("protects the last remaining page", () => {
+    expect(canDeletePage(1)).toBe(false);
+    expect(canDeletePage(0)).toBe(false);
+  });
+
+  it("allows deleting when pages remain", () => {
+    expect(canDeletePage(2)).toBe(true);
+    expect(canDeletePage(5)).toBe(true);
   });
 });

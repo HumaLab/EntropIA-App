@@ -41,6 +41,12 @@
      * recognition at most once per mount, and only when
      * `shouldAutoRunOnOpen` agrees (installed, no saved text). */
     autoRun?: boolean;
+    /**
+     * I4 S12: the Texto tab embeds one panel per page with no dismiss
+     * action (the tab owns visibility), so the header close button is
+     * opt-out. Standalone uses keep it.
+     */
+    closable?: boolean;
   }
 
   let {
@@ -52,6 +58,7 @@
     setFn = setOcrText,
     modelsFn = listModels,
     autoRun = false,
+    closable = true,
   }: Props = $props();
   const s = currentStrings();
 
@@ -161,9 +168,11 @@
 <div class="ocr-panel">
   <div class="ocr-head">
     <strong>{s.recognizeText}</strong>
-    <button type="button" class="btn btn-ghost ocr-close" onclick={onClose}>
-      {s.ocrClose}
-    </button>
+    {#if closable}
+      <button type="button" class="btn btn-ghost ocr-close" onclick={onClose}>
+        {s.ocrClose}
+      </button>
+    {/if}
   </div>
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>

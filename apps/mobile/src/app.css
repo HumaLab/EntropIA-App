@@ -956,6 +956,92 @@ button.row:hover:not(:disabled) {
   gap: var(--sp-2);
   margin-top: var(--sp-2);
 }
+
+/* I4 S12 (07 `s-doc`/`s-foto` page cards): one card per page — header
+   with the live preview, title + state chips and the ⋯ sheet trigger,
+   then the Subir/Bajar/Ver/Editar action row. Every control ≥48 dp,
+   every text ≥12 px (the app scale minimum). */
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.pagecard {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.phead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.phead .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pmeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pmeta b {
+  font-size: var(--fs-base);
+}
+
+.pacts {
+  display: flex;
+  gap: var(--sp-1);
+  border-top: 1px solid var(--hair);
+  padding-top: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.pacts .btn {
+  flex: 1 1 0;
+  min-height: var(--touch-min);
+}
+
+.pacts .icon-btn {
+  flex: none;
+}
+
+/* I4 S12 (07 Texto tab): one labelled OCR section per page. */
+.ocr-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-2);
+}
+
+/* I4 S12 (07 danger zone): keeps the eyebrow scale, danger ink. */
+.eyebrow-danger {
+  color: var(--danger);
+}
+
+/* I4 S12 (07 `ov-mover`): MoveItemSheet renders its `.card` inside a
+   BottomSheet — flatten the nested card so the sheet owns the chrome. */
+.sheet-modal .card {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
 .field {
   display: flex;
   flex-direction: column;

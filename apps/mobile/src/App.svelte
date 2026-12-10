@@ -32,7 +32,8 @@
   import BottomSheet from "./lib/ui/BottomSheet.svelte";
   import Chip from "./lib/ui/Chip.svelte";
   import BottomCaptureBar from "./lib/ui/BottomCaptureBar.svelte";
-  import { recoverPendingDeletes } from "./lib/pending-deletes";
+  import { recoverPendingDeletes, subscribePending, type PendingRecord } from "./lib/pending-deletes";
+  import { isRecordPending } from "./lib/item-delete";
   import { deleteModel } from "./lib/models";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { initTheme } from "./lib/theme";
@@ -170,6 +171,14 @@
   let ocrTargets = $state<OcrTarget[]>([]);
   let batchPageIds = $state<Record<string, string[]>>({});
   const ocrLookup = $derived(buildOcrTextLookup(ocrTargets));
+
+  // I4 S14: deferred deletes hide behind `pendingList` until expiry,
+  // undo or recovery settles them. The batch list filters them out;
+  // a settling change refreshes the open batch silently (see onMount).
+  let pendingList = $state<PendingRecord[]>([]);
+  const visibleItems = $derived(
+    items.filter((row) => !isRecordPending(pendingList, "item", row.id)),
+  );
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -892,6 +901,22 @@
     const unsubscribeOcrQueue = sharedOcrQueue.subscribe(() => {
       if (route.screen === "batch") queueOcrReload(route.batchId);
     });
+    // I4 S14: a deferred delete settling (expiry deleted it for good,
+    // undo restored it) must refresh the open batch list: the filter
+    // above hides the item while pending, and only a reload drops the
+    // deleted row (or brings back the restored one). Rare events only.
+    let lastPendingKey: string | null = null;
+    const unsubscribePending = subscribePending((records) => {
+      pendingList = records;
+      const key = records.map((record) => `${record.kind}:${record.id}`).join(",");
+      if (lastPendingKey === null) {
+        lastPendingKey = key;
+        return;
+      }
+      if (key === lastPendingKey) return;
+      lastPendingKey = key;
+      if (route.screen === "batch") void refreshBatchSilent(route.batchId);
+    });
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
@@ -900,6 +925,7 @@
       unsubscribeLang();
       unsubscribeAutoCorrect();
       unsubscribeOcrQueue();
+      unsubscribePending();
     };
   });
 </script>
@@ -1191,7 +1217,7 @@
               <p class="empty">{s.noItems}</p>
             {:else}
               <ul class="list">
-                {#each items as item (item.id)}
+                {#each visibleItems as item (item.id)}
                   {@const state = itemState(item)}
                   {@const itemReviewed = reviewed[item.id]}
                   <li>

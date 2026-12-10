@@ -13,7 +13,7 @@ tags:
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'
     timeout: 15000
-- tapOn: "Exportar"
+- tapOn: "Exportar este lote"
 - scrollUntilVisible:
     element: "Generar paquete"
     direction: DOWN

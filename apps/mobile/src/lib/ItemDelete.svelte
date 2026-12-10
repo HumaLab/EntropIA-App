@@ -1,50 +1,58 @@
+<!-- I4 S12/S14 named delete with real undo (07 `dlg-confirm` + `.snack`).
+
+  The button names the item («Borrar «Acta 014»»); a single tap schedules
+  the deferred delete (`pending-deletes.ts`): the item hides immediately
+  via `isPending`, the snackbar offers «Deshacer» for 10 s, and the real
+  `deleteItem` runs on expiry (undo restores it, nothing was deleted).
+  The parent navigates back right after scheduling. When the travel
+  warning applies (a confirmed package carries the item), the tap arms
+  an explicit «Sí, borrar» confirm first (S6 preservation). -->
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import { resolveDeleteWarning } from "./item-delete";
   import { deleteItem, getItem, listExports } from "./store";
+  import { schedulePendingDelete } from "./pending-deletes";
 
   interface Props {
     itemId: string;
     revision: number;
     batchId: string;
     label: string;
+    /** Display title for the named button («Borrar «{title}»»); when
+        absent the legacy `label` renders verbatim (InterviewScreen). */
+    title?: string | null;
+    /** Runs at the start of the deferred delete (expiry), before the
+        real `deleteItem` — screens drop pending background jobs here. */
+    beforeDelete?: () => void;
+    /** Fires right after the delete is scheduled (item hidden, snackbar
+        up): the parent navigates back to the batch here. */
     onDeleted: () => void;
   }
 
-  let { itemId, revision, batchId, label, onDeleted }: Props = $props();
+  let { itemId, revision, batchId, label, title = null, beforeDelete, onDeleted }: Props = $props();
   const s = currentStrings();
+
+  const displayName = $derived(title ?? label);
+  const buttonText = $derived(title ? `${s.delete} «${title}»` : label);
 
   let armed = $state(false);
   let warning: boolean | null = $state(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
 
-  async function arm(): Promise<void> {
-    armed = true;
-    error = null;
-    warning = null;
-    // Read the revision live: silent refreshes bump it while mounted,
-    // so the prop taken at mount may already be stale (S6).
-    warning = await resolveDeleteWarning(itemId, revision, batchId, {
-      getRevision: async (id) => (await getItem(id)).revision,
-      listPackages: (id) => listExports(id),
-    });
-  }
-
-  function disarm(): void {
-    armed = false;
-    warning = null;
-    error = null;
-  }
-
-  async function confirm(): Promise<void> {
-    if (busy) return;
+  async function schedule(): Promise<void> {
     busy = true;
     error = null;
     try {
-      await deleteItem(itemId);
+      await schedulePendingDelete("item", itemId, displayName, async () => {
+        beforeDelete?.();
+        await deleteItem(itemId);
+      });
+      // The snackbar/pending mark already applied: navigate back so the
+      // batch list (which hides pending items) is what the user sees.
+      // A failed schedule keeps the screen open with the error instead.
       onDeleted();
     } catch (failure) {
       error = friendlyBackendError(failure, getLang());
@@ -52,12 +60,47 @@
       busy = false;
     }
   }
+
+  async function arm(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    try {
+      // Read the revision live: silent refreshes bump it while mounted.
+      const needsWarning = await resolveDeleteWarning(itemId, revision, batchId, {
+        getRevision: async (id) => (await getItem(id)).revision,
+        listPackages: (id) => listExports(id),
+      });
+      if (!needsWarning) {
+        busy = false;
+        await schedule();
+        return;
+      }
+      warning = true;
+      armed = true;
+    } catch (failure) {
+      error = friendlyBackendError(failure, getLang());
+    } finally {
+      busy = false;
+    }
+  }
+
+  function disarm(): void {
+    armed = false;
+    warning = null;
+    error = null;
+  }
 </script>
 
 <div class="danger-zone">
   {#if !armed}
-    <button type="button" class="btn btn-ghost danger-ghost" onclick={() => void arm()}>
-      <Icon name="trash" size={20} />{label}
+    <button
+      type="button"
+      class="btn btn-ghost danger-ghost"
+      onclick={() => void arm()}
+      disabled={busy}
+    >
+      <Icon name="trash" size={20} />{buttonText}
     </button>
   {:else}
     {#if warning}
@@ -69,10 +112,10 @@
       <button
         type="button"
         class="btn btn-danger"
-        onclick={() => void confirm()}
+        onclick={() => void schedule()}
         disabled={busy}
       >
-        <Icon name="trash" size={20} />{s.deleteItemArmed}
+        <Icon name="trash" size={20} />{s.confirmDelete}
       </button>
       <button
         type="button"
@@ -84,11 +127,11 @@
         <Icon name="close" />
       </button>
     </div>
-    {#if error}
-      <div class="banner banner-danger" role="alert">
-        <Icon name="warning" size={18} /><span>{error}</span>
-      </div>
-    {/if}
+  {/if}
+  {#if error}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
   {/if}
 </div>
 

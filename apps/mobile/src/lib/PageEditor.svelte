@@ -265,6 +265,12 @@
 
   async function resetAll(): Promise<void> {
     if (resetting) return;
+    // A confirmed reset always disarms (success or failure).
+    resetArmed = false;
+    if (resetTimer !== null) {
+      clearTimeout(resetTimer);
+      resetTimer = null;
+    }
     resetting = true;
     resetFailed = false;
     try {
@@ -292,6 +298,26 @@
     } finally {
       resetting = false;
     }
+  }
+
+  /** I4 S12 (07 `s-editor` «Restablecer»): two steps — the first tap
+   * arms («¿Seguro? Tocá de nuevo», 5 s), the second resets. Guards
+   * the live gestures (`resetting || correcting`) like the button. */
+  let resetArmed = $state(false);
+  let resetTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function requestReset(): void {
+    if (resetting || correcting || closing) return;
+    if (!resetArmed) {
+      resetArmed = true;
+      if (resetTimer !== null) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        resetArmed = false;
+        resetTimer = null;
+      }, 5000);
+      return;
+    }
+    void resetAll();
   }
 
   let closing = $state(false);
@@ -1014,8 +1040,11 @@
       {/if}
       {#if dragged !== null && originalPreviewSrc}
         {@const loupeCorner = params.quad[dragged]}
+        <!-- I4 S12 (07 `s-editor` loupe): parked on the opposite side
+          of the dragged handle so it never covers it. -->
         <div
           class="loupe"
+          class:right={loupeCorner.x <= 0.5}
           style={`
             background-image: url("${originalPreviewSrc}");
             background-position: ${(loupeCorner.x * 100).toFixed(1)}% ${(loupeCorner.y * 100).toFixed(1)}%;
@@ -1205,8 +1234,8 @@
     >
       {correcting ? s.autoCorrecting : s.recorrect}
     </button>
-    <button type="button" class="btn btn-ghost reset-btn" disabled={resetting || correcting} onclick={() => void resetAll()}>
-      {s.resetEdit}
+    <button type="button" class="btn btn-ghost reset-btn" disabled={resetting || correcting} onclick={requestReset}>
+      {resetArmed ? s.resetEditArmed : s.resetEdit}
     </button>
   </div>
 </div>
@@ -1513,13 +1542,19 @@
     z-index: 5;
   }
 
+  /* Opposite side of the dragged handle (07 `s-editor` loupe). */
+  .loupe.right {
+    left: auto;
+    right: var(--sp-2);
+  }
+
   .loupe-tx {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 6px;
     text-align: center;
-    font-size: 10px;
+    font-size: var(--fs-xs);
     color: #fff;
     text-shadow: 0 1px 3px #000;
   }

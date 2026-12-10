@@ -46,6 +46,23 @@ export const FICHA_FIELDS: Record<ItemType, FichaField[]> = {
   ],
 };
 
+/**
+ * I4 S12 (07 `s-doc`/`s-foto` ficha tab): the «Esencial» group — title,
+ * date and coverage — always visible; everything else folds into
+ * «Más detalles». Subset of every item type's field list.
+ */
+export const FICHA_ESSENTIAL: readonly FichaField[] = ["title", "date", "coverage"];
+
+/**
+ * The «Más detalles» group for an item type: every field outside
+ * «Esencial», in `FICHA_FIELDS` order (so photos keep skipping
+ * `language` exactly like the flat form).
+ */
+export function fichaExtraFields(itemType: ItemType): FichaField[] {
+  const essential = new Set<string>(FICHA_ESSENTIAL);
+  return FICHA_FIELDS[itemType].filter((field) => !essential.has(field));
+}
+
 /** Max chars per field from `spec/package-v1.md` (`metadata`). */
 export const FIELD_LIMITS: Record<FichaField, number> = {
   title: 500,
