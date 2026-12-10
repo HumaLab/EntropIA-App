@@ -51,6 +51,8 @@ tags:
 # non-empty here).
 - tapOn: "Lote E2E B"
 - runFlow: ../subflows/capture_photo.yaml
+# The photo opens on Contenido (I4 tabs): the ficha lives in Ficha.
+- tapOn: "Ficha"
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
@@ -74,15 +76,19 @@ tags:
 - tapOn: "Cancelar"
 - tapOn: "Lote E2E B"
 - tapOn: 'Foto 0000[0-9]'
+# The photo opens on Contenido (I4 tabs): the delete lives in Ficha.
+- tapOn: "Ficha"
 - scrollUntilVisible:
-    element: "Borrar foto"
+    element: 'Borrar «Foto 0000[0-9]»'
     direction: DOWN
 - scroll
-- tapOn: "Borrar foto"
+- tapOn: 'Borrar «Foto 0000[0-9]»'
+# I4 S14 named delete: the first tap arms («Sí, borrar» + warning),
+# the second schedules the deferred delete and returns to the batch.
 - extendedWaitUntil:
-    visible: "Tocá de nuevo para borrar"
+    visible: "Sí, borrar"
     timeout: 10000
-- tapOn: "Tocá de nuevo para borrar"
+- tapOn: "Sí, borrar"
 - extendedWaitUntil:
     visible: "Todavía no hay capturas en este lote."
     timeout: 15000

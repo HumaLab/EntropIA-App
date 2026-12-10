@@ -303,12 +303,12 @@ tags:
     when:
       visible: '.*[0-9]+ %.*'
 # Near-silence carries no speech: the empty notice is the pass.
-# Cold engine on emulator-5554 needs ~6 min for the first job
-# (measured Dec 2026; warm runs take seconds), so this wait alone
-# gets the larger budget. The diarized retry below stays warm/300 s.
+# The silence job finishes in ~10 s on emulator-5554 (native
+# investigation, T37), so this wait keeps the standard 300 s budget.
+# The diarized retry below shares the same budget.
 - extendedWaitUntil:
     visible: '.*No se detectó habla en el audio\..*'
-    timeout: 600000
+    timeout: 300000
 - takeScreenshot: 12_empty.png
 # Diarized run on the same audio, same expected outcome.
 - scrollUntilVisible:

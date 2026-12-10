@@ -117,6 +117,35 @@ class BurstCaptureTest {
   }
 
   @Test
+  fun gpsDialogSpeaksAppLanguage() {
+    // I8 (a): the GPS confirm dialog follows the app language, never
+    // the device locale when the web layer passes `lang`.
+    assertEquals(
+      "¿Guardar la ubicación precisa en las fotos y documentos?",
+      BurstCapture.gpsConfirmMessage("es")
+    )
+    assertEquals(
+      "Save the precise location in photos and documents?",
+      BurstCapture.gpsConfirmMessage("en")
+    )
+    assertEquals("Permitir", BurstCapture.gpsConfirmAllow("es"))
+    assertEquals("Allow", BurstCapture.gpsConfirmAllow("en"))
+    assertEquals("Ahora no", BurstCapture.gpsConfirmLater("es"))
+    assertEquals("Not now", BurstCapture.gpsConfirmLater("en"))
+  }
+
+  @Test
+  fun batchNameNormalizesBlankToNull() {
+    // I8 (c): the camera intent extra carries the trimmed batch name;
+    // blank means "no destination" and the top bar shows only the
+    // mode pill.
+    assertEquals("AGN 1912", BurstCapture.normalizeBatchName("  AGN 1912  "))
+    assertNull(BurstCapture.normalizeBatchName(null))
+    assertNull(BurstCapture.normalizeBatchName(""))
+    assertNull(BurstCapture.normalizeBatchName("   "))
+  }
+
+  @Test
   fun doneNeedsAtLeastOneShotAndNoCaptureInFlight() {
     assertTrue(BurstCapture.doneEnabled(count = 1, busy = false))
     assertFalse(BurstCapture.doneEnabled(count = 0, busy = false))

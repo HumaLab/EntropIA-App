@@ -6,8 +6,7 @@
   re-entering reattaches through `transcription_status` (polling is the
   contract). Leaving never cancels; only «Cancelar» does. -->
 <script lang="ts">
-  import { currentStrings, getLang, lang, type Lang } from "./i18n";
-  import { interviewStrings } from "./i18n-interview";
+  import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import BottomSheet from "./ui/BottomSheet.svelte";
@@ -15,10 +14,14 @@
   import { hashFor } from "./router";
   import {
     cancelTranscription,
+    forgetEmptyTranscript,
     getTranscriptionStatus,
     parseTranscriptionError,
     persistTranscript,
+    rememberEmptyTranscript,
+    resolveTranscriptView,
     startTranscription,
+    wasEmptyTranscript,
     type TranscriptionErrorCode,
     type TranscriptionResult,
     type TranscriptionStatus,
@@ -74,7 +77,6 @@
     resolvePathFn = resolveFilePath,
   }: Props = $props();
   const s = currentStrings();
-  const is = $derived(interviewStrings(lang as Lang));
 
   let loading = $state(true);
   let saved = $state<StoredTranscript | null>(null);
@@ -127,22 +129,37 @@
   }
 
   async function applyStatus(status: TranscriptionStatus): Promise<void> {
-    progress = status.progress;
-    phase = status.phase ?? null;
-    if (status.state === "done" && status.result != null) {
-      stopPoll();
-      running = false;
-      await finishWithResult(status.result);
-    } else if (status.state === "error") {
-      stopPoll();
-      running = false;
-      const parsed = parseTranscriptionError(status.error ?? "internal");
-      errorCode = parsed.code;
-      missingIds =
-        status.missingModelIds != null && status.missingModelIds.length > 0
-          ? status.missingModelIds
-          : parsed.missingModelIds;
+    // I8/T37 reattach: one decision over the snapshot, the saved row
+    // and the remembered empty marker (see resolveTranscriptView).
+    // `fresh` (idle mid-poll, i.e. the start gap before the service
+    // reports) keeps polling; every terminal view stops it.
+    const view = resolveTranscriptView(status, saved, wasEmptyTranscript(itemId));
+    if (view.view === "running") {
+      progress = status.progress;
+      phase = status.phase ?? null;
+      return;
     }
+    if (view.view === "fresh") return;
+    stopPoll();
+    running = false;
+    if (view.view === "transcript") {
+      if (status.state === "done" && status.result != null && status.result.segments.length > 0) {
+        await finishWithResult(status.result);
+      }
+      return;
+    }
+    if (view.view === "empty") {
+      if (status.state === "done" && status.result != null && status.result.segments.length === 0) {
+        await finishWithResult(status.result);
+      } else {
+        // Done without a result, or a wiped status with a remembered
+        // empty run: the saved row (if any) already renders.
+        emptyNotice = true;
+      }
+      return;
+    }
+    errorCode = view.code;
+    missingIds = view.missingModelIds;
   }
 
   async function refreshStatus(): Promise<void> {
@@ -157,12 +174,16 @@
 
   async function finishWithResult(result: TranscriptionResult): Promise<void> {
     if (result.segments.length === 0) {
+      // Near-silence: nothing the store accepts, so the terminal state
+      // is remembered out-of-band for the next remount (I8/T37).
+      rememberEmptyTranscript(itemId);
       emptyNotice = true;
       return;
     }
     busy = true;
     try {
       saved = await persistFn(itemId, result);
+      forgetEmptyTranscript(itemId);
       emptyNotice = false;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
@@ -184,6 +205,7 @@
     missingIds = [];
     loadError = null;
     emptyNotice = false;
+    forgetEmptyTranscript(itemId);
     copied = false;
     busy = true;
     try {
@@ -227,6 +249,7 @@
     busy = true;
     try {
       await clearFn(itemId);
+      forgetEmptyTranscript(itemId);
       saved = null;
       deleteArmed = false;
       replaceArmed = false;
@@ -355,20 +378,25 @@
         ]);
         if (id !== itemId) return;
         saved = stored;
-        if (status?.state === "running") {
+        // I8/T37 reattach: the decision consults the stored row and the
+        // remembered empty marker, so a done snapshot without a result
+        // (or an idle one after the native state was wiped) reloads the
+        // saved transcript instead of showing a fresh button.
+        const view = resolveTranscriptView(status, stored, wasEmptyTranscript(id));
+        if (view.view === "running") {
           running = true;
-          progress = status.progress;
-          phase = status.phase ?? null;
+          progress = status?.progress ?? 0;
+          phase = status?.phase ?? null;
           startPoll();
-        } else if (status?.state === "done" && status.result != null) {
-          await finishWithResult(status.result);
-        } else if (status?.state === "error") {
-          const parsed = parseTranscriptionError(status.error ?? "internal");
-          errorCode = parsed.code;
-          missingIds =
-            status.missingModelIds != null && status.missingModelIds.length > 0
-              ? status.missingModelIds
-              : parsed.missingModelIds;
+        } else if (view.view === "transcript") {
+          if (status?.state === "done" && status.result != null && status.result.segments.length > 0) {
+            await finishWithResult(status.result);
+          }
+        } else if (view.view === "empty") {
+          emptyNotice = true;
+        } else if (view.view === "error") {
+          errorCode = view.code;
+          missingIds = view.missingModelIds;
         }
       } catch (failure) {
         if (id === itemId) loadError = friendlyBackendError(failure, getLang());
@@ -384,7 +412,7 @@
 
 <section class="iv-fgroup" aria-label={s.transcriptSection}>
   <h3>{s.transcriptSection}</h3>
-  <p class="hint">{is.transcriptTouchHint}</p>
+  <p class="hint">{s.transcriptTouchHint}</p>
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>
   {:else if running}
@@ -413,17 +441,17 @@
           data-testid="transcript-segment"
           aria-current={index === activeIndex ? "true" : "false"}
           onclick={() => onSeek(segment.startMs)}
-          aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}. ${is.tapToJump.replace("{time}", row?.time ?? "")}`}
+          aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}. ${s.tapToJump.replace("{time}", row?.time ?? "")}`}
         >
           <span class="sp">{#if row?.speaker}{row.speaker} · {/if}{row?.time ?? ""}</span>
           <p>{segment.text}</p>
-          <span class="t">{is.tapToJump.replace("{time}", row?.time ?? "")}</span>
+          <span class="t">{s.tapToJump.replace("{time}", row?.time ?? "")}</span>
         </button>
       {/each}
     </div>
     {#if editing}
       <div class="field">
-        <label class="field-label" for="txEditArea">{is.editTranscript}</label>
+        <label class="field-label" for="txEditArea">{s.editTranscript}</label>
         <textarea
           id="txEditArea"
           class="input"
@@ -441,7 +469,7 @@
           onclick={() => void saveEdit()}
           disabled={busy}
         >
-          <Icon name="check" size={20} />{is.saveText}
+          <Icon name="check" size={20} />{s.saveText}
         </button>
         <button
           type="button"
@@ -470,7 +498,7 @@
           onclick={openEdit}
           disabled={busy}
         >
-          <Icon name="edit" size={20} />{is.editTranscript}
+          <Icon name="edit" size={20} />{s.editTranscript}
         </button>
       </div>
       <div class="iv-btnrow">
@@ -491,7 +519,7 @@
             onclick={openRename}
             disabled={busy}
           >
-            <Icon name="edit" size={20} />{is.renameSpeaker}
+            <Icon name="edit" size={20} />{s.renameSpeaker}
           </button>
         {/if}
       </div>
@@ -582,9 +610,9 @@
   {/if}
 </section>
 
-<BottomSheet open={renameOpen} label={is.renameSpeaker} onClose={() => (renameOpen = false)}>
+<BottomSheet open={renameOpen} label={s.renameSpeaker} onClose={() => (renameOpen = false)}>
   <div class="field">
-    <label class="field-label" for="spSelect">{is.speakerField}</label>
+    <label class="field-label" for="spSelect">{s.speakerField}</label>
     <select
       id="spSelect"
       class="input"
@@ -600,12 +628,12 @@
     </select>
   </div>
   <div class="field">
-    <label class="field-label" for="spNewName">{is.newNameField}</label>
+    <label class="field-label" for="spNewName">{s.newNameField}</label>
     <input
       id="spNewName"
       class="input"
       bind:value={renameName}
-      placeholder={is.newNamePlaceholder}
+      placeholder={s.newNamePlaceholder}
       maxlength={200}
       disabled={busy}
     />

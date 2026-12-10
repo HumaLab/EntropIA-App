@@ -1,12 +1,12 @@
 <!-- I6 S12 reusable denied-permission screen (07 `s-perm-cam/mic/gps`):
   icon, plain-language explanation, «Abrir ajustes del sistema» and back.
-  The open uses the same plugin-invoke pattern as the privacy link
-  (`open_url`): it tries the native app-settings command and, when the
-  native side does not implement it yet, leaves the manual steps on
-  screen instead of failing silently. Rendered conditionally where the
+  The open goes through `openAppSettings()` from capture.ts (I8 (b),
+  `ACTION_APPLICATION_DETAILS_SETTINGS`): when the native side
+  rejects, the manual steps stay on screen instead of failing
+  silently. Rendered conditionally where the
   app already shows denied states (batch capture, Settings GPS). -->
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { openAppSettings } from "./capture";
   import { currentStrings } from "./i18n";
   import Icon, { type IconName } from "./ui/Icon.svelte";
 
@@ -45,10 +45,10 @@
       opening = true;
       openFailed = false;
       try {
-        // No native command yet (see CapturePlugin.openUrl): a future
-        // `open_app_settings` lands here with no UI change; until then
-        // the manual steps below stay visible.
-        await invoke("plugin:capture|open_app_settings");
+        // I8 (b): the native app-settings command; when it rejects
+        // (older native, no handler) the manual steps below stay visible
+        // instead of failing silently.
+        await openAppSettings();
       } catch {
         openFailed = true;
       } finally {

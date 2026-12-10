@@ -1,5 +1,11 @@
-# (e) In-camera delete (R14 S7): two shots, delete the last one without
-# leaving the camera, «Listo (1)» returns a single photo.
+# (g) In-camera delete (R14 S7, I7 armed pill): two shots, delete the last
+# one without leaving the camera, «Listo (1)» returns a single photo.
+# The trash tap arms a 5 s pill («¿Eliminar la última toma? (N s)» +
+# «Sí, eliminar»); Maestro needs ~8 s to settle on the live preview, so a
+# default tap sequence outlives the arm window and the confirm misses. Both
+# taps below disable settle/retry and fire back-to-back inside one window;
+# the «Listo (2)» → «Listo (1)» counter asserts the delete. No assert
+# between the taps: any extra lookup would let the pill disarm.
 # Existing selectors stay untouched («Sacar foto», «Listo (n)»).
 appId: com.entropia.app
 tags:
@@ -20,8 +26,16 @@ tags:
     visible: 'Listo \(2\)'
     timeout: 30000
 - takeScreenshot: 05b_two_shots.png
-- tapOn: "Eliminar última"
-- tapOn: "¿Eliminar?"
+# Arm + confirm inside one 5 s window: no settle wait, no retry, no assert
+# in between (the pill countdown ticks 4x/s, so the screen never settles).
+- tapOn:
+    text: "Eliminar última"
+    waitToSettleTimeoutMs: 0
+    retryTapIfNoChange: false
+- tapOn:
+    text: "Sí, eliminar"
+    waitToSettleTimeoutMs: 0
+    retryTapIfNoChange: false
 - extendedWaitUntil:
     visible: 'Listo \(1\)'
     timeout: 15000

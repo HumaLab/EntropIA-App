@@ -79,10 +79,36 @@ object BurstCapture {
    * only the mode pill (the plugin passes no batch name today).
    */
   fun destinationLabel(lang: String?, batchName: String?): String? {
-    val batch = batchName?.trim().orEmpty()
-    if (batch.isEmpty()) return null
+    val batch = normalizeBatchName(batchName) ?: return null
     return if (isSpanish(lang)) "va a $batch" else "to $batch"
   }
+
+  /**
+   * I8 (c): batch name for the camera intent extra. Trimmed, null
+   * when blank — a blank destination means "no destination" and the
+   * top bar shows only the mode pill.
+   */
+  fun normalizeBatchName(batchName: String?): String? {
+    val batch = batchName?.trim().orEmpty()
+    return batch.ifEmpty { null }
+  }
+
+  /**
+   * I8 (a): GPS confirm dialog in the app language (`lang` `es`/`en`,
+   * else the device locale via [isSpanish]). Buttons read «Ahora no» /
+   * «Permitir» (natural rioplatense-neutral Spanish), never «Sí»/«No».
+   */
+  fun gpsConfirmMessage(lang: String?): String =
+    if (isSpanish(lang)) "¿Guardar la ubicación precisa en las fotos y documentos?"
+    else "Save the precise location in photos and documents?"
+
+  /** I8 (a): GPS dialog allow action in the app language. */
+  fun gpsConfirmAllow(lang: String?): String =
+    if (isSpanish(lang)) "Permitir" else "Allow"
+
+  /** I8 (a): GPS dialog dismiss action in the app language. */
+  fun gpsConfirmLater(lang: String?): String =
+    if (isSpanish(lang)) "Ahora no" else "Not now"
 
   /**
    * I7 S10/S12 armed pill: the question with its visible countdown

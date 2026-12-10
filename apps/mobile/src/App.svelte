@@ -643,6 +643,7 @@
   async function createCaptureItem(
     batchId: string,
     itemType: "document" | "photo" | "interview",
+    batchName?: string | null,
   ): Promise<{
     route: Route | null;
     noFix: boolean;
@@ -670,7 +671,9 @@
     let noFix = false;
     let approxAccuracyM: number | null = null;
     if (itemType === "document") {
-      const first = await captureFirstDocument();
+      // I8 (c): the destination batch travels so the camera top bar
+      // shows «va a {lote}».
+      const first = await captureFirstDocument({ batchName: batchName ?? null });
       if (first.paths.length === 0)
         return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       noFix = first.noFix;
@@ -716,7 +719,8 @@
       // shot; on return ONE photo item is created per shot (numbered
       // titles, R6 defaults, per-shot GPS coords, auto-correct per item).
       // «Volver a sacar» (inside the item screens) stays single-shot.
-      const first = await captureFirstPhotos();
+      // I8 (c): the destination batch travels («va a {lote}»).
+      const first = await captureFirstPhotos({ batchName: batchName ?? null });
       if (first.paths.length === 0)
         return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       const burst = await createPhotoBurstItems(batchId, first.session, first.gpsEnabled, {
@@ -782,7 +786,13 @@
     captureNotice = null;
     captureDenied = false;
     try {
-      const created = await createCaptureItem(batchId, itemType);
+      // I8 (c): the open batch names the camera destination («va a
+      // {lote}»); a mismatch falls back to the mode pill only.
+      const created = await createCaptureItem(
+        batchId,
+        itemType,
+        batchDetail?.id === batchId ? batchDetail.name : null,
+      );
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
       else if (created.approxAccuracyM !== null)
         captureNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);
@@ -809,14 +819,20 @@
    * language. Identified by setting, never by name; a deleted batch is
    * simply created again.
    */
-  async function ensureQuickBatch(): Promise<string> {
+  async function ensureQuickBatch(): Promise<{ id: string; name: string }> {
     const stored = await getSetting(QUICK_BATCH_SETTING_KEY).catch(() => null);
     const rows = await listBatches();
     const kept = resolveQuickBatchId(stored, rows);
-    if (kept) return kept;
+    // I8 (c): the name travels with the id so the camera top bar shows
+    // «va a {lote}» even for a just-created quick batch.
+    if (kept)
+      return {
+        id: kept,
+        name: rows.find((batch) => batch.id === kept)?.name ?? quickBatchName(getLang()),
+      };
     const batch = await createBatch(quickBatchName(getLang()));
     await setSetting(QUICK_BATCH_SETTING_KEY, batch.id);
-    return batch.id;
+    return { id: batch.id, name: batch.name };
   }
 
   /**
@@ -832,8 +848,8 @@
     quickError = null;
     quickNotice = null;
     try {
-      const batchId = await ensureQuickBatch();
-      const created = await createCaptureItem(batchId, itemType);
+      const quick = await ensureQuickBatch();
+      const created = await createCaptureItem(quick.id, itemType, quick.name);
       if (created.noFix) quickNotice = s.gpsNoFixNotice;
       else if (created.approxAccuracyM !== null)
         quickNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);

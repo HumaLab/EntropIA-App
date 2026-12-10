@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
 
 // RED: `first-capture` module does not exist yet (BLOCKER finding 1:
 // App.svelte first capture calls capture without the GPS setting).
@@ -241,5 +247,37 @@ describe("per-shot capture times (takenAt passthrough)", () => {
     expect(
       documentCapturedAt({ paths: ["/a.jpg"], takenAt: [null] }, new Date(9999)),
     ).toBe(new Date(9999).toISOString());
+  });
+});
+
+describe("I8 destination batch name to the camera", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("forwards the batch name to the document session capture", async () => {
+    invokeMock.mockResolvedValue({ paths: ["/a.jpg"], locations: ["written"] });
+    await captureFirstDocument({ loadGps: async () => true, batchName: "Lote E2E" });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const [command, payload] = invokeMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(command).toBe("plugin:capture|capture_document_session");
+    expect(payload).toMatchObject({ batchName: "Lote E2E" });
+  });
+
+  it("forwards the batch name to the photo burst capture", async () => {
+    invokeMock.mockResolvedValue({ paths: ["/a.jpg"], locations: ["written"] });
+    await captureFirstPhotos({ loadGps: async () => false, batchName: "Lote E2E" });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const [command, payload] = invokeMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(command).toBe("plugin:capture|capture_photos");
+    expect(payload).toMatchObject({ batchName: "Lote E2E" });
+  });
+
+  it("omits the batch name when unknown (older-native wire)", async () => {
+    invokeMock.mockResolvedValue({ paths: ["/a.jpg"], locations: ["written"] });
+    await captureFirstDocument({ loadGps: async () => true });
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const [, payload] = invokeMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(payload).not.toHaveProperty("batchName");
   });
 });

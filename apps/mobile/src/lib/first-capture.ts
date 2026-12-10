@@ -33,6 +33,8 @@ import { loadGpsEnabled } from "./settings";
 export interface FirstDocumentDeps {
   loadGps?: () => Promise<boolean>;
   captureSession?: (gpsEnabled: boolean) => Promise<DocumentSession>;
+  /** I8 (c): destination batch for the camera top bar («va a {lote}»). */
+  batchName?: string | null;
 }
 
 export interface FirstPhotoDeps {
@@ -72,6 +74,8 @@ export interface FirstPhotoResult {
 export interface FirstPhotoBurstDeps {
   loadGps?: () => Promise<boolean>;
   captureBurst?: (gpsEnabled: boolean) => Promise<DocumentSession>;
+  /** I8 (c): destination batch for the camera top bar («va a {lote}»). */
+  batchName?: string | null;
 }
 
 export interface FirstPhotoBurstResult {
@@ -137,7 +141,8 @@ export async function captureFirstDocument(
 ): Promise<FirstDocumentResult> {
   const loadGps = deps.loadGps ?? loadGpsEnabled;
   const captureSession =
-    deps.captureSession ?? ((gpsEnabled: boolean) => captureDocumentSession(gpsEnabled, getLang()));
+    deps.captureSession ??
+    ((gpsEnabled: boolean) => captureDocumentSession(gpsEnabled, getLang(), deps.batchName));
   const gpsEnabled = await loadGps().catch(() => false);
   const session = await captureSession(gpsEnabled);
   const accuracies = sessionAccuraciesList(session, gpsEnabled);
@@ -160,7 +165,8 @@ export async function captureFirstPhotos(
 ): Promise<FirstPhotoBurstResult> {
   const loadGps = deps.loadGps ?? loadGpsEnabled;
   const captureBurst =
-    deps.captureBurst ?? ((gpsEnabled: boolean) => capturePhotos(gpsEnabled, getLang()));
+    deps.captureBurst ??
+    ((gpsEnabled: boolean) => capturePhotos(gpsEnabled, getLang(), deps.batchName));
   const gpsEnabled = await loadGps().catch(() => false);
   const session = await captureBurst(gpsEnabled);
   const paths = session.paths ?? [];

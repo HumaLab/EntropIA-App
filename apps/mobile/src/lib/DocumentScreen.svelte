@@ -69,6 +69,7 @@
     addPage,
     deletePage,
     getEditState,
+    listBatches,
     listOcrTargets,
     removePageEdited,
     reorderPages,
@@ -401,7 +402,12 @@
     gpsNotice = null;
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      const session = await captureDocumentSession(gpsEnabled, getLang());
+      // I8 (c): the destination batch travels so the camera top bar
+      // shows «va a {lote}»; unknown keeps the mode pill only.
+      const batchName = await listBatches()
+        .then((rows) => rows.find((batch) => batch.id === item.batchId)?.name ?? null)
+        .catch(() => null);
+      const session = await captureDocumentSession(gpsEnabled, getLang(), batchName);
       for (const path of session.paths) {
         const page = await addPage(item.id, path);
         // S9d: background correction, never blocking the camera flow.

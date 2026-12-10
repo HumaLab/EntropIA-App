@@ -121,16 +121,17 @@ impl<R: Runtime> Capture<R> {
 
     /// Multi-page CameraX session (T3): captures pages in a row until «Listo».
     /// R11 S11: `lang` drives the camera button labels (None = device locale).
+    /// I8 (c): `batch_name` (None = no destination) names the batch for
+    /// the native top bar («va a {lote}»).
     pub async fn capture_document_session(
         &self,
         gps_enabled: bool,
         lang: Option<String>,
+        batch_name: Option<String>,
     ) -> Result<DocumentSession> {
-        self.invoke(
-            "captureDocumentSession",
-            serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang }),
-        )
-        .await
+        let mut payload = serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang });
+        if let Some(batch) = batch_name { payload["batchName"] = serde_json::json!(batch); }
+        self.invoke("captureDocumentSession", payload).await
     }
 
     /// One CameraX still for a Foto item (T4).
@@ -150,22 +151,26 @@ impl<R: Runtime> Capture<R> {
     /// R11 S11 photo burst: every shutter press saves one photo;
     /// «Listo» returns every shot (same shape as a document session).
     /// `lang` drives the camera button labels (None = device locale).
+    /// I8 (c): `batch_name` (None = no destination) names the batch for
+    /// the native top bar («va a {lote}»).
     pub async fn capture_photos(
         &self,
         gps_enabled: bool,
         lang: Option<String>,
+        batch_name: Option<String>,
     ) -> Result<DocumentSession> {
-        self.invoke(
-            "capturePhotos",
-            serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang }),
-        )
-        .await
+        let mut payload = serde_json::json!({ "gpsEnabled": gps_enabled, "lang": lang });
+        if let Some(batch) = batch_name { payload["batchName"] = serde_json::json!(batch); }
+        self.invoke("capturePhotos", payload).await
     }
 
     /// Precise-location runtime permission for the Settings GPS switch.
-    pub async fn request_location_permission(&self, enable: Option<bool>) -> Result<LocationPermission> {
+    /// I8 (a): `lang` (`es`/`en`, None = device locale) drives the
+    /// native confirm dialog.
+    pub async fn request_location_permission(&self, enable: Option<bool>, lang: Option<String>) -> Result<LocationPermission> {
         let mut payload = serde_json::json!({});
         if let Some(on) = enable { payload["enable"] = serde_json::json!(on); }
+        if let Some(l) = lang { payload["lang"] = serde_json::json!(l); }
         self.invoke("requestLocationPermission", payload).await
     }
 
@@ -374,6 +379,15 @@ impl<R: Runtime> Capture<R> {
     pub async fn open_url(&self, url: &str) -> Result<()> {
         let _: serde_json::Value = self
             .invoke("openUrl", serde_json::json!({ "url": url }))
+            .await?;
+        Ok(())
+    }
+
+    /// I8 (b): opens the app's page in the system settings
+    /// (`ACTION_APPLICATION_DETAILS_SETTINGS`).
+    pub async fn open_app_settings(&self) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("openAppSettings", serde_json::json!({}))
             .await?;
         Ok(())
     }

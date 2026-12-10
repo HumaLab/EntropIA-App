@@ -17,9 +17,11 @@ import {
   parseTranscriptionError,
   persistTranscript,
   pollTranscription,
+  resolveTranscriptView,
   startTranscription,
   TRANSCRIPTION_ERROR_KEYS,
   type TranscriptionErrorCode,
+  type TranscriptionStatus,
 } from "./transcription";
 
 beforeEach(() => {
@@ -136,6 +138,80 @@ describe("persistTranscript", () => {
       models: [{ modelId: "asr-moonshine-tiny-es", modelVersion: "8779ea4", modelSha256: "aa+bb" }],
       diarized: true,
     });
+  });
+});
+
+describe("resolveTranscriptView (I8/T37 reattach)", () => {
+  const storedFull = {
+    itemId: "it-1",
+    segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
+    models: [],
+    diarized: false,
+    createdAt: "t",
+    updatedAt: "t",
+  };
+  const storedEmpty = { ...storedFull, segments: [] };
+  const doneFull: TranscriptionStatus = {
+    state: "done",
+    progress: 100,
+    result: { segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }], models: [], diarized: false },
+  };
+  const doneEmpty: TranscriptionStatus = {
+    state: "done",
+    progress: 100,
+    result: { segments: [], models: [], diarized: false },
+  };
+
+  it("prefers the live job over anything stored", () => {
+    expect(
+      resolveTranscriptView({ state: "running", progress: 3 }, storedFull, false).view,
+    ).toBe("running");
+    expect(resolveTranscriptView({ state: "running", progress: 3 }, null, true).view).toBe(
+      "running",
+    );
+  });
+
+  it("maps done with segments to transcript and done empty to empty", () => {
+    expect(resolveTranscriptView(doneFull, null, false).view).toBe("transcript");
+    expect(resolveTranscriptView(doneEmpty, null, false).view).toBe("empty");
+    // A stale stored transcript never shadows the fresh empty result.
+    expect(resolveTranscriptView(doneEmpty, storedFull, false).view).toBe("empty");
+  });
+
+  it("reloads the saved transcript when done carries no result", () => {
+    expect(
+      resolveTranscriptView({ state: "done", progress: 100 }, storedFull, false).view,
+    ).toBe("transcript");
+    expect(resolveTranscriptView({ state: "done", progress: 100 }, storedEmpty, false).view).toBe(
+      "empty",
+    );
+    expect(resolveTranscriptView({ state: "done", progress: 100 }, null, true).view).toBe("empty");
+    expect(resolveTranscriptView({ state: "done", progress: 100 }, null, false).view).toBe("fresh");
+  });
+
+  it("reloads the saved transcript when the native status was wiped (idle)", () => {
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false).view).toBe(
+      "transcript",
+    );
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedEmpty, false).view).toBe(
+      "empty",
+    );
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, true).view).toBe("empty");
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, false).view).toBe("fresh");
+    expect(resolveTranscriptView(null, null, false).view).toBe("fresh");
+  });
+
+  it("surfaces the stable error with the status missing-model ids first", () => {
+    expect(
+      resolveTranscriptView(
+        { state: "error", progress: 12, error: "models_missing:vad-silero-v5", missingModelIds: ["vad-silero-v5"] },
+        storedFull,
+        false,
+      ),
+    ).toEqual({ view: "error", code: "models_missing", missingModelIds: ["vad-silero-v5"] });
+    expect(
+      resolveTranscriptView({ state: "error", progress: 12, error: "boom" }, null, false),
+    ).toEqual({ view: "error", code: "internal", missingModelIds: [] });
   });
 });
 

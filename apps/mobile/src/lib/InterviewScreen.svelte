@@ -24,8 +24,7 @@
   import Chip from "./ui/Chip.svelte";
   import Tabs from "./ui/Tabs.svelte";
   import "./ui/InterviewStyles.css";
-  import { currentStrings, getLang, lang, stringsFor, type Lang } from "./i18n";
-  import { interviewStrings } from "./i18n-interview";
+  import { currentStrings, getLang, lang, stringsFor } from "./i18n";
   import { stepBack10, stepForward10 } from "./player-math";
   import { friendlyBackendError } from "./errors";
   import {
@@ -155,8 +154,7 @@
 
   const showMicSelector = $derived(shouldShowInputSelector(inputs));
   const micBuiltinLabel = $derived(s.micBuiltin);
-  // I5 strings follow the app language without touching i18n.ts.
-  const is = $derived(interviewStrings(lang as Lang));
+  // I5 strings live in i18n.ts with the rest (merged in I8).
   // I5 BT notice: the pre-recording pick names a bluetooth input.
   const isBtSelected = $derived.by(() => {
     if (!selectedMicId) return false;
@@ -166,7 +164,7 @@
   const spaceChip = $derived.by(() => {
     const minutes = recorder.estimatedMinutesLeft;
     if (typeof minutes !== "number" || !Number.isFinite(minutes)) return null;
-    return is.spaceLeft.replace("{minutes}", String(Math.max(0, Math.floor(minutes))));
+    return s.spaceLeft.replace("{minutes}", String(Math.max(0, Math.floor(minutes))));
   });
   // Start gate: free idle recorder (S15: no consent switch).
   const startGate = $derived(
@@ -1219,7 +1217,7 @@
           <p class="iv-clock" aria-live="off">{formatClock(recorder.elapsedMs)}</p>
           <p class="iv-recrow">
             {#if recorder.state === "recording"}
-              <Icon name="recdot" size={14} /><span>REC · {is.recOnlyLocal}</span>
+              <Icon name="recdot" size={14} /><span>REC · {s.recOnlyLocal}</span>
             {:else}
               <span>{stateLabel(recorder.state, starting, lang)}</span>
             {/if}
@@ -1252,7 +1250,7 @@
           {#if interruptionNote}
             <div class="iv-banner warn" role="status">
               <Icon name="phone" size={18} />
-              <div><b>{is.callPausedTitle}</b> {is.callPausedBody}</div>
+              <div><b>{s.callPausedTitle}</b> {s.callPausedBody}</div>
               {#if !isResumeBlockedByCall(recorder)}
                 <button type="button" class="btn btn-primary" onclick={() => void resume()} disabled={busy || starting}><Icon name="play" size={20} />{s.continueRecording}</button>
               {/if}
@@ -1312,7 +1310,7 @@
           {:else if consent?.status === "granted"}
             <div class="iv-btnrow">
               <button type="button" class="btn btn-ghost" onclick={() => void deny()} disabled={busy || starting}>
-                <Icon name="close" size={20} />{is.withdrawConsent}
+                <Icon name="close" size={20} />{s.withdrawConsent}
               </button>
             </div>
           {/if}
@@ -1320,7 +1318,7 @@
       {:else if !interrupted}
         <div class="iv-banner" role="note">
           <Icon name="shield" size={18} />
-          <div><b>{is.permissionTitle}</b> {is.permissionBody}</div>
+          <div><b>{s.permissionTitle}</b> {s.permissionBody}</div>
         </div>
         <!-- I5 previa order (07 `s-ent-previa`, S15): consent formula +
           mic/copy settings first, then the sticky primary action —
@@ -1349,7 +1347,7 @@
         </section>
         {#if showMicSelector}
           <section class="iv-fgroup" aria-label={s.micLabel}>
-            <h3>{is.audioBackupSection}</h3>
+            <h3>{s.audioBackupSection}</h3>
             <label class="field">
               <span class="field-label">{s.micLabel}</span>
               <select
@@ -1374,7 +1372,7 @@
             {#if isBtSelected}
               <div class="iv-banner warn" role="status">
                 <Icon name="bluetooth" size={18} />
-                <div><b>Bluetooth activo.</b> {is.btActiveNotice}</div>
+                <div><b>Bluetooth activo.</b> {s.btActiveNotice}</div>
               </div>
             {/if}
           </section>
@@ -1389,7 +1387,7 @@
         </details>
       {/if}
     {:else}
-      <Tabs tabs={[{ id: "audio", label: is.audioAndTextTab }, { id: "ficha", label: is.fichaTab }]} active={detTab} label={s.audioLabel} onSelect={(id) => (detTab = id)} />
+      <Tabs tabs={[{ id: "audio", label: s.audioAndTextTab }, { id: "ficha", label: s.fichaTab }]} active={detTab} label={s.audioLabel} onSelect={(id) => (detTab = id)} />
       {#if detTab === "audio"}
       <section class="iv-fgroup" aria-label={s.audioLabel}>
         <h3>{s.audioLabel} · {formatMarkerMs(audioFile?.durationMs ?? 0)}</h3>
@@ -1488,8 +1486,8 @@
         {/if}
       </section>
       {#if consent?.status === "granted"}
-        <section class="iv-fgroup" aria-label={is.consentInAudio}>
-          <h3>{is.consentInAudio}</h3>
+        <section class="iv-fgroup" aria-label={s.consentInAudio}>
+          <h3>{s.consentInAudio}</h3>
           <p>{s.consentRecorded} · {s.consentGrantedNote} {formatMarkerMs(consent?.endMs ?? 0)}{#if consent?.markedLater} · {s.markedLaterBadge}{/if}{#if consent?.markedBy} · {s.markedByNote}: {consent.markedBy}{/if}</p>
           <div class="iv-btnrow">
             <button type="button" class="btn btn-secondary" onclick={() => void markConsentAtPlayer()} disabled={busy}><Icon name="flag" size={20} />{s.markHere}</button>

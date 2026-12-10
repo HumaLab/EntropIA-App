@@ -10,6 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 import type { Coordinates } from "./gps";
+import { normalizeAppLang, normalizeBatchName } from "./gps";
 import type { MlMode } from "./settings";
 
 export type CaptureLocation = "written" | "approximate" | "none";
@@ -322,7 +323,7 @@ export function resumeInterrupted(path: string, inputDeviceId?: string | null): 
 
 /**
  * Settings GPS switch: omit `enable` to take the native confirm path
- * (only "Sí" persists the switch and reports `precise: true`);
+ * (only "Permitir" persists the switch and reports `precise: true`);
  * pass `false` to clear the native switch without a dialog.
  */
 /**
@@ -345,10 +346,24 @@ export async function currentLocation(): Promise<Coordinates | null> {
   }
 }
 
-export function requestLocationPermission(enable?: boolean): Promise<LocationPermissionResult> {
-  const payload: { enable?: boolean } = {};
+export function requestLocationPermission(enable?: boolean, lang?: string | null): Promise<LocationPermissionResult> {
+  // I8 (a): the app language travels for the native confirm dialog;
+  // absent keeps the legacy wire exactly (device locale natively).
+  const payload: { enable?: boolean; lang?: string } = {};
   if (enable !== undefined) payload.enable = enable;
+  const normalized = normalizeAppLang(lang);
+  if (normalized !== null) payload.lang = normalized;
   return invoke<LocationPermissionResult>("plugin:capture|request_location_permission", payload);
+}
+
+/**
+ * I8 (b): opens the app's page in the system settings
+ * (`ACTION_APPLICATION_DETAILS_SETTINGS`) so the user can unblock a
+ * denied permission. `PermissionScreen` invokes exactly this command
+ * and keeps its manual steps as the fallback when it rejects.
+ */
+export function openAppSettings(): Promise<void> {
+  return invoke<void>("plugin:capture|open_app_settings", {});
 }
 
 /**
@@ -358,15 +373,22 @@ export function requestLocationPermission(enable?: boolean): Promise<LocationPer
  *
  * T4 S2: `gpsEnabled` travels from Settings; the native side reports
  * per-page `locations` (`"written" | "none"`) for the no-fix notice.
+ *
+ * I8 (c): `batchName` names the destination batch for the native top
+ * bar («va a {lote}»); absent/blank shows only the mode pill.
  */
 export function captureDocumentSession(
   gpsEnabled = false,
   lang?: string,
+  batchName?: string | null,
 ): Promise<DocumentSession> {
-  return invoke<DocumentSession>("plugin:capture|capture_document_session", {
+  const payload: Record<string, unknown> = {
     gpsEnabled,
     lang: lang ?? null,
-  });
+  };
+  const batch = normalizeBatchName(batchName);
+  if (batch !== null) payload.batchName = batch;
+  return invoke<DocumentSession>("plugin:capture|capture_document_session", payload);
 }
 
 /**
@@ -390,12 +412,18 @@ export function capturePhoto(
  * returns every shot. The app language travels for the camera button
  * labels (`es`/`en`); absent follows the device locale natively.
  * «Volver a sacar» stays on {@link capturePhoto} (single-shot).
+ *
+ * I8 (c): `batchName` names the destination batch for the native top
+ * bar («va a {lote}»); absent/blank shows only the mode pill.
  */
-export function capturePhotos(gpsEnabled = false, lang?: string): Promise<DocumentSession> {
-  return invoke<DocumentSession>("plugin:capture|capture_photos", {
+export function capturePhotos(gpsEnabled = false, lang?: string, batchName?: string | null): Promise<DocumentSession> {
+  const payload: Record<string, unknown> = {
     gpsEnabled,
     lang: lang ?? null,
-  });
+  };
+  const batch = normalizeBatchName(batchName);
+  if (batch !== null) payload.batchName = batch;
+  return invoke<DocumentSession>("plugin:capture|capture_photos", payload);
 }
 
 /** Small JPEG thumbnail written to the cache dir (never a full image). */

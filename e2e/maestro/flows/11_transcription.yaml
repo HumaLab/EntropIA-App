@@ -36,6 +36,7 @@ tags:
 - scrollUntilVisible:
     element: "Transcribir"
     direction: DOWN
+    centerElement: true
 - assertVisible: "Transcribir"
 - assertVisible: "Separar hablantes"
 - takeScreenshot: 11_panel.png

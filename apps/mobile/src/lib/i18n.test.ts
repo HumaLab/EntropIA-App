@@ -205,7 +205,55 @@ describe("T15 P2 recording and burst strings", () => {
   });
 });
 
-/** I2 S14: the deferred-delete strings («Deshacer» / «Se deshizo»). */
+/** I8 S12: interview strings merged from i18n-interview.ts (07
+ * s-ent-previa/grab/pausa/det + ov-speaker). The old module and its
+ * test are deleted; parity and the S15/audio-section wording live here. */
+describe("I8 interview strings (ex i18n-interview)", () => {
+  const keys = [
+    "permissionTitle",
+    "permissionBody",
+    "deniedTitle",
+    "deniedBody",
+    "backToBatch",
+    "audioBackupSection",
+    "intervieweeName",
+    "btActiveNotice",
+    "recOnlyLocal",
+    "withdrawConsent",
+    "callPausedTitle",
+    "callPausedBody",
+    "consentInAudio",
+    "audioAndTextTab",
+    "fichaTab",
+    "transcriptTouchHint",
+    "renameSpeaker",
+    "speakerField",
+    "newNameField",
+    "newNamePlaceholder",
+    "editTranscript",
+    "saveText",
+    "spaceLeft",
+    "tapToJump",
+  ] as const;
+
+  it("exposes every interview key in both languages, non-empty", () => {
+    for (const key of keys) {
+      expect(es[key].trim().length, `es.${key}`).toBeGreaterThan(0);
+      expect(en[key].trim().length, `en.${key}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the in-audio consent hint (S15) and audio sections", () => {
+    expect(es.permissionBody).toContain("marcá el consentimiento");
+    expect(en.permissionBody).toContain("mark consent");
+    expect(es.audioBackupSection).toBe("Entrada de audio y resguardo");
+    expect(en.audioBackupSection).toBe("Audio input and backup");
+    expect(es.spaceLeft).toContain("{minutes}");
+    expect(en.spaceLeft).toContain("{minutes}");
+    expect(es.tapToJump).toContain("{time}");
+    expect(en.tapToJump).toContain("{time}");
+  });
+});
 describe("I2 undo strings", () => {
   it("labels undo and its confirmation in both languages", () => {
     expect(es.undo).toBe("Deshacer");

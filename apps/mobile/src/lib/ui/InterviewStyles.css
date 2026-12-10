@@ -203,10 +203,11 @@
  * «Empezar a grabar» stays visible without scrolling and
  * thumb-reachable. Sticky bottom: pinned while the folded ficha
  * below scrolls; the previa ficha saves inline (`stickySave={false}`)
- * so two sticky bars never compete. */
+ * so two sticky bars never compete. I8 (e): parks above the gesture
+ * handle / 3-button bar via the injected inset. */
 .iv-actionbar {
   position: sticky;
-  bottom: 0;
+  bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: grid;
   gap: var(--sp-2);

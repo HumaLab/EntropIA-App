@@ -138,8 +138,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
     /**
      * I7 S12 top bar: batch destination («va a {lote}»). Optional —
-     * the plugin passes no batch name today, so the bar shows only
-     * the mode pill until the caller wires it (see I8).
+     * blank or absent shows only the mode pill (see readBatchName).
      */
     const val EXTRA_BATCH_NAME = "batch_name"
 
@@ -281,8 +280,9 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }
     val batchName = intent.getStringExtra(EXTRA_BATCH_NAME)
     if (session) {
-      // I7 S12 top bar: mode pill + destination («va a {lote}» when
-      // the batch name reaches the activity) + close, over the preview.
+      // I7 S12 top bar: close on the left edge, centered mode pill +
+      // destination («va a {lote}» when the batch name reaches the
+      // activity), over the preview.
       topBar = makeTopBar(
         photo = filePrefix == BurstCapture.PHOTO_PREFIX,
         batchName = batchName
@@ -367,6 +367,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
       bar.addView(shutterHolder)
 
       // Right: «Listo (n)» counter pill (accent when enabled, dark idle).
+      // I8 (d): same case and style disabled («Listo (0)») as enabled —
+      // never all-caps in either state (see refreshSessionControls).
       doneButton = Button(this).apply {
         text = BurstCapture.doneDescription(appLang, 0)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -556,9 +558,12 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * I7 S12 top bar: mode pill («DOCUMENTO»/«FOTO») + destination
-   * («va a {lote}», gone when the batch name never reached the
-   * activity) + the close disc. Always dark (S13).
+   * I7 S12 top bar: the close disc on the left edge, the mode pill
+   * («DOCUMENTO»/«FOTO») centered with the destination («va a {lote}»
+   * under it, gone when the batch name never reached the activity).
+   * A right spacer the size of the close disc keeps the mode centered;
+   * a long batch name ellipsizes without pushing the pill off-center.
+   * Always dark (S13). Touch targets stay ≥ 48 dp (CLOSE_DP).
    */
   private fun makeTopBar(photo: Boolean, batchName: String?): LinearLayout {
     val bar = LinearLayout(this).apply {
@@ -573,6 +578,20 @@ class CameraXCaptureActivity : AppCompatActivity() {
         topMargin = closeTopMargin
       }
     }
+    // Left edge: the close disc (re-seated from its single-shot
+    // FrameLayout params into this row).
+    closeButton?.let {
+      it.layoutParams = LinearLayout.LayoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
+      bar.addView(it)
+    }
+    // Center: mode pill with the destination under it.
+    val center = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      layoutParams = LinearLayout.LayoutParams(
+        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+      )
+    }
     val mode = TextView(this).apply {
       text = BurstCapture.modeLabel(appLang, photo)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -584,9 +603,11 @@ class CameraXCaptureActivity : AppCompatActivity() {
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
-      )
+      ).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+      }
     }
-    bar.addView(mode)
+    center.addView(mode)
     val dest = BurstCapture.destinationLabel(appLang, batchName)
     val destView = TextView(this).apply {
       text = dest
@@ -594,20 +615,21 @@ class CameraXCaptureActivity : AppCompatActivity() {
       setTextColor(Color.parseColor("#D5DCE8"))
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
+      gravity = Gravity.CENTER
       visibility = if (dest == null) View.GONE else View.VISIBLE
-      setPadding(dp(8), 0, dp(8), 0)
+      setPadding(0, dp(2), 0, 0)
       layoutParams = LinearLayout.LayoutParams(
-        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
       )
     }
-    bar.addView(destView)
-    // I7 the close disc was built with FrameLayout params (gravity +
-    // margins) for the single-shot overlay: re-seat it in this row or
-    // the leaked top margin pushes it below the mode pill.
-    closeButton?.let {
-      it.layoutParams = LinearLayout.LayoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
-      bar.addView(it)
-    }
+    center.addView(destView)
+    bar.addView(center)
+    // Right spacer: balances the close disc so the mode stays centered.
+    bar.addView(View(this).apply {
+      visibility = View.INVISIBLE
+      layoutParams = LinearLayout.LayoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
+    })
     return bar
   }
 

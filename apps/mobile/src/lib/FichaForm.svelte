@@ -422,10 +422,11 @@
 
   /* Sticky «Guardar» (07 `.savebar`): reserves its own space in flow
      and pins to the viewport bottom while the groups scroll, so it
-     never hides content behind it. */
+     never hides content behind it. I8 (e): parks above the gesture
+     handle / 3-button bar via the injected inset. */
   .savebar {
     position: sticky;
-    bottom: 0;
+    bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
     padding-block: var(--sp-2);
     background: linear-gradient(transparent, var(--bg) 30%);
   }

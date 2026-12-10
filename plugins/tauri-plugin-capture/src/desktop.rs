@@ -80,6 +80,7 @@ impl<R: Runtime> Capture<R> {
         &self,
         _gps_enabled: bool,
         _lang: Option<String>,
+        _batch_name: Option<String>,
     ) -> Result<DocumentSession> {
         Self::unsupported().await
     }
@@ -96,11 +97,12 @@ impl<R: Runtime> Capture<R> {
         &self,
         _gps_enabled: bool,
         _lang: Option<String>,
+        _batch_name: Option<String>,
     ) -> Result<DocumentSession> {
         Self::unsupported().await
     }
 
-    pub async fn request_location_permission(&self, _enable: Option<bool>) -> Result<LocationPermission> {
+    pub async fn request_location_permission(&self, _enable: Option<bool>, _lang: Option<String>) -> Result<LocationPermission> {
         Self::unsupported().await
     }
 
@@ -213,6 +215,11 @@ impl<R: Runtime> Capture<R> {
 
     /// T33 S7 desktop stub: the TS side falls back to `window.open`.
     pub async fn open_url(&self, _url: &str) -> Result<()> {
+        Self::unsupported().await
+    }
+
+    /// I8 (b) desktop stub: no system settings page on desktop.
+    pub async fn open_app_settings(&self) -> Result<()> {
         Self::unsupported().await
     }
 

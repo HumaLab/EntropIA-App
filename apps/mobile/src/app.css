@@ -324,7 +324,14 @@ label {
   margin-inline: auto;
   min-height: 100vh;
   min-height: 100dvh;
-  padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+  /* I8 (e): edge-to-edge draws under the system bars and the
+     WebView `env(safe-area-inset-*)` is 0, so MainActivity injects
+     the real insets as `--sys-top`/`--sys-bottom` (CSS px); every
+     chrome rule below consumes them with the env() fallback for
+     pre-inject paints and non-Android targets. Without the top
+     reserve the StatusBar window (top 136 device px here) swallows
+     every tap over the top strip. */
+  padding-top: max(var(--sp-3), var(--sys-top, env(safe-area-inset-top, 0px)));
   /* R1 polish: every screen keeps the same horizontal inset so titles,
      rows and buttons never touch the screen edge. Sticky bars that
      must stay full-bleed (.topbar) break out with negative margins
@@ -340,7 +347,10 @@ label {
 
 .topbar {
   position: sticky;
-  top: 0;
+  /* I8 (e): park the stuck bar below the status-bar touch region
+     instead of under it, so «Volver»/⋯/gear stay tappable after
+     scrolling; the page padding already covers the unscrolled top. */
+  top: var(--sys-top, env(safe-area-inset-top, 0px));
   /* R9b: opaque and above everything. The bar used to be translucent
      (`color-mix(... 92%, transparent)`), so scrolled content
      («Capturar páginas», dates) showed through and overlapped the
@@ -612,9 +622,9 @@ label {
   gap: var(--sp-2);
   position: sticky;
   /* Stuck to the viewport bottom: clear the system nav overlay with
-     the same inset the page reserves, so the primary action and its
+     the injected inset (I8 (e)), so the primary action and its
      hint never slide under translucent navigation bars. */
-  bottom: env(safe-area-inset-bottom, 0px);
+  bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
   background: linear-gradient(transparent, var(--bg) 30%);
 }
 
@@ -878,7 +888,8 @@ button.row:hover:not(:disabled) {
   flex: 0 0 auto;
   display: grid;
   gap: var(--sp-2);
-  padding: var(--sp-2) 0 calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  /* I8 (e): pad above the gesture handle / 3-button bar. */
+  padding: var(--sp-2) 0 calc(var(--sp-2) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
   background: var(--surface);
   border-top: 1px solid var(--hair);
   margin-inline: calc(
@@ -1460,7 +1471,8 @@ button.cover-shortcut:hover:not(:disabled) {
   left: 50%;
   transform: translateX(-50%);
   width: min(26rem, calc(100% - var(--sp-4)));
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  /* I8 (e): float above the gesture handle / 3-button bar. */
+  bottom: calc(var(--sys-bottom, env(safe-area-inset-bottom, 0px)) + 96px);
   z-index: 60;
   display: flex;
   align-items: center;
@@ -1512,7 +1524,8 @@ button.cover-shortcut:hover:not(:disabled) {
   background: var(--surface);
   border-top: 2px solid var(--accent);
   border-radius: var(--r12) var(--r12) 0 0;
-  padding: 0 var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+  /* I8 (e): sheet content clears the gesture handle / 3-button bar. */
+  padding: 0 var(--sp-4) calc(var(--sp-4) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
   max-height: 82dvh;
   overflow-y: auto;
 }

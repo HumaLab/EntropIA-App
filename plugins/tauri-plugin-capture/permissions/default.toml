@@ -38,4 +38,5 @@ permissions = [
     "allow-share-export",
     "allow-save-export",
     "allow-open-url",
+    "allow-open-app-settings",
 ]
