@@ -1,0 +1,16 @@
+<!-- I7 S10/S12 close (X): the `p-x` artboard symbol (24 grid, 1.75
+     stroke, round caps). No text glyph: TalkBack reads the view's
+     content description («Cerrar»/«Close»). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6 6l12 12M18 6L6 18" />
+</vector>
