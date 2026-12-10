@@ -65,20 +65,45 @@ export function currentSystemDark(): boolean {
 }
 
 /**
+ * T37: notify the Android system bars of every scheme change.
+ * `MainActivity` registers an `EntropiaTheme` JavascriptInterface
+ * (`ThemeBridge.onTheme`); this calls it best-effort so icons always
+ * contrast with the bar — cold start, Ajustes switch and rotation —
+ * without a plugin command and without polling. No-ops without a
+ * bridge (desktop, plain `vite dev`) or without a DOM.
+ */
+export function notifyNativeTheme(resolved: ResolvedTheme): void {
+  try {
+    if (typeof window === "undefined") return;
+    const bridge = (
+      window as unknown as { EntropiaTheme?: { onTheme?: unknown } }
+    ).EntropiaTheme;
+    const onTheme = bridge?.onTheme;
+    if (typeof onTheme === "function") {
+      (onTheme as (theme: string) => void)(resolved);
+    }
+  } catch {
+    // Best-effort only: the bars keep their last-applied appearance.
+  }
+}
+
+/**
  * Apply a resolved scheme: `documentElement.dataset.theme` (the CSS
  * selector), the `theme-color` meta (Android bars) and `colorScheme`
  * (native form controls / scrollbars). No-ops without a DOM.
  */
 export function applyTheme(resolved: ResolvedTheme): void {
   try {
-    if (typeof document === "undefined") return;
-    document.documentElement.dataset.theme = resolved;
-    document.documentElement.style.colorScheme = resolved;
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", themeMetaColor(resolved));
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.style.colorScheme = resolved;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", themeMetaColor(resolved));
+    }
   } catch {
     // Non-DOM runtimes (unit tests) only exercise the pure helpers.
   }
+  notifyNativeTheme(resolved);
 }
 
 /**

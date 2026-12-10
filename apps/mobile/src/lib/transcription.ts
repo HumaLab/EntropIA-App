@@ -232,8 +232,15 @@ export function resolveTranscriptView(
   status: TranscriptionStatus | null | undefined,
   stored: StoredTranscript | null | undefined,
   rememberedEmpty: boolean,
+  opts?: { startInFlight?: boolean },
 ): TranscriptView {
   const state = status?.state ?? "idle";
+  // T37: the first poll can land before the service reports RUNNING.
+  // While a start is in flight, a bare `idle` keeps polling (`running`)
+  // instead of resolving to the saved `transcript` — which would stop
+  // the poll while the new job runs. Terminal states always win; the
+  // caller bounds the flag (drops it after N idle polls or on running).
+  if (opts?.startInFlight === true && state === "idle") return { view: "running" };
   if (state === "running") return { view: "running" };
   if (state === "error") {
     const parsed = parseTranscriptionError(status?.error ?? "internal");

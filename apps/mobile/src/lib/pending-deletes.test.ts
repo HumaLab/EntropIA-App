@@ -17,6 +17,7 @@ import {
   serializePendingList,
   subscribePending,
   undoPendingDelete,
+  visibleCountForBatch,
 } from "./pending-deletes";
 import { currentSnack, resetSnackForTests } from "./snackbar";
 
@@ -237,5 +238,119 @@ describe("recover completes deletes left by an app kill (I2 S14)", () => {
     });
     expect(calls).toEqual([]);
     expect(result).toEqual({ completed: 0, failed: 0 });
+  });
+});
+
+describe("empty labels survive recovery (T37 verifier scenario)", () => {
+  it("schedule falls back to the id so the record is not dropped on recovery", async () => {
+    const ran: string[] = [];
+    await schedulePendingDelete("item", "i-empty", "", () => {
+      ran.push("item:i-empty");
+      return Promise.resolve();
+    });
+    const raw = storedJson();
+    expect(raw).not.toBeNull();
+    expect(parsePendingList(raw)).toHaveLength(1);
+    // Simulate the app kill: recovery reads back the persisted JSON.
+    const persisted = raw as string;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "store_get_setting") return Promise.resolve(persisted);
+      if (command === "store_set_setting") return Promise.resolve();
+      return Promise.reject(new Error(`unexpected invoke ${command}`));
+    });
+    const result = await recoverPendingDeletes({
+      item: (id) => {
+        ran.push(`item:${id}`);
+        return Promise.resolve();
+      },
+      page: () => Promise.resolve(),
+      model: () => Promise.resolve(),
+    });
+    expect(ran).toContain("item:i-empty");
+    expect(result.completed).toBeGreaterThanOrEqual(1);
+  });
+
+  it("parse keeps hand-written empty-label rows instead of dropping them", () => {
+    const raw = serializePendingList([
+      { kind: "item", id: "x", label: "", createdAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    expect(parsePendingList(raw)).toHaveLength(1);
+  });
+});
+
+describe("recovery merges with session marks (T37)", () => {
+  it("runs stored records without dropping in-memory schedules", async () => {
+    const ran: string[] = [];
+    await schedulePendingDelete("item", "sess-1", "Sesi\u00f3n", () => {
+      ran.push("item:sess-1");
+      return Promise.resolve();
+    });
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "store_get_setting") {
+        return Promise.resolve(
+          serializePendingList([
+            { kind: "page", id: "stored-1", label: "Guardada", createdAt: "2026-01-01T00:00:00.000Z" },
+          ]),
+        );
+      }
+      if (command === "store_set_setting") return Promise.resolve();
+      return Promise.reject(new Error(`unexpected invoke ${command}`));
+    });
+    const result = await recoverPendingDeletes({
+      item: (id) => {
+        ran.push(`item:${id}`);
+        return Promise.resolve();
+      },
+      page: (id) => {
+        ran.push(`page:${id}`);
+        return Promise.resolve();
+      },
+      model: () => Promise.resolve(),
+    });
+    expect(ran).toContain("page:stored-1");
+    expect(result).toEqual({ completed: 1, failed: 0 });
+    // The live session schedule survives the merge (its own snackbar
+    // timer still owns it) instead of being overwritten away.
+    expect(isPending("item", "sess-1")).toBe(true);
+    expect(listPending().map((record) => `${record.kind}:${record.id}`)).toEqual([
+      "item:sess-1",
+    ]);
+  });
+});
+
+describe("batch attribution for counts (T37)", () => {  it("persists the batch id with the record and round-trips it", async () => {
+    await schedulePendingDelete("item", "i-b", "Foto", () => Promise.resolve(), "batch-7");
+    const raw = storedJson();
+    expect(raw).not.toBeNull();
+    expect(parsePendingList(raw)).toMatchObject([{ kind: "item", id: "i-b", batchId: "batch-7" }]);
+  });
+
+  it("records without a batch id still parse (legacy rows)", () => {
+    expect(
+      parsePendingList(
+        serializePendingList([{ kind: "item", id: "x", label: "L", createdAt: "t" }]),
+      ),
+    ).toMatchObject([{ kind: "item", id: "x" }]);
+  });
+});
+
+describe("visibleCountForBatch (T37: rows and sheet guard filter pending)", () => {
+  const records = [
+    { kind: "item", id: "a", label: "A", createdAt: "t", batchId: "b1" },
+    { kind: "item", id: "b", label: "B", createdAt: "t", batchId: "b2" },
+    { kind: "item", id: "c", label: "", createdAt: "t" },
+    { kind: "page", id: "p", label: "P", createdAt: "t", batchId: "b1" },
+  ] as const;
+
+  it("subtracts only that batch's pending item deletes", () => {
+    expect(visibleCountForBatch(1, [...records], "b1")).toBe(0);
+    expect(visibleCountForBatch(3, [...records], "b1")).toBe(2);
+    expect(visibleCountForBatch(1, [...records], "b2")).toBe(0);
+    expect(visibleCountForBatch(5, [...records], "b9")).toBe(5);
+  });
+
+  it("never goes negative and tolerates garbage counts", () => {
+    expect(visibleCountForBatch(0, [...records], "b1")).toBe(0);
+    expect(visibleCountForBatch(Number.NaN, [...records], "b1")).toBe(0);
   });
 });

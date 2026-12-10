@@ -101,3 +101,38 @@ describe("theme persistence (same settings mechanism as the language)", () => {
     await expect(loadThemePreference()).resolves.toBe("dark");
   });
 });
+
+describe("native theme notify (T37: bars follow Ajustes without polling)", () => {
+  function setWindow(value: unknown): unknown {
+    const scope = globalThis as unknown as Record<string, unknown>;
+    const prev = scope.window;
+    scope.window = value;
+    return prev;
+  }
+
+  function restoreWindow(prev: unknown): void {
+    const scope = globalThis as unknown as Record<string, unknown>;
+    if (prev === undefined) delete scope.window;
+    else scope.window = prev;
+  }
+
+  it("notifies the Android bridge whenever a scheme is applied", async () => {
+    const { applyTheme } = await import("./theme");
+    const seen: string[] = [];
+    const prev = setWindow({
+      EntropiaTheme: { onTheme: (theme: string) => seen.push(theme) },
+    });
+    try {
+      applyTheme("dark");
+      applyTheme("light");
+    } finally {
+      restoreWindow(prev);
+    }
+    expect(seen).toEqual(["dark", "light"]);
+  });
+
+  it("applying without a bridge never throws (desktop/dev)", async () => {
+    const { applyTheme } = await import("./theme");
+    expect(() => applyTheme("dark")).not.toThrow();
+  });
+});

@@ -12,6 +12,7 @@
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import { resolveDeleteWarning } from "./item-delete";
+  import { forgetEmptyTranscript } from "./transcription";
   import { deleteItem, getItem, listExports } from "./store";
   import { schedulePendingDelete } from "./pending-deletes";
 
@@ -46,10 +47,21 @@
     busy = true;
     error = null;
     try {
-      await schedulePendingDelete("item", itemId, displayName, async () => {
+      // T37: the pending label must never be empty (an untitled item
+      // would drop its record on recovery and reappear after a kill).
+      const scheduleLabel =
+        displayName.trim().length > 0
+          ? displayName
+          : label.trim().length > 0
+            ? label
+            : itemId;
+      await schedulePendingDelete("item", itemId, scheduleLabel, async () => {
         beforeDelete?.();
         await deleteItem(itemId);
-      });
+        // T37: a really deleted interview drops its empty-transcript
+        // marker too (harmless no-op for other item types).
+        forgetEmptyTranscript(itemId);
+      }, batchId);
       // The snackbar/pending mark already applied: navigate back so the
       // batch list (which hides pending items) is what the user sees.
       // A failed schedule keeps the screen open with the error instead.

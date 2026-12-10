@@ -100,6 +100,13 @@
   let copyEl: HTMLTextAreaElement | null = $state(null);
   let pollTimer = $state<number | null>(null);
   let seenId: string | null = null;
+  /** T37: a start is in flight until the service reports running (or a
+   * terminal state). While set, an `idle` snapshot keeps polling
+   * instead of resolving to the saved row and stopping the new job. */
+  let startInFlight = $state(false);
+  let startIdlePolls = $state(0);
+  /** Bound for the start gap: ~12 s of `idle` before giving up. */
+  const START_IDLE_POLL_MAX = 12;
 
   const hint = $derived(transcribeHint(diarize, getLang()));
   const rows = $derived(
@@ -133,7 +140,24 @@
     // and the remembered empty marker (see resolveTranscriptView).
     // `fresh` (idle mid-poll, i.e. the start gap before the service
     // reports) keeps polling; every terminal view stops it.
-    const view = resolveTranscriptView(status, saved, wasEmptyTranscript(itemId));
+    const view = resolveTranscriptView(
+      status,
+      saved,
+      wasEmptyTranscript(itemId),
+      startInFlight ? { startInFlight: true } : undefined,
+    );
+    if (startInFlight) {
+      // The flag only bridges the start gap: a live or terminal state
+      // clears it, and past the bound it drops so the stored view
+      // resolves instead of polling forever.
+      if (status.state === "running" || status.state === "done" || status.state === "error") {
+        startInFlight = false;
+        startIdlePolls = 0;
+      } else {
+        startIdlePolls += 1;
+        if (startIdlePolls > START_IDLE_POLL_MAX) startInFlight = false;
+      }
+    }
     if (view.view === "running") {
       progress = status.progress;
       phase = status.phase ?? null;
@@ -212,6 +236,8 @@
       const audioPath = await resolvePathFn(itemId, audioRelPath);
       await startFn(itemId, audioPath, { diarize });
       running = true;
+      startInFlight = true;
+      startIdlePolls = 0;
       progress = 0;
       phase = null;
       startPoll();
@@ -354,6 +380,8 @@
     loading = true;
     saved = null;
     running = false;
+    startInFlight = false;
+    startIdlePolls = 0;
     progress = 0;
     phase = null;
     busy = false;
@@ -393,6 +421,16 @@
             await finishWithResult(status.result);
           }
         } else if (view.view === "empty") {
+          // T37: a done run with no speech is remembered here too, so
+          // the notice survives a remount like the poll path does.
+          if (
+            status?.state === "done" &&
+            status.result != null &&
+            Array.isArray(status.result.segments) &&
+            status.result.segments.length === 0
+          ) {
+            rememberEmptyTranscript(id);
+          }
           emptyNotice = true;
         } else if (view.view === "error") {
           errorCode = view.code;

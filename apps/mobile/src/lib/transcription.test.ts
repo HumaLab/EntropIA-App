@@ -246,3 +246,99 @@ describe("pollTranscription", () => {
     });
   });
 });
+
+describe("resolveTranscriptView start-in-flight (T37 retry keeps polling)", () => {
+  const storedFull = {
+    itemId: "it-1",
+    segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
+    models: [],
+    diarized: false,
+    createdAt: "t",
+    updatedAt: "t",
+  };
+
+  it("keeps polling on idle-after-start even with a saved transcript", () => {
+    // The first poll can land before the service reports RUNNING: with
+    // a saved row from a previous run, a bare `idle` would resolve to
+    // `transcript` and stop the poll while the new job runs.
+    expect(
+      resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false, {
+        startInFlight: true,
+      }).view,
+    ).toBe("running");
+    expect(
+      resolveTranscriptView({ state: "idle", progress: 0 }, null, false, {
+        startInFlight: true,
+      }).view,
+    ).toBe("running");
+  });
+
+  it("idle without start-in-flight resolves as before", () => {
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false).view).toBe(
+      "transcript",
+    );
+    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, false).view).toBe("fresh");
+  });
+
+  it("start-in-flight never shadows terminal states", () => {
+    const doneFull: TranscriptionStatus = {
+      state: "done",
+      progress: 100,
+      result: {
+        segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
+        models: [],
+        diarized: false,
+      },
+    };
+    expect(
+      resolveTranscriptView(doneFull, storedFull, false, { startInFlight: true }).view,
+    ).toBe("transcript");
+    expect(
+      resolveTranscriptView(
+        { state: "error", progress: 1, error: "busy" },
+        storedFull,
+        false,
+        { startInFlight: true },
+      ),
+    ).toEqual({ view: "error", code: "busy", missingModelIds: [] });
+  });
+});
+
+describe("empty-transcript marker storage (T37 mount path + item delete)", () => {
+  function setStorage(value: unknown): unknown {
+    const scope = globalThis as unknown as Record<string, unknown>;
+    const prev = scope.localStorage;
+    scope.localStorage = value;
+    return prev;
+  }
+
+  function restoreStorage(prev: unknown): void {
+    const scope = globalThis as unknown as Record<string, unknown>;
+    if (prev === undefined) delete scope.localStorage;
+    else scope.localStorage = prev;
+  }
+
+  it("remembers, reads back and forgets the marker", async () => {
+    const { rememberEmptyTranscript, wasEmptyTranscript, forgetEmptyTranscript } =
+      await import("./transcription");
+    const backing = new Map<string, string>();
+    const prev = setStorage({
+      getItem: (key: string) => (backing.has(key) ? (backing.get(key) as string) : null),
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+    });
+    try {
+      expect(wasEmptyTranscript("it-9")).toBe(false);
+      rememberEmptyTranscript("it-9");
+      expect(wasEmptyTranscript("it-9")).toBe(true);
+      forgetEmptyTranscript("it-9");
+      expect(wasEmptyTranscript("it-9")).toBe(false);
+    } finally {
+      restoreStorage(prev);
+    }
+  });
+});

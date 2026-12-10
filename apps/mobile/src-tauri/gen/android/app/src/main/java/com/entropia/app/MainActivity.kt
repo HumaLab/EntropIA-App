@@ -2,6 +2,9 @@ package com.entropia.app
 
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -12,16 +15,12 @@ import kotlin.math.roundToInt
 /**
  * I7 S12/S13: the system bars follow the WebView theme.
  *
- * Why this way: the web layer already writes the scheme into
- * `<meta name="theme-color">` (`themeMetaColor`), but Android never
- * honors that meta — hence L10 (dark theme with dark status icons on
- * dark). A JS interface or a native preference copy would add a
- * channel the app must keep in sync; instead `onResume` (and
- * `onConfigurationChanged`) reads the same source the CSS uses —
- * `document.documentElement.dataset.theme`, written by `applyTheme` —
- * through one `evaluateJavascript`, and falls back to the system
- * night mode. The fallback also covers the pre-paint resume and
- * matches the default «system» preference, so the bars are right
+ * Why this way: the web layer (`theme.ts applyTheme`) writes the scheme
+ * into `document.documentElement.dataset.theme` (the CSS source) and
+ * notifies every change directly through the `EntropiaTheme`
+ * JavascriptInterface below — no plugin command, no polling. Cold-start
+ * and rotation reads go through `refreshBarsFromWebTheme` (bounded
+ * retry with a system fallback), so the icons contrast with the bar
  * even before the first paint or when the WebView is not ready yet.
  *
  * I8 (e): in gesture navigation the system handle draws over fixed
@@ -32,8 +31,13 @@ import kotlin.math.roundToInt
  */
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
+  /** Owns every delayed bar/inset re-read; cleared in onDestroy. */
+  private var mainHandler: Handler? = null
+  /** Guards the bounded inset-priming chain against overlaps. */
+  private var primeGeneration = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    mainHandler = Handler(Looper.getMainLooper())
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     applySystemBarIcons(systemDark())
@@ -42,6 +46,12 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    // T37: the web layer (`theme.ts applyTheme`) notifies every scheme
+    // change directly — no plugin command, no polling.
+    try {
+      webView.addJavascriptInterface(ThemeBridge(), "EntropiaTheme")
+    } catch (_: Exception) {
+    }
     applySystemBarIcons(systemDark())
     forwardSystemInsets(webView)
     // Also prime here: the first `onResume` can precede the WebView
@@ -59,7 +69,22 @@ class MainActivity : TauriActivity() {
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    // The web matchMedia listener re-applies `dataset.theme`
+    // asynchronously after rotation: read now (old value) and again
+    // once the web side has settled.
     refreshBarsFromWebTheme()
+    mainHandler?.postDelayed({ refreshBarsFromWebTheme() }, 350)
+  }
+
+  override fun onDestroy() {
+    // T37: no priming/theme retry may outlive the activity.
+    primeGeneration++
+    try {
+      mainHandler?.removeCallbacksAndMessages(null)
+    } catch (_: Exception) {
+    }
+    appWebView = null
+    super.onDestroy()
   }
 
   /**
@@ -79,10 +104,14 @@ class MainActivity : TauriActivity() {
     } catch (_: Exception) {
     }
     applyCurrentInsets()
-    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    // T37: repeated onResume calls start overlapping chains without
+    // this — only the newest generation may schedule or inject.
+    primeGeneration++
+    val generation = primeGeneration
     var attempts = 0
     var steady = 0
     fun attempt() {
+      if (generation != primeGeneration) return
       val view = appWebView ?: return
       if (attempts >= 40) return
       attempts++
@@ -90,6 +119,7 @@ class MainActivity : TauriActivity() {
         view.evaluateJavascript(
           "(function(){try{return document.documentElement.style.getPropertyValue('--sys-top')||''}catch(e){return ''}})()"
         ) { value ->
+          if (generation != primeGeneration) return@evaluateJavascript
           if (value?.trim('"').isNullOrEmpty()) {
             steady = 0
             try {
@@ -100,12 +130,12 @@ class MainActivity : TauriActivity() {
           } else {
             steady++
           }
-          if (steady < 12) handler.postDelayed({ attempt() }, 250)
+          if (steady < 12) mainHandler?.postDelayed({ attempt() }, 250)
         }
       } catch (_: Exception) {
       }
     }
-    handler.postDelayed({ attempt() }, 250)
+    mainHandler?.postDelayed({ attempt() }, 250)
   }
 
   /**
@@ -194,7 +224,7 @@ class MainActivity : TauriActivity() {
   }
 
   /** Web theme when known (`dark`/`light`), else the system night mode. */
-  private fun refreshBarsFromWebTheme() {
+  private fun refreshBarsFromWebTheme(attempt: Int = 0) {
     val view = appWebView
     if (view == null) {
       applySystemBarIcons(systemDark())
@@ -204,10 +234,28 @@ class MainActivity : TauriActivity() {
       view.evaluateJavascript(
         "(function(){try{return document.documentElement.dataset.theme||''}catch(e){return ''}})()"
       ) { value ->
-        applySystemBarIcons(isDarkTheme(value?.trim('"')))
+        val theme = value?.trim('"')
+        if (theme.isNullOrEmpty()) {
+          // Cold start: the live document is not there yet. Retry
+          // bounded; the system fallback keeps the bars readable meanwhile.
+          applySystemBarIcons(systemDark())
+          if (attempt < 12) {
+            mainHandler?.postDelayed({ refreshBarsFromWebTheme(attempt + 1) }, 250)
+          }
+          return@evaluateJavascript
+        }
+        applySystemBarIcons(isDarkTheme(theme))
       }
     } catch (_: Exception) {
       applySystemBarIcons(systemDark())
+    }
+  }
+
+  /** `theme.ts applyTheme` notifies every scheme change directly. */
+  private inner class ThemeBridge {
+    @JavascriptInterface
+    fun onTheme(theme: String) {
+      runOnUiThread { applySystemBarIcons(isDarkTheme(theme.trim().trim('"'))) }
     }
   }
 

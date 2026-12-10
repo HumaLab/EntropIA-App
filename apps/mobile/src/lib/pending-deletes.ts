@@ -25,6 +25,9 @@ export interface PendingRecord {
   id: string;
   label: string;
   createdAt: string;
+  /** T37: owning batch for item deletes, so counts filter them live.
+   * Absent on legacy rows and on kinds without a batch (page, model). */
+  batchId?: string;
 }
 
 /** kind → real delete, provided by the caller (screens in I4/I6). */
@@ -53,10 +56,12 @@ function isRecordValue(value: unknown): value is PendingRecord {
     (KINDS as readonly string[]).includes(record.kind) &&
     typeof record.id === "string" &&
     record.id.length > 0 &&
+    // T37: the label may be empty on rows persisted before the
+    // schedule fallback below — an empty label must recover, not drop.
     typeof record.label === "string" &&
-    record.label.length > 0 &&
     typeof record.createdAt === "string" &&
-    record.createdAt.length > 0
+    record.createdAt.length > 0 &&
+    (record.batchId === undefined || typeof record.batchId === "string")
   );
 }
 
@@ -71,6 +76,9 @@ export function parsePendingList(raw: string | null | undefined): PendingRecord[
       id: record.id,
       label: record.label,
       createdAt: record.createdAt,
+      ...(typeof record.batchId === "string" && record.batchId.length > 0
+        ? { batchId: record.batchId }
+        : {}),
     }));
   } catch {
     return [];
@@ -85,8 +93,30 @@ export function serializePendingList(records: readonly PendingRecord[]): string 
       id: record.id,
       label: record.label,
       createdAt: record.createdAt,
+      ...(typeof record.batchId === "string" && record.batchId.length > 0
+        ? { batchId: record.batchId }
+        : {}),
     })),
   );
+}
+
+/**
+ * T37: visible item count for one batch — the backend count minus
+ * that batch's pending item deletes. Records scheduled without a
+ * batch id (legacy rows) cannot be attributed and only shrink the
+ * global totals, never a single batch.
+ */
+export function visibleCountForBatch(
+  itemCount: number,
+  records: readonly PendingRecord[],
+  batchId: string,
+): number {
+  let pending = 0;
+  for (const record of records) {
+    if (record.kind === "item" && record.batchId === batchId) pending += 1;
+  }
+  const total = Number.isFinite(itemCount) ? Math.floor(itemCount) : 0;
+  return Math.max(0, total - pending);
 }
 
 /**
@@ -141,13 +171,19 @@ export async function schedulePendingDelete(
   id: string,
   label: string,
   run: () => Promise<void>,
+  batchId?: string | null,
 ): Promise<void> {
   if (isPending(kind, id)) return;
+  // T37: an empty label (e.g. an untitled item) must never produce a
+  // record `parse` drops on recovery — fall back to the id so the
+  // delete still completes after an app kill.
+  const safeLabel = typeof label === "string" && label.trim().length > 0 ? label : id;
   const record: PendingRecord = {
     kind,
     id,
-    label,
+    label: safeLabel,
     createdAt: new Date().toISOString(),
+    ...(typeof batchId === "string" && batchId.length > 0 ? { batchId } : {}),
   };
   await persist([...listPending(), record]);
   const strings = currentStrings();
@@ -202,7 +238,18 @@ export async function recoverPendingDeletes(
     stored = null;
   }
   const records = parsePendingList(stored);
-  pendingRecords.set(records);
+  // T37: merge with the live session marks instead of overwriting
+  // them — a delete scheduled while recovery runs must survive it.
+  const seen = new Set(listPending().map((entry) => `${entry.kind}:${entry.id}`));
+  const merged = [...listPending()];
+  for (const record of records) {
+    const key = `${record.kind}:${record.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(record);
+    }
+  }
+  pendingRecords.set(merged);
   let completed = 0;
   let failed = 0;
   for (const record of records) {

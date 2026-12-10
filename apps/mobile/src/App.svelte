@@ -33,9 +33,10 @@
   import Chip from "./lib/ui/Chip.svelte";
   import BottomCaptureBar from "./lib/ui/BottomCaptureBar.svelte";
   import PermissionScreen from "./lib/PermissionScreen.svelte";
-  import { recoverPendingDeletes, subscribePending, type PendingRecord } from "./lib/pending-deletes";
+  import { listPending, recoverPendingDeletes, subscribePending, visibleCountForBatch, type PendingRecord } from "./lib/pending-deletes";
   import { isRecordPending } from "./lib/item-delete";
   import { deleteModel } from "./lib/models";
+  import { deletionSucceeded } from "./lib/models-download";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
   import { initTheme } from "./lib/theme";
   import { friendlyBackendError } from "./lib/errors";
@@ -183,6 +184,10 @@
   const visibleItems = $derived(
     items.filter((row) => !isRecordPending(pendingList, "item", row.id)),
   );
+  /** T37: pending item deletes (any batch) to subtract from backend counts. */
+  const pendingItemCount = $derived(
+    pendingList.filter((record) => record.kind === "item").length,
+  );
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -251,6 +256,24 @@
     editingId = null;
     editError = null;
     sheetArmed = false;
+  }
+
+  /**
+   * T37: wait until no pending item delete attributes to `batchId`
+   * (bounded 12 s: covers the 10 s Deshacer window). The batch delete
+   * reads the batch as empty while they are pending, so it must not
+   * hit the backend guard before they settle.
+   */
+  async function waitForBatchEmpty(batchId: string): Promise<void> {
+    const start = Date.now();
+    for (;;) {
+      const pending = listPending().some(
+        (record) => record.kind === "item" && record.batchId === batchId,
+      );
+      if (!pending) return;
+      if (Date.now() - start > 12000) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    }
   }
 
   function validationMessage(raw: string): string | null {
@@ -612,6 +635,11 @@
     if (rowBusy) return;
     rowBusy = true;
     try {
+      // T37: the batch reads empty while its item deletes are pending
+      // (the guard above filters them) — wait for them to settle
+      // (bounded) so the backend empty-guard agrees with the visible
+      // count. A timeout falls through to the backend refusal below.
+      await waitForBatchEmpty(id);
       await deleteBatch(id);
       closeMenu();
       if (
@@ -906,15 +934,22 @@
       // answers and screens filter them reactively; a slow delete
       // never blocks the first paint. Screens pass their own delete
       // functions here so this module never touches store/Rust rules.
+      // T37: the model executor honors the `deleted` flag like the
+      // Models screen — a `{deleted:false}` backend answer rejects so
+      // recovery counts it failed instead of silently completing.
       void recoverPendingDeletes({
         item: (id) => deleteItem(id),
         page: (id) => deletePage(id),
         model: async (id) => {
-          await deleteModel(id);
+          const outcome = await deleteModel(id);
+          if (!deletionSucceeded(outcome)) {
+            throw new Error(`model delete reported deleted:false (${id})`);
+          }
         },
       }).catch(() => {
-        // A failed recovery keeps its marks for the next startup;
-        // the items stay visible and deletable by hand meanwhile.
+        // Failed recoveries clear their marks record by record (see
+        // `recoverPendingDeletes`), so the items reappear and stay
+        // deletable by hand; the next startup retries what persists.
       });
       syncFromHash();
       // R9b one-time repair: drops edited files left by the bogus
@@ -1032,7 +1067,10 @@
               …
             {:else}
               {formatBatchCount(batches.length, langCur)} · {formatItemCount(
-                batches.reduce((total, batch) => total + batch.itemCount, 0),
+                Math.max(
+                  0,
+                  batches.reduce((total, batch) => total + batch.itemCount, 0) - pendingItemCount,
+                ),
                 langCur,
               )}
             {/if}
@@ -1040,9 +1078,9 @@
         </a>
       </nav>
       {#if !batchesLoading && !batchesError}
-        {@const coverItems = batches.reduce(
-          (total, batch) => total + batch.itemCount,
+        {@const coverItems = Math.max(
           0,
+          batches.reduce((total, batch) => total + batch.itemCount, 0) - pendingItemCount,
         )}
         {@const coverSpace = batches.reduce(
           (total, batch) => total + batch.spaceBytes,
@@ -1122,7 +1160,10 @@
                     <span class="row-text">
                       <strong>{batch.name}</strong>
                       <small>
-                        {formatItemCount(batch.itemCount, langCur)} · {formatSpace(
+                        {formatItemCount(
+                          visibleCountForBatch(batch.itemCount, pendingList, batch.id),
+                          langCur,
+                        )} · {formatSpace(
                           batch.spaceBytes,
                         )} · {formatBatchDate(batch.createdAt, langCur)}
                       </small>
@@ -1203,7 +1244,7 @@
           backHref={hashFor({ screen: "batches" })}
           backLabel={s.backToBatches}
           title={detail.name}
-          subtitle="{formatItemCount(detail.itemCount, langCur)} · {s.spaceUsed}: {formatSpace(
+          subtitle="{formatItemCount(visibleItems.length, langCur)} · {s.spaceUsed}: {formatSpace(
             detail.spaceBytes,
           )}"
         >
@@ -1259,7 +1300,7 @@
               }}
             />
             <h2 class="eyebrow">{s.recentItems}</h2>
-            {#if items.length === 0}
+            {#if visibleItems.length === 0}
               <p class="empty">{s.noItems}</p>
             {:else}
               <ul class="list">
@@ -1454,7 +1495,7 @@
           >
             {s.rename}
           </button>
-          {#if sheetBatch.itemCount > 0}
+          {#if visibleCountForBatch(sheetBatch.itemCount, pendingList, sheetBatch.id) > 0}
             <div class="banner banner-warning" role="note">
               <Icon name="info" size={18} />
               <span>{s.deleteBatchDisabled}</span>

@@ -91,3 +91,20 @@ describe("isRecordPending (I4 S14: lists hide pending deletes)", () => {
     expect(isRecordPending([], "item", "i1")).toBe(false);
   });
 });
+
+describe("pending sibling filter (T37: swipe skips pending items)", () => {
+  it("photo siblings exclude items hidden behind a pending delete", async () => {
+    const { photoSiblingIds } = await import("./item-thumbs");
+    const rows = [
+      { id: "a", itemType: "photo" },
+      { id: "b", itemType: "photo" },
+      { id: "c", itemType: "photo" },
+    ];
+    const pending: PendingRecord[] = [
+      { kind: "item", id: "b", label: "B", createdAt: "2026-01-01T00:00:00Z" },
+    ];
+    const visible = rows.filter((row) => !isRecordPending(pending, "item", row.id));
+    expect(photoSiblingIds(visible, "a")).toEqual(["a", "c"]);
+    expect(photoSiblingIds(visible, "c")).toEqual(["a", "c"]);
+  });
+});

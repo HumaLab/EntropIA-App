@@ -515,11 +515,13 @@
       `isPending`, the snackbar offers «Deshacer» for 10 s, and the real
       `deletePage` runs on expiry (undo restores the untouched page). */
   async function schedulePageDelete(page: PageDetail, index: number): Promise<void> {
-    if (busy || !canDeletePage(item.pages.length)) return;
+    // T37: the guard and the label use the visible (non-pending) count —
+    // with pending pages the last visible one stays protected.
+    if (busy || !canDeletePage(visiblePages.length)) return;
     busy = true;
     error = null;
     const pageId = page.pageId;
-    const name = pageLabel(index, item.pages.length, lang);
+    const name = pageLabel(index, visiblePages.length, lang);
     try {
       closePageMenu();
       if (editingPageId === pageId) editingPageId = null;
@@ -871,12 +873,12 @@
           type="button"
           class="btn btn-danger block"
           onclick={() => void schedulePageDelete(sheetPage, sheetIndex)}
-          disabled={busy || !canDeletePage(item.pages.length)}
-          title={!canDeletePage(item.pages.length) ? s.deleteLastPageDisabled : undefined}
+          disabled={busy || !canDeletePage(visiblePages.length)}
+          title={!canDeletePage(visiblePages.length) ? s.deleteLastPageDisabled : undefined}
         >
           <Icon name="trash" size={18} />{s.deletePage}
         </button>
-        {#if !canDeletePage(item.pages.length)}
+        {#if !canDeletePage(visiblePages.length)}
           <p class="hint" role="note">{s.deleteLastPageDisabled}</p>
         {/if}
         <button

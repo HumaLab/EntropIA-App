@@ -38,6 +38,7 @@
     subscribePending,
     type PendingRecord,
   } from "./pending-deletes";
+  import { showSnack } from "./snackbar";
   import { isRecordPending } from "./item-delete";
 
   const s = currentStrings();
@@ -347,9 +348,18 @@
       // R3-003 the `deleted` flag is the success signal: the backend
       // answers `{deleted:false}` when it removed nothing, which must
       // read as a failure and refresh the usage, never as «borrado».
-      const outcome = await deleteModel(model.id);
-      if (!deletionSucceeded(outcome)) {
-        error = friendlyBackendError("No se pudo borrar el modelo", getLang());
+      // T37: a real failure (rejection or `deleted:false`) shows an
+      // error snackbar/notice instead of failing silently.
+      try {
+        const outcome = await deleteModel(model.id);
+        if (!deletionSucceeded(outcome)) throw new Error("deleted:false");
+      } catch (failure) {
+        const message =
+          failure instanceof Error && failure.message === "deleted:false"
+            ? friendlyBackendError("No se pudo borrar el modelo", getLang())
+            : friendlyBackendError(failure, getLang());
+        error = message;
+        showSnack({ message });
       }
       await refresh();
     });

@@ -44,6 +44,8 @@
   import { batchHash, hashFor, itemRoute } from "./router";
   import { neighborId, neighbors } from "./swipe-nav";
   import { photoSiblingIds } from "./item-thumbs";
+  import { isRecordPending } from "./item-delete";
+  import { subscribePending, type PendingRecord } from "./pending-deletes";
   import {
     missingPreviewRelPaths,
     neighborPreloadIds,
@@ -171,7 +173,16 @@
     return unsubscribe;
   });
   /** Batch-order photo ids for viewer/editor swipe (self fallback). */
-  let siblingPhotoIds = $state<string[]>([]);
+  let siblingRows: { id: string; itemType: string }[] = $state([]);
+  // T37: items hiding behind a pending delete stay out of the swipe
+  // order (they are filtered from every list until expiry/undo).
+  let pendingList = $state<PendingRecord[]>([]);
+  const siblingPhotoIds = $derived(
+    photoSiblingIds(
+      siblingRows.filter((row) => !isRecordPending(pendingList, "item", row.id)),
+      item.id,
+    ),
+  );
   /**
    * Viewer image URL, owned by the item it was resolved for. Sibling
    * navigation swaps `item` while the viewer stays open: the target
@@ -335,8 +346,9 @@
     void preloadNeighbors();
   });
 
-  // Sibling photo ids (batch order) for swipe navigation: reloaded
+  // Sibling photo rows (batch order) for swipe navigation: reloaded
   // whenever the open photo changes; stale responses are dropped.
+  // Pending deletes filter reactively in `siblingPhotoIds` above.
   $effect(() => {
     const batchId = item.batchId;
     const selfId = item.id;
@@ -344,13 +356,19 @@
       try {
         const rows = await listItems(batchId);
         if (item.batchId !== batchId || item.id !== selfId) return;
-        siblingPhotoIds = photoSiblingIds(rows, selfId);
+        siblingRows = rows;
       } catch {
         if (item.batchId !== batchId || item.id !== selfId) return;
-        siblingPhotoIds = [selfId];
+        siblingRows = [{ id: selfId, itemType: "photo" }];
       }
     })();
   });
+
+  $effect(() =>
+    subscribePending((records) => {
+      pendingList = records;
+    }),
+  );
 
   // Viewer source follows the freshest preview of the OPEN item but
   // never shows another item's image: while the target photo's preview
