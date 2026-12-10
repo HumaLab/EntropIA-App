@@ -5,7 +5,9 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
@@ -17,6 +19,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
@@ -64,8 +67,9 @@ import java.util.Locale
  *
  * Controls (R11): a classic round shutter (white ring + filled inner
  * disc, pressed animation, 76 dp), a «Listo» check icon button, a close
- * X, and the last-shot thumbnail with a count badge. R14 adds an
- * «Eliminar última» trash disc over the thumbnail: two taps delete the
+ * X, and the last-shot thumbnail with a count badge. S17 adds an
+ * «Eliminar última» vector-trash badge at the thumbnail's top-right
+ * corner (inside the bar): two taps delete the
  * last shot only, never earlier ones. Dark style, accent
  * #9aa4c7 used sparingly (the enabled «Listo» disc), no text-heavy
  * rectangular buttons. Accessibility labels follow the app language
@@ -119,13 +123,17 @@ class CameraXCaptureActivity : AppCompatActivity() {
     const val CLOSE_DP = 48
 
     /**
-     * R14 S7 in-camera delete: trash-disc touch target (≥ 48 dp) and
-     * glyph, plus the armed-confirm window. The first tap morphs the
-     * disc into a «¿Eliminar?» pill; the second tap inside this window
-     * deletes, anything else reverts to the trash disc.
+     * S17 in-camera delete: a small vector-trash badge (S10 set) at the
+     * thumbnail's top-right corner. The drawing is a compact disc
+     * ([DELETE_DISC_DP]) with a [DELETE_ICON_DP] icon, fully inside the
+     * bottom bar; the hit area stays ≥ 48 dp ([DELETE_TOUCH_DP]) through
+     * a [TouchDelegate] that grows left/down, never above the bar. The
+     * first tap morphs the badge into a «¿Eliminar?» pill; the second
+     * tap inside this window deletes, anything else reverts to badge.
      */
     const val DELETE_TOUCH_DP = 48
-    const val DELETE_GLYPH = "🗑"
+    const val DELETE_DISC_DP = 26
+    const val DELETE_ICON_DP = 16
     const val DELETE_CONFIRM_TIMEOUT_MS = 5000L
 
     /** `onSaveInstanceState` mode flag: true while a session is active. */
@@ -173,8 +181,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var thumbBadge: TextView? = null
   private var bottomBar: View? = null
   private var closeButton: Button? = null
-  // R14 S7 in-camera delete: trash disc over the thumbnail (two taps:
-  // arm into a «¿Eliminar?» pill, then delete the last shot only).
+  // S17 in-camera delete: vector-trash badge at the thumbnail's top-right
+  // corner (two taps: arm into a «¿Eliminar?» pill, then delete the last shot only).
   private var deleteButton: Button? = null
   private var deleteArmed = false
   private val deleteHandler = Handler(Looper.getMainLooper())
@@ -304,9 +312,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
       thumbWrap.addView(thumbBadge)
       bar.addView(thumbWrap)
 
-      // R14 S7 in-camera delete: a trash disc over the thumbnail's
-      // leading edge (48 dp touch target, WindowInsets-safe inside the
-      // bar). First tap arms it into a «¿Eliminar?» pill, the second
+      // S17 in-camera delete: a small vector-trash badge at the thumbnail's
+      // top-right corner (26 dp drawing, 48 dp hit area via TouchDelegate,
+      // fully inside the bar). First tap arms it into a «¿Eliminar?» pill,
+      // the second tap deletes the last shot; visible only with ≥ 1 shot.
       // tap deletes the last shot; visible only with ≥ 1 shot.
       deleteButton = makeDeleteButton().apply {
         setOnClickListener { onDeleteTapped() }
@@ -551,6 +560,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     deleteButton?.visibility = if (count > 0) View.VISIBLE else View.INVISIBLE
     deleteButton?.isEnabled = deleteOn
     deleteButton?.alpha = if (deleteOn) 1f else 0.5f
+    refreshDeleteTouchTarget()
   }
 
   /** Non-blocking confirmation: thumbnail of the last shot + count badge. */
@@ -582,25 +592,30 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * R14 S7 in-camera delete control: a 48 dp trash disc over the
-   * thumbnail's leading edge (same dark-disc style as the close X).
-   * The button answers through its content description
-   * («Eliminar última» / «Delete last»).
+   * S17 in-camera delete badge: a compact [DELETE_DISC_DP] dark disc with
+   * the S10 vector trash ([DELETE_ICON_DP], `ic_cam_trash`) at the
+   * thumbnail's top-right corner (slightly inset, like a badge), fully
+   * inside the bottom bar. The button answers through its content
+   * description («Eliminar última» / «Delete last»); the ≥ 48 dp touch
+   * target comes from a TouchDelegate (see [refreshDeleteTouchTarget]),
+   * never from a bigger drawing.
    */
   private fun makeDeleteButton(): Button {
-    val size = dp(DELETE_TOUCH_DP)
+    val size = dp(DELETE_DISC_DP)
     return Button(this).apply {
-      text = DELETE_GLYPH
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      text = ""
       setTextColor(Color.WHITE)
       gravity = Gravity.CENTER
-      background = circleDrawable(Color.parseColor("#9907080C"))
+      background = trashDiscDrawable()
       contentDescription = BurstCapture.deleteDescription(appLang)
       visibility = View.INVISIBLE
       isEnabled = false
       layoutParams = FrameLayout.LayoutParams(size, size).apply {
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        marginStart = dp(28)
+        gravity = Gravity.START or Gravity.TOP
+        // Thumbnail spans marginStart 28 + DISC_DP 60: inset the badge
+        // 2 dp from its top-right corner.
+        marginStart = dp(28 + DISC_DP - DELETE_DISC_DP - 2)
+        topMargin = dp(2)
       }
     }
   }
@@ -615,7 +630,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     if (deleteArmed) deleteLastShot() else armDelete()
   }
 
-  /** First tap: morph the disc into the «¿Eliminar?» pill + timeout. */
+  /** First tap: morph the badge into the «¿Eliminar?» pill + timeout. */
   private fun armDelete() {
     val button = deleteButton ?: return
     deleteArmed = true
@@ -629,32 +644,80 @@ class CameraXCaptureActivity : AppCompatActivity() {
     (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
       params.width = FrameLayout.LayoutParams.WRAP_CONTENT
       params.height = dp(DELETE_TOUCH_DP)
+      params.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+      params.marginStart = dp(28)
+      params.topMargin = 0
       button.layoutParams = params
     }
+    // The pill is already 48 dp tall: no delegate while armed.
+    (bottomBar as? FrameLayout)?.touchDelegate = null
     deleteRevert?.let { deleteHandler.removeCallbacks(it) }
     val revert = Runnable { disarmDelete() }
     deleteRevert = revert
     deleteHandler.postDelayed(revert, DELETE_CONFIRM_TIMEOUT_MS)
   }
 
-  /** Back to the trash disc (timeout, capture start, empty session). */
+  /** Back to the trash badge (timeout, capture start, empty session). */
   private fun disarmDelete() {
     deleteRevert?.let { deleteHandler.removeCallbacks(it) }
     deleteRevert = null
     if (!deleteArmed) return
     deleteArmed = false
     val button = deleteButton ?: return
-    button.text = DELETE_GLYPH
-    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-    button.background = circleDrawable(Color.parseColor("#9907080C"))
+    button.text = ""
+    button.background = trashDiscDrawable()
     button.contentDescription = BurstCapture.deleteDescription(appLang)
     button.setPadding(0, 0, 0, 0)
     button.minWidth = 0
-    val size = dp(DELETE_TOUCH_DP)
+    val size = dp(DELETE_DISC_DP)
     (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
       params.width = size
       params.height = size
+      params.gravity = Gravity.START or Gravity.TOP
+      params.marginStart = dp(28 + DISC_DP - DELETE_DISC_DP - 2)
+      params.topMargin = dp(2)
       button.layoutParams = params
+    }
+    refreshDeleteTouchTarget()
+  }
+
+  /**
+   * S17 trash drawing: dark disc + centered `ic_cam_trash` vector. The
+   * vector scales to its inset bounds, so the icon draws at
+   * [DELETE_ICON_DP] inside the [DELETE_DISC_DP] disc.
+   */
+  private fun trashDiscDrawable(): LayerDrawable {
+    val disc = circleDrawable(Color.parseColor("#9907080C"))
+    val icon = ContextCompat.getDrawable(this, R.drawable.ic_cam_trash)?.mutate()
+      ?: return LayerDrawable(arrayOf(disc))
+    val inset = dp((DELETE_DISC_DP - DELETE_ICON_DP) / 2)
+    return LayerDrawable(arrayOf(disc, icon)).apply {
+      setLayerInset(1, inset, inset, inset, inset)
+    }
+  }
+
+  /**
+   * S17 ≥ 48 dp hit area without enlarging the drawing and without
+   * overflowing the bar: the delegate grows the badge left/down to
+   * 48 dp, never above the thumbnail top. Cleared while armed (the
+   * pill is already 48 dp tall) or hidden.
+   */
+  private fun refreshDeleteTouchTarget() {
+    val bar = bottomBar as? FrameLayout ?: return
+    val button = deleteButton ?: return
+    if (deleteArmed || button.visibility != View.VISIBLE) {
+      bar.touchDelegate = null
+      return
+    }
+    bar.post {
+      if (deleteArmed) return@post
+      if (button.visibility != View.VISIBLE) return@post
+      val rect = Rect()
+      button.getHitRect(rect)
+      val grow = dp(DELETE_TOUCH_DP - DELETE_DISC_DP)
+      rect.left -= grow
+      rect.bottom += grow
+      bar.touchDelegate = TouchDelegate(rect, button)
     }
   }
 
