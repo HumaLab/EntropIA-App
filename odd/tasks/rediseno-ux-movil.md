@@ -35,7 +35,7 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 | I4 | Documento, Foto, Visor, Editor y Ficha (pestañas Contenido·Texto·Ficha, ficha agrupada, borrar con Deshacer) | S12 | pendiente |
 | I5 | Entrevista, transcripción y reproductor | S12 | pendiente |
 | I6 | Exportar, Ajustes (índice), Modelos (lista compacta), Licencias | S12 | pendiente |
-| I7 | Cámara nativa (modo, destino, contador, tira, cesto vectorial, aviso de 5 s) y pantallas de permiso denegado | S12, S10 | pendiente |
+| I7 | Cámara nativa (modo, destino, contador, tira, cesto vectorial, aviso de 5 s) y pantallas de permiso denegado | S12, S10 | parcial (10bcd78): falta el nombre del lote destino y los permisos (web) |
 | I8 | Textos es/en y flujos E2E; suite completa | S12 | pendiente |
 | E1 | Evaluación comparativa y recomendación → `design/rediseno-ux-movil/evaluacion.md` | S8 | pendiente |
 
@@ -52,3 +52,4 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 - L9 Rama `feat/rediseno-07`. Las capturas del S22 (`auditoria-s22/`) quedan fuera del repositorio porque muestran datos reales del usuario.
 - L10 I1 (255d003): tokens del 07 en `app.css` (oscuro ajustado, claro completo, 6 tamaños, 180 ms), `theme.ts` (Sistema/Claro/Oscuro, sigue el cambio del sistema en vivo, sin parpadeo al arrancar) con 9 tests, fila «Tema» en Ajustes, íconos redibujados con los nombres viejos como alias. vitest 974, svelte-check 0, E2E smoke 3/3. Pendiente para I7: en tema oscuro los íconos de la barra de estado del sistema quedan oscuros (hace falta ajustar la apariencia de las barras desde Kotlin).
 - L11 I2 (d762b3c): `snackbar.ts` + `Snackbar.svelte` (Deshacer 10 s, uno a la vez), `pending-deletes.ts` (borrado diferido persistente con recuperación al arrancar, S14), `BottomSheet`, `Tabs`, `Chip`, `Player` + `player-math.ts`; 44 tests nuevos. vitest 1017, svelte-check 0, E2E smoke 3/3 (un primer intento falló por el driver de Maestro, sin aserción de la app). Las pantallas se conectan en I3-I6.
+- L12 I7 (10bcd78): cámara con píldora de modo, cerrar y cesto vectoriales (sin emoji ni glifos), «Listo (n)», aviso «¿Eliminar la última toma? (5 s)» con «Sí, eliminar» y barra que se vacía; barras del sistema claras en la cámara y, en la app, según el tema de la web (MainActivity lee `dataset.theme`). Kotlin 840. E2E 04 y 05 pasan; 05b falla porque cambió el texto (se actualiza en I8; Maestro tarda ~8 s en asentarse con la vista previa, así que no puede tocar dentro de los 5 s). Pendientes de pulido: «LISTO (0)» deshabilitado en mayúsculas frente a «Listo (1)», y la X de cerrar pegada a la píldora de modo; el plugin no pasa el nombre del lote (EXTRA_BATCH_NAME listo para conectarlo).
