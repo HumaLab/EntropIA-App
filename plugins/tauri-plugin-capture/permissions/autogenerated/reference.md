@@ -39,7 +39,6 @@ Allows the field-recording commands (long interview recording) and the document/
 - `allow-share-export`
 - `allow-save-export`
 - `allow-open-url`
-- `allow-open-app-settings`
 
 ## Permission Table
 
@@ -514,32 +513,6 @@ Enables the models_usage command without any pre-configured scope.
 <td>
 
 Denies the models_usage command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:allow-open-app-settings`
-
-</td>
-<td>
-
-Enables the open_app_settings command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`capture:deny-open-app-settings`
-
-</td>
-<td>
-
-Denies the open_app_settings command without any pre-configured scope.
 
 </td>
 </tr>

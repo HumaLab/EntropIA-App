@@ -34,7 +34,6 @@ const COMMANDS: &[&str] = &[
     "share_export",
     "save_export",
     "open_url",
-    "open_app_settings",
 ];
 
 fn main() {

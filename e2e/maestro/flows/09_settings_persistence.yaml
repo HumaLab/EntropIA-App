@@ -43,10 +43,6 @@ tags:
 - extendedWaitUntil:
     visible: '.*Fórmula E2E.*'
     timeout: 10000
-# The settings index pushed the version line below the fold.
-- scrollUntilVisible:
-    element: "Versión de la fórmula: 2"
-    direction: DOWN
 - assertVisible: "Versión de la fórmula: 2"
 - hideKeyboard
 - takeScreenshot: 09_formula_persists.png
@@ -89,16 +85,11 @@ tags:
     direction: UP
 - assertVisible: "Guardar"
 - takeScreenshot: 09_spanish.png
-# Processing mode to Avanzada, then open «Avanzado» for the technical
-# detail below it; persists across restart.
+# Processing mode to Avanzada; persists across restart.
 - scrollUntilVisible:
     element: "Avanzada"
     direction: DOWN
 - tapOn: "Avanzada"
-- scrollUntilVisible:
-    element: "Avanzado"
-    direction: DOWN
-- tapOn: "Avanzado"
 # The mode help renders below the segmented control, which can sit right at
 # the fold: scroll to it instead of assuming it is already on screen.
 - scrollUntilVisible:

@@ -222,43 +222,6 @@ export function buildDocumentSessionArgs(gpsEnabled: boolean): { gpsEnabled: boo
   return { gpsEnabled };
 }
 
-/**
- * I8 (a) app language for native dialogs (`es`/`en`). Anything else
- * reads null so the native side follows the device locale.
- */
-export type AppLang = "es" | "en";
-
-export function normalizeAppLang(lang: unknown): AppLang | null {
-  return lang === "es" || lang === "en" ? lang : null;
-}
-
-/**
- * I8 (c) destination batch for the camera top bar («va a {lote}»).
- * Trimmed; blank or non-string reads null (no destination, the
- * native bar shows only the mode pill).
- */
-export function normalizeBatchName(batchName: unknown): string | null {
-  if (typeof batchName !== "string") return null;
-  const batch = batchName.trim();
-  return batch === "" ? null : batch;
-}
-
-/**
- * I8 (a) invoke payload for `request_location_permission`. The app
- * language travels only when known; an absent `lang` keeps the
- * legacy wire exactly so the native side uses the device locale.
- */
-export function buildLocationPermissionArgs(
-  enable?: boolean,
-  lang?: AppLang | null,
-): { enable?: boolean; lang?: AppLang } {
-  const payload: { enable?: boolean; lang?: AppLang } = {};
-  if (enable !== undefined) payload.enable = enable;
-  const normalized = normalizeAppLang(lang);
-  if (normalized !== null) payload.lang = normalized;
-  return payload;
-}
-
 export interface EditPhotoArgs {
   srcPath: string;
   rotationDegrees: number | null;

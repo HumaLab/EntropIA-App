@@ -3,16 +3,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { hashFor, itemRoute, parseHash, selectBatchSummary, type Route } from "./lib/router";
-  import {
-    BATCH_NAME_MAX,
-    batchInitials,
-    formatBatchCount,
-    formatBatchDate,
-    formatItemCount,
-    formatNameCounter,
-    formatSpace,
-    validateBatchName,
-  } from "./lib/batches";
+  import { formatSpace, validateBatchName } from "./lib/batches";
   import {
     formatItemDate,
     itemStateLabel,
@@ -28,17 +19,7 @@
   import Logo from "./lib/ui/Logo.svelte";
   import Icon, { type IconName } from "./lib/ui/Icon.svelte";
   import TopBar from "./lib/ui/TopBar.svelte";
-  import Snackbar from "./lib/ui/Snackbar.svelte";
-  import BottomSheet from "./lib/ui/BottomSheet.svelte";
-  import Chip from "./lib/ui/Chip.svelte";
-  import BottomCaptureBar from "./lib/ui/BottomCaptureBar.svelte";
-  import PermissionScreen from "./lib/PermissionScreen.svelte";
-  import { listPending, recoverPendingDeletes, subscribePending, visibleCountForBatch, type PendingRecord } from "./lib/pending-deletes";
-  import { isRecordPending } from "./lib/item-delete";
-  import { deleteModel } from "./lib/models";
-  import { deletionSucceeded } from "./lib/models-download";
   import { getLang, stringsFor, subscribeLang, type Lang } from "./lib/i18n";
-  import { initTheme } from "./lib/theme";
   import { friendlyBackendError } from "./lib/errors";
   import {
     ensureAutoCorrectDocumentsDefault,
@@ -86,8 +67,6 @@
     createBatch,
     createItem,
     deleteBatch,
-    deleteItem,
-    deletePage,
     getItem,
     getSetting,
     listBatches,
@@ -100,9 +79,6 @@
     type ItemSummary,
     type OcrTarget,
   } from "./lib/store";
-
-  // I1 S13 theme: unsubscribe for the OS-scheme watcher (see initTheme).
-  let stopThemeWatch: (() => void) | null = null;
 
   // Reactive language: `s` follows the runtime switch, and the keyed
   // content below remounts screens (they read `currentStrings()` once).
@@ -123,24 +99,14 @@
   let batchesLoading = $state(true);
   let batchesError = $state<string | null>(null);
   let newName = $state("");
-  let newNameCount = $derived(Array.from(newName).length);
   let createError = $state<string | null>(null);
   let creating = $state(false);
-  let batchNameInput = $state<HTMLInputElement | null>(null);
-  // I3 S12 lote menu (BottomSheet): which batch it edits, whether the
-  // rename form shows, and whether the empty-batch delete is armed
-  // (two taps = the S14 confirmation lots keep).
-  let openMenuId = $state<string | null>(null);
   let editingId = $state<string | null>(null);
   let editName = $state("");
   let editError = $state<string | null>(null);
-  let sheetArmed = $state(false);
   let rowBusy = $state(false);
-  let renameInput = $state<HTMLInputElement | null>(null);
-
-  // Revealing the rename form moves focus into it (the gesture that
-  // opened the sheet counts, so the keyboard follows on real devices;
-  // E2E then edits the focused input without tapping it).
+  // Lotes overflow: at most one row reveals its rename/delete actions.
+  let openMenuId = $state<string | null>(null);
 
   // R10 S10 cover: quick-capture shortcuts into «Capturas rápidas».
   let quickBusy = $state(false);
@@ -158,9 +124,6 @@
   let batchError = $state<string | null>(null);
   let itemBusy = $state(false);
   let captureNotice = $state<string | null>(null);
-  // I6 S12: a camera-denied capture renders the reusable denied
-  // screen (instead of only the banner) in the batch body below.
-  let captureDenied = $state(false);
   let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
   // Batch rows show the cached 512 px thumbnail (edited when present)
   // inside the same fixed box as the type icon: rows never jump while
@@ -176,18 +139,6 @@
   let ocrTargets = $state<OcrTarget[]>([]);
   let batchPageIds = $state<Record<string, string[]>>({});
   const ocrLookup = $derived(buildOcrTextLookup(ocrTargets));
-
-  // I4 S14: deferred deletes hide behind `pendingList` until expiry,
-  // undo or recovery settles them. The batch list filters them out;
-  // a settling change refreshes the open batch silently (see onMount).
-  let pendingList = $state<PendingRecord[]>([]);
-  const visibleItems = $derived(
-    items.filter((row) => !isRecordPending(pendingList, "item", row.id)),
-  );
-  /** T37: pending item deletes (any batch) to subtract from backend counts. */
-  const pendingItemCount = $derived(
-    pendingList.filter((record) => record.kind === "item").length,
-  );
 
   // Item placeholder screens.
   let openItem = $state<ItemDetail | null>(null);
@@ -205,75 +156,14 @@
    */
   let silentToken = 0;
 
-  // I3 S12 review chips: provisional state per previewable row (the
-  // details are already loaded for page counts and thumbs). Interviews
-  // carry no detail here and keep their consent-state chip; rows whose
-  // detail failed to load show no review chip. `true` = reviewed.
-  let reviewed = $state<Record<string, boolean>>({});
-
-  function buildReviewMap(
-    rows: ItemSummary[],
-    details: ReadonlyMap<string, ItemDetail | null>,
-  ): Record<string, boolean> {
-    const out: Record<string, boolean> = {};
-    for (const row of rows) {
-      const detail = details.get(row.id);
-      if (detail && Array.isArray(detail.provisionalFields)) {
-        out[row.id] = detail.provisionalFields.length === 0;
-      }
-    }
-    return out;
-  }
+  // Status dots cycle the artboard accents (accent / ok / warning).
+  const dots = ["var(--accent)", "var(--success)", "var(--warning)"];
 
   function iconFor(itemType: string): IconName {
     if (itemType === "document") return "document";
     if (itemType === "photo") return "photo";
     if (itemType === "interview") return "interview";
     return "info";
-  }
-
-  const menuBatch = $derived(
-    batches.find((batch) => batch.id === openMenuId) ??
-      (batchDetail && batchDetail.id === openMenuId ? batchDetail : null),
-  );
-
-  /** I3 S12: open the lote BottomSheet (list rows and the detail ⋯). */
-  function openMenu(batch: { id: string; name: string }): void {
-    openMenuId = batch.id;
-    editingId = null;
-    editError = null;
-    editName = batch.name;
-    sheetArmed = false;
-  }
-
-  $effect(() => {
-    if (editingId !== null) renameInput?.focus();
-  });
-
-  /** The sheet is modal: any navigation closes it. */
-  function closeMenu(): void {
-    openMenuId = null;
-    editingId = null;
-    editError = null;
-    sheetArmed = false;
-  }
-
-  /**
-   * T37: wait until no pending item delete attributes to `batchId`
-   * (bounded 12 s: covers the 10 s Deshacer window). The batch delete
-   * reads the batch as empty while they are pending, so it must not
-   * hit the backend guard before they settle.
-   */
-  async function waitForBatchEmpty(batchId: string): Promise<void> {
-    const start = Date.now();
-    for (;;) {
-      const pending = listPending().some(
-        (record) => record.kind === "item" && record.batchId === batchId,
-      );
-      if (!pending) return;
-      if (Date.now() - start > 12000) return;
-      await new Promise<void>((resolve) => setTimeout(resolve, 250));
-    }
   }
 
   function validationMessage(raw: string): string | null {
@@ -311,7 +201,6 @@
     batchThumbFailed = {};
     ocrTargets = [];
     batchPageIds = {};
-    reviewed = {};
     thumbsToken += 1;
     try {
       const [summaries, rows, noticeRaw] = await Promise.all([
@@ -336,7 +225,6 @@
           .filter((row) => row.itemType === "document")
           .map((row) => [row.id, (details.get(row.id)?.pages ?? []).map((p) => p.pageId)]),
       );
-      reviewed = buildReviewMap(rows, details);
       // R13 S7: one bulk OCR read for the whole batch view (the
       // «Texto» chips). A failure keeps the previous lookup.
       try {
@@ -511,7 +399,6 @@
       if (token !== silentToken) return;
       if (route.screen !== "batch" || route.batchId !== batchId) return;
       pageCounts = buildPageCounts(rows, details, pageCounts);
-      reviewed = buildReviewMap(rows, details);
       batchPageIds = Object.fromEntries(
         rows
           .filter((row) => row.itemType === "document")
@@ -537,9 +424,6 @@
   function loadRoute(next: Route): void {
     switch (next.screen) {
       case "cover":
-        // I3 S12: the cover shows real totals (lotes sublabel, offline
-        // banner), so it loads the same list as the Lotes screen.
-        void loadBatches();
         break;
       case "batches":
         void loadBatches();
@@ -563,20 +447,8 @@
   }
 
   function syncFromHash(): void {
-    closeMenu();
-    captureDenied = false;
     route = parseHash(window.location.hash);
     loadRoute(route);
-  }
-
-  /**
-   * I6 S12: camera-denied capture failures render the denied screen.
-   * Matches the native reject ("Permiso de cámara denegado") and its
-   * friendly mapping in both languages, never a generic capture error.
-   */
-  function isCameraDeniedFailure(failure: unknown): boolean {
-    const raw = failure instanceof Error ? failure.message : String(failure ?? "");
-    return /c[aá]mara.*denegad|Camera permission denied/i.test(`${raw} ${message(failure)}`);
   }
 
   async function submitCreate(): Promise<void> {
@@ -597,11 +469,26 @@
     }
   }
 
-  function beginRename(batch: { id: string; name: string }): void {
+  function beginRename(batch: BatchSummary): void {
     editingId = batch.id;
     editName = batch.name;
     editError = null;
-    sheetArmed = false;
+  }
+
+  /** Overflow toggle: one open menu at a time; leaving a row drops
+      its rename draft so a hidden form never keeps stale state. */
+  function toggleMenu(id: string): void {
+    if (openMenuId === id) {
+      openMenuId = null;
+      editingId = null;
+      editError = null;
+    } else {
+      openMenuId = id;
+      if (editingId !== null && editingId !== id) {
+        editingId = null;
+        editError = null;
+      }
+    }
   }
 
   async function submitRename(id: string): Promise<void> {
@@ -610,13 +497,10 @@
     if (invalid || rowBusy) return;
     rowBusy = true;
     try {
-      const renamed = await renameBatch(id, editName.trim());
-      // Follow a rename done from the detail ⋯ so its header follows.
-      if (batchDetail && batchDetail.id === id) {
-        batchDetail = { ...batchDetail, name: renamed.name };
-      }
-      closeMenu();
+      await renameBatch(id, editName.trim());
+      editingId = null;
       editName = "";
+      openMenuId = null;
       await loadBatches();
     } catch (error) {
       editError = message(error);
@@ -625,35 +509,18 @@
     }
   }
 
-  /**
-   * I3 S12/S14: empty-batch delete, called only on the second (armed)
-   * tap. The button arms first («Tocá de nuevo para borrar»), so the
-   * confirmation lots keep is the control itself; a failure surfaces
-   * inside the open sheet.
-   */
   async function submitDelete(id: string): Promise<void> {
     if (rowBusy) return;
     rowBusy = true;
     try {
-      // T37: the batch reads empty while its item deletes are pending
-      // (the guard above filters them) — wait for them to settle
-      // (bounded) so the backend empty-guard agrees with the visible
-      // count. A timeout falls through to the backend refusal below.
-      await waitForBatchEmpty(id);
       await deleteBatch(id);
-      closeMenu();
-      if (
-        (route.screen === "batch" || route.screen === "export") &&
-        route.batchId === id
-      ) {
-        go({ screen: "batches" });
-      } else {
-        await loadBatches();
-      }
+      openMenuId = null;
+      await loadBatches();
     } catch (error) {
-      // Surface the failure inside the open sheet (it stays open so
-      // the message stays visible).
+      // Surface the failure on the row being deleted (keep its menu
+      // open so the message stays visible).
       editingId = id;
+      openMenuId = id;
       editError = message(error);
     } finally {
       rowBusy = false;
@@ -671,7 +538,6 @@
   async function createCaptureItem(
     batchId: string,
     itemType: "document" | "photo" | "interview",
-    batchName?: string | null,
   ): Promise<{
     route: Route | null;
     noFix: boolean;
@@ -699,9 +565,7 @@
     let noFix = false;
     let approxAccuracyM: number | null = null;
     if (itemType === "document") {
-      // I8 (c): the destination batch travels so the camera top bar
-      // shows «va a {lote}».
-      const first = await captureFirstDocument({ batchName: batchName ?? null });
+      const first = await captureFirstDocument();
       if (first.paths.length === 0)
         return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       noFix = first.noFix;
@@ -747,8 +611,7 @@
       // shot; on return ONE photo item is created per shot (numbered
       // titles, R6 defaults, per-shot GPS coords, auto-correct per item).
       // «Volver a sacar» (inside the item screens) stays single-shot.
-      // I8 (c): the destination batch travels («va a {lote}»).
-      const first = await captureFirstPhotos({ batchName: batchName ?? null });
+      const first = await captureFirstPhotos();
       if (first.paths.length === 0)
         return { route: null, noFix: false, approxAccuracyM: null, partialError: false };
       const burst = await createPhotoBurstItems(batchId, first.session, first.gpsEnabled, {
@@ -812,15 +675,8 @@
     itemBusy = true;
     batchError = null;
     captureNotice = null;
-    captureDenied = false;
     try {
-      // I8 (c): the open batch names the camera destination («va a
-      // {lote}»); a mismatch falls back to the mode pill only.
-      const created = await createCaptureItem(
-        batchId,
-        itemType,
-        batchDetail?.id === batchId ? batchDetail.name : null,
-      );
+      const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
       else if (created.approxAccuracyM !== null)
         captureNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);
@@ -828,14 +684,7 @@
       if (created.route) go(created.route);
     } catch (error) {
       if (isCancelled(error)) return;
-      if (isCameraDeniedFailure(error)) {
-        // I6 S12 denied screen instead of the banner; the batch list
-        // below stays usable.
-        captureDenied = true;
-        batchError = null;
-      } else {
-        batchError = message(error);
-      }
+      batchError = message(error);
     } finally {
       itemBusy = false;
     }
@@ -847,20 +696,14 @@
    * language. Identified by setting, never by name; a deleted batch is
    * simply created again.
    */
-  async function ensureQuickBatch(): Promise<{ id: string; name: string }> {
+  async function ensureQuickBatch(): Promise<string> {
     const stored = await getSetting(QUICK_BATCH_SETTING_KEY).catch(() => null);
     const rows = await listBatches();
     const kept = resolveQuickBatchId(stored, rows);
-    // I8 (c): the name travels with the id so the camera top bar shows
-    // «va a {lote}» even for a just-created quick batch.
-    if (kept)
-      return {
-        id: kept,
-        name: rows.find((batch) => batch.id === kept)?.name ?? quickBatchName(getLang()),
-      };
+    if (kept) return kept;
     const batch = await createBatch(quickBatchName(getLang()));
     await setSetting(QUICK_BATCH_SETTING_KEY, batch.id);
-    return { id: batch.id, name: batch.name };
+    return batch.id;
   }
 
   /**
@@ -876,8 +719,8 @@
     quickError = null;
     quickNotice = null;
     try {
-      const quick = await ensureQuickBatch();
-      const created = await createCaptureItem(quick.id, itemType, quick.name);
+      const batchId = await ensureQuickBatch();
+      const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) quickNotice = s.gpsNoFixNotice;
       else if (created.approxAccuracyM !== null)
         quickNotice = formatApproxNotice(s.gpsApproxNotice, created.approxAccuracyM);
@@ -922,35 +765,6 @@
       } catch {
         // The strict parse already defaults OFF; the next load retries.
       }
-      // I1 S13: apply the stored theme (system/light/dark) and follow
-      // the OS scheme while the preference is `system`.
-      try {
-        stopThemeWatch = await initTheme();
-      } catch {
-        // The dark defaults stand; the next startup retries.
-      }
-      // I2 S14: complete any deferred deletes left by an app kill.
-      // Fire-and-forget: the pending marks apply when the store
-      // answers and screens filter them reactively; a slow delete
-      // never blocks the first paint. Screens pass their own delete
-      // functions here so this module never touches store/Rust rules.
-      // T37: the model executor honors the `deleted` flag like the
-      // Models screen — a `{deleted:false}` backend answer rejects so
-      // recovery counts it failed instead of silently completing.
-      void recoverPendingDeletes({
-        item: (id) => deleteItem(id),
-        page: (id) => deletePage(id),
-        model: async (id) => {
-          const outcome = await deleteModel(id);
-          if (!deletionSucceeded(outcome)) {
-            throw new Error(`model delete reported deleted:false (${id})`);
-          }
-        },
-      }).catch(() => {
-        // Failed recoveries clear their marks record by record (see
-        // `recoverPendingDeletes`), so the items reappear and stay
-        // deletable by hand; the next startup retries what persists.
-      });
       syncFromHash();
       // R9b one-time repair: drops edited files left by the bogus
       // trim-only auto edits and re-enqueues the fixed correction.
@@ -975,31 +789,12 @@
     const unsubscribeOcrQueue = sharedOcrQueue.subscribe(() => {
       if (route.screen === "batch") queueOcrReload(route.batchId);
     });
-    // I4 S14: a deferred delete settling (expiry deleted it for good,
-    // undo restored it) must refresh the open batch list: the filter
-    // above hides the item while pending, and only a reload drops the
-    // deleted row (or brings back the restored one). Rare events only.
-    let lastPendingKey: string | null = null;
-    const unsubscribePending = subscribePending((records) => {
-      pendingList = records;
-      const key = records.map((record) => `${record.kind}:${record.id}`).join(",");
-      if (lastPendingKey === null) {
-        lastPendingKey = key;
-        return;
-      }
-      if (key === lastPendingKey) return;
-      lastPendingKey = key;
-      if (route.screen === "batch") void refreshBatchSilent(route.batchId);
-    });
     window.addEventListener("hashchange", syncFromHash);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
-      stopThemeWatch?.();
-      stopThemeWatch = null;
       unsubscribeLang();
       unsubscribeAutoCorrect();
       unsubscribeOcrQueue();
-      unsubscribePending();
     };
   });
 </script>
@@ -1007,9 +802,9 @@
 <main>
   {#key langCur}
   {#if route.screen === "cover"}
-    <!-- I3 S12 portada (07 `s-portada`): name on top, offline subtitle,
-      large geometric mark, three capture buttons with sublabels, the
-      offline banner with REAL totals, and the scan entry. No slogans. -->
+    <!-- R10 S10 portada: name on top, large geometric logo centered in
+      the remaining space, small icon shortcuts at the bottom plus the
+      batch list entry. No slogans: an academic app with plain labels. -->
     <section class="page cover" aria-label={s.appTitle}>
       <header class="cover-top">
         <span class="cover-sp" aria-hidden="true"></span>
@@ -1023,9 +818,8 @@
         </a>
       </header>
       <h1 class="cover-title">{s.appTitle}</h1>
-      <p class="cover-sub">{s.coverSub}</p>
       <div class="cover-logo" aria-hidden="true">
-        <Logo size={116} />
+        <Logo size={180} />
       </div>
       {#if quickError || quickNotice}
         <div class="cover-banners">
@@ -1049,7 +843,6 @@
           disabled={quickBusy}
         >
           <Icon name="photo" size={26} /><span>{s.newPhoto}</span>
-          <small>{s.coverFotoSub}</small>
         </button>
         <button
           type="button"
@@ -1058,73 +851,35 @@
           disabled={quickBusy}
         >
           <Icon name="record" size={26} /><span>{s.recordInterview}</span>
-          <small>{s.coverRecordSub}</small>
         </button>
         <a class="cover-shortcut" href={hashFor({ screen: "batches" })}>
           <Icon name="document" size={26} /><span>{s.batches}</span>
-          <small>
-            {#if batchesLoading}
-              …
-            {:else}
-              {formatBatchCount(batches.length, langCur)} · {formatItemCount(
-                Math.max(
-                  0,
-                  batches.reduce((total, batch) => total + batch.itemCount, 0) - pendingItemCount,
-                ),
-                langCur,
-              )}
-            {/if}
-          </small>
         </a>
       </nav>
-      {#if !batchesLoading && !batchesError}
-        {@const coverItems = Math.max(
-          0,
-          batches.reduce((total, batch) => total + batch.itemCount, 0) - pendingItemCount,
-        )}
-        {@const coverSpace = batches.reduce(
-          (total, batch) => total + batch.spaceBytes,
-          0,
-        )}
-        <div class="cover-off">
-          <Icon name="check" size={18} />
-          <span>
-            {s.coverOffline
-              .replace("{items}", formatItemCount(coverItems, langCur))
-              .replace("{space}", formatSpace(coverSpace))}
-          </span>
-        </div>
-      {/if}
-      <p class="eyebrow">{s.coverScanEyebrow}</p>
-      <a
-        class="btn btn-secondary block"
-        href={hashFor({ screen: "batches" })}
-      >
-        {s.coverScanAction}
-      </a>
     </section>
   {:else if route.screen === "batches"}
     <section class="page" aria-label={s.batches}>
-      <!-- I3 S12 Lotes (07 `s-lotes`): back, title + version/counts, gear. -->
-      <TopBar
-        backHref={hashFor({ screen: "cover" })}
-        backLabel={s.backToCover}
-        title={s.appTitle}
-        subtitle={batchesLoading
-          ? `${s.versionLabel} ${appVersion}`
-          : `${s.versionLabel} ${appVersion} · ${formatBatchCount(batches.length, langCur)}`}
-      >
-        {#snippet actions()}
-          <a
-            class="icon-btn"
-            href={hashFor({ screen: "settings" })}
-            aria-label={s.settings}
-            onclick={() => (settingsReturn = { screen: "batches" })}
-          >
-            <Icon name="settings" />
-          </a>
-        {/snippet}
-      </TopBar>
+      <header class="brandbar">
+        <a class="icon-btn" href={hashFor({ screen: "cover" })} aria-label={s.backToCover}>
+          <Icon name="back" />
+        </a>
+        <span class="brand">
+          <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
+          <span class="brand-text">
+            <strong>{s.appTitle}</strong>
+          </span>
+        </span>
+        <a
+          class="icon-btn"
+          href={hashFor({ screen: "settings" })}
+          aria-label={s.settings}
+          onclick={() => (settingsReturn = { screen: "batches" })}
+        >
+          <Icon name="settings" />
+        </a>
+      </header>
+      <p class="version">{s.versionLabel} {appVersion}</p>
+      <h2 class="eyebrow">{s.batches}</h2>
       {#if batchesLoading}
         <p class="loading" role="status">{s.loading}</p>
       {:else if batchesError}
@@ -1135,37 +890,25 @@
       {:else}
         {#if batches.length === 0}
           <p class="empty">{s.noBatches}</p>
-          <p class="hint">{s.noBatchesHelp}</p>
-          <div class="thumb-zone">
-            <button
-              type="button"
-              class="btn btn-primary"
-              onclick={() => batchNameInput?.focus()}
-            >
-              <Icon name="plus" /> {s.createFirstBatch}
-            </button>
-          </div>
         {:else}
           <ul class="list">
-            {#each batches as batch (batch.id)}
+            {#each batches as batch, i (batch.id)}
               <li>
                 <div class="batch-row">
                   <a
                     class="row batch-main"
                     href={hashFor({ screen: "batch", batchId: batch.id })}
                   >
-                    <span class="thumb" aria-hidden="true">
-                      {batchInitials(batch.name)}
-                    </span>
+                    <span
+                      class="b-dot"
+                      style:background={dots[i % dots.length]}
+                      aria-hidden="true"
+                    ></span>
                     <span class="row-text">
                       <strong>{batch.name}</strong>
                       <small>
-                        {formatItemCount(
-                          visibleCountForBatch(batch.itemCount, pendingList, batch.id),
-                          langCur,
-                        )} · {formatSpace(
-                          batch.spaceBytes,
-                        )} · {formatBatchDate(batch.createdAt, langCur)}
+                        {batch.itemCount} {s.itemsCount} · {s.spaceUsed}:
+                        {formatSpace(batch.spaceBytes)} · {formatItemDate(batch.createdAt)}
                       </small>
                     </span>
                     <span class="chev" aria-hidden="true"><Icon name="back" /></span>
@@ -1174,13 +917,77 @@
                     type="button"
                     class="icon-btn"
                     aria-label={s.moreOptions}
-                    aria-haspopup="dialog"
-                    onclick={() => openMenu(batch)}
+                    aria-expanded={openMenuId === batch.id}
+                    aria-controls={`batch-menu-${batch.id}`}
+                    onclick={() => toggleMenu(batch.id)}
                     disabled={rowBusy}
                   >
                     <Icon name="dots" />
                   </button>
                 </div>
+                {#if openMenuId === batch.id}
+                  <div class="batch-menu" id={`batch-menu-${batch.id}`}>
+                    {#if editingId === batch.id}
+                      <form
+                        class="field"
+                        onsubmit={(event) => {
+                          event.preventDefault();
+                          void submitRename(batch.id);
+                        }}
+                      >
+                        <input
+                          type="text"
+                          bind:value={editName}
+                          maxlength={100}
+                          disabled={rowBusy}
+                          aria-label={s.batchNamePrompt}
+                        />
+                        <div class="row-actions">
+                          <button type="submit" class="btn btn-secondary" disabled={rowBusy}>
+                            {s.save}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-ghost"
+                            disabled={rowBusy}
+                            onclick={() => {
+                              editingId = null;
+                              editError = null;
+                            }}
+                          >
+                            {s.cancel}
+                          </button>
+                        </div>
+                      </form>
+                      {#if editError}
+                        <p class="form-error" role="alert">{editError}</p>
+                      {/if}
+                    {:else}
+                      <div class="row-actions">
+                        <button
+                          type="button"
+                          class="btn btn-ghost"
+                          onclick={() => beginRename(batch)}
+                          disabled={rowBusy}
+                        >
+                          {s.rename}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost"
+                          onclick={() => void submitDelete(batch.id)}
+                          disabled={rowBusy || batch.itemCount > 0}
+                          title={batch.itemCount > 0 ? s.deleteBatchDisabled : undefined}
+                        >
+                          {s.delete}
+                        </button>
+                        {#if batch.itemCount > 0}
+                          <span class="hint">{s.deleteBatchDisabled}</span>
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -1197,12 +1004,10 @@
             id="new-batch-name"
             type="text"
             bind:value={newName}
-            bind:this={batchNameInput}
             placeholder={s.batchNamePlaceholder}
-            maxlength={BATCH_NAME_MAX}
+            maxlength={100}
             disabled={creating}
           />
-          <p class="hint" role="status">{formatNameCounter(newNameCount, langCur)}</p>
           {#if createError}
             <p class="form-error" role="alert">{createError}</p>
           {/if}
@@ -1215,10 +1020,7 @@
       {/if}
     </section>
   {:else if route.screen === "batch" || route.screen === "export"}
-    <!-- I3 S12 Lote (07 `s-lote`): flex column — TopBar, scrolling body,
-      fixed bottom capture bar. The footer lives in normal flow, so the
-      list never slides behind it and the safe-area inset is inside. -->
-    <section class="page page-batch" aria-label={s.batch}>
+    <section class="page" aria-label={s.batch}>
       {#if batchLoading}
         <p class="loading" role="status">{s.loading}</p>
       {:else if batchError || !batchDetail}
@@ -1244,131 +1046,119 @@
           backHref={hashFor({ screen: "batches" })}
           backLabel={s.backToBatches}
           title={detail.name}
-          subtitle="{formatItemCount(visibleItems.length, langCur)} · {s.spaceUsed}: {formatSpace(
+          subtitle="{detail.itemCount} {s.itemsCount} · {s.spaceUsed}: {formatSpace(
             detail.spaceBytes,
           )}"
-        >
-          {#snippet actions()}
+        />
+        {#if bulkNotice && route.screen === "batch"}
+          <div class="banner banner-info" role="status">
+            <Icon name="info" size={18} />
+            <span>
+              {formatBulkDeletedNotice(bulkNotice.count, bulkNotice.packageCreatedAt, langCur)}
+            </span>
+          </div>
+          <button class="btn btn-ghost" onclick={() => void dismissBulkNotice(detail.id)}>
+            {s.dismiss}
+          </button>
+        {/if}
+        {#if route.screen === "export"}
+          <ExportScreen batchId={detail.id} />
+        {:else}
+          <h2 class="eyebrow">{s.captureSection}</h2>
+          <div class="capture-row">
             <button
               type="button"
-              class="icon-btn"
-              aria-label={s.moreOptions}
-              aria-haspopup="dialog"
-              onclick={() => openMenu(detail)}
+              class="cap"
+              onclick={() => void submitNewItem(detail.id, "document")}
+              disabled={itemBusy}
             >
-              <Icon name="dots" />
+              <Icon name="document" size={26} />{s.newDocument}<small>{s.captureDocSub}</small>
             </button>
-          {/snippet}
-        </TopBar>
-        <div class="batch-body">
-          {#if bulkNotice && route.screen === "batch"}
-            <div class="banner banner-info" role="status">
-              <Icon name="info" size={18} />
-              <span>
-                {formatBulkDeletedNotice(bulkNotice.count, bulkNotice.packageCreatedAt, langCur)}
-              </span>
+            <button
+              type="button"
+              class="cap"
+              onclick={() => void submitNewItem(detail.id, "photo")}
+              disabled={itemBusy}
+            >
+              <Icon name="photo" size={26} />{s.newPhoto}<small>{s.capturePhotoSub}</small>
+            </button>
+            <button
+              type="button"
+              class="cap"
+              onclick={() => void submitNewItem(detail.id, "interview")}
+              disabled={itemBusy}
+            >
+              <Icon name="interview" size={26} />{s.newInterview}<small>
+                {s.captureInterviewSub}
+              </small>
+            </button>
+          </div>
+          {#if batchError}
+            <div class="banner banner-danger" role="alert">
+              <Icon name="warning" size={18} /><span>{batchError}</span>
             </div>
-            <button class="btn btn-ghost" onclick={() => void dismissBulkNotice(detail.id)}>
-              {s.dismiss}
-            </button>
           {/if}
-          {#if route.screen === "export"}
-            <ExportScreen batchId={detail.id} />
+          {#if captureNotice}
+            <div class="banner banner-warning" role="status">
+              <Icon name="warning" size={18} /><span>{captureNotice}</span>
+            </div>
+          {/if}
+          <BatchOcr batchId={detail.id} />
+          <h2 class="eyebrow">{s.recentItems}</h2>
+          {#if items.length === 0}
+            <p class="empty">{s.noItems}</p>
           {:else}
-            {#if captureDenied}
-              <PermissionScreen
-                kind="camera"
-                backLabel={s.permBackBatch}
-                onBack={() => (captureDenied = false)}
-              />
-            {/if}
-            {#if batchError}
-              <div class="banner banner-danger" role="alert">
-                <Icon name="warning" size={18} /><span>{batchError}</span>
-              </div>
-            {/if}
-            {#if captureNotice}
-              <div class="banner banner-warning" role="status">
-                <Icon name="warning" size={18} /><span>{captureNotice}</span>
-              </div>
-            {/if}
-            <BatchOcr
-              batchId={detail.id}
-              onManageModels={() => {
-                settingsReturn = { screen: "batch", batchId: detail.id };
-                go({ screen: "settings" });
-              }}
-            />
-            <h2 class="eyebrow">{s.recentItems}</h2>
-            {#if visibleItems.length === 0}
-              <p class="empty">{s.noItems}</p>
-            {:else}
-              <ul class="list">
-                {#each visibleItems as item (item.id)}
-                  {@const state = itemState(item)}
-                  {@const itemReviewed = reviewed[item.id]}
-                  <li>
-                    <a class="row" href={hashFor(itemRoute(item.itemType, item.id))}>
-                      <span class="thumb" aria-hidden="true">
-                        {#if batchThumbs[item.id]}
-                          <img src={batchThumbs[item.id]} alt="" loading="lazy" />
-                        {:else}
-                          <Icon name={iconFor(item.itemType)} size={24} />
-                        {/if}
-                        {#if item.itemType === "document" && (pageCounts[item.id] ?? 0) > 1}
-                          <span class="thumb-badge">{pageCounts[item.id]}</span>
-                        {/if}
-                      </span>
-                      <span class="row-text">
-                        <strong>
-                          {resolveItemTitle(item.itemType, item.title, langCur)}
-                        </strong>
-                        <small>
-                          {itemTypeLabel(item.itemType, langCur)} ·
-                          {formatItemDate(item.capturedAt)}
-                        </small>
-                        <span class="chiprow">
-                          {#if state}
-                            <Chip
-                              variant={item.consentStatus === "granted" ? "ok" : "neutral"}
-                              icon={item.consentStatus === "granted" ? "check" : undefined}
-                              text={state}
-                            />
+            <ul class="list">
+              {#each items as item (item.id)}
+                {@const state = itemState(item)}
+                <li>
+                  <a class="row" href={hashFor(itemRoute(item.itemType, item.id))}>
+                    <span class="thumb" aria-hidden="true">
+                      {#if batchThumbs[item.id]}
+                        <img src={batchThumbs[item.id]} alt="" loading="lazy" />
+                      {:else}
+                        <Icon name={iconFor(item.itemType)} size={24} />
+                      {/if}
+                      {#if item.itemType === "document" && (pageCounts[item.id] ?? 0) > 1}
+                        <span class="thumb-badge">{pageCounts[item.id]}</span>
+                      {/if}
+                    </span>
+                    <span class="row-text">
+                      <strong>
+                        {resolveItemTitle(item.itemType, item.title, langCur)}
+                      </strong>
+                      <small>
+                        {itemTypeLabel(item.itemType, langCur)} ·
+                        {formatItemDate(item.capturedAt)}
+                      </small>
+                      {#if state}
+                        <span class="chip" class:ok={item.consentStatus === "granted"}>
+                          {#if item.consentStatus === "granted"}
+                            <Icon name="check" size={12} />
                           {/if}
-                          {#if ocrLookup.itemHasText(item.id, batchPageIds[item.id] ?? [])}
-                            <span role="status" aria-label={s.ocrTextBadgeLabel}>
-                              <Chip variant="ok" icon="txt" text={s.ocrTextBadge} />
-                            </span>
-                          {/if}
-                          {#if itemReviewed === true}
-                            <Chip variant="ok" icon="check" text={s.reviewed} />
-                          {:else if itemReviewed === false}
-                            <Chip variant="warn" icon="info" text={s.unreviewed} />
-                          {/if}
+                          {state}
                         </span>
-                      </span>
-                    </a>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
+                      {/if}
+                      {#if ocrLookup.itemHasText(item.id, batchPageIds[item.id] ?? [])}
+                        <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                          {s.ocrTextBadge}
+                        </span>
+                      {/if}
+                    </span>
+                  </a>
+                </li>
+              {/each}
+            </ul>
           {/if}
-        </div>
-        {#if route.screen === "batch"}
-          <BottomCaptureBar
-            docLabel={s.newDocument}
-            docSub={s.captureDocSub}
-            photoLabel={s.newPhoto}
-            photoSub={s.capturePhotoSub}
-            interviewLabel={s.newInterview}
-            interviewSub={s.captureInterviewSub}
-            exportLabel={s.exportBatch}
-            disabled={itemBusy}
-            onDocument={() => void submitNewItem(detail.id, "document")}
-            onPhoto={() => void submitNewItem(detail.id, "photo")}
-            onInterview={() => void submitNewItem(detail.id, "interview")}
-            onExport={() => go({ screen: "export", batchId: detail.id })}
-          />
+          <div class="thumb-zone">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onclick={() => go({ screen: "export", batchId: detail.id })}
+            >
+              <Icon name="export" /> {s.exportTitle}
+            </button>
+          </div>
         {/if}
       {/if}
     </section>
@@ -1435,106 +1225,4 @@
     </section>
   {/if}
   {/key}
-  <!-- I3 S12 lote menu (07 `ov-lote-menu`): renombrar con input,
-    borrar solo en lote vacío (con el motivo si no), y confirmación en
-    dos toques para el borrado real (S14). La abren las filas de Lotes
-    y el ⋯ del detalle. -->
-  <BottomSheet
-    open={openMenuId !== null}
-    label={menuBatch?.name ?? s.moreOptions}
-    onClose={closeMenu}
-  >
-    {#if menuBatch}
-      {@const sheetBatch = menuBatch}
-      <h3 class="sheet-title">{sheetBatch.name}</h3>
-      {#if editingId === sheetBatch.id}
-        <form
-          class="field"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void submitRename(sheetBatch.id);
-          }}
-        >
-          <label class="field-label" for="sheet-rename-name">{s.rename}</label>
-          <input
-            id="sheet-rename-name"
-            type="text"
-            bind:value={editName}
-            bind:this={renameInput}
-            maxlength={BATCH_NAME_MAX}
-            disabled={rowBusy}
-            aria-label={s.batchNamePrompt}
-          />
-          <p class="hint" role="status">
-            {formatNameCounter(Array.from(editName).length, langCur)}
-          </p>
-          <div class="row-actions">
-            <button type="submit" class="btn btn-secondary" disabled={rowBusy}>
-              {s.save}
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost"
-              disabled={rowBusy}
-              onclick={closeMenu}
-            >
-              {s.cancel}
-            </button>
-          </div>
-        </form>
-        {#if editError}
-          <p class="form-error" role="alert">{editError}</p>
-        {/if}
-      {:else}
-        <div class="sheet-actions">
-          <button
-            type="button"
-            class="btn btn-secondary block"
-            onclick={() => beginRename(sheetBatch)}
-            disabled={rowBusy}
-          >
-            {s.rename}
-          </button>
-          {#if visibleCountForBatch(sheetBatch.itemCount, pendingList, sheetBatch.id) > 0}
-            <div class="banner banner-warning" role="note">
-              <Icon name="info" size={18} />
-              <span>{s.deleteBatchDisabled}</span>
-            </div>
-            <button
-              type="button"
-              class="btn btn-danger block"
-              disabled={true}
-              title={s.deleteBatchDisabled}
-            >
-              {s.delete}
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="btn btn-danger block"
-              class:armed={sheetArmed}
-              disabled={rowBusy}
-              onclick={() => {
-                if (sheetArmed) void submitDelete(sheetBatch.id);
-                else sheetArmed = true;
-              }}
-            >
-              {sheetArmed ? s.deleteItemArmed : s.delete}
-            </button>
-          {/if}
-          {#if editError}
-            <p class="form-error" role="alert">{editError}</p>
-          {/if}
-          <button
-            type="button"
-            class="btn btn-ghost block"
-            onclick={closeMenu}
-          >
-            {s.cancel}
-          </button>
-        </div>
-      {/if}
-    {/if}
-  </BottomSheet>
-  <Snackbar />
 </main>

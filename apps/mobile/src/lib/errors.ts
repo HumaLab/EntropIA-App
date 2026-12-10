@@ -568,13 +568,6 @@ const KNOWN: Record<string, Entry> = {
     es: "No se pudo abrir el enlace. Copiá la dirección en el navegador.",
     en: "Could not open the link. Copy the address into your browser.",
   },
-  // I8 (b) `open_app_settings` rejection (CapturePlugin.openAppSettings):
-  // the manual steps stay on PermissionScreen, so the recovery points
-  // back at them.
-  "No se pudieron abrir los ajustes": {
-    es: "No se pudieron abrir los ajustes. Abrilos a mano desde los ajustes del sistema.",
-    en: "Could not open the settings. Open them manually from the system settings.",
-  },
   // T15 P2 recording/location/plugin rejections.
   "No se pudo leer el nivel de audio": {
     es: "No se pudo leer el nivel de audio.",

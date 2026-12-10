@@ -35,33 +35,6 @@ describe("i18n key parity", () => {
     }
   });
 
-  it("labels the I4 item tabs, ficha groups and visor zoom", () => {
-    expect(es.tabContent).toBe("Contenido");
-    expect(en.tabContent).toBe("Content");
-    expect(es.tabText).toBe("Texto");
-    expect(en.tabText).toBe("Text");
-    expect(es.fichaEssential).toBe("Esencial");
-    expect(en.fichaEssential).toBe("Essential");
-    expect(es.fichaMoreDetails).toBe("Más detalles");
-    expect(en.fichaMoreDetails).toBe("More details");
-    expect(es.zoomIn).toBe("Ampliar");
-    expect(en.zoomIn).toBe("Zoom in");
-    expect(es.zoomOut).toBe("Reducir");
-    expect(en.zoomOut).toBe("Zoom out");
-    expect(es.zoomReset).toBe("100 %");
-    expect(en.zoomReset).toBe("100 %");
-    expect(es.resetEditArmed).toBe("¿Seguro? Tocá de nuevo");
-    expect(en.resetEditArmed).toBe("Sure? Tap again");
-    expect(es.dangerZone).toBe("Zona de peligro");
-    expect(en.dangerZone).toBe("Danger zone");
-    expect(es.docSections).toBe("Secciones del documento");
-    expect(en.docSections).toBe("Document sections");
-    expect(es.photoSections).toBe("Secciones de la foto");
-    expect(en.photoSections).toBe("Photo sections");
-    expect(es.documentPages).toBe("Páginas del documento");
-    expect(en.documentPages).toBe("Document pages");
-  });
-
   it("labels previous/next photo and page navigation", () => {
     expect(es.prevPhoto).toBe("Foto anterior");
     expect(es.nextPhoto).toBe("Foto siguiente");
@@ -205,91 +178,6 @@ describe("T15 P2 recording and burst strings", () => {
   });
 });
 
-/** I8 S12: interview strings merged from i18n-interview.ts (07
- * s-ent-previa/grab/pausa/det + ov-speaker). The old module and its
- * test are deleted; parity and the S15/audio-section wording live here. */
-describe("I8 interview strings (ex i18n-interview)", () => {
-  const keys = [
-    "permissionTitle",
-    "permissionBody",
-    "deniedTitle",
-    "deniedBody",
-    "backToBatch",
-    "audioBackupSection",
-    "intervieweeName",
-    "btActiveNotice",
-    "recOnlyLocal",
-    "withdrawConsent",
-    "callPausedTitle",
-    "callPausedBody",
-    "consentInAudio",
-    "audioAndTextTab",
-    "fichaTab",
-    "transcriptTouchHint",
-    "renameSpeaker",
-    "speakerField",
-    "newNameField",
-    "newNamePlaceholder",
-    "editTranscript",
-    "saveText",
-    "spaceLeft",
-    "tapToJump",
-  ] as const;
-
-  it("exposes every interview key in both languages, non-empty", () => {
-    for (const key of keys) {
-      expect(es[key].trim().length, `es.${key}`).toBeGreaterThan(0);
-      expect(en[key].trim().length, `en.${key}`).toBeGreaterThan(0);
-    }
-  });
-
-  it("keeps the in-audio consent hint (S15) and audio sections", () => {
-    expect(es.permissionBody).toContain("marcá el consentimiento");
-    expect(en.permissionBody).toContain("mark consent");
-    expect(es.audioBackupSection).toBe("Entrada de audio y resguardo");
-    expect(en.audioBackupSection).toBe("Audio input and backup");
-    expect(es.spaceLeft).toContain("{minutes}");
-    expect(en.spaceLeft).toContain("{minutes}");
-    expect(es.tapToJump).toContain("{time}");
-    expect(en.tapToJump).toContain("{time}");
-  });
-});
-describe("I2 undo strings", () => {
-  it("labels undo and its confirmation in both languages", () => {
-    expect(es.undo).toBe("Deshacer");
-    expect(en.undo).toBe("Undo");
-    expect(es.undone).toBe("Se deshizo.");
-    expect(en.undone).toBe("Undone.");
-  });
-
-  it("templates the deleted notice with the record name", () => {
-    expect(es.deletedUndo.replace("{name}", "Acta 014")).toBe("«Acta 014» borrado.");
-    expect(en.deletedUndo.replace("{name}", "Acta 014")).toBe("«Acta 014» deleted.");
-  });
-});
-
-/** I2 player controls in both languages. */
-describe("I2 player strings", () => {
-  it("labels play, pause, restart and the ±10 s jumps", () => {
-    expect([es.play, es.pause, es.fromStart]).toEqual([
-      "Reproducir",
-      "Pausar",
-      "Desde el inicio",
-    ]);
-    expect([en.play, en.pause, en.fromStart]).toEqual([
-      "Play",
-      "Pause",
-      "From the start",
-    ]);
-    expect(es.back10s).toBe("-10 s");
-    expect(es.fwd10s).toBe("+10 s");
-    expect(en.back10s).toBe("-10 s");
-    expect(en.fwd10s).toBe("+10 s");
-    expect(es.seekLabel).toBe("Posición de reproducción");
-    expect(en.seekLabel).toBe("Playback position");
-  });
-});
-
 describe("crop level overview help (T27 honesty)", () => {
   it("never claims levels 1 and 2 lose nothing", () => {
     for (const table of [es, en]) {
@@ -328,42 +216,5 @@ describe("T28 receipt safety", () => {
     expect(en.unconfirmReceipt).toBe("Undo confirmation");
     expect(es.unconfirmReceiptArmed).toContain("de nuevo");
     expect(en.unconfirmReceiptArmed).toContain("again");
-  });
-});
-
-/** I3 S12: Portada, Lotes and Lote strings in both languages. */
-describe("I3 cover, batches and batch strings", () => {
-  it("labels the offline cover line and scan entry", () => {
-    expect(es.coverSub).toBe("Archivo de campo · sin conexión");
-    expect(en.coverSub).toBe("Offline field archive");
-    expect(es.coverScanAction).toBe("Elegir lote y escanear documento");
-    expect(en.coverScanAction).toBe("Choose a batch and scan a document");
-    expect(es.coverFotoSub).toBe("Ráfaga");
-    expect(en.coverFotoSub).toBe("Burst");
-    expect(es.coverRecordSub).toBe("Entrevista");
-    expect(en.coverRecordSub).toBe("Interview");
-  });
-
-  it("templates the offline banner with real totals", () => {
-    expect(es.coverOffline).toContain("{items}");
-    expect(es.coverOffline).toContain("{space}");
-    expect(en.coverOffline).toContain("{items}");
-    expect(en.coverOffline).toContain("{space}");
-    expect(en.coverOffline).not.toBe(es.coverOffline);
-  });
-
-  it("labels the empty batches state", () => {
-    expect(es.noBatchesHelp.trim().length).toBeGreaterThan(0);
-    expect(en.noBatchesHelp.trim().length).toBeGreaterThan(0);
-    expect(en.createFirstBatch).not.toBe(es.createFirstBatch);
-  });
-
-  it("labels the review chips and the batch export action", () => {
-    expect(es.reviewed).toBe("Revisada");
-    expect(en.reviewed).toBe("Reviewed");
-    expect(es.unreviewed).toBe("Sin revisar");
-    expect(en.unreviewed).toBe("Not reviewed");
-    expect(es.exportBatch).toBe("Exportar este lote");
-    expect(en.exportBatch).toBe("Export this batch");
   });
 });

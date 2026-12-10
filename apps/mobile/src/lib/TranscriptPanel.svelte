@@ -1,27 +1,23 @@
-<!-- I5 interview transcription panel (07 `s-ent-det` + `ov-speaker`).
-  On-demand «Transcribir» with «Separar hablantes», phases + Cancelar,
-  viewer where tapping a segment seeks the player, speaker rename in a
-  BottomSheet, copy/edit/re-run/delete with armed confirmation.
-  The job runs in the Android foreground service: leaving and
-  re-entering reattaches through `transcription_status` (polling is the
-  contract). Leaving never cancels; only «Cancelar» does. -->
+<!-- T6 S2/S6 interview transcription panel.
+
+  On-demand «Transcribir» with optional «Separar hablantes», progress
+  with cancel, and a viewer for the saved transcript. The job runs in
+  the Android foreground service: leaving and re-entering the screen
+  reattaches to the running job through `transcription_status`
+  (polling is the contract — the plugin emits no progress events).
+  Leaving never cancels; only «Cancelar» does. Everything injectable
+  for tests; the screen owns only the mount point and the seek. -->
 <script lang="ts">
   import { currentStrings, getLang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
-  import BottomSheet from "./ui/BottomSheet.svelte";
-  import "./ui/InterviewStyles.css";
   import { hashFor } from "./router";
   import {
     cancelTranscription,
-    forgetEmptyTranscript,
     getTranscriptionStatus,
     parseTranscriptionError,
     persistTranscript,
-    rememberEmptyTranscript,
-    resolveTranscriptView,
     startTranscription,
-    wasEmptyTranscript,
     type TranscriptionErrorCode,
     type TranscriptionResult,
     type TranscriptionStatus,
@@ -33,23 +29,25 @@
     type StoredTranscript,
   } from "./store";
   import {
-    applyTranscriptEdit,
     needsReplaceConfirm,
-    renameTranscriptSpeaker,
     segmentAtTime,
     transcribeHint,
     transcriptionErrorMessage,
     transcriptionPhaseLabel,
     transcriptPlainText,
-    transcriptSpeakerIds,
     transcriptViewerRows,
   } from "./transcript-view";
 
   interface Props {
+    /** Interview item id: the transcript store key and job filter. */
     itemId: string;
+    /** Audio file `relPath` (resolved to a device path only at start). */
     audioRelPath: string;
+    /** Current player position (highlights the segment under it). */
     positionMs?: number;
+    /** Tapping a segment seeks the interview player to that time. */
     onSeek: (ms: number) => void;
+    /** Injectables for tests; defaults hit the native bridge. */
     startFn?: (
       itemId: string,
       audioPath: string,
@@ -92,21 +90,10 @@
   let copied = $state(false);
   let replaceArmed = $state(false);
   let deleteArmed = $state(false);
-  let editing = $state(false);
-  let editText = $state("");
-  let renameOpen = $state(false);
-  let renameId = $state("");
-  let renameName = $state("");
   let copyEl: HTMLTextAreaElement | null = $state(null);
   let pollTimer = $state<number | null>(null);
+  /** Latest interview the load ran for (plain: never retriggers the effect). */
   let seenId: string | null = null;
-  /** T37: a start is in flight until the service reports running (or a
-   * terminal state). While set, an `idle` snapshot keeps polling
-   * instead of resolving to the saved row and stopping the new job. */
-  let startInFlight = $state(false);
-  let startIdlePolls = $state(0);
-  /** Bound for the start gap: ~12 s of `idle` before giving up. */
-  const START_IDLE_POLL_MAX = 12;
 
   const hint = $derived(transcribeHint(diarize, getLang()));
   const rows = $derived(
@@ -121,7 +108,6 @@
   const phaseLabel = $derived(
     phase ? transcriptionPhaseLabel(phase, getLang()) : null,
   );
-  const speakerIds = $derived(saved ? transcriptSpeakerIds(saved.segments) : []);
 
   function stopPoll(): void {
     if (pollTimer !== null) {
@@ -135,55 +121,24 @@
     pollTimer = window.setInterval(() => void refreshStatus(), 1000);
   }
 
+  /** Terminal snapshot: persist a finished result, surface an error. */
   async function applyStatus(status: TranscriptionStatus): Promise<void> {
-    // I8/T37 reattach: one decision over the snapshot, the saved row
-    // and the remembered empty marker (see resolveTranscriptView).
-    // `fresh` (idle mid-poll, i.e. the start gap before the service
-    // reports) keeps polling; every terminal view stops it.
-    const view = resolveTranscriptView(
-      status,
-      saved,
-      wasEmptyTranscript(itemId),
-      startInFlight ? { startInFlight: true } : undefined,
-    );
-    if (startInFlight) {
-      // The flag only bridges the start gap: a live or terminal state
-      // clears it, and past the bound it drops so the stored view
-      // resolves instead of polling forever.
-      if (status.state === "running" || status.state === "done" || status.state === "error") {
-        startInFlight = false;
-        startIdlePolls = 0;
-      } else {
-        startIdlePolls += 1;
-        if (startIdlePolls > START_IDLE_POLL_MAX) startInFlight = false;
-      }
+    progress = status.progress;
+    phase = status.phase ?? null;
+    if (status.state === "done" && status.result != null) {
+      stopPoll();
+      running = false;
+      await finishWithResult(status.result);
+    } else if (status.state === "error") {
+      stopPoll();
+      running = false;
+      const parsed = parseTranscriptionError(status.error ?? "internal");
+      errorCode = parsed.code;
+      missingIds =
+        status.missingModelIds != null && status.missingModelIds.length > 0
+          ? status.missingModelIds
+          : parsed.missingModelIds;
     }
-    if (view.view === "running") {
-      progress = status.progress;
-      phase = status.phase ?? null;
-      return;
-    }
-    if (view.view === "fresh") return;
-    stopPoll();
-    running = false;
-    if (view.view === "transcript") {
-      if (status.state === "done" && status.result != null && status.result.segments.length > 0) {
-        await finishWithResult(status.result);
-      }
-      return;
-    }
-    if (view.view === "empty") {
-      if (status.state === "done" && status.result != null && status.result.segments.length === 0) {
-        await finishWithResult(status.result);
-      } else {
-        // Done without a result, or a wiped status with a remembered
-        // empty run: the saved row (if any) already renders.
-        emptyNotice = true;
-      }
-      return;
-    }
-    errorCode = view.code;
-    missingIds = view.missingModelIds;
   }
 
   async function refreshStatus(): Promise<void> {
@@ -198,16 +153,12 @@
 
   async function finishWithResult(result: TranscriptionResult): Promise<void> {
     if (result.segments.length === 0) {
-      // Near-silence: nothing the store accepts, so the terminal state
-      // is remembered out-of-band for the next remount (I8/T37).
-      rememberEmptyTranscript(itemId);
       emptyNotice = true;
       return;
     }
     busy = true;
     try {
       saved = await persistFn(itemId, result);
-      forgetEmptyTranscript(itemId);
       emptyNotice = false;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
@@ -218,26 +169,23 @@
 
   async function start(): Promise<void> {
     if (busy || running) return;
+    // «Volver a transcribir» replaces the saved row: first tap arms.
     if (needsReplaceConfirm(saved) && !replaceArmed) {
       replaceArmed = true;
       return;
     }
     replaceArmed = false;
     deleteArmed = false;
-    editing = false;
     errorCode = null;
     missingIds = [];
     loadError = null;
     emptyNotice = false;
-    forgetEmptyTranscript(itemId);
     copied = false;
     busy = true;
     try {
       const audioPath = await resolvePathFn(itemId, audioRelPath);
       await startFn(itemId, audioPath, { diarize });
       running = true;
-      startInFlight = true;
-      startIdlePolls = 0;
       progress = 0;
       phase = null;
       startPoll();
@@ -268,6 +216,7 @@
 
   async function removeTranscript(): Promise<void> {
     if (busy) return;
+    // Two-tap confirmation, like the model delete.
     if (!deleteArmed) {
       deleteArmed = true;
       return;
@@ -275,12 +224,10 @@
     busy = true;
     try {
       await clearFn(itemId);
-      forgetEmptyTranscript(itemId);
       saved = null;
       deleteArmed = false;
       replaceArmed = false;
       copied = false;
-      editing = false;
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
     } finally {
@@ -294,84 +241,16 @@
       await navigator.clipboard.writeText(plainText);
       copied = true;
     } catch {
+      // No clipboard in this webview: leave the text selected so the
+      // user copies it by hand instead of showing «Copiado».
       copied = false;
       copyEl?.focus();
       copyEl?.select();
     }
   }
 
-  function openEdit(): void {
-    if (!saved || busy) return;
-    editText = saved.segments.map((segment) => segment.text).join("\n");
-    editing = true;
-  }
-
-  async function saveEdit(): Promise<void> {
-    if (!saved || busy) return;
-    const lines = editText.split("\n");
-    const next = applyTranscriptEdit(saved.segments, lines);
-    if (next.every((segment, index) => segment.text === saved?.segments[index]?.text)) {
-      editing = false;
-      return;
-    }
-    busy = true;
-    try {
-      saved = await persistFn(itemId, {
-        segments: next.map((segment) => ({
-          startMs: segment.startMs,
-          endMs: segment.endMs,
-          text: segment.text,
-          speaker: segment.speaker ?? null,
-        })),
-        models: saved.models.map((model) => ({
-          modelId: model.modelId,
-          modelVersion: model.modelVersion,
-          modelSha256: model.modelSha256,
-        })),
-        diarized: saved.diarized,
-      });
-      editing = false;
-    } catch (failure) {
-      loadError = friendlyBackendError(failure, getLang());
-    } finally {
-      busy = false;
-    }
-  }
-
-  function openRename(): void {
-    if (!saved || speakerIds.length === 0 || busy) return;
-    renameId = speakerIds[0] ?? "";
-    renameName = renameId;
-    renameOpen = true;
-  }
-
-  async function saveRename(): Promise<void> {
-    if (!saved || busy || !renameId) return;
-    const next = renameTranscriptSpeaker(saved.segments, renameId, renameName);
-    renameOpen = false;
-    busy = true;
-    try {
-      saved = await persistFn(itemId, {
-        segments: next.map((segment) => ({
-          startMs: segment.startMs,
-          endMs: segment.endMs,
-          text: segment.text,
-          speaker: segment.speaker ?? null,
-        })),
-        models: saved.models.map((model) => ({
-          modelId: model.modelId,
-          modelVersion: model.modelVersion,
-          modelSha256: model.modelSha256,
-        })),
-        diarized: saved.diarized,
-      });
-    } catch (failure) {
-      loadError = friendlyBackendError(failure, getLang());
-    } finally {
-      busy = false;
-    }
-  }
-
+  // Reattach on mount and on every interview change: a running job
+  // found here keeps polling; a finished one persists and shows.
   $effect(() => {
     const id = itemId;
     if (id === seenId) return;
@@ -380,8 +259,6 @@
     loading = true;
     saved = null;
     running = false;
-    startInFlight = false;
-    startIdlePolls = 0;
     progress = 0;
     phase = null;
     busy = false;
@@ -393,11 +270,6 @@
     copied = false;
     replaceArmed = false;
     deleteArmed = false;
-    editing = false;
-    editText = "";
-    renameOpen = false;
-    renameId = "";
-    renameName = "";
     void (async () => {
       try {
         const [stored, status] = await Promise.all([
@@ -406,35 +278,20 @@
         ]);
         if (id !== itemId) return;
         saved = stored;
-        // I8/T37 reattach: the decision consults the stored row and the
-        // remembered empty marker, so a done snapshot without a result
-        // (or an idle one after the native state was wiped) reloads the
-        // saved transcript instead of showing a fresh button.
-        const view = resolveTranscriptView(status, stored, wasEmptyTranscript(id));
-        if (view.view === "running") {
+        if (status?.state === "running") {
           running = true;
-          progress = status?.progress ?? 0;
-          phase = status?.phase ?? null;
+          progress = status.progress;
+          phase = status.phase ?? null;
           startPoll();
-        } else if (view.view === "transcript") {
-          if (status?.state === "done" && status.result != null && status.result.segments.length > 0) {
-            await finishWithResult(status.result);
-          }
-        } else if (view.view === "empty") {
-          // T37: a done run with no speech is remembered here too, so
-          // the notice survives a remount like the poll path does.
-          if (
-            status?.state === "done" &&
-            status.result != null &&
-            Array.isArray(status.result.segments) &&
-            status.result.segments.length === 0
-          ) {
-            rememberEmptyTranscript(id);
-          }
-          emptyNotice = true;
-        } else if (view.view === "error") {
-          errorCode = view.code;
-          missingIds = view.missingModelIds;
+        } else if (status?.state === "done" && status.result != null) {
+          await finishWithResult(status.result);
+        } else if (status?.state === "error") {
+          const parsed = parseTranscriptionError(status.error ?? "internal");
+          errorCode = parsed.code;
+          missingIds =
+            status.missingModelIds != null && status.missingModelIds.length > 0
+              ? status.missingModelIds
+              : parsed.missingModelIds;
         }
       } catch (failure) {
         if (id === itemId) loadError = friendlyBackendError(failure, getLang());
@@ -448,78 +305,52 @@
   });
 </script>
 
-<section class="iv-fgroup" aria-label={s.transcriptSection}>
-  <h3>{s.transcriptSection}</h3>
-  <p class="hint">{s.transcriptTouchHint}</p>
+<section class="tx" aria-label={s.transcriptSection}>
+  <h3 class="eyebrow">{s.transcriptSection}</h3>
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>
-  {:else if running}
-    <p class="mono" role="status" data-testid="transcription-progress" style="margin:0 0 4px;font-size:13px">
-      {#if phaseLabel}{phaseLabel} · {/if}{progress} %
-    </p>
-    <div class="iv-progbar"><i style={`width: ${Math.max(0, Math.min(100, progress))}%`}></i></div>
-    <div class="iv-btnrow">
-      <button
-        type="button"
-        class="btn btn-ghost"
-        data-testid="cancel-transcription"
-        onclick={() => void cancel()}
-        disabled={busy}
-      >
-        {s.cancel}
-      </button>
-    </div>
-  {:else if saved && saved.segments.length > 0}
-    <div id="txList" data-testid="transcript-list">
-      {#each saved.segments as segment, index (index)}
-        {@const row = rows[index]}
-        <button
-          type="button"
-          class="iv-trseg"
-          data-testid="transcript-segment"
-          aria-current={index === activeIndex ? "true" : "false"}
-          onclick={() => onSeek(segment.startMs)}
-          aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}. ${s.tapToJump.replace("{time}", row?.time ?? "")}`}
-        >
-          <span class="sp">{#if row?.speaker}{row.speaker} · {/if}{row?.time ?? ""}</span>
-          <p>{segment.text}</p>
-          <span class="t">{s.tapToJump.replace("{time}", row?.time ?? "")}</span>
-        </button>
-      {/each}
-    </div>
-    {#if editing}
-      <div class="field">
-        <label class="field-label" for="txEditArea">{s.editTranscript}</label>
-        <textarea
-          id="txEditArea"
-          class="input"
-          rows={4}
-          bind:value={editText}
-          disabled={busy}
-          data-testid="edit-transcript-text"
-        ></textarea>
-      </div>
-      <div class="iv-btnrow">
-        <button
-          type="button"
-          class="btn btn-primary"
-          data-testid="save-edit"
-          onclick={() => void saveEdit()}
-          disabled={busy}
-        >
-          <Icon name="check" size={20} />{s.saveText}
-        </button>
+  {:else}
+    {#if running}
+      <p class="meta" data-testid="transcription-progress">
+        {#if phaseLabel}{phaseLabel} · {/if}{progress} %
+      </p>
+      <progress max={100} value={progress} aria-label={s.transcriptSection}></progress>
+      <div class="row-actions">
         <button
           type="button"
           class="btn btn-ghost"
-          onclick={() => (editing = false)}
+          data-testid="cancel-transcription"
+          onclick={() => void cancel()}
           disabled={busy}
         >
           {s.cancel}
         </button>
       </div>
-    {:else}
-      <div class="iv-btnrow">
+    {:else if saved}
+      {#if saved.segments.length === 0}
+        <p class="meta" role="status">{s.transcriptEmpty}</p>
+      {:else}
+        <ol class="tx-list" data-testid="transcript-list">
+          {#each saved.segments as segment, index (index)}
+            {@const row = rows[index]}
+            <li>
+              <button
+                type="button"
+                class="tx-seg"
+                class:active={index === activeIndex}
+                data-testid="transcript-segment"
+                onclick={() => onSeek(segment.startMs)}
+                aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}`}
+              >
+                <b>[{row?.time ?? ""}]</b>
+                {#if row?.speaker}<span class="tx-speaker">{row.speaker}:</span>{/if}
+                <span>{segment.text}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+      <div class="row-actions">
         <button
           type="button"
           class="btn btn-secondary"
@@ -527,19 +358,8 @@
           onclick={() => void copyText()}
           disabled={busy}
         >
-          <Icon name="copy" size={20} />{copied ? s.ocrCopied : s.transcriptCopy}
+          {copied ? s.ocrCopied : s.transcriptCopy}
         </button>
-        <button
-          type="button"
-          class="btn btn-ghost"
-          data-testid="edit-transcript"
-          onclick={openEdit}
-          disabled={busy}
-        >
-          <Icon name="edit" size={20} />{s.editTranscript}
-        </button>
-      </div>
-      <div class="iv-btnrow">
         <button
           type="button"
           class="btn btn-ghost"
@@ -549,153 +369,134 @@
         >
           {replaceArmed ? s.transcriptReplaceArmed : s.transcribeAgain}
         </button>
-        {#if saved.diarized && speakerIds.length > 0}
-          <button
-            type="button"
-            class="btn btn-ghost"
-            data-testid="rename-speaker"
-            onclick={openRename}
-            disabled={busy}
-          >
-            <Icon name="edit" size={20} />{s.renameSpeaker}
-          </button>
-        {/if}
-      </div>
-      <div class="iv-btnrow">
         <button
           type="button"
-          class="btn btn-danger"
+          class="btn btn-ghost danger-ghost"
           data-testid="delete-transcript"
           onclick={() => void removeTranscript()}
           disabled={busy}
         >
-          <Icon name="trash" size={20} />{deleteArmed ? s.transcriptDeleteArmed : s.transcriptDelete}
+          {deleteArmed ? s.transcriptDeleteArmed : s.transcriptDelete}
         </button>
       </div>
+      <!-- Clipboard fallback target (selected by hand when writeText fails). -->
+      <textarea
+        class="tx-copy"
+        readonly
+        tabindex={-1}
+        aria-hidden="true"
+        value={plainText}
+        bind:this={copyEl}
+      ></textarea>
+    {:else}
+      <div class="row-actions">
+        <button
+          type="button"
+          class="btn btn-primary"
+          data-testid="transcribe"
+          onclick={() => void start()}
+          disabled={busy}
+        >
+          {s.transcribe}
+        </button>
+      </div>
+      <label class="switch-row">
+        <span>{s.separateSpeakers}</span>
+        <input
+          type="checkbox"
+          class="switch"
+          data-testid="separate-speakers"
+          bind:checked={diarize}
+          disabled={busy}
+        />
+      </label>
+      <p class="hint">{hint}</p>
     {/if}
-    <textarea
-      class="tx-copy"
-      readonly
-      tabindex={-1}
-      aria-hidden="true"
-      value={plainText}
-      bind:this={copyEl}
-    ></textarea>
-  {:else}
-    {#if emptyNotice || (saved && saved.segments.length === 0)}
-      <!-- Empty result (near-silence): the notice sits on top and the
-        standard start controls stay below it — «Separar hablantes»
-        must remain available so the retry can run diarized (the
-        empty state previously replaced the controls and lost it). -->
-      <div class="iv-banner warn" role="status">
-        <Icon name="warning" size={18} />
-        <div>
-          <b>{s.transcriptEmpty}</b>
-        </div>
+    {#if emptyNotice}
+      <p class="meta" role="status">{s.transcriptEmpty}</p>
+    {/if}
+    {#if loadError}
+      <div class="banner banner-danger" role="alert">
+        <Icon name="warning" size={18} /><span>{loadError}</span>
       </div>
     {/if}
-    <div class="iv-btnrow">
-      <button
-        type="button"
-        class="btn btn-primary"
-        data-testid="transcribe"
-        onclick={() => void start()}
-        disabled={busy}
+    {#if errorCode && errorCode !== "cancelled"}
+      <div
+        class="banner {errorCode === 'models_missing' ? 'banner-warning' : 'banner-danger'}"
+        role="alert"
+        data-testid="transcription-error"
       >
-        <Icon name="txt" size={20} />{replaceArmed ? s.transcriptReplaceArmed : s.transcribe}
-      </button>
-    </div>
-    <label class="iv-switchrow">
-      <span>{s.separateSpeakers}</span>
-      <input
-        type="checkbox"
-        class="switch"
-        data-testid="separate-speakers"
-        bind:checked={diarize}
-        disabled={busy}
-      />
-    </label>
-    <p class="hint">{hint}</p>
-  {/if}
-  {#if loadError}
-    <div class="banner banner-danger" role="alert">
-      <Icon name="warning" size={18} /><span>{loadError}</span>
-    </div>
-  {/if}
-  {#if errorCode && errorCode !== "cancelled"}
-    <div
-      class="iv-banner {errorCode === 'models_missing' ? 'warn' : 'bad'}"
-      role="alert"
-      data-testid="transcription-error"
-    >
-      <Icon name="warning" size={18} />
-      <div>
-        <b>{transcriptionErrorMessage(errorCode, missingIds, getLang())}</b>
+        <Icon name="warning" size={18} /><span
+          >{transcriptionErrorMessage(errorCode, missingIds, getLang())}</span
+        >
         {#if errorCode === "models_missing"}
-          <div class="iv-btnrow">
-            <a class="btn btn-secondary" data-testid="go-models" href={hashFor({ screen: "settings" })}>
-              {s.modelsManage}
-            </a>
-            <button type="button" class="btn btn-ghost" onclick={() => void start()} disabled={busy}>
-              {s.retry}
-            </button>
-          </div>
+          <a class="btn btn-secondary" data-testid="go-models" href={hashFor({ screen: "settings" })}>
+            {s.modelsManage}
+          </a>
         {/if}
       </div>
-    </div>
-  {:else if errorCode === "cancelled"}
-    <p class="meta" role="status">{transcriptionErrorMessage(errorCode, missingIds, getLang())}</p>
+    {:else if errorCode === "cancelled"}
+      <p class="meta" role="status">{transcriptionErrorMessage(errorCode, missingIds, getLang())}</p>
+    {/if}
   {/if}
 </section>
 
-<BottomSheet open={renameOpen} label={s.renameSpeaker} onClose={() => (renameOpen = false)}>
-  <div class="field">
-    <label class="field-label" for="spSelect">{s.speakerField}</label>
-    <select
-      id="spSelect"
-      class="input"
-      bind:value={renameId}
-      disabled={busy}
-      onchange={() => {
-        renameName = renameId;
-      }}
-    >
-      {#each speakerIds as id (id)}
-        <option value={id}>{id}</option>
-      {/each}
-    </select>
-  </div>
-  <div class="field">
-    <label class="field-label" for="spNewName">{s.newNameField}</label>
-    <input
-      id="spNewName"
-      class="input"
-      bind:value={renameName}
-      placeholder={s.newNamePlaceholder}
-      maxlength={200}
-      disabled={busy}
-    />
-  </div>
-  <div class="iv-btnrow">
-    <button
-      type="button"
-      class="btn btn-primary"
-      data-testid="save-speaker"
-      onclick={() => void saveRename()}
-      disabled={busy || renameName.trim().length === 0}
-    >
-      {s.save}
-    </button>
-    <button type="button" class="btn btn-ghost" onclick={() => (renameOpen = false)} disabled={busy}>
-      {s.cancel}
-    </button>
-  </div>
-</BottomSheet>
-
 <style>
-  .mono {
-    font-family: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+  .tx {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: var(--r12);
+  }
+
+  .tx .eyebrow {
+    margin: 0;
+  }
+
+  progress {
+    width: 100%;
+    height: 12px;
+  }
+
+  .tx-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    max-height: 16rem;
+    overflow-y: auto;
+  }
+
+  .tx-seg {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--elevated);
+    border: 1px solid var(--hair);
+    border-radius: var(--r8);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-body);
+    min-height: 48px;
+  }
+
+  .tx-seg.active {
+    border-color: var(--accent);
+  }
+
+  .tx-seg b {
     font-variant-numeric: tabular-nums;
+    margin-right: var(--sp-1);
+  }
+
+  .tx-speaker {
+    font-weight: 700;
+    margin-right: var(--sp-1);
   }
 
   /* Clipboard fallback: focusable for select(), invisible otherwise. */

@@ -40,18 +40,20 @@ tags:
 - extendedWaitUntil:
     visible: "Modelos"
     timeout: 30000
-# Model rows are in catalog order with one menu each: tapping
-# «Opciones de {name}» opens the sheet with «Instalar desde archivo»
-# (the sheet owns the only visible copy, so no anchors are needed).
-# One file per picker round: single taps only (no long-press
-# multi-select), and each round but the last lands the resumable
-# «Instalados N de 6» receipt.
+# Model cards are in catalog order and every card shows its own
+# «Instalar desde archivo», so each install button is pinned with
+# below:/above: anchors on the neighbouring card titles (indexes are
+# viewport-dependent and do not work). One file per picker round: single
+# taps only (no long-press multi-select), and each
+# round but the last lands the resumable «Instalados N de 6» receipt.
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: DOWN
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "frontend.onnx"
@@ -63,11 +65,13 @@ tags:
     direction: DOWN
     timeout: 300000
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "encoder_int8.onnx"
@@ -79,11 +83,13 @@ tags:
     direction: DOWN
     timeout: 300000
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "adapter_int8.onnx"
@@ -95,11 +101,13 @@ tags:
     direction: DOWN
     timeout: 300000
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "cross_kv_int8.onnx"
@@ -111,11 +119,13 @@ tags:
     direction: DOWN
     timeout: 300000
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "decoder_kv_int8.onnx"
@@ -127,11 +137,13 @@ tags:
     direction: DOWN
     timeout: 300000
 - scrollUntilVisible:
-    element: "Transcripción de voz"
+    element: "Detección de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Transcripción de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Transcripción de voz"
+    above: "Detección de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "tokenizer.json"
@@ -148,8 +160,10 @@ tags:
     element: "Segmentación de hablantes"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Detección de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Detección de voz"
+    above: "Segmentación de hablantes"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "silero_vad.onnx"
@@ -165,8 +179,10 @@ tags:
     element: "Huellas de voz"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Segmentación de hablantes"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Segmentación de hablantes"
+    above: "Huellas de voz"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "model.onnx"
@@ -182,8 +198,10 @@ tags:
     element: "Reconocimiento rápido de texto"
     direction: UP
     centerElement: true
-- tapOn: "Opciones de Huellas de voz"
-- tapOn: "Instalar desde archivo"
+- tapOn:
+    text: "Instalar desde archivo"
+    below: "Huellas de voz"
+    above: "Reconocimiento rápido de texto"
 - runFlow: ../subflows/pick_from_downloads.yaml
 - scrollUntilVisible:
     element: "wespeaker_en_voxceleb_resnet34.onnx"
@@ -246,7 +264,6 @@ tags:
 - extendedWaitUntil:
     visible: 'Audio · [0-9]+:[0-9]{2}'
     timeout: 30000
-- tapOn: "Ficha"
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
@@ -255,16 +272,10 @@ tags:
 - extendedWaitUntil:
     visible: "Ficha guardada."
     timeout: 15000
-# The panel sits above the ficha: back to the audio tab for it.
-# The tabs scrolled out of view while saving: bring them back first.
-- scrollUntilVisible:
-    element: "Audio y texto"
-    direction: UP
-    centerElement: true
-- tapOn: "Audio y texto"
+# The panel sits above the ficha: scroll back up to it.
 - scrollUntilVisible:
     element: "Transcribir"
-    direction: DOWN
+    direction: UP
     centerElement: true
 - assertVisible: "Separar hablantes"
 - takeScreenshot: 12_panel.png
@@ -303,9 +314,6 @@ tags:
     when:
       visible: '.*[0-9]+ %.*'
 # Near-silence carries no speech: the empty notice is the pass.
-# The silence job finishes in ~10 s on emulator-5554 (native
-# investigation, T37), so this wait keeps the standard 300 s budget.
-# The diarized retry below shares the same budget.
 - extendedWaitUntil:
     visible: '.*No se detectó habla en el audio\..*'
     timeout: 300000
@@ -313,7 +321,7 @@ tags:
 # Diarized run on the same audio, same expected outcome.
 - scrollUntilVisible:
     element: "Transcribir"
-    direction: DOWN
+    direction: UP
     centerElement: true
 - tapOn: "Separar hablantes"
 - tapOn: "Transcribir"

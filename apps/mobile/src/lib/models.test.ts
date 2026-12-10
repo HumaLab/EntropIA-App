@@ -5,11 +5,8 @@ import {
   formatModelBytes,
   installFilesCounts,
   isDeleteVisible,
-  isDownloadMissing,
   isModelUsable,
   isUpdateAvailable,
-  missingModelsBytes,
-  selectMissingModels,
   type InstallFilesOutcome,
   type ModelInfo,
 } from "./models";
@@ -131,32 +128,5 @@ describe("installFilesCounts (T53 multi-file picker receipt)", () => {
     expect(
       installFilesCounts({ status: "failed", reason: "No se pudo leer el archivo elegido" }),
     ).toEqual({ done: 0, total: 0 });
-  });
-});
-
-/** I6 S12 «Descargar lo que falta»: only what still needs downloading. */
-describe("missing models selection (I6 S12)", () => {
-  const catalog = () => [
-    model({ id: "a", status: "installed", totalBytes: 10 }),
-    model({ id: "b", status: "partial", bytesDone: 5, totalBytes: 10 }),
-    model({ id: "c", status: "notInstalled", totalBytes: 20 }),
-    model({ id: "d", status: "corrupt", totalBytes: 30 }),
-  ];
-
-  it("flags not-installed and corrupt entries, never installed or active downloads", () => {
-    const [installed, partial, missing, corrupt] = catalog();
-    expect(isDownloadMissing(installed)).toBe(false);
-    expect(isDownloadMissing(partial)).toBe(false);
-    expect(isDownloadMissing(missing)).toBe(true);
-    expect(isDownloadMissing(corrupt)).toBe(true);
-  });
-
-  it("selects the missing entries in catalog order", () => {
-    expect(selectMissingModels(catalog()).map((entry) => entry.id)).toEqual(["c", "d"]);
-  });
-
-  it("sums the missing bytes for the download-all label", () => {
-    expect(missingModelsBytes(catalog())).toBe(50);
-    expect(missingModelsBytes([])).toBe(0);
   });
 });

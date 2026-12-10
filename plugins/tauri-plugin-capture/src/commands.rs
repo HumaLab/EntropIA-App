@@ -68,17 +68,14 @@ pub(crate) async fn resume_interrupted<R: Runtime>(
 /// per-page `locations` (`"written" | "none"`).
 /// R11 S11: `lang` (`"es"`/`"en"`) drives the camera button labels;
 /// missing follows the device locale.
-/// I8 (c): `batch_name` names the destination batch for the native top
-/// bar («va a {lote}»); missing shows only the mode pill.
 #[command]
 pub(crate) async fn capture_document_session<R: Runtime>(
     app: AppHandle<R>,
     gps_enabled: Option<bool>,
     lang: Option<String>,
-    batch_name: Option<String>,
 ) -> Result<DocumentSession> {
     app.capture()
-        .capture_document_session(gps_enabled.unwrap_or(false), lang, batch_name)
+        .capture_document_session(gps_enabled.unwrap_or(false), lang)
         .await
 }
 
@@ -107,30 +104,24 @@ pub(crate) async fn capture_photo<R: Runtime>(
 /// Reuses the [`DocumentSession`] shape: one photo item per path.
 /// `lang` (`"es"`/`"en"`) drives the camera button labels; missing
 /// follows the device locale.
-/// I8 (c): `batch_name` names the destination batch for the native top
-/// bar («va a {lote}»); missing shows only the mode pill.
 #[command]
 pub(crate) async fn capture_photos<R: Runtime>(
     app: AppHandle<R>,
     gps_enabled: Option<bool>,
     lang: Option<String>,
-    batch_name: Option<String>,
 ) -> Result<DocumentSession> {
     app.capture()
-        .capture_photos(gps_enabled.unwrap_or(false), lang, batch_name)
+        .capture_photos(gps_enabled.unwrap_or(false), lang)
         .await
 }
 
 /// Precise-location runtime permission for the Settings GPS switch (T4 S2).
-/// I8 (a): `lang` (`"es"`/`"en"`) drives the native confirm dialog;
-/// missing follows the device locale.
 #[command]
 pub(crate) async fn request_location_permission<R: Runtime>(
     app: AppHandle<R>,
     enable: Option<bool>,
-    lang: Option<String>,
 ) -> Result<LocationPermission> {
-    app.capture().request_location_permission(enable, lang).await
+    app.capture().request_location_permission(enable).await
 }
 
 /// R6 S6 current GPS fix for interview defaults: the freshest usable
@@ -442,17 +433,6 @@ pub(crate) async fn open_url<R: Runtime>(
     url: String,
 ) -> Result<()> {
     app.capture().open_url(&url).await
-}
-
-/// I8 (b): opens the app's page in the system settings
-/// (`ACTION_APPLICATION_DETAILS_SETTINGS`) so the user can unblock a
-/// denied permission. `PermissionScreen` invokes it with manual steps
-/// as the fallback; desktop reports unsupported.
-#[command]
-pub(crate) async fn open_app_settings<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<()> {
-    app.capture().open_app_settings().await
 }
 
 #[command]

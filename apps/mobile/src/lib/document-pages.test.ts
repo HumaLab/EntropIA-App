@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canMoveDown,
   canMoveUp,
-  canDeletePage,
   movePage,
   pageLabel,
   validateReorder,
@@ -69,32 +68,5 @@ describe("pageLabel", () => {
 
   it("numbers pages in English when asked", () => {
     expect(pageLabel(0, 3, "en")).toBe("Page 1 of 3");
-  });
-});
-
-describe("canDeletePage (07 ov-page-menu: last page protected)", () => {
-  it("protects the last remaining page", () => {
-    expect(canDeletePage(1)).toBe(false);
-    expect(canDeletePage(0)).toBe(false);
-  });
-
-  it("allows deleting when pages remain", () => {
-    expect(canDeletePage(2)).toBe(true);
-    expect(canDeletePage(5)).toBe(true);
-  });
-
-  it("protects the last visible page when the rest is pending (T37)", async () => {
-    const { isRecordPending } = await import("./item-delete");
-    const all = ["p1", "p2"];
-    const pending = [
-      { kind: "page", id: "p2", label: "P\u00e1gina 2 de 2", createdAt: "2026-01-01T00:00:00Z" },
-    ] as const;
-    const visible = all.filter(
-      (id) => !isRecordPending([...pending], "page", id),
-    );
-    expect(visible).toEqual(["p1"]);
-    // The screen must pass the visible count: one visible page stays protected.
-    expect(canDeletePage(visible.length)).toBe(false);
-    expect(canDeletePage(all.length)).toBe(true);
   });
 });

@@ -8,12 +8,10 @@ tags:
 - runFlow: ../subflows/launch_fresh_allow.yaml
 - runFlow: ../subflows/create_batch.yaml
 - runFlow: ../subflows/capture_photo.yaml
-- takeScreenshot: 05_photo_created.png
-# The ficha (and its Guardar button) lives in the Ficha tab now.
-- tapOn: "Ficha"
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
+- takeScreenshot: 05_photo_created.png
 - tapOn: "Volver a Lotes"
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'

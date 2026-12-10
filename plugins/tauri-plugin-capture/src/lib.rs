@@ -184,7 +184,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::share_export,
             commands::save_export,
             commands::open_url,
-            commands::open_app_settings,
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]

@@ -63,66 +63,12 @@ object BurstCapture {
     if (isSpanish(lang)) "Eliminar última" else "Delete last"
 
   /**
-   * I7 S12/S13 top bar: mode pill per session kind (`FOTO` for the
-   * photo burst, `DOCUMENTO` for document pages).
+   * R14 S7 delete confirmation: the armed button text. The first tap
+   * arms (this label), the second tap within the activity's short
+   * window deletes; anything else disarms.
    */
-  fun modeLabel(lang: String?, photo: Boolean): String =
-    if (isSpanish(lang)) {
-      if (photo) "FOTO" else "DOCUMENTO"
-    } else {
-      if (photo) "PHOTO" else "DOCUMENT"
-    }
-
-  /**
-   * I7 S12 top bar: destination under the mode («va a {lote}»). Null
-   * when the batch name never reached the activity, so the bar shows
-   * only the mode pill (the plugin passes no batch name today).
-   */
-  fun destinationLabel(lang: String?, batchName: String?): String? {
-    val batch = normalizeBatchName(batchName) ?: return null
-    return if (isSpanish(lang)) "va a $batch" else "to $batch"
-  }
-
-  /**
-   * I8 (c): batch name for the camera intent extra. Trimmed, null
-   * when blank — a blank destination means "no destination" and the
-   * top bar shows only the mode pill.
-   */
-  fun normalizeBatchName(batchName: String?): String? {
-    val batch = batchName?.trim().orEmpty()
-    return batch.ifEmpty { null }
-  }
-
-  /**
-   * I8 (a): GPS confirm dialog in the app language (`lang` `es`/`en`,
-   * else the device locale via [isSpanish]). Buttons read «Ahora no» /
-   * «Permitir» (natural rioplatense-neutral Spanish), never «Sí»/«No».
-   */
-  fun gpsConfirmMessage(lang: String?): String =
-    if (isSpanish(lang)) "¿Guardar la ubicación precisa en las fotos y documentos?"
-    else "Save the precise location in photos and documents?"
-
-  /** I8 (a): GPS dialog allow action in the app language. */
-  fun gpsConfirmAllow(lang: String?): String =
-    if (isSpanish(lang)) "Permitir" else "Allow"
-
-  /** I8 (a): GPS dialog dismiss action in the app language. */
-  fun gpsConfirmLater(lang: String?): String =
-    if (isSpanish(lang)) "Ahora no" else "Not now"
-
-  /**
-   * I7 S10/S12 armed pill: the question with its visible countdown
-   * («¿Eliminar la última toma? (5 s)», ticking down to 1 s).
-   */
-  fun armedDeleteLabel(lang: String?, secondsLeft: Int): String =
-    if (isSpanish(lang)) "¿Eliminar la última toma? ($secondsLeft s)"
-    else "Delete the last shot? ($secondsLeft s)"
-
-  /**
-   * I7 S10/S12 armed pill action (explicit words, no emoji/glyph).
-   */
-  fun confirmDeleteLabel(lang: String?): String =
-    if (isSpanish(lang)) "Sí, eliminar" else "Yes, delete"
+  fun deleteConfirmDescription(lang: String?): String =
+    if (isSpanish(lang)) "¿Eliminar?" else "Delete?"
 
   /** «Listo» is enabled only with at least one shot and no capture in flight. */
   fun doneEnabled(count: Int, busy: Boolean): Boolean = !busy && count > 0

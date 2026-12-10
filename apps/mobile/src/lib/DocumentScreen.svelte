@@ -1,29 +1,13 @@
-<!-- I4 S12 (07 `s-doc`): Documento with «Contenido · Texto · Ficha» tabs.
-
-  Contenido: page cards (Página i de N, orig/editada, Texto chip) with
-  Subir/Bajar (existing reorder), Ver (viewer), Editar (touch editor)
-  and a ⋯ BottomSheet page menu (Corregir automáticamente with replace
-  confirm, Volver a sacar, Reconocer texto → Texto tab, Borrar página —
-  last page protected, deferred with Deshacer). Texto: one OCR panel per
-  page (copy, re-run, missing-model notice). Ficha: grouped FichaForm +
-  move + named item delete (deferred, Deshacer, back to batch). -->
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import { editorPreviewToFetch, missingPreviewRelPaths } from "./photo-viewer-nav";
   import { captureDocumentSession, capturePhoto, previewPhoto } from "./capture";
   import type { EditFilter } from "./image-edit";
-  import {
-    canDeletePage,
-    canMoveDown,
-    canMoveUp,
-    movePage,
-    pageLabel,
-    validateReorder,
-  } from "./document-pages";
-  import { isRecordPending } from "./item-delete";
+  import { canMoveDown, canMoveUp, movePage, pageLabel, validateReorder } from "./document-pages";
   import { neighborId, neighbors } from "./swipe-nav";
   import {
+    closedPageMenuAfterRetake,
     dropPageParams,
     resolveDocViewerSrc,
   } from "./doc-viewer-nav";
@@ -32,9 +16,6 @@
   import ItemDelete from "./ItemDelete.svelte";
   import MoveItemSheet from "./MoveItemSheet.svelte";
   import Icon from "./ui/Icon.svelte";
-  import Tabs from "./ui/Tabs.svelte";
-  import BottomSheet from "./ui/BottomSheet.svelte";
-  import Chip from "./ui/Chip.svelte";
   import { currentStrings, getLang, lang } from "./i18n";
   import { friendlyBackendError } from "./errors";
   import {
@@ -58,18 +39,16 @@
   import { maybeEnqueueAutoOcr } from "./ocr-auto";
   import { buildOcrTextLookup, resolveOcrSourcePath } from "./ocr";
   import { sharedOcrQueue } from "./ocr-queue";
-  import { formatItemDate, itemTypeLabel, metadataTitle, resolveItemTitle } from "./items";
+  import { formatItemDate, itemTypeLabel } from "./items";
   import PageEditor from "./PageEditor.svelte";
   import OcrPanel from "./OcrPanel.svelte";
   import PhotoViewer from "./PhotoViewer.svelte";
   import { resolveHeroPreviewUrl } from "./item-thumbs";
-  import { subscribePending, schedulePendingDelete, type PendingRecord } from "./pending-deletes";
   import {
     addEdited,
     addPage,
     deletePage,
     getEditState,
-    listBatches,
     listOcrTargets,
     removePageEdited,
     reorderPages,
@@ -86,78 +65,6 @@
 
   let { item, refresh, goBatch }: Props = $props();
   const s = currentStrings();
-
-  /** I4 S12 (07 `s-doc` tabs): Contenido always mounts (editor/viewer
-      overlays live here); Texto mounts per visit so panels reload saved
-      text and the one-tap run fires; Ficha stays mounted (draft). */
-  let tab = $state("contenido");
-  let textoNonce = $state(0);
-  /** Page menu sheet (07 `ov-page-menu`): the open page id, null closed. */
-  let pageMenuId = $state<string | null>(null);
-  /** Texto tab one-tap run target (set by the page menu «Reconocer»). */
-  let ocrAutoTarget = $state<string | null>(null);
-  /** Pending deferred deletes (S14): pages hide while pending. */
-  let pendingList = $state<PendingRecord[]>([]);
-
-  $effect(() => subscribePending((records) => {
-    pendingList = records;
-  }));
-
-  const visiblePages = $derived(
-    item.pages.filter((page) => !isRecordPending(pendingList, "page", page.pageId)),
-  );
-
-  // A pending page settling (expiry deleted it, undo restored it) shows
-  // stale cards until the next refresh: reload silently on every change.
-  let lastPendingKey: string | null = $state(null);
-  $effect(() => {
-    const key = pendingList.map((record) => `${record.kind}:${record.id}`).join(",");
-    if (lastPendingKey === null) {
-      lastPendingKey = key;
-      return;
-    }
-    if (key === lastPendingKey) return;
-    lastPendingKey = key;
-    void refresh();
-  });
-
-  /** Display title for the named delete («Borrar «Acta 014»»). */
-  const itemTitle = $derived(resolveItemTitle(item.itemType, metadataTitle(item.metadata), lang));
-
-  const tabs = [
-    { id: "contenido", label: s.tabContent },
-    { id: "texto", label: s.tabText },
-    { id: "ficha", label: s.fichaTitle },
-  ];
-
-  function selectTab(id: string): void {
-    tab = id;
-    if (id === "texto") {
-      // Remount the panels so saved text (possibly from a background
-      // run) reloads; the one-tap target only fires on this visit.
-      textoNonce += 1;
-    } else {
-      ocrAutoTarget = null;
-    }
-  }
-
-  /** Page menu «Reconocer texto»: close the sheet, jump to the Texto
-      tab and one-tap run that page's panel (saved text just shows). */
-  function gotoPageOcr(pageId: string): void {
-    pageMenuId = null;
-    armedRecorrectPageId = null;
-    ocrAutoTarget = pageId;
-    textoNonce += 1;
-    tab = "texto";
-  }
-
-  const menuIndex = $derived(visiblePages.findIndex((page) => page.pageId === pageMenuId));
-  const menuPage = $derived(menuIndex >= 0 ? visiblePages[menuIndex] : null);
-
-  function closePageMenu(): void {
-    pageMenuId = null;
-    armedRecorrectPageId = null;
-  }
 
   let thumbs = $state<Record<string, string>>({});
   /** relPaths whose preview failed: only then may a page show its
@@ -214,9 +121,15 @@
   let deferredPages = $state<string[]>([]);
   /** Persisted edit params per page (`undefined` = not fetched yet). */
   let pageParams = $state<Record<string, string | null | undefined>>({});
-  /** R9e: armed «Reemplaza la edición actual» per page (two-tap confirm
-   * for re-running the auto-correct over a manual edit). */
-  let armedRecorrectPageId = $state<string | null>(null);
+  let armedDeletePageId = $state<string | null>(null);
+  /** R9b: one open per-page «Más» menu at a time (mirrors the batch
+   * row overflow): the row itself stays clean, every action is labeled. */
+  let openMenuPageId = $state<string | null>(null);
+  /** T42 S7: one open «Reconocer texto» panel at a time. */
+  let ocrOpenPageId = $state<string | null>(null);
+  /** One-tap run: true only while the panel was opened by the user's
+   * menu tap (D2: opening it any other way never auto-starts). */
+  let ocrAutoRun = $state(false);
   // R13 S7 «Texto» chip: one bulk read per item view refresh (the
   // same single query as the batch list), reloaded when this item's
   // batch changes, on queue events (batch/auto runs) and after a
@@ -402,12 +315,7 @@
     gpsNotice = null;
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
-      // I8 (c): the destination batch travels so the camera top bar
-      // shows «va a {lote}»; unknown keeps the mode pill only.
-      const batchName = await listBatches()
-        .then((rows) => rows.find((batch) => batch.id === item.batchId)?.name ?? null)
-        .catch(() => null);
-      const session = await captureDocumentSession(gpsEnabled, getLang(), batchName);
+      const session = await captureDocumentSession(gpsEnabled, getLang());
       for (const path of session.paths) {
         const page = await addPage(item.id, path);
         // S9d: background correction, never blocking the camera flow.
@@ -460,9 +368,9 @@
     busy = true;
     error = null;
     gpsNotice = null;
-    // The retake runs from the open page sheet: close it so the
-    // new page (appended at the end) does not inherit a stale sheet.
-    closePageMenu();
+    // The retake runs from the open per-page menu: close it so the
+    // new page (appended at the end) does not inherit a stale menu.
+    openMenuPageId = closedPageMenuAfterRetake(openMenuPageId);
     try {
       const gpsEnabled = await loadGpsEnabled().catch(() => false);
       const photo = await capturePhoto(gpsEnabled, getLang());
@@ -511,33 +419,48 @@
     }
   }
 
-  /** I4 S14: page delete is deferred — the card hides immediately via
-      `isPending`, the snackbar offers «Deshacer» for 10 s, and the real
-      `deletePage` runs on expiry (undo restores the untouched page). */
-  async function schedulePageDelete(page: PageDetail, index: number): Promise<void> {
-    // T37: the guard and the label use the visible (non-pending) count —
-    // with pending pages the last visible one stays protected.
-    if (busy || !canDeletePage(visiblePages.length)) return;
+  async function removePage(pageId: string): Promise<void> {
+    if (busy || item.pages.length <= 1) return;
     busy = true;
     error = null;
-    const pageId = page.pageId;
-    const name = pageLabel(index, visiblePages.length, lang);
     try {
-      closePageMenu();
+      // S9d: a deleted page drops its pending correction job.
+      cancelAutoCorrectFor(pageId);
+      await deletePage(pageId);
       if (editingPageId === pageId) editingPageId = null;
+      armedDeletePageId = null;
+      armedRecorrectPageId = null;
+      if (ocrOpenPageId === pageId) {
+        ocrOpenPageId = null;
+        ocrAutoRun = false;
+      }
+      if (openMenuPageId === pageId) openMenuPageId = null;
       // Drop its cached edit params so a reopened editor for another
       // page never reads the gone page's stored state.
       pageParams = dropPageParams(pageParams, pageId);
-      await schedulePendingDelete("page", pageId, name, async () => {
-        // S9d: a deleted page drops its pending correction job first.
-        cancelAutoCorrectFor(pageId);
-        await deletePage(pageId);
-        await refresh();
-      });
+      await refresh();
     } catch (failure) {
       error = message(failure);
     } finally {
       busy = false;
+    }
+  }
+
+  /** R9e: armed «Reemplaza la edición actual» per page (two-tap confirm
+   * for re-running the auto-correct over a manual edit). */
+  let armedRecorrectPageId = $state<string | null>(null);
+
+  /** R9b: one open per-page menu at a time; leaving the row drops its
+   * delete arm so a hidden confirm never survives. */
+  function togglePageMenu(pageId: string): void {
+    if (openMenuPageId === pageId) {
+      openMenuPageId = null;
+      armedDeletePageId = null;
+      armedRecorrectPageId = null;
+    } else {
+      openMenuPageId = pageId;
+      armedDeletePageId = null;
+      armedRecorrectPageId = null;
     }
   }
 
@@ -577,7 +500,8 @@
 
   async function runRecorrect(page: PageDetail): Promise<void> {
     const original = originalFile(page);
-    closePageMenu();
+    openMenuPageId = null;
+    armedRecorrectPageId = null;
     if (original === null) return;
     await enqueueAutoCorrect(
       original,
@@ -599,15 +523,15 @@
     if (missing) void fetchRelPaths([missing]);
   });
 
-  async function openEditor(pageId: string): Promise<void> {
-    if (editingPageId === pageId) {
+  async function openEditor(pageId: string): Promise<void> {    if (editingPageId === pageId) {
       editingPageId = null;
       return;
     }
     // S9d: the editor now owns the params; the «corregida» chip goes.
     clearAutoCorrectFor(pageId);
     editingPageId = pageId;
-    closePageMenu();
+    armedDeletePageId = null;
+    armedRecorrectPageId = null;
     if (pageParams[pageId] === undefined) {
       try {
         pageParams[pageId] = await getEditState(pageId);
@@ -638,265 +562,280 @@
   async function resetPageEdit(pageId: string): Promise<boolean> {
     return removePageEdited(pageId);
   }
+
 </script>
 
 <div class="doc">
-  <Tabs {tabs} active={tab} label={s.docSections} onSelect={selectTab} />
-  <div role="tabpanel" id="contenido-panel" aria-labelledby="tab-contenido" hidden={tab !== "contenido"}>
-    <p class="meta">
-      {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
-    </p>
-    <button
-      type="button"
-      class="btn btn-primary block capture-btn"
-      onclick={() => void capturePages()}
-      disabled={busy}
-    >
-      <Icon name="document" size={20} />{s.capturePages}
-    </button>
-    {#if error && editingPageId === null}
-      <div class="banner banner-danger" role="alert">
-        <Icon name="warning" size={18} /><span>{error}</span>
-      </div>
-    {/if}
-    {#if gpsNotice}
-      <div class="banner banner-warning" role="status">
-        <Icon name="warning" size={18} /><span>{gpsNotice}</span>
-      </div>
-    {/if}
-    {#if thumbsLoading}
-      <p class="loading" role="status">{s.thumbnailLoading}</p>
-    {/if}
-    <h2 class="eyebrow">{s.documentPages}</h2>
-    <ol class="cards">
-      {#each visiblePages as page, index (page.pageId)}
-        {@const edited = page.files.find((file) => file.role === "edited")}
-        {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null, previewFailed)}
-        {@const label = pageLabel(index, visiblePages.length, lang)}
-        {@const badge = edited ? s.editedBadge : s.originalBadge}
-        <li class="pagecard">
-          <div class="phead">
-            <span class="thumb" aria-hidden="true">
-              {#if heroUrl}
-                <img src={heroUrl} alt="" loading="lazy" />
-              {:else}
-                <Icon name="document" size={24} />
+  <p class="meta">
+    {itemTypeLabel(item.itemType, lang)} · {formatItemDate(item.capturedAt)}
+  </p>
+  <button
+    type="button"
+    class="btn btn-secondary capture-btn"
+    onclick={() => void capturePages()}
+    disabled={busy}
+  >
+    <Icon name="document" size={20} />{s.capturePages}
+  </button>
+  {#if error && editingPageId === null}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{error}</span>
+    </div>
+  {/if}
+  {#if gpsNotice}
+    <div class="banner banner-warning" role="status">
+      <Icon name="warning" size={18} /><span>{gpsNotice}</span>
+    </div>
+  {/if}
+  {#if thumbsLoading}
+    <p class="loading" role="status">{s.thumbnailLoading}</p>
+  {/if}
+  <ol class="list">
+    {#each item.pages as page, index (page.pageId)}
+      {@const edited = page.files.find((file) => file.role === "edited")}
+      {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null, previewFailed)}
+      {@const label = pageLabel(index, item.pages.length, lang)}
+      {@const badge = edited ? s.editedBadge : s.originalBadge}
+      <li>
+        <button
+          type="button"
+          class="row page-main page-hero"
+          onclick={() =>
+            heroUrl
+              ? (viewer = {
+                  src: heroUrl,
+                  alt: `${label} (${badge})`,
+                  pageId: page.pageId,
+                })
+              : null}
+          disabled={busy || !heroUrl}
+          aria-label={`${label} · ${s.viewPhoto}`}
+        >
+          <span class="page-hero-frame" aria-hidden="true">
+            {#if heroUrl}
+              <img
+                src={heroUrl}
+                alt=""
+              />
+            {:else}
+              <Icon name="document" size={28} />
+            {/if}
+          </span>
+          <span class="page-hero-meta">
+            <span class="row-text">
+              <strong>{label}</strong>
+              <span class="chip">
+                {#if edited}<Icon name="check" size={12} />{/if}{badge}
+              </span>
+              {#if ocrLookup.hasText(page.pageId)}
+                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                  {s.ocrTextBadge}
+                </span>
+              {/if}
+              {#if autoCorrectStatuses.get(page.pageId) === "working"}
+                <span class="chip" role="status">{s.autoCorrecting}</span>
+              {:else if autoCorrectStatuses.get(page.pageId) === "done"}
+                <span class="chip ok" role="status">
+                  <Icon name="check" size={12} />{s.autoCorrected}
+                </span>
               {/if}
             </span>
-            <span class="pmeta">
-              <b>{label}</b>
-              <span class="chiprow">
-                <Chip
-                  variant={edited ? "ok" : "neutral"}
-                  icon={edited ? "check" : "document"}
-                  text={badge}
-                />
-                {#if ocrLookup.hasText(page.pageId)}
-                  <span role="status" aria-label={s.ocrTextBadgeLabel}>
-                    <Chip variant="ok" icon="check" text={s.ocrTextBadge} />
-                  </span>
-                {/if}
-                {#if autoCorrectStatuses.get(page.pageId) === "working"}
-                  <Chip variant="neutral" text={s.autoCorrecting} />
-                {:else if autoCorrectStatuses.get(page.pageId) === "done"}
-                  <Chip variant="ok" icon="check" text={s.autoCorrected} />
-                {/if}
-              </span>
-            </span>
-            <button
-              type="button"
-              class="icon-btn"
-              onclick={() => (pageMenuId = page.pageId)}
-              disabled={busy}
-              aria-label={s.moreOptions}
-              aria-haspopup="dialog"
-            >
-              <Icon name="dots" size={20} />
-            </button>
-          </div>
-          <div class="pacts">
-            <button
-              type="button"
-              class="icon-btn"
-              onclick={() => void move(page.pageId, -1)}
-              disabled={busy || !canMoveUp(pageIds(), page.pageId)}
-              aria-label={s.moveUp}
-              title={s.moveUp}
-            >
-              <Icon name="up" size={20} />
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              onclick={() => void move(page.pageId, 1)}
-              disabled={busy || !canMoveDown(pageIds(), page.pageId)}
-              aria-label={s.moveDown}
-              title={s.moveDown}
-            >
-              <Icon name="down-arr" size={20} />
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost"
-              onclick={() =>
-                heroUrl
-                  ? (viewer = {
-                      src: heroUrl,
-                      alt: `${label} (${badge})`,
-                      pageId: page.pageId,
-                    })
-                  : null}
-              disabled={busy || !heroUrl}
-              aria-label={`${label} · ${s.viewPhoto}`}
-            >
-              {s.viewPhoto}
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void openEditor(page.pageId)}
-              disabled={busy}
-            >
-              {s.editPage}
-            </button>
-          </div>
-        </li>
-      {/each}
-    </ol>
-    <button
-      type="button"
-      class="btn btn-ghost block capture-btn"
-      onclick={() => (moveOpen = !moveOpen)}
-      aria-expanded={moveOpen}
-      disabled={busy}
-    >
-      <Icon name="dots" size={20} />{s.moveItem}
-    </button>
-  </div>
-  {#if tab === "texto"}
-    {#key textoNonce}
-      <div role="tabpanel" id="texto-panel" aria-labelledby="tab-texto">
-        {#each visiblePages as page, index (page.pageId)}
-          {@const ocrSrc = resolveOcrSourcePath(page.files)}
-          {@const label = pageLabel(index, visiblePages.length, lang)}
-          <section class="ocr-section" aria-label={label}>
-            <h3 class="eyebrow">{label}</h3>
-            {#if ocrSrc}
-              <OcrPanel
-                targetId={page.pageId}
-                srcPath={ocrSrc}
-                autoRun={ocrAutoTarget === page.pageId}
-                closable={false}
-                onClose={() => {}}
-              />
+            <span class="chev" aria-hidden="true"><Icon name="back" /></span>
+          </span>
+        </button>
+        <div class="row-actions">
+          <button
+            type="button"
+            class="btn btn-ghost page-more"
+            onclick={() => togglePageMenu(page.pageId)}
+            disabled={busy}
+            aria-label={s.moreOptions}
+            aria-expanded={openMenuPageId === page.pageId}
+            aria-controls={`page-menu-${page.pageId}`}
+          >
+            <Icon name="dots" size={20} />{s.moreOptions}
+          </button>
+        </div>
+        {#if openMenuPageId === page.pageId}
+          <div class="page-menu" id={`page-menu-${page.pageId}`}>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn-ghost move-up"
+                onclick={() => void move(page.pageId, -1)}
+                disabled={busy || !canMoveUp(pageIds(), page.pageId)}
+              >
+                <Icon name="back" size={18} />{s.moveUp}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost move-down"
+                onclick={() => void move(page.pageId, 1)}
+                disabled={busy || !canMoveDown(pageIds(), page.pageId)}
+              >
+                <Icon name="back" size={18} />{s.moveDown}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => void retakePage()}
+                disabled={busy}
+              >
+                <Icon name="photo" size={18} />{s.retakePage}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => void recorrectPage(page)}
+                disabled={busy}
+                aria-expanded={armedRecorrectPageId === page.pageId}
+              >
+                <Icon name="perspective" size={18} />{s.recorrect}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => {
+                  if (ocrOpenPageId === page.pageId) {
+                    ocrOpenPageId = null;
+                    ocrAutoRun = false;
+                  } else {
+                    ocrOpenPageId = page.pageId;
+                    ocrAutoRun = true;
+                  }
+                }}
+                disabled={busy}
+                aria-expanded={ocrOpenPageId === page.pageId}
+              >
+                <Icon name="document" size={18} />{s.recognizeText}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => {
+                  armedDeletePageId = armedDeletePageId === page.pageId ? null : page.pageId;
+                }}
+                disabled={busy || item.pages.length <= 1}
+                title={item.pages.length <= 1 ? s.deleteLastPageDisabled : undefined}
+                aria-expanded={armedDeletePageId === page.pageId}
+              >
+                <Icon name="trash" size={18} />{s.deletePage}
+              </button>
+            </div>
+            {#if armedRecorrectPageId === page.pageId}
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  onclick={() => void confirmRecorrect(page)}
+                  disabled={busy}
+                >
+                  {s.replaceEditConfirm}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  onclick={() => (armedRecorrectPageId = null)}
+                  disabled={busy}
+                >
+                  {s.cancel}
+                </button>
+              </div>
             {/if}
-          </section>
-        {/each}
-      </div>
-    {/key}
-  {/if}
-  <div role="tabpanel" id="ficha-panel" aria-labelledby="tab-ficha" hidden={tab !== "ficha"}>
-    <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
-    <h2 class="eyebrow eyebrow-danger">{s.dangerZone}</h2>
-    <ItemDelete
-      itemId={item.id}
-      revision={item.revision}
-      batchId={item.batchId}
-      label={s.deleteDocument}
-      title={itemTitle}
-      beforeDelete={() => {
-        // S9d: deleting the item drops every pending page job now
-        // (the deferred run would land on a gone item otherwise).
-        for (const page of item.pages) cancelAutoCorrectFor(page.pageId);
-      }}
-      onDeleted={goBatch}
-    />
-  </div>
-  <!-- I4 S12 (07 `ov-page-menu`): one sheet for the open page. -->
-  <BottomSheet
-    open={pageMenuId !== null}
-    label={menuPage ? pageLabel(menuIndex, visiblePages.length, lang) : s.moreOptions}
-    onClose={closePageMenu}
-  >
-    {#if menuPage}
-      {@const sheetPage = menuPage}
-      {@const sheetIndex = menuIndex}
-      {@const sheetLabel = pageLabel(sheetIndex, visiblePages.length, lang)}
-      <h3 class="sheet-title">{sheetLabel}</h3>
-      <div class="sheet-actions">
-        <button
-          type="button"
-          class="btn btn-secondary block"
-          onclick={() => void recorrectPage(sheetPage)}
-          disabled={busy}
-          aria-expanded={armedRecorrectPageId === sheetPage.pageId}
-        >
-          <Icon name="perspective" size={18} />{s.recorrect}
-        </button>
-        {#if armedRecorrectPageId === sheetPage.pageId}
-          <div class="row-actions">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void confirmRecorrect(sheetPage)}
-              disabled={busy}
-            >
-              {s.replaceEditConfirm}
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost"
-              onclick={() => (armedRecorrectPageId = null)}
-              disabled={busy}
-            >
-              {s.cancel}
-            </button>
+            {#if armedDeletePageId === page.pageId}
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-danger"
+                  onclick={() => void removePage(page.pageId)}
+                  disabled={busy}
+                >
+                  {s.deleteItemArmed}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  onclick={() => (armedDeletePageId = null)}
+                  disabled={busy}
+                >
+                  {s.cancel}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
-        <button
-          type="button"
-          class="btn btn-secondary block"
-          onclick={() => void retakePage()}
-          disabled={busy}
-        >
-          <Icon name="photo" size={18} />{s.retakePage}
-        </button>
-        <button
-          type="button"
-          class="btn btn-secondary block"
-          onclick={() => gotoPageOcr(sheetPage.pageId)}
-          disabled={busy}
-        >
-          <Icon name="document" size={18} />{s.recognizeText}
-        </button>
-        <button
-          type="button"
-          class="btn btn-danger block"
-          onclick={() => void schedulePageDelete(sheetPage, sheetIndex)}
-          disabled={busy || !canDeletePage(visiblePages.length)}
-          title={!canDeletePage(visiblePages.length) ? s.deleteLastPageDisabled : undefined}
-        >
-          <Icon name="trash" size={18} />{s.deletePage}
-        </button>
-        {#if !canDeletePage(visiblePages.length)}
-          <p class="hint" role="note">{s.deleteLastPageDisabled}</p>
+        {#if ocrOpenPageId === page.pageId}
+          {@const ocrSrc = resolveOcrSourcePath(page.files)}
+          {#if ocrSrc}
+            <OcrPanel
+              targetId={page.pageId}
+              srcPath={ocrSrc}
+              autoRun={ocrAutoRun}
+              onClose={() => {
+                ocrOpenPageId = null;
+                ocrAutoRun = false;
+                // Manual save lands through the panel: reload the
+                // chips (one bulk query, no item refresh needed).
+                void refreshOcrLookup(item.batchId);
+              }}
+            />
+          {/if}
         {/if}
-        <button
-          type="button"
-          class="btn btn-ghost block"
-          onclick={closePageMenu}
-        >
-          {s.cancel}
-        </button>
-      </div>
-    {/if}
-  </BottomSheet>
-  <!-- I4 S12 (07 `ov-mover`): the move sheet lives in a BottomSheet. -->
-  <BottomSheet
-    open={moveOpen}
-    label={s.moveToBatch}
-    onClose={() => (moveOpen = false)}
+        {#if editingPageId === page.pageId}
+          {@const original = page.files.find((file) => file.role === "original")}
+          {@const storedParams = pageParams[page.pageId]}
+          {#if original && storedParams !== undefined}
+            <PageEditor
+              targetId={page.pageId}
+              originalSrcPath={original.relPath}
+              originalPreviewSrc={thumbs[original.relPath] ?? null}
+              initialParamsJson={storedParams}
+              hasEditedFile={edited !== undefined}
+              storedFilter={edited?.filter ?? "original"}
+              showFilter
+              hasPrev={editingNeighbors.prevId !== null}
+              hasNext={editingNeighbors.nextId !== null}
+              prevLabel={s.prevPage}
+              nextLabel={s.nextPage}
+              onSwipeNavigate={(direction) => goEditingSibling(direction)}
+              onClose={() => {
+                const closedId = page.pageId;
+                editingPageId = null;
+                // Drop the cached params so reopening refetches the
+                // stored edit, then show the new badge/revision.
+                pageParams[page.pageId] = undefined;
+                // S9d: a correction deferred while the editor owned this
+                // page lands now (the refresh below picks it up).
+                if (deferredPages.includes(closedId)) {
+                  deferredPages = deferredPages.filter((id) => id !== closedId);
+                }
+                void (async () => {
+                  await refresh();
+                  await loadThumbs();
+                })();
+              }}
+              persistEdited={(editedPath, filter) =>
+                persistPageEdit(page.pageId, editedPath, filter)}
+              removeEdited={() => resetPageEdit(page.pageId)}
+            />
+          {:else}
+            <p class="loading" role="status">{s.loading}</p>
+          {/if}
+        {/if}
+      </li>
+    {/each}
+  </ol>
+  <FichaForm item={item} itemType="document" onSaved={() => void refresh()} />
+  <button
+    type="button"
+    class="btn btn-ghost capture-btn"
+    onclick={() => (moveOpen = !moveOpen)}
+    aria-expanded={moveOpen}
+    disabled={busy}
   >
+    <Icon name="dots" size={20} />{s.moveItem}
+  </button>
+  {#if moveOpen}
     <MoveItemSheet
       itemId={item.id}
       currentBatchId={item.batchId}
@@ -908,59 +847,24 @@
       }}
       onClosed={() => (moveOpen = false)}
     />
-  </BottomSheet>
-  {#if editingPageId}
-    {@const editPage = item.pages.find((candidate) => candidate.pageId === editingPageId)}
-    {@const original = editPage?.files.find((file) => file.role === "original")}
-    {@const storedParams = pageParams[editingPageId]}
-    {@const editedFile = editPage?.files.find((file) => file.role === "edited")}
-    {#if editPage && original && storedParams !== undefined}
-      <PageEditor
-        targetId={editPage.pageId}
-        originalSrcPath={original.relPath}
-        originalPreviewSrc={thumbs[original.relPath] ?? null}
-        initialParamsJson={storedParams}
-        hasEditedFile={editedFile !== undefined}
-        storedFilter={editedFile?.filter ?? "original"}
-        showFilter
-        hasPrev={editingNeighbors.prevId !== null}
-        hasNext={editingNeighbors.nextId !== null}
-        prevLabel={s.prevPage}
-        nextLabel={s.nextPage}
-        onSwipeNavigate={(direction) => goEditingSibling(direction)}
-        onClose={() => {
-          const closedId = editPage.pageId;
-          editingPageId = null;
-          // Drop the cached params so reopening refetches the
-          // stored edit, then show the new badge/revision.
-          pageParams[editPage.pageId] = undefined;
-          // S9d: a correction deferred while the editor owned this
-          // page lands now (the refresh below picks it up).
-          if (deferredPages.includes(closedId)) {
-            deferredPages = deferredPages.filter((id) => id !== closedId);
-          }
-          void (async () => {
-            await refresh();
-            await loadThumbs();
-          })();
-        }}
-        persistEdited={(editedPath, filter) =>
-          persistPageEdit(editPage.pageId, editedPath, filter)}
-        removeEdited={() => resetPageEdit(editPage.pageId)}
-      />
-    {:else}
-      <p class="loading" role="status">{s.loading}</p>
-    {/if}
   {/if}
+  <ItemDelete
+    itemId={item.id}
+    revision={item.revision}
+    batchId={item.batchId}
+    label={s.deleteDocument}
+    onDeleted={() => {
+      // S9d: deleting the item drops every pending page job.
+      for (const page of item.pages) cancelAutoCorrectFor(page.pageId);
+      goBatch();
+    }}
+  />
   {#if viewer}
     <PhotoViewer
       src={viewer.src}
       alt={viewer.alt}
       closeLabel={s.closeViewer}
       loadingLabel={s.loading}
-      zoomInLabel={s.zoomIn}
-      zoomOutLabel={s.zoomOut}
-      zoomResetLabel={s.zoomReset}
       onClose={() => (viewer = null)}
       editLabel={s.editPage}
       onEdit={() => {
@@ -989,10 +893,77 @@
     width: 100%;
   }
 
-  .ocr-section {
-    display: flex;
+  /* Hero preview: each page grows to ~80% of the screen width,
+     centered, aspect preserved and capped so the ficha and the actions
+     stay usable; landscape narrows the frame instead. */
+  .row.page-main.page-hero {
     flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+  }
+
+  .page-hero-frame {
+    width: 80%;
+    max-width: 26rem;
+    margin-inline: auto;
+    border-radius: var(--r8);
+    overflow: hidden;
+    background: var(--elevated);
+    border: 1px solid var(--hair);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    min-height: 96px;
+  }
+
+  .page-hero-frame img {
+    width: 100%;
+    height: auto;
+    max-height: 40dvh;
+    object-fit: contain;
+    display: block;
+  }
+
+  .page-hero-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: 100%;
+  }
+
+  @media (orientation: landscape) {
+    .page-hero-frame {
+      width: 46%;
+    }
+
+    .page-hero-frame img {
+      max-height: 56dvh;
+    }
+  }
+
+  /* R9b: per-page «Más» menu (mirrors the batch-row overflow): the row
+     stays clean and every action carries its short label. */
+  .page-more {
+    width: 100%;
+  }
+
+  .page-menu {
+    display: grid;
     gap: var(--sp-1);
-    margin-bottom: var(--sp-2);
+    padding-bottom: var(--sp-2);
+  }
+
+  .page-menu .row-actions {
+    padding-bottom: 0;
+  }
+
+  /* Move up/down reuse the back chevron, rotated (Icon renders the svg). */
+  .move-up > :global(svg) {
+    transform: rotate(90deg);
+  }
+
+  .move-down > :global(svg) {
+    transform: rotate(-90deg);
   }
 </style>

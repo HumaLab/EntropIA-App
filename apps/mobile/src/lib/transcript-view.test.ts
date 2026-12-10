@@ -3,19 +3,16 @@ import { describe, expect, it } from "vitest";
 // RED T6 S6: pure transcript view helpers (viewer time labels, PC-export
 // plain-text lines, active segment, error strings, panel mode).
 import {
-  applyTranscriptEdit,
   cleanTranscriptText,
   formatTranscriptTime,
   formatTranscriptTimestamp,
   needsReplaceConfirm,
-  renameTranscriptSpeaker,
   resolveTranscriptMode,
   segmentAtTime,
   speakerLabel,
   transcriptionErrorMessage,
   transcriptExportLine,
   transcriptPlainText,
-  transcriptSpeakerIds,
 } from "./transcript-view";
 
 describe("formatTranscriptTime (viewer label)", () => {
@@ -234,57 +231,5 @@ describe("needsReplaceConfirm", () => {
       }),
     ).toBe(true);
     expect(needsReplaceConfirm(null)).toBe(false);
-  });
-});
-
-describe("transcriptSpeakerIds (I5 rename sheet)", () => {
-  it("lists unique non-null speakers in first-seen order", () => {
-    expect(
-      transcriptSpeakerIds([
-        { startMs: 0, endMs: 1000, text: "a", speaker: "1" },
-        { startMs: 1000, endMs: 2000, text: "b", speaker: "2" },
-        { startMs: 2000, endMs: 3000, text: "c", speaker: "1" },
-        { startMs: 3000, endMs: 4000, text: "d", speaker: null },
-      ]),
-    ).toEqual(["1", "2"]);
-    expect(transcriptSpeakerIds([])).toEqual([]);
-  });
-});
-
-describe("renameTranscriptSpeaker (I5 BottomSheet)", () => {
-  const segments = [
-    { startMs: 0, endMs: 1000, text: "a", speaker: "1" },
-    { startMs: 1000, endMs: 2000, text: "b", speaker: "2" },
-  ];
-
-  it("renames every segment of the chosen speaker", () => {
-    expect(renameTranscriptSpeaker(segments, "1", "Marta")).toEqual([
-      { startMs: 0, endMs: 1000, text: "a", speaker: "Marta" },
-      { startMs: 1000, endMs: 2000, text: "b", speaker: "2" },
-    ]);
-  });
-
-  it("ignores a blank name or an unknown speaker", () => {
-    expect(renameTranscriptSpeaker(segments, "1", "  ")).toEqual(segments);
-    expect(renameTranscriptSpeaker(segments, "9", "Marta")).toEqual(segments);
-  });
-});
-
-describe("applyTranscriptEdit (I5 editor)", () => {
-  const segments = [
-    { startMs: 0, endMs: 1000, text: "a", speaker: "1" },
-    { startMs: 1000, endMs: 2000, text: "b", speaker: null },
-  ];
-
-  it("replaces segment texts keeping times and speakers", () => {
-    expect(applyTranscriptEdit(segments, ["hola", "mundo"])).toEqual([
-      { startMs: 0, endMs: 1000, text: "hola", speaker: "1" },
-      { startMs: 1000, endMs: 2000, text: "mundo", speaker: null },
-    ]);
-  });
-
-  it("keeps the original when there is nothing to apply", () => {
-    expect(applyTranscriptEdit(segments, [])).toEqual(segments);
-    expect(applyTranscriptEdit(segments, ["  "])).toEqual(segments);
   });
 });

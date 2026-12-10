@@ -6,7 +6,6 @@
  */
 
 import { needsTravelWarning, type ExportPackage } from "./export";
-import type { PendingKind, PendingRecord } from "./pending-deletes";
 
 export interface DeleteWarningDeps {
   /** Fresh revision read (store `getItem`), rejects when unreadable. */
@@ -41,18 +40,4 @@ export async function resolveDeleteWarning(
     return true;
   }
   return needsTravelWarning(itemId, revision, packages);
-}
-
-/**
- * I4 S14: true while `kind`+`id` hides behind a pending deferred
- * delete. Screens filter these records out of their lists until expiry,
- * undo or recovery settles them; the settings-backed list comes from
- * `subscribePending` (this module never imports the store).
- */
-export function isRecordPending(
-  records: readonly PendingRecord[],
-  kind: PendingKind,
-  id: string,
-): boolean {
-  return records.some((record) => record.kind === kind && record.id === id);
 }

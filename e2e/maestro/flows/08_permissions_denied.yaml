@@ -17,14 +17,13 @@ tags:
 - takeScreenshot: 08_camera_dialog.png
 - tapOn: "Don’t allow"
 - extendedWaitUntil:
-    visible: "La cámara está bloqueada"
+    visible: "Permiso de cámara denegado."
     timeout: 20000
 - takeScreenshot: 08_camera_denied.png
-# The denied screen explains and offers the system settings; going back
-# leaves the batch usable.
-- tapOn: "Volver al lote"
+# Capture errors take over the batch view; Reintentar reloads it (usable).
+- tapOn: "Reintentar"
 - extendedWaitUntil:
-    visible: "Documento Varias páginas"
+    visible: "CAPTURAR"
     timeout: 15000
 # Mic denied: the interview is created but cannot record. Deny twice so the
 # denial becomes permanent: the asserted attempt then fails synchronously
@@ -52,4 +51,5 @@ tags:
 - takeScreenshot: 08_mic_denied.png
 # App stays usable: back to the batch, capture buttons still there.
 - tapOn: "Volver a Lotes"
+- assertVisible: "CAPTURAR"
 - assertVisible: "Documento Varias páginas"

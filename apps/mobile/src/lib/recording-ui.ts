@@ -198,22 +198,6 @@ export function canRecord(state: RecordingState, busy: boolean, starting: boolea
   return !busy && !starting && (state === "idle" || state === "error");
 }
 
-/**
- * «Empezar a grabar» needs a free idle recorder. S15: no pre-recording
- * consent switch; consent stays recorded in the audio.
- */
-export interface InterviewStartGate {
-  busy: boolean;
-  starting: boolean;
-  foreignLive: boolean;
-  state: RecordingState;
-}
-
-export function canStartInterview(gate: InterviewStartGate): boolean {
-  if (gate.busy || gate.starting || gate.foreignLive) return false;
-  return gate.state === "idle" || gate.state === "error";
-}
-
 export function canPause(state: RecordingState, busy: boolean): boolean {
   return !busy && state === "recording";
 }

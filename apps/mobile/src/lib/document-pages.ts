@@ -32,14 +32,6 @@ export function canMoveDown(ids: string[], pageId: string): boolean {
   return at >= 0 && at < ids.length - 1;
 }
 
-/**
- * I4 S12 (07 `ov-page-menu`): the last remaining page is protected —
- * its «Borrar página» stays disabled with the guard note.
- */
-export function canDeletePage(total: number): boolean {
-  return Number.isFinite(total) && total > 1;
-}
-
 export type ReorderError = "incomplete" | "unknown" | "duplicate";
 
 /**

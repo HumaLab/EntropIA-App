@@ -13,13 +13,10 @@ tags:
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'
     timeout: 15000
-- tapOn: "Exportar este lote"
-# Center the build button: at the bottom edge the system gesture handle
-# eats the tap (the new step headers pushed it there).
+- tapOn: "Exportar"
 - scrollUntilVisible:
     element: "Generar paquete"
     direction: DOWN
-    centerElement: true
 - tapOn: "Generar paquete"
 - extendedWaitUntil:
     visible: 'Lote E2E-.*\.zip'
@@ -31,7 +28,6 @@ tags:
 - scrollUntilVisible:
     element: "Confirmar acuse"
     direction: DOWN
-    centerElement: true
 - tapOn: "Ingresá el código de 8 caracteres que muestra EntropIA Lite o Pro al terminar de importar este paquete."
 - inputText: "xyz"
 - hideKeyboard
@@ -39,7 +35,6 @@ tags:
 - scrollUntilVisible:
     element: "Confirmar acuse"
     direction: DOWN
-    centerElement: true
 # Nudge the button fully into view: a partially visible match taps empty space.
 - scroll
 - takeScreenshot: 10_before_confirm.png

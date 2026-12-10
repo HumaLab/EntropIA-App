@@ -17,11 +17,9 @@ import {
   parseTranscriptionError,
   persistTranscript,
   pollTranscription,
-  resolveTranscriptView,
   startTranscription,
   TRANSCRIPTION_ERROR_KEYS,
   type TranscriptionErrorCode,
-  type TranscriptionStatus,
 } from "./transcription";
 
 beforeEach(() => {
@@ -141,80 +139,6 @@ describe("persistTranscript", () => {
   });
 });
 
-describe("resolveTranscriptView (I8/T37 reattach)", () => {
-  const storedFull = {
-    itemId: "it-1",
-    segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
-    models: [],
-    diarized: false,
-    createdAt: "t",
-    updatedAt: "t",
-  };
-  const storedEmpty = { ...storedFull, segments: [] };
-  const doneFull: TranscriptionStatus = {
-    state: "done",
-    progress: 100,
-    result: { segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }], models: [], diarized: false },
-  };
-  const doneEmpty: TranscriptionStatus = {
-    state: "done",
-    progress: 100,
-    result: { segments: [], models: [], diarized: false },
-  };
-
-  it("prefers the live job over anything stored", () => {
-    expect(
-      resolveTranscriptView({ state: "running", progress: 3 }, storedFull, false).view,
-    ).toBe("running");
-    expect(resolveTranscriptView({ state: "running", progress: 3 }, null, true).view).toBe(
-      "running",
-    );
-  });
-
-  it("maps done with segments to transcript and done empty to empty", () => {
-    expect(resolveTranscriptView(doneFull, null, false).view).toBe("transcript");
-    expect(resolveTranscriptView(doneEmpty, null, false).view).toBe("empty");
-    // A stale stored transcript never shadows the fresh empty result.
-    expect(resolveTranscriptView(doneEmpty, storedFull, false).view).toBe("empty");
-  });
-
-  it("reloads the saved transcript when done carries no result", () => {
-    expect(
-      resolveTranscriptView({ state: "done", progress: 100 }, storedFull, false).view,
-    ).toBe("transcript");
-    expect(resolveTranscriptView({ state: "done", progress: 100 }, storedEmpty, false).view).toBe(
-      "empty",
-    );
-    expect(resolveTranscriptView({ state: "done", progress: 100 }, null, true).view).toBe("empty");
-    expect(resolveTranscriptView({ state: "done", progress: 100 }, null, false).view).toBe("fresh");
-  });
-
-  it("reloads the saved transcript when the native status was wiped (idle)", () => {
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false).view).toBe(
-      "transcript",
-    );
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedEmpty, false).view).toBe(
-      "empty",
-    );
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, true).view).toBe("empty");
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, false).view).toBe("fresh");
-    expect(resolveTranscriptView(null, null, false).view).toBe("fresh");
-  });
-
-  it("surfaces the stable error with the status missing-model ids first", () => {
-    expect(
-      resolveTranscriptView(
-        { state: "error", progress: 12, error: "models_missing:vad-silero-v5", missingModelIds: ["vad-silero-v5"] },
-        storedFull,
-        false,
-      ),
-    ).toEqual({ view: "error", code: "models_missing", missingModelIds: ["vad-silero-v5"] });
-    expect(
-      resolveTranscriptView({ state: "error", progress: 12, error: "boom" }, null, false),
-    ).toEqual({ view: "error", code: "internal", missingModelIds: [] });
-  });
-});
-
 describe("pollTranscription", () => {
   it("resolves the result once the job is done", async () => {
     const result = { segments: [], models: [], diarized: false };
@@ -244,101 +168,5 @@ describe("pollTranscription", () => {
       code: "models_missing",
       missingModelIds: ["vad-silero-v5"],
     });
-  });
-});
-
-describe("resolveTranscriptView start-in-flight (T37 retry keeps polling)", () => {
-  const storedFull = {
-    itemId: "it-1",
-    segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
-    models: [],
-    diarized: false,
-    createdAt: "t",
-    updatedAt: "t",
-  };
-
-  it("keeps polling on idle-after-start even with a saved transcript", () => {
-    // The first poll can land before the service reports RUNNING: with
-    // a saved row from a previous run, a bare `idle` would resolve to
-    // `transcript` and stop the poll while the new job runs.
-    expect(
-      resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false, {
-        startInFlight: true,
-      }).view,
-    ).toBe("running");
-    expect(
-      resolveTranscriptView({ state: "idle", progress: 0 }, null, false, {
-        startInFlight: true,
-      }).view,
-    ).toBe("running");
-  });
-
-  it("idle without start-in-flight resolves as before", () => {
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, storedFull, false).view).toBe(
-      "transcript",
-    );
-    expect(resolveTranscriptView({ state: "idle", progress: 0 }, null, false).view).toBe("fresh");
-  });
-
-  it("start-in-flight never shadows terminal states", () => {
-    const doneFull: TranscriptionStatus = {
-      state: "done",
-      progress: 100,
-      result: {
-        segments: [{ startMs: 0, endMs: 1000, text: "hola", speaker: null }],
-        models: [],
-        diarized: false,
-      },
-    };
-    expect(
-      resolveTranscriptView(doneFull, storedFull, false, { startInFlight: true }).view,
-    ).toBe("transcript");
-    expect(
-      resolveTranscriptView(
-        { state: "error", progress: 1, error: "busy" },
-        storedFull,
-        false,
-        { startInFlight: true },
-      ),
-    ).toEqual({ view: "error", code: "busy", missingModelIds: [] });
-  });
-});
-
-describe("empty-transcript marker storage (T37 mount path + item delete)", () => {
-  function setStorage(value: unknown): unknown {
-    const scope = globalThis as unknown as Record<string, unknown>;
-    const prev = scope.localStorage;
-    scope.localStorage = value;
-    return prev;
-  }
-
-  function restoreStorage(prev: unknown): void {
-    const scope = globalThis as unknown as Record<string, unknown>;
-    if (prev === undefined) delete scope.localStorage;
-    else scope.localStorage = prev;
-  }
-
-  it("remembers, reads back and forgets the marker", async () => {
-    const { rememberEmptyTranscript, wasEmptyTranscript, forgetEmptyTranscript } =
-      await import("./transcription");
-    const backing = new Map<string, string>();
-    const prev = setStorage({
-      getItem: (key: string) => (backing.has(key) ? (backing.get(key) as string) : null),
-      setItem: (key: string, value: string) => {
-        backing.set(key, value);
-      },
-      removeItem: (key: string) => {
-        backing.delete(key);
-      },
-    });
-    try {
-      expect(wasEmptyTranscript("it-9")).toBe(false);
-      rememberEmptyTranscript("it-9");
-      expect(wasEmptyTranscript("it-9")).toBe(true);
-      forgetEmptyTranscript("it-9");
-      expect(wasEmptyTranscript("it-9")).toBe(false);
-    } finally {
-      restoreStorage(prev);
-    }
   });
 });

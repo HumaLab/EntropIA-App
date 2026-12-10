@@ -1,11 +1,6 @@
-<!-- I4 S12 (07 `s-visor`): `−`/`100 %`/`+` step the zoom ±50 % (clamped
-  to the viewer range by `stepZoom`), the tag reads the live `%`, and
-  a double-tap toggles 100 % <-> 200 % (`toggleDoubleTapZoom`).
-  `Anterior`/`Siguiente` replace the edge arrows so every control is a
-  labelled ≥48 dp button; swipe and keyboard navigation stay. -->
 <script lang="ts">
   import { classifySwipe } from "./swipe-nav";
-  import { MAX_ZOOM, MIN_ZOOM, clampPan, clampScale, formatZoomPercent, stepZoom, toggleDoubleTapZoom, zoomByPinch } from "./photo-viewer-math";
+  import { clampPan, clampScale, zoomByPinch } from "./photo-viewer-math";
   import { isViewerControlTarget, viewerGesturesEnabled } from "./photo-viewer-nav";
   import { OverlayController, isViewerState } from "./overlay-history";
   import Icon from "./ui/Icon.svelte";
@@ -36,13 +31,9 @@
     hasNext?: boolean;
     prevLabel?: string | null;
     nextLabel?: string | null;
-    /** I4 S12 (07 `s-visor`): labelled zoom controls (−/100 %/+). */
-    zoomInLabel?: string | null;
-    zoomOutLabel?: string | null;
-    zoomResetLabel?: string | null;
   }
 
-  let { src, alt, closeLabel, loadingLabel = null, onClose, editLabel = null, onEdit = null, onPrev = null, onNext = null, hasPrev = false, hasNext = false, prevLabel = null, nextLabel = null, zoomInLabel = null, zoomOutLabel = null, zoomResetLabel = null }: Props = $props();
+  let { src, alt, closeLabel, loadingLabel = null, onClose, editLabel = null, onEdit = null, onPrev = null, onNext = null, hasPrev = false, hasNext = false, prevLabel = null, nextLabel = null }: Props = $props();
 
   // CSS zoom/pan state; the image file is the ~2048 px native preview.
   let scale = $state(1);
@@ -132,30 +123,17 @@
   }
 
   function ontouchend(event: TouchEvent): void {
-    // Taps toggle the zoom 100 % <-> 200 % on double-tap (07 `s-visor`,
-    // at any zoom); swipes navigate only at rest zoom, and pinches
-    // never navigate (swipeStart cleared above).
+    // Swipe navigation only at rest zoom: a zoomed/panning finger owns
+    // the gesture, and pinches never navigate (swipeStart cleared above).
     const end = event.changedTouches[0];
-    if (swipeStart && end && event.touches.length === 0) {
-      const dx = end.clientX - swipeStart.x;
-      const dy = end.clientY - swipeStart.y;
-      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
-        const now = Date.now();
-        if (now - lastTapAt < 340) {
-          if (viewerGesturesEnabled(src)) settle(toggleDoubleTapZoom(scale), pan);
-          lastTapAt = 0;
-        } else {
-          lastTapAt = now;
-        }
-      } else if (scale === 1) {
-        const direction = classifySwipe({
-          dx,
-          dy,
-          width: stage?.clientWidth ?? 0,
-        });
-        if (direction === -1 && hasPrev) onPrev?.();
-        else if (direction === 1 && hasNext) onNext?.();
-      }
+    if (swipeStart && end && event.touches.length === 0 && scale === 1) {
+      const direction = classifySwipe({
+        dx: end.clientX - swipeStart.x,
+        dy: end.clientY - swipeStart.y,
+        width: stage?.clientWidth ?? 0,
+      });
+      if (direction === -1 && hasPrev) onPrev?.();
+      else if (direction === 1 && hasNext) onNext?.();
     }
     swipeStart = null;
     if (event.touches.length === 0) {
@@ -180,24 +158,11 @@
   }
 
   function ondoubleclick(event: MouseEvent): void {
-    // Two quick control taps must not toggle zoom.
+    // Two quick arrow taps must page twice, never toggle zoom.
     if (isViewerControlTarget(event.target)) return;
     if (!viewerGesturesEnabled(src)) return;
-    settle(toggleDoubleTapZoom(scale), pan);
+    settle(scale > 1 ? 1 : 2, pan);
   }
-
-  /** I4 S12 (07 `s-visor`): −/+ step ±50 %, the middle resets 100 %. */
-  function zoomStep(direction: 1 | -1): void {
-    if (!viewerGesturesEnabled(src)) return;
-    settle(stepZoom(scale, direction), pan);
-  }
-
-  function zoomReset(): void {
-    settle(1, pan);
-  }
-
-  /** Last single-tap timestamp for the touch double-tap rule. */
-  let lastTapAt = $state(0);
 
   function requestClose(): void {
     // The shared overlay controller pops our entry (Android back and
@@ -290,64 +255,34 @@
   <button type="button" class="icon-btn viewer-close" onclick={requestClose} aria-label={closeLabel}>
     <Icon name="close" />
   </button>
-  <!-- I4 S12 (07 `s-visor`): the live zoom tag over the image. -->
-  <span class="zoomtag" role="status" aria-live="polite">{formatZoomPercent(scale)}</span>
-  <div class="viewer-bar">
-    <div class="viewer-navrow" role="group" aria-label={alt}>
-      <button
-        type="button"
-        class="btn btn-ghost"
-        onclick={() => onPrev?.()}
-        disabled={!hasPrev || !onPrev}
-        aria-label={prevLabel}
-      >
-        <Icon name="back" size={18} />{prevLabel}
-      </button>
-      <button
-        type="button"
-        class="btn btn-ghost"
-        onclick={() => onNext?.()}
-        disabled={!hasNext || !onNext}
-        aria-label={nextLabel}
-      >
-        {nextLabel}<Icon name="back" size={18} />
-      </button>
-    </div>
-    <div class="viewer-zoomrow" role="group" aria-label={formatZoomPercent(scale)}>
-      <button
-        type="button"
-        class="btn btn-ghost"
-        onclick={() => zoomStep(-1)}
-        disabled={scale <= MIN_ZOOM}
-        aria-label={zoomOutLabel}
-      >
-        <Icon name="minus" size={20} />
-      </button>
-      <button
-        type="button"
-        class="btn btn-secondary"
-        onclick={zoomReset}
-        aria-label={zoomResetLabel}
-      >
-        {zoomResetLabel}
-      </button>
-      <button
-        type="button"
-        class="btn btn-ghost"
-        onclick={() => zoomStep(1)}
-        disabled={scale >= MAX_ZOOM}
-        aria-label={zoomInLabel}
-      >
-        <Icon name="plus" size={20} />
-      </button>
-    </div>
-    {#if editLabel && onEdit}
-      {@const edit = onEdit}
+  {#if hasPrev}
+    <button
+      type="button"
+      class="icon-btn viewer-prev"
+      onclick={() => onPrev?.()}
+      aria-label={prevLabel}
+    >
+      <Icon name="back" />
+    </button>
+  {/if}
+  {#if hasNext}
+    <button
+      type="button"
+      class="icon-btn viewer-next"
+      onclick={() => onNext?.()}
+      aria-label={nextLabel}
+    >
+      <Icon name="back" />
+    </button>
+  {/if}
+  {#if editLabel && onEdit}
+    {@const edit = onEdit}
+    <div class="viewer-bar">
       <button type="button" class="btn btn-primary" onclick={() => edit()}>
         <Icon name="crop" size={20} />{editLabel}
       </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -382,74 +317,68 @@
     right: max(var(--sp-2), env(safe-area-inset-right, 0px));
     background: rgba(13, 16, 23, 0.8);
     border: 1px solid var(--hair);
-    /* I4 S12: the scrim stays near-black in both themes, so the close
-       button uses fixed light ink (theme `--text` is dark-on-dark in
-       light mode). */
-    color: #eef1f7;
+    color: var(--text);
   }
 
   .viewer-close:hover:not(:disabled) {
     background: var(--elevated);
-    color: #eef1f7;
+    color: var(--text);
   }
 
-  /* I4 S12 (07 `s-visor` `.zoomtag`): live zoom over the image, always
-     ≥12 px on a translucent pill. */
-  .zoomtag {
+  /* Swipe affordances: edge-centered prev/next over the image, same
+     translucent treatment as the close button. The next chevron reuses
+     the row pattern (back icon rotated 180°). */
+  .viewer-prev,
+  .viewer-next {
     position: absolute;
-    left: max(var(--sp-2), env(safe-area-inset-left, 0px));
-    bottom: calc(var(--touch-min) * 3 + var(--sp-6) + env(safe-area-inset-bottom, 0px));
-    font-size: var(--fs-xs);
-    font-variant-numeric: tabular-nums;
-    background: rgba(7, 8, 12, 0.88);
-    color: #eef1f7;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 6px;
-    padding: 5px 10px;
-    pointer-events: none;
+    /* Centred with a margin, never with `transform`: the shared :active
+       press feedback sets `transform: scale(...)`, which replaced a
+       `translateY(-50%)` centring so the arrows jumped half their height
+       under the finger on every press (and lost the tap when the finger
+       ended up off the button). A margin works on every WebView. */
+    top: 50%;
+    margin-top: calc(var(--touch-min) / -2);
+    background: rgba(13, 16, 23, 0.8);
+    border: 1px solid var(--hair);
+    color: var(--text);
   }
 
-  /* Bottom control column (07 `s-visor` btnrows): Anterior/Siguiente,
-     −/100 %/+, then thumb-reach «Editar» — clear of the nav bar. */
+  /* Hover only where a real pointer hovers: on touch screens a tapped
+     arrow kept the hover colour ("stuck") after every press. */
+  @media (hover: hover) {
+    .viewer-prev:hover:not(:disabled),
+    .viewer-next:hover:not(:disabled) {
+      background: var(--elevated);
+      color: var(--text);
+    }
+  }
+
+  .viewer-prev {
+    left: max(var(--sp-2), env(safe-area-inset-left, 0px));
+  }
+
+  .viewer-next {
+    right: max(var(--sp-2), env(safe-area-inset-right, 0px));
+  }
+
+  .viewer-next > :global(svg) {
+    transform: rotate(180deg);
+  }
+
+  /* Bottom action bar: thumb-reach «Editar», clear of the nav bar. */
   .viewer-bar {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
     display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(transparent, rgba(4, 5, 8, 0.9));
   }
 
-  .viewer-navrow,
-  .viewer-zoomrow {
-    display: flex;
-    gap: var(--sp-2);
-  }
-
   .viewer-bar .btn {
     flex: 1;
-    min-width: 0;
-    min-height: var(--touch-min);
+    min-height: 56px;
     font-size: var(--fs-md);
-  }
-
-  /* The next chevron reuses the row pattern (back icon rotated 180°). */
-  .viewer-navrow .btn:last-child > :global(svg) {
-    transform: rotate(180deg);
-  }
-
-  /* I4 S12: ghost controls on the near-black scrim use fixed light
-     ink + border in both themes (theme tokens go dark-on-dark in
-     light mode). Disabled stays dim but legible. */
-  .viewer-bar .btn-ghost {
-    color: #eef1f7;
-    border-color: rgba(255, 255, 255, 0.28);
-  }
-
-  .viewer-bar .btn-ghost:disabled {
-    opacity: 0.45;
   }
 </style>

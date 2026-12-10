@@ -5,12 +5,6 @@
   import { friendlyBackendError } from "./errors";
   import Icon from "./ui/Icon.svelte";
   import Logo from "./ui/Logo.svelte";
-  import PermissionScreen from "./PermissionScreen.svelte";
-  import {
-    loadThemePreference,
-    switchTheme,
-    type ThemePreference,
-  } from "./theme";
   import {
     applyLanguage,
     clampMlCropLevel,
@@ -88,13 +82,6 @@
   let gps = $state(false);
   let gpsBusy = $state(false);
   let gpsError = $state<string | null>(null);
-  // I6 S12: precise-permission refusal renders the reusable denied
-  // screen (instead of only the banner); the manual «Ver estado»
-  // button below opens the same screen on demand.
-  let gpsDenied = $state(false);
-  let locationHelp = $state(false);
-  // I6 S12 license hash copy receipt (one id at a time).
-  let copiedLicense = $state<string | null>(null);
 
   let autoDocs = $state(false);
   let autoPhotos = $state(false);
@@ -119,11 +106,6 @@
   const languageNotice = consumeLanguageSavedNotice(getLang());
   let languageSaved = $state(languageNotice);
   let languageCard = $state<HTMLElement | null>(null);
-
-  // I1 S13 «Tema»: Sistema/Claro/Oscuro, next to the language switch.
-  let theme = $state<ThemePreference>("system");
-  let themeBusy = $state(false);
-  let themeError = $state<string | null>(null);
 
   // T6 S7 phase-1c neural processing: mode + per-feature toggle.
   let mlMode = $state<MlMode>("classic");
@@ -194,7 +176,7 @@
     loading = true;
     loadError = null;
     try {
-      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, storedOcrAuto, storedTheme, version] =
+      const [storedFormula, storedDefaults, storedGps, storedAuto, storedLang, storedMl, storedOcrAuto, version] =
         await Promise.all([
           loadConsentFormula(),
           loadFichaDefaultsForm(),
@@ -203,7 +185,6 @@
           loadLanguage(),
           loadMlSettings(),
           loadOcrAutoRecognize(),
-          loadThemePreference(),
           getVersion().catch(() => "dev"),
         ]);
       savedFormula = storedFormula.formula;
@@ -220,7 +201,6 @@
       cropLevel = storedMl.cropLevel;
       savedCropLevel = storedMl.cropLevel;
       language = parseLanguage(storedLang);
-      theme = storedTheme;
       // T34 S7: prefill the standard formula when none was saved (the
       // saved text itself is never overwritten here).
       formula = displayConsentFormula(savedFormula, language);
@@ -284,7 +264,6 @@
     if (gpsBusy) return;
     gpsBusy = true;
     gpsError = null;
-    gpsDenied = false;
     try {
       const next = !gps;
       if (!next) {
@@ -296,13 +275,10 @@
       }
       // Turning on needs precise location through the plugin permission
       // mechanism; denying precise keeps GPS off with a clear message.
-      // T37 I8 (a): the current app language travels so the native
-      // rationale renders in the app language, not the device locale.
-      const permission = await ensurePreciseLocation(getLang());
+      const permission = await ensurePreciseLocation();
       const decision = resolveGpsToggleAfterPermission(true, permission.precise);
       if (!decision.enabled) {
         gpsError = s.gpsPermissionDenied;
-        gpsDenied = true;
         return;
       }
       await saveGpsEnabled(true);
@@ -506,20 +482,6 @@
     void refreshModelsProbe();
   }
 
-  async function switchAppTheme(next: ThemePreference): Promise<void> {
-    if (themeBusy || next === theme) return;
-    themeBusy = true;
-    themeError = null;
-    try {
-      await switchTheme(next);
-      theme = next;
-    } catch (failure) {
-      themeError = friendlyBackendError(failure, getLang());
-    } finally {
-      themeBusy = false;
-    }
-  }
-
   async function switchLanguage(next: Lang): Promise<void> {
     if (languageBusy || next === language) return;
     languageBusy = true;
@@ -564,37 +526,6 @@
     }
   }
 
-  /** I6 S12 index row scroll: plain anchor scroll, no routing. */
-  function scrollToSec(id: string): void {
-    try {
-      document.getElementById(id)?.scrollIntoView({ block: "start" });
-    } catch {
-      // No DOM (unit tests): the rows simply do nothing.
-    }
-  }
-
-  /** I6 S12 current theme label for the index row sub. */
-  function themeSub(): string {
-    if (theme === "light") return s.themeLight;
-    if (theme === "dark") return s.themeDark;
-    return s.themeSystem;
-  }
-
-  /**
-   * I6 S12 license hash copy (same clipboard pattern as OcrPanel):
-   * the hash stays selectable, so a missing clipboard still leaves
-   * the manual path instead of an error.
-   */
-  async function copyLicenseHash(entry: { id: string; commit: string }): Promise<void> {
-    copiedLicense = null;
-    try {
-      await navigator.clipboard.writeText(entry.commit);
-      copiedLicense = entry.id;
-    } catch {
-      copiedLicense = null;
-    }
-  }
-
   // Refresh when the language changes elsewhere (App remounts on switch).
 
   $effect(() => {
@@ -614,74 +545,7 @@
     </div>
     <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
-    <!-- I6 S12 index (07 `setidx`): icon rows scrolling to sections,
-      no routing. Titles avoid the exact section strings the E2E flows
-      tap by text (Maestro matches exact text). -->
-    <nav class="setidx" aria-label={s.settings}>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-consent")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="shield" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.settingsIndexConsent}</strong>
-          <small>{s.settingsIndexConsentSub}</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-ficha")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="txt" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.settingsIndexFicha}</strong>
-          <small>{s.settingsIndexFichaSub}</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-gps")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="gps" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.settingsIndexGps}</strong>
-          <small>{gps ? s.gpsOn : s.gpsOff}</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-capture")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="foto" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.settingsIndexCapture}</strong>
-          <small>{s.settingsIndexCaptureSub}</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-language")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="globe" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.languageLabel}</strong>
-          <small>ES · EN</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-theme")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="settings" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.themeLabel}</strong>
-          <small>{themeSub()}</small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-models")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="down" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.modelsTitle}</strong>
-          <small>
-            {#if modelsUsageBytes !== null}
-              {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}
-            {:else}
-              {s.modelsTitle}
-            {/if}
-          </small>
-        </span>
-      </button>
-      <button type="button" class="setidx-row" onclick={() => scrollToSec("sec-licenses")}>
-        <span class="setidx-ic" aria-hidden="true"><Icon name="info" size={22} /></span>
-        <span class="row-text">
-          <strong>{s.settingsIndexPrivacy}</strong>
-          <small>{s.settingsIndexPrivacySub}</small>
-        </span>
-      </button>
-    </nav>
-    <section class="card" id="sec-consent" aria-label={s.consentFormulaLabel}>
+    <section class="card" aria-label={s.consentFormulaLabel}>
       <h3 class="eyebrow">{s.consentFormulaLabel}</h3>
       <p class="hint">{s.consentFormulaHelp}</p>
       <div class="field">
@@ -720,7 +584,7 @@
       {/if}
     </section>
 
-    <section class="card" id="sec-ficha" aria-label={s.defaultsTitle}>
+    <section class="card" aria-label={s.defaultsTitle}>
       <h3 class="eyebrow">{s.defaultsTitle}</h3>
       <div class="field">
         <label class="field-label" for="defaults-name">{s.defaultName}</label>
@@ -762,7 +626,7 @@
       {/if}
     </section>
 
-    <section class="card" id="sec-gps" aria-label={s.gpsLabel}>
+    <section class="card" aria-label={s.gpsLabel}>
       <h3 class="eyebrow">{s.gpsLabel}</h3>
       <label class="switch-row">
         <span class="switch-text">
@@ -783,28 +647,8 @@
           <Icon name="warning" size={18} /><span>{gpsError}</span>
         </div>
       {/if}
-      <button
-        type="button"
-        class="btn btn-ghost"
-        onclick={() => {
-          locationHelp = true;
-        }}
-      >
-        {s.gpsPermissionView}
-      </button>
     </section>
-    {#if gpsDenied || locationHelp}
-      <PermissionScreen
-        kind="location"
-        backLabel={s.permBackSettings}
-        onBack={() => {
-          gpsDenied = false;
-          locationHelp = false;
-        }}
-      />
-    {/if}
 
-    <div id="sec-capture">
     <section class="card" aria-label={s.autoCorrectTitle}>
       <h3 class="eyebrow">{s.autoCorrectTitle}</h3>
       <p class="hint">{s.autoCorrectHelp}</p>
@@ -877,8 +721,6 @@
             ? s.mlModeSmartHelp
             : s.mlModeClassicHelp}
       </p>
-      <details class="disclosure">
-        <summary>{s.advancedTitle}</summary>
       <label class="switch-row">
         <span class="switch-text">
           <strong>{s.mlOrientationLabel}</strong>
@@ -998,25 +840,19 @@
           {s.modelDownload}
         </button>
       {/if}
-      </details>
-    </section>
-    </div>
-
-    {#if modelsAvailable}
-      <section class="card" id="sec-models" aria-label={s.modelsTitle}>
-        <h3 class="eyebrow">{s.modelsTitle}</h3>
-        {#if modelsUsageBytes !== null}
-          <p class="hint">{s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</p>
-        {/if}
+      {#if modelsAvailable}
         <button
           type="button"
-          class="btn btn-secondary"
+          class="btn btn-ghost"
           onclick={() => (modelsOpen = true)}
         >
           {s.modelsManage}
+          {#if modelsUsageBytes !== null}
+            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</span>
+          {/if}
         </button>
-      </section>
-    {/if}
+      {/if}
+    </section>
 
     <section class="card" aria-label={s.ocrAutoTitle}>
       <h3 class="eyebrow">{s.ocrAutoTitle}</h3>
@@ -1053,7 +889,7 @@
       {/if}
     </section>
 
-    <section class="card" id="sec-language" aria-label={s.languageLabel} bind:this={languageCard}>
+    <section class="card" aria-label={s.languageLabel} bind:this={languageCard}>
       <h3 class="eyebrow">{s.languageLabel}</h3>
       <div class="seg" role="group" aria-label={s.languageLabel}>
         <button
@@ -1080,71 +916,23 @@
       {/if}
     </section>
 
-    <section class="card" id="sec-theme" aria-label={s.themeLabel}>
-      <h3 class="eyebrow">{s.themeLabel}</h3>
-      <div class="seg" role="group" aria-label={s.themeLabel}>
-        <button
-          type="button"
-          aria-pressed={theme === "system"}
-          onclick={() => void switchAppTheme("system")}
-          disabled={themeBusy}
-        >
-          {s.themeSystem}
-        </button>
-        <button
-          type="button"
-          aria-pressed={theme === "light"}
-          onclick={() => void switchAppTheme("light")}
-          disabled={themeBusy}
-        >
-          {s.themeLight}
-        </button>
-        <button
-          type="button"
-          aria-pressed={theme === "dark"}
-          onclick={() => void switchAppTheme("dark")}
-          disabled={themeBusy}
-        >
-          {s.themeDark}
-        </button>
-      </div>
-      {#if themeError}
-        <div class="banner banner-danger" role="alert">
-          <Icon name="warning" size={18} /><span>{themeError}</span>
-        </div>
-      {/if}
-    </section>
-
-    <section class="card" id="sec-licenses" aria-label={s.licensesTitle}>
+    <section class="card" aria-label={s.licensesTitle}>
       <h3 class="eyebrow">{s.licensesTitle}</h3>
       {#each THIRD_PARTY_LICENSES as entry (entry.id)}
-        <div class="licrow">
-          <p class="lichead"><strong>{entry.project} · {entry.license}</strong></p>
-          <p class="licurl">{entry.repository}</p>
-          <p class="lichash">
-            <code class="mono">{entry.commit}</code>
-            <button
-              type="button"
-              class="btn btn-ghost lichash-btn"
-              onclick={() => void copyLicenseHash(entry)}
-              aria-label="{s.licensesCopy} {entry.project}"
-            >
-              <Icon name="copy" size={18} />{s.licensesCopy}
-            </button>
-          </p>
-          {#if copiedLicense === entry.id}
-            <p class="meta" role="status">{s.licenseCopied}</p>
-          {/if}
+        <details class="disclosure">
+          <summary>
+            <span class="row-text">
+              <strong>{entry.project} · {entry.license}</strong>
+              <small>{entry.repository} · {entry.commit}</small>
+            </span>
+          </summary>
           <p class="hint">{entry.notice}</p>
-          <details class="disclosure">
-            <summary>{s.licensesShowLicense}</summary>
-            <pre>{APACHE_2_0_TEXT}</pre>
-          </details>
-        </div>
+          <pre>{APACHE_2_0_TEXT}</pre>
+        </details>
       {/each}
     </section>
 
-    <section class="card" id="sec-privacy" aria-label={s.privacyPolicyTitle}>
+    <section class="card" aria-label={s.privacyPolicyTitle}>
       <h3 class="eyebrow">{s.privacyPolicyTitle}</h3>
       <p class="hint">{s.privacyPolicyHelp}</p>
       <p class="privacy-url">{PRIVACY_POLICY_URL}</p>
@@ -1178,85 +966,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-3);
-  }
-
-  /* I6 S12 index (07 `setidx`): icon rows scrolling to sections. */
-  .setidx {
-    display: flex;
-    flex-direction: column;
-    background: var(--surface);
-    border: 1px solid var(--hair);
-    border-radius: var(--r12);
-    overflow: hidden;
-  }
-
-  .setidx-row {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    min-height: var(--touch-min);
-    padding: var(--sp-2) var(--sp-3);
-    background: none;
-    border: none;
-    border-top: 1px solid var(--hair);
-    border-radius: 0;
-    text-align: start;
-  }
-
-  .setidx-row:first-child {
-    border-top: none;
-  }
-
-  .setidx-ic {
-    flex: none;
-    color: var(--accent);
-    display: flex;
-    align-items: center;
-  }
-
-  .setidx-row .row-text {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  /* I6 S12 license rows: URL + hash stay visible and selectable. */
-  .licrow {
-    border-top: 1px solid var(--hair);
-    padding: var(--sp-2) 0;
-  }
-
-  .licrow:first-of-type {
-    border-top: none;
-  }
-
-  .lichead {
-    margin: 0 0 var(--sp-1);
-    font-size: var(--fs-base);
-  }
-
-  .licurl {
-    margin: 0 0 var(--sp-1);
-    font-size: var(--fs-sm);
-    color: var(--secondary);
-    user-select: text;
-    -webkit-user-select: text;
-    overflow-wrap: anywhere;
-  }
-
-  .lichash {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    flex-wrap: wrap;
-    margin: 0 0 var(--sp-1);
-  }
-
-  .lichash code {
-    overflow-wrap: anywhere;
-  }
-
-  .lichash-btn {
-    flex: none;
   }
 
   .quote-input {

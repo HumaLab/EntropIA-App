@@ -511,18 +511,6 @@
           "markdownDescription": "Denies the models_usage command without any pre-configured scope."
         },
         {
-          "description": "Enables the open_app_settings command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-open-app-settings",
-          "markdownDescription": "Enables the open_app_settings command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the open_app_settings command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-open-app-settings",
-          "markdownDescription": "Denies the open_app_settings command without any pre-configured scope."
-        },
-        {
           "description": "Enables the open_url command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-url",
@@ -727,10 +715,10 @@
           "markdownDescription": "Denies the transcription_status command without any pre-configured scope."
         },
         {
-          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-transcribe-interview`\n- `allow-transcription-status`\n- `allow-cancel-transcription`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-evaluate-curvature`\n- `allow-recognize-text`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-install-model-files-from-picker`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`\n- `allow-open-url`\n- `allow-open-app-settings`",
+          "description": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-transcribe-interview`\n- `allow-transcription-status`\n- `allow-cancel-transcription`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-evaluate-curvature`\n- `allow-recognize-text`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-install-model-files-from-picker`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`\n- `allow-open-url`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-transcribe-interview`\n- `allow-transcription-status`\n- `allow-cancel-transcription`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-evaluate-curvature`\n- `allow-recognize-text`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-install-model-files-from-picker`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`\n- `allow-open-url`\n- `allow-open-app-settings`"
+          "markdownDescription": "Allows the field-recording commands (long interview recording) and the document/photo capture commands.\n#### This default permission set includes:\n\n- `allow-list-input-devices`\n- `allow-start-recording`\n- `allow-pause-recording`\n- `allow-resume-recording`\n- `allow-stop-recording`\n- `allow-recording-status`\n- `allow-recording-level`\n- `allow-list-recordings`\n- `allow-recovery-report`\n- `allow-resume-interrupted`\n- `allow-transcribe-interview`\n- `allow-transcription-status`\n- `allow-cancel-transcription`\n- `allow-capture-document-session`\n- `allow-capture-photo`\n- `allow-capture-photos`\n- `allow-current-location`\n- `allow-request-location-permission`\n- `allow-thumbnail-photo`\n- `allow-edit-photo`\n- `allow-evaluate-curvature`\n- `allow-recognize-text`\n- `allow-suggest-corners`\n- `allow-auto-correct`\n- `allow-cancel-auto-correct`\n- `allow-list-models`\n- `allow-download-model`\n- `allow-cancel-model-download`\n- `allow-delete-model`\n- `allow-install-model-from-file`\n- `allow-install-model-files-from-picker`\n- `allow-models-usage`\n- `allow-share-export`\n- `allow-save-export`\n- `allow-open-url`"
         }
       ]
     }

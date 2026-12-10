@@ -6,30 +6,6 @@
     <meta name="theme-color" content="#07080c" />
     <meta name="color-scheme" content="dark" />
     <title>EntropIA</title>
-    <script>
-      // I1 S13 pre-paint theme: mirrors lib/theme.ts (store key
-      // "theme", cache "entropia.theme") so a returning user never
-      // flashes the wrong scheme. Defaults to dark (no attribute).
-      try {
-        var cached = null;
-        try {
-          cached = window.localStorage.getItem("entropia.theme");
-        } catch (e) {}
-        var resolved =
-          cached === "light" || cached === "dark"
-            ? cached
-            : window.matchMedia &&
-                window.matchMedia("(prefers-color-scheme: light)").matches
-              ? "light"
-              : "dark";
-        if (resolved === "light") {
-          document.documentElement.dataset.theme = "light";
-          document.documentElement.style.colorScheme = "light";
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", "#f3f4f8");
-        }
-      } catch (e) {}
-    </script>
     <style>
       html {
         background: #07080c;

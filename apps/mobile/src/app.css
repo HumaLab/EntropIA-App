@@ -14,7 +14,7 @@
  *            .thumb-zone   bottom-anchored primary-action area (thumb reach)
  *            .thumb-hint   small muted line under the primary action
  *   Type     .hello        editorial serif greeting (+ <small> subtitle)
- *            .eyebrow      12px caps section label (e.g. "Lotes")
+ *            .eyebrow      11px caps section label (e.g. "Lotes")
  *            .meta         muted secondary line (space, dates, counts)
  *            .version      tiny muted version line
  *            .empty        muted empty-state paragraph
@@ -33,21 +33,12 @@
  *            .row-text     <strong> title + <small> meta, ellipsis
  *            .row-actions  secondary per-row buttons (rename/delete…)
  *            .batch-row    Lotes row: .row link + overflow icon button
- *                          (rename/delete live in the lote BottomSheet)
+ *            .batch-menu   collapsible per-row rename/delete actions
+ *            .b-dot        10px status dot in batch rows
  *            .chev         chevron (render Icon "back" rotated)
  *            .chip         small state pill with text AND icon
  *            .chip.ok      granted/positive state (never color-only)
- *            .chiprow      status chips under the row meta
- *            .thumb        56px rounded media box in item rows (batch rows
- *                          show name initials in the same box)
- *            .cap          big capture action (Documento/Foto/Entrevista)
- *            .capture-row  3-column grid of .cap
- *            .page-batch   batch detail flex column: TopBar + scrolling
- *                          .batch-body + fixed .capturebar footer
- *            .capturebar   bottom capture bar (.capbtn grid + export)
- *            .cover-sub    uppercase offline line on the cover
- *            .cover-off    offline banner with the real totals
- *            .sheet-title/.sheet-actions  lote menu sheet content
+ *            .thumb        52px rounded media box in item rows
  *            .cap          big capture action (Documento/Foto/Entrevista)
  *            .capture-row  3-column grid of .cap
  *            .meter        thin space meter (+ <i> fill)
@@ -64,48 +55,23 @@
  * ========================================================================== */
 
 :root {
-  /* ---- color · Archivo nocturno refinado (07): dark base ---- */
+  /* ---- color ---- */
   --bg: #07080c;
   --ambient: #0a0c11;
   --surface: #0d1017;
-  --raised: #131722;
-  --elevated: #1b2130;
-  /* Canonical artboard names … */
-  --ink: #e9edf5;
-  --sec: #b7bdcf;
-  --mut: #a3aabd;
-  --acc: #9aa4c7;
-  --acc-hov: #bcc4dd;
-  --acc-ink: #0a0c12;
-  --acc-soft: rgba(154, 164, 199, 0.15);
-  --ok: #8fd3ab;
-  --warn: #e3c07c;
-  --info: #9dbcf5;
-  --bad: #ec8f9b;
-  --bad-ink: #0a0c12;
-  --hair: rgba(233, 237, 245, 0.16);
-  --line: rgba(233, 237, 245, 0.24);
-  /* … with the pre-07 names kept as aliases so older screens keep working. */
-  --text: #e9edf5;
-  --secondary: #b7bdcf;
-  --muted: #a3aabd;
+  --raised: #12151d;
+  --elevated: #171a23;
+  --text: #e2e6ee;
+  --secondary: #a5adbc;
+  --muted: #7d8596;
   --accent: #9aa4c7;
-  --accent-hover: #bcc4dd;
-  --accent-soft: rgba(154, 164, 199, 0.15);
-  --danger: #ec8f9b;
-  --success: #8fd3ab;
-  --warning: #e3c07c;
-  /* Soft fills + hairlines per semantic color (themed below). */
-  --ok-soft: rgba(143, 211, 171, 0.08);
-  --ok-line: rgba(143, 211, 171, 0.45);
-  --warn-soft: rgba(227, 192, 124, 0.1);
-  --warn-line: rgba(227, 192, 124, 0.45);
-  --info-soft: rgba(157, 188, 245, 0.1);
-  --info-line: rgba(157, 188, 245, 0.45);
-  --bad-soft: rgba(236, 143, 155, 0.12);
-  --bad-line: rgba(236, 143, 155, 0.5);
-  --bad-ink: #0a0c12;
-  --scrim: rgba(7, 8, 12, 0.85);
+  --accent-hover: #b2bbd8;
+  --accent-soft: rgba(154, 164, 199, 0.13);
+  --danger: #e26f7f;
+  --success: #79c39f;
+  --warning: #d8ad6a;
+  --info: #86aef4;
+  --hair: rgba(226, 230, 238, 0.14);
 
   /* ---- radius ---- */
   --r6: 6px;
@@ -123,30 +89,21 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* ---- type scale (07): six sizes, 24/20/16/14/13/12, nothing below 12 ---- */
-  --fs-d: 24px;
-  --fs-t: 20px;
-  --fs-s: 16px;
-  --fs-b: 14px;
-  --fs-c: 13px;
-  --fs-m: 12px;
-  /* Pre-07 names kept as aliases onto the six sizes above. */
-  --fs-xs: 12px;
+  /* ---- type scale (11–30) ---- */
+  --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-base: 14px;
   --fs-md: 16px;
-  --fs-lg: 20px;
-  --fs-xl: 24px;
-  --fs-xxl: 24px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+  --fs-xxl: 30px;
   --lh-tight: 1.22;
   --lh-body: 1.46;
   --tracking-caps: 0.075em;
 
-  /* ---- motion (07): single 180ms duration + emphasized easing ---- */
-  --dur: 0.18s;
-  --ease: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --dur-fast: 0.18s;
-  --dur-med: 0.18s;
+  /* ---- motion ---- */
+  --dur-fast: 0.12s;
+  --dur-med: 0.2s;
 
   /* ---- focus + touch ---- */
   --focus-ring: 3px solid var(--accent-hover);
@@ -158,50 +115,6 @@
     sans-serif;
 
   color-scheme: dark;
-}
-
-/* ---- light theme (07): same names, verified AA pairs ---- */
-:root[data-theme="light"] {
-  --bg: #f3f4f8;
-  --ambient: #ffffff;
-  --surface: #ffffff;
-  --raised: #eceef4;
-  --elevated: #e0e3ec;
-  --ink: #141722;
-  --sec: #3c4254;
-  --mut: #4e5569;
-  --acc: #3d4a7d;
-  --acc-hov: #2f3a66;
-  --acc-ink: #ffffff;
-  --acc-soft: rgba(61, 74, 125, 0.12);
-  --ok: #1c6b3c;
-  --warn: #7a5200;
-  --info: #1d4fa3;
-  --bad: #b3261e;
-  --bad-ink: #ffffff;
-  --hair: rgba(20, 23, 34, 0.16);
-  --line: rgba(20, 23, 34, 0.26);
-  --text: #141722;
-  --secondary: #3c4254;
-  --muted: #4e5569;
-  --accent: #3d4a7d;
-  --accent-hover: #2f3a66;
-  --accent-soft: rgba(61, 74, 125, 0.12);
-  --danger: #b3261e;
-  --success: #1c6b3c;
-  --warning: #7a5200;
-  --ok-soft: rgba(28, 107, 60, 0.08);
-  --ok-line: rgba(28, 107, 60, 0.45);
-  --warn-soft: rgba(122, 82, 0, 0.1);
-  --warn-line: rgba(122, 82, 0, 0.45);
-  --info-soft: rgba(29, 79, 163, 0.1);
-  --info-line: rgba(29, 79, 163, 0.45);
-  --bad-soft: rgba(179, 38, 30, 0.08);
-  --bad-line: rgba(179, 38, 30, 0.5);
-  --bad-ink: #ffffff;
-  --scrim: rgba(20, 23, 34, 0.85);
-
-  color-scheme: light;
 }
 
 * {
@@ -324,14 +237,7 @@ label {
   margin-inline: auto;
   min-height: 100vh;
   min-height: 100dvh;
-  /* I8 (e): edge-to-edge draws under the system bars and the
-     WebView `env(safe-area-inset-*)` is 0, so MainActivity injects
-     the real insets as `--sys-top`/`--sys-bottom` (CSS px); every
-     chrome rule below consumes them with the env() fallback for
-     pre-inject paints and non-Android targets. Without the top
-     reserve the StatusBar window (top 136 device px here) swallows
-     every tap over the top strip. */
-  padding-top: max(var(--sp-3), var(--sys-top, env(safe-area-inset-top, 0px)));
+  padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
   /* R1 polish: every screen keeps the same horizontal inset so titles,
      rows and buttons never touch the screen edge. Sticky bars that
      must stay full-bleed (.topbar) break out with negative margins
@@ -347,10 +253,7 @@ label {
 
 .topbar {
   position: sticky;
-  /* I8 (e): park the stuck bar below the status-bar touch region
-     instead of under it, so «Volver»/⋯/gear stay tappable after
-     scrolling; the page padding already covers the unscrolled top. */
-  top: var(--sys-top, env(safe-area-inset-top, 0px));
+  top: 0;
   /* R9b: opaque and above everything. The bar used to be translucent
      (`color-mix(... 92%, transparent)`), so scrolled content
      («Capturar páginas», dates) showed through and overlapped the
@@ -392,7 +295,7 @@ label {
 
 .topbar-text small {
   display: block;
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -443,7 +346,7 @@ label {
 
 .brand-text small {
   display: block;
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
   color: var(--muted);
@@ -468,7 +371,7 @@ label {
 
 .eyebrow {
   font-family: var(--sans);
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
@@ -548,7 +451,7 @@ label {
 .btn-primary {
   background: var(--accent);
   border: 1px solid transparent;
-  color: var(--acc-ink);
+  color: #07080c;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -574,22 +477,9 @@ label {
 }
 
 .btn-danger {
-  background: var(--bad-soft);
-  border: 1px solid var(--bad-line);
+  background: rgba(226, 111, 127, 0.12);
+  border: 1px solid rgba(226, 111, 127, 0.5);
   color: var(--danger);
-}
-
-/* I2 (07 artboard): two-step destructive confirm — the second tap
-   fills the button so «Tocá de nuevo para borrar» reads armed. */
-.btn-danger.armed {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--bad-ink);
-}
-
-/* I2 (07 artboard): full-width actions (`.btn.block`). */
-.btn.block {
-  width: 100%;
 }
 
 .icon-btn {
@@ -622,9 +512,9 @@ label {
   gap: var(--sp-2);
   position: sticky;
   /* Stuck to the viewport bottom: clear the system nav overlay with
-     the injected inset (I8 (e)), so the primary action and its
+     the same inset the page reserves, so the primary action and its
      hint never slide under translucent navigation bars. */
-  bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
+  bottom: env(safe-area-inset-bottom, 0px);
   background: linear-gradient(transparent, var(--bg) 30%);
 }
 
@@ -710,9 +600,9 @@ button.row:hover:not(:disabled) {
   padding: 0 0 var(--sp-3);
 }
 
-/* Batch rows: a single clean row (56px thumb, name, meta, chevron) that
-   opens the batch, plus an overflow button. Rename/delete live in the
-   lote BottomSheet, never as permanent buttons. */
+/* Batch rows: a single clean row (dot, name, meta, chevron) that opens
+   the batch, plus an overflow button. Rename/delete live in the
+   collapsible .batch-menu below the row, never as permanent buttons. */
 .batch-row {
   display: flex;
   align-items: center;
@@ -723,6 +613,27 @@ button.row:hover:not(:disabled) {
   flex: 1;
   min-width: 0;
   width: auto;
+}
+
+.batch-menu {
+  display: grid;
+  gap: var(--sp-1);
+  padding-bottom: var(--sp-2);
+}
+
+.batch-menu .field {
+  margin-top: var(--sp-1);
+}
+
+.batch-menu .row-actions {
+  padding-bottom: 0;
+}
+
+.b-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
 }
 
 .chev {
@@ -740,7 +651,7 @@ button.row:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   margin-top: var(--sp-1);
   padding: 3px var(--sp-2);
   border-radius: var(--rfull);
@@ -754,12 +665,12 @@ button.row:hover:not(:disabled) {
 
 .chip.ok {
   color: var(--success);
-  border-color: var(--ok-line);
+  border-color: rgba(121, 195, 159, 0.4);
 }
 
 .thumb {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   border-radius: var(--r8);
   flex: none;
   overflow: hidden;
@@ -770,10 +681,6 @@ button.row:hover:not(:disabled) {
   justify-content: center;
   color: var(--accent);
   position: relative;
-  /* Batch rows show initials (no photo): mono caps like the artboard. */
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: var(--fs-m);
-  font-weight: 700;
 }
 
 /* Batch rows show the cached 512 px thumbnail (edited when present)
@@ -796,10 +703,10 @@ button.row:hover:not(:disabled) {
   height: 20px;
   padding: 0 5px;
   border-radius: var(--rfull);
-  background: var(--scrim);
+  background: rgba(7, 8, 12, 0.85);
   border: 1px solid var(--hair);
   color: var(--text);
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -840,7 +747,7 @@ button.row:hover:not(:disabled) {
 }
 
 .cap small {
-  font-size: var(--fs-m);
+  font-size: var(--fs-xs);
   color: var(--muted);
   font-weight: 400;
   overflow-wrap: anywhere;
@@ -861,198 +768,7 @@ button.row:hover:not(:disabled) {
   border-radius: 3px;
 }
 
-/* I3 (07 `s-lote`): batch detail as a flex column — TopBar, scrolling
-   body, fixed bottom capture bar in normal flow. The page keeps no
-   bottom nav padding (the footer carries the safe-area inset), and the
-   body scrolls alone so the footer never covers list content. */
-.page-batch {
-  height: 100vh;
-  height: 100dvh;
-  padding-bottom: 0;
-  overflow: hidden;
-}
-
-.batch-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding-bottom: var(--sp-4);
-  scrollbar-width: thin;
-}
-
-/* I3 (07 `.capturebar`): Documento / Foto / Entrevista + Exportar. */
-.capturebar {
-  flex: 0 0 auto;
-  display: grid;
-  gap: var(--sp-2);
-  /* I8 (e): pad above the gesture handle / 3-button bar. */
-  padding: var(--sp-2) 0 calc(var(--sp-2) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
-  background: var(--surface);
-  border-top: 1px solid var(--hair);
-  margin-inline: calc(
-    max(var(--sp-5), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) * -1
-  );
-  padding-inline: max(
-    var(--sp-5),
-    env(safe-area-inset-left, 0px),
-    env(safe-area-inset-right, 0px)
-  );
-}
-
-.capturebar .capgrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: var(--sp-2);
-}
-
-.capbtn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: 60px;
-  min-width: 0;
-  padding: var(--sp-2) var(--sp-1);
-  border-radius: var(--r12);
-  border: 1px solid var(--hair);
-  background: var(--raised);
-  color: var(--text);
-  font-size: var(--fs-c);
-  font-weight: 600;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-.capbtn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--elevated);
-}
-
-.capbtn:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.capbtn svg {
-  color: var(--accent);
-  flex: none;
-}
-
-.capbtn small {
-  font-size: var(--fs-m);
-  color: var(--muted);
-  font-weight: 400;
-}
-
-/* I3 (07 `.chiprow`): status chips under the row meta. */
-.chiprow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 5px;
-}
-
-/* I3 (07 `ov-lote-menu`): sheet title + stacked actions. */
-.sheet-title {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--fs-md);
-  overflow-wrap: anywhere;
-}
-
-.sheet-actions {
-  display: grid;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
-}
-
-/* I4 S12 (07 `s-doc`/`s-foto` page cards): one card per page — header
-   with the live preview, title + state chips and the ⋯ sheet trigger,
-   then the Subir/Bajar/Ver/Editar action row. Every control ≥48 dp,
-   every text ≥12 px (the app scale minimum). */
-.cards {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.pagecard {
-  background: var(--surface);
-  border: 1px solid var(--hair);
-  border-radius: var(--r12);
-  padding: var(--sp-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.phead {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.phead .thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.pmeta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.pmeta b {
-  font-size: var(--fs-base);
-}
-
-.pacts {
-  display: flex;
-  gap: var(--sp-1);
-  border-top: 1px solid var(--hair);
-  padding-top: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-.pacts .btn {
-  flex: 1 1 0;
-  min-height: var(--touch-min);
-}
-
-.pacts .icon-btn {
-  flex: none;
-}
-
-/* I4 S12 (07 Texto tab): one labelled OCR section per page. */
-.ocr-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  margin-bottom: var(--sp-2);
-}
-
-/* I4 S12 (07 danger zone): keeps the eyebrow scale, danger ink. */
-.eyebrow-danger {
-  color: var(--danger);
-}
-
-/* I4 S12 (07 `ov-mover`): MoveItemSheet renders its `.card` inside a
-   BottomSheet — flatten the nested card so the sheet owns the chrome. */
-.sheet-modal .card {
-  border: 0;
-  background: transparent;
-  padding: 0;
-}
+/* ---- forms ---- */
 .field {
   display: flex;
   flex-direction: column;
@@ -1102,8 +818,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-info {
-  border-color: var(--info-line);
-  background: var(--info-soft);
+  border-color: rgba(134, 174, 244, 0.45);
+  background: rgba(134, 174, 244, 0.1);
 }
 
 .banner-info svg {
@@ -1111,8 +827,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-warning {
-  border-color: var(--warn-line);
-  background: var(--warn-soft);
+  border-color: rgba(216, 173, 106, 0.45);
+  background: rgba(216, 173, 106, 0.1);
 }
 
 .banner-warning svg {
@@ -1120,8 +836,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-danger {
-  border-color: var(--bad-line);
-  background: var(--bad-soft);
+  border-color: rgba(226, 111, 127, 0.45);
+  background: rgba(226, 111, 127, 0.1);
 }
 
 .banner-danger svg {
@@ -1129,8 +845,8 @@ button.row:hover:not(:disabled) {
 }
 
 .banner-success {
-  border-color: var(--ok-line);
-  background: var(--ok-soft);
+  border-color: rgba(121, 195, 159, 0.45);
+  background: rgba(121, 195, 159, 0.08);
 }
 
 .banner-success svg {
@@ -1162,8 +878,8 @@ button.row:hover:not(:disabled) {
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  background: var(--bad-soft);
-  border: 1px solid var(--bad-line);
+  background: rgba(226, 111, 127, 0.06);
+  border: 1px solid rgba(226, 111, 127, 0.5);
   border-radius: var(--r12);
 }
 
@@ -1218,7 +934,7 @@ button.row:hover:not(:disabled) {
 .seg button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--text);
-  box-shadow: 0 0 0 1px var(--line) inset;
+  box-shadow: 0 0 0 1px rgba(154, 164, 199, 0.35) inset;
 }
 
 .seg button:disabled {
@@ -1250,7 +966,7 @@ button.row:hover:not(:disabled) {
   -webkit-appearance: none;
   flex: none;
   width: 56px;
-  height: 34px;
+  height: 32px;
   margin: 0;
   padding: 0;
   border-radius: var(--rfull);
@@ -1258,19 +974,19 @@ button.row:hover:not(:disabled) {
   background: var(--elevated);
   position: relative;
   cursor: pointer;
-  transition: background-color var(--dur) var(--ease);
+  transition: background-color var(--dur-fast) ease-out;
 }
 
 .switch::after {
   content: "";
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 3px;
+  left: 3px;
   width: 24px;
   height: 24px;
   border-radius: 50%;
   background: var(--secondary);
-  transition: left var(--dur) var(--ease);
+  transition: transform var(--dur-fast) ease-out;
 }
 
 .switch:checked {
@@ -1279,7 +995,7 @@ button.row:hover:not(:disabled) {
 }
 
 .switch:checked::after {
-  left: 26px;
+  transform: translateX(24px);
   background: var(--accent-hover);
 }
 
@@ -1308,42 +1024,6 @@ button.row:hover:not(:disabled) {
   line-height: var(--lh-tight);
   text-align: center;
   margin: var(--sp-4) 0 0;
-}
-
-/* I3 (07 `s-portada`): uppercase offline line under the name. */
-.cover-sub {
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-m);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  margin: var(--sp-1) 0 0;
-}
-
-/* I3 (07 `.cover-off`): offline banner with the real totals. */
-.cover-off {
-  display: flex;
-  gap: var(--sp-2);
-  align-items: flex-start;
-  background: var(--surface);
-  border: 1px solid var(--hair);
-  border-radius: var(--r12);
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--fs-c);
-  color: var(--secondary);
-  margin-top: var(--sp-3);
-}
-
-.cover-off svg {
-  flex: none;
-  margin-top: 1px;
-  color: var(--accent);
-}
-
-.cover-off span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .cover-logo {
@@ -1386,13 +1066,6 @@ button.row:hover:not(:disabled) {
 .cover-shortcut svg {
   color: var(--accent);
   flex: none;
-}
-
-.cover-shortcut small {
-  font-size: var(--fs-m);
-  color: var(--muted);
-  font-weight: 400;
-  overflow-wrap: anywhere;
 }
 
 a.cover-shortcut:hover,
@@ -1460,214 +1133,6 @@ button.cover-shortcut:hover:not(:disabled) {
   .cover .cover-shortcut {
     min-height: 0;
   }
-}
-
-/* ---- I2 (07 artboard): snackbar, bottom sheet, tabs, chips, player ---- */
-
-/* Snackbar host: fixed above the bottom capture bars, clear of the
-   system nav overlay; no motion, so reduced-motion safe. */
-.snack-host {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(26rem, calc(100% - var(--sp-4)));
-  /* I8 (e): float above the gesture handle / 3-button bar. */
-  bottom: calc(var(--sys-bottom, env(safe-area-inset-bottom, 0px)) + 96px);
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  background: var(--elevated);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-left: 5px solid var(--accent);
-  border-radius: var(--r10);
-  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
-  font-size: var(--fs-base);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-}
-
-.snack-msg {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.snack-undo {
-  background: none;
-  border: 0;
-  color: var(--accent-hover);
-  font-weight: 700;
-  min-height: var(--touch-min);
-  min-width: 88px;
-  padding: var(--sp-2) var(--sp-3);
-  cursor: pointer;
-}
-
-/* Bottom sheet: modal over a full-viewport scrim, grab handle,
-   82dvh max height, safe-area bottom padding. */
-.sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--scrim);
-  border: 0;
-  padding: 0;
-  z-index: 70;
-}
-
-.sheet-modal {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 71;
-  background: var(--surface);
-  border-top: 2px solid var(--accent);
-  border-radius: var(--r12) var(--r12) 0 0;
-  /* I8 (e): sheet content clears the gesture handle / 3-button bar. */
-  padding: 0 var(--sp-4) calc(var(--sp-4) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
-  max-height: 82dvh;
-  overflow-y: auto;
-}
-
-.sheet-grabzone {
-  min-height: var(--touch-min);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: grab;
-  touch-action: none;
-  margin-inline: calc(var(--sp-4) * -1);
-  padding-inline: var(--sp-4);
-}
-
-.sheet-grabzone:active {
-  cursor: grabbing;
-}
-
-.sheet-grab {
-  width: 48px;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--line);
-}
-
-/* Tabs: flex header, every tab thumb-sized, selected tab underlined. */
-.tabs {
-  display: flex;
-  gap: var(--sp-1);
-  border-bottom: 1px solid var(--hair);
-}
-
-.tabs [role="tab"] {
-  flex: 1;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--muted);
-  min-height: var(--touch-min);
-  padding: var(--sp-2) var(--sp-1);
-  font-size: var(--fs-base);
-  font-weight: 600;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-}
-
-.tabs [role="tab"][aria-selected="true"] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-
-/* Chip variants (07 artboard): icon + text, never color-only. */
-.chip svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-.chip.warn {
-  color: var(--warning);
-  border-color: var(--warn-line);
-}
-
-.chip.acc {
-  color: var(--accent-hover);
-  border-color: var(--accent);
-}
-
-.chip.bad {
-  color: var(--danger);
-  border-color: var(--bad-line);
-}
-
-.chip.neutral {
-  color: var(--secondary);
-  border-color: var(--hair);
-}
-
-/* Player (07 artboard): presentational transport + seek. */
-.player {
-  background: var(--surface);
-  border: 1px solid var(--hair);
-  border-radius: var(--r12);
-  padding: var(--sp-3);
-  margin-top: var(--sp-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.player-trow {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.player-pbtn {
-  width: 52px;
-  height: 52px;
-  min-width: 52px;
-  min-height: 52px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--acc-ink);
-  border: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex: none;
-  padding: 0;
-}
-
-.player-pbtn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.player-seek {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  min-height: var(--touch-min);
-  accent-color: var(--accent);
-  cursor: pointer;
-  margin: 0;
-}
-
-.player-time {
-  margin: 0;
-  font-size: var(--fs-sm);
-}
-
-.player-jumps {
-  display: flex;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-.player-jumps .btn {
-  flex: 1 1 120px;
 }
 
 /* ---- motion ---- */

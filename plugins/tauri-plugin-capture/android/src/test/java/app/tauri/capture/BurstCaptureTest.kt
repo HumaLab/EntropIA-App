@@ -37,6 +37,13 @@ class BurstCaptureTest {
   }
 
   @Test
+  fun deleteConfirmAsksAgain() {
+    // R14 S7: first tap arms («¿Eliminar?»), second tap deletes.
+    assertEquals("¿Eliminar?", BurstCapture.deleteConfirmDescription("es"))
+    assertEquals("Delete?", BurstCapture.deleteConfirmDescription("en"))
+  }
+
+  @Test
   fun deleteShowsOnlyWithShotsAndNoCaptureInFlight() {
     // R14 S7: hidden at 0; while a shot is still being written the
     // delete stays disabled so it can never race the save.
@@ -81,68 +88,6 @@ class BurstCaptureTest {
     assertTrue(lons.isEmpty())
     assertTrue(takenAt.isEmpty())
     assertTrue(accuracies.isEmpty())
-  }
-
-  @Test
-  fun modeSpeaksAppLanguage() {
-    // I7 S12/S13 top bar: mode pill per session kind (`es`/`en`).
-    assertEquals("DOCUMENTO", BurstCapture.modeLabel("es", photo = false))
-    assertEquals("FOTO", BurstCapture.modeLabel("es", photo = true))
-    assertEquals("DOCUMENT", BurstCapture.modeLabel("en", photo = false))
-    assertEquals("PHOTO", BurstCapture.modeLabel("en", photo = true))
-  }
-
-  @Test
-  fun destinationNamesTheBatch() {
-    // I7 S12 top bar: «va a {lote}» when the batch reaches the activity.
-    assertEquals("va a AGN 1912", BurstCapture.destinationLabel("es", "AGN 1912"))
-    assertEquals("to AGN 1912", BurstCapture.destinationLabel("en", "AGN 1912"))
-    assertNull(BurstCapture.destinationLabel("es", null))
-    assertNull(BurstCapture.destinationLabel("es", "  "))
-  }
-
-  @Test
-  fun armedDeleteCountsDown() {
-    // I7 S10/S12 armed pill: question + visible remaining seconds.
-    assertEquals("¿Eliminar la última toma? (5 s)", BurstCapture.armedDeleteLabel("es", 5))
-    assertEquals("¿Eliminar la última toma? (1 s)", BurstCapture.armedDeleteLabel("es", 1))
-    assertEquals("Delete the last shot? (5 s)", BurstCapture.armedDeleteLabel("en", 5))
-  }
-
-  @Test
-  fun confirmDeleteIsExplicit() {
-    // I7 S10 armed pill action (no emoji/text-glyph ambiguity).
-    assertEquals("Sí, eliminar", BurstCapture.confirmDeleteLabel("es"))
-    assertEquals("Yes, delete", BurstCapture.confirmDeleteLabel("en"))
-  }
-
-  @Test
-  fun gpsDialogSpeaksAppLanguage() {
-    // I8 (a): the GPS confirm dialog follows the app language, never
-    // the device locale when the web layer passes `lang`.
-    assertEquals(
-      "¿Guardar la ubicación precisa en las fotos y documentos?",
-      BurstCapture.gpsConfirmMessage("es")
-    )
-    assertEquals(
-      "Save the precise location in photos and documents?",
-      BurstCapture.gpsConfirmMessage("en")
-    )
-    assertEquals("Permitir", BurstCapture.gpsConfirmAllow("es"))
-    assertEquals("Allow", BurstCapture.gpsConfirmAllow("en"))
-    assertEquals("Ahora no", BurstCapture.gpsConfirmLater("es"))
-    assertEquals("Not now", BurstCapture.gpsConfirmLater("en"))
-  }
-
-  @Test
-  fun batchNameNormalizesBlankToNull() {
-    // I8 (c): the camera intent extra carries the trimmed batch name;
-    // blank means "no destination" and the top bar shows only the
-    // mode pill.
-    assertEquals("AGN 1912", BurstCapture.normalizeBatchName("  AGN 1912  "))
-    assertNull(BurstCapture.normalizeBatchName(null))
-    assertNull(BurstCapture.normalizeBatchName(""))
-    assertNull(BurstCapture.normalizeBatchName("   "))
   }
 
   @Test

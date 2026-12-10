@@ -10,7 +10,7 @@ tags:
 - runFlow: ../subflows/launch_fresh_allow.yaml
 - runFlow: ../subflows/create_batch.yaml
 # Empty batch: deterministic no-content message, nothing to build.
-- tapOn: "Exportar este lote"
+- tapOn: "Exportar"
 - extendedWaitUntil:
     visible: "No hay contenido para exportar: agregá páginas, fotos o entrevistas con consentimiento otorgado."
     timeout: 15000
@@ -23,7 +23,7 @@ tags:
 - extendedWaitUntil:
     visible: 'Foto 0000[0-9]'
     timeout: 15000
-- tapOn: "Exportar este lote"
+- tapOn: "Exportar"
 - scrollUntilVisible:
     element: "Generar archivos para la PC"
     direction: DOWN
@@ -31,10 +31,6 @@ tags:
 - extendedWaitUntil:
     visible: "Tamaño del paquete"
     timeout: 60000
-# The PC result card sits below the fold under the new step headers.
-- scrollUntilVisible:
-    element: "Guardar en carpeta"
-    direction: DOWN
 - assertVisible: "Compartir"
 - assertVisible: "Guardar en carpeta"
 - takeScreenshot: 07_pc_built.png

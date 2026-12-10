@@ -14,27 +14,25 @@ tags:
 - tapOn: "Nuevo lote"
 - assertVisible: "El nombre no puede estar vacío."
 - takeScreenshot: 02_empty_name_error.png
-# Create (the batch detail opens: the bottom capture bar proves it).
+# Create.
 - tapOn: "Nombre del lote"
 - inputText: "Lote E2E"
 - hideKeyboard
 - tapOn: "Nuevo lote"
 - extendedWaitUntil:
-    visible: "Documento Varias páginas"
+    visible: "CAPTURAR"
     timeout: 15000
 - extendedWaitUntil:
     visible: "Todavía no hay capturas en este lote."
     timeout: 15000
 - assertVisible: "0 ítems · Espacio usado: 0.0 MB"
 - takeScreenshot: 02_batch_created.png
-# Back to the list, rename via the row menu (a BottomSheet: revealing
-# the form focuses its input, so no tap on it is needed; focusing from
-# the tap gesture opens the soft keyboard, so hideKeyboard only closes
-# the IME here and cannot send back = navigate away).
+# Back to the list, rename via the row menu.
 - tapOn: "Volver a Lotes"
 - assertVisible: "Lote E2E"
 - tapOn: "Más opciones"
 - tapOn: "Renombrar"
+- tapOn: "Nombre del lote"
 - eraseText
 - inputText: "Lote E2E B"
 - hideKeyboard
@@ -51,8 +49,6 @@ tags:
 # non-empty here).
 - tapOn: "Lote E2E B"
 - runFlow: ../subflows/capture_photo.yaml
-# The photo opens on Contenido (I4 tabs): the ficha lives in Ficha.
-- tapOn: "Ficha"
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN
@@ -62,47 +58,36 @@ tags:
     visible: 'Foto 0000[0-9]'
     timeout: 15000
 - tapOn: "Volver a Lotes"
-# Back on the list: the row shows the artboard meta (count · space ·
-# full date, no «Espacio usado» label).
 - extendedWaitUntil:
-    visible: '1 ítem · .* MB · .*'
+    visible: '1 ítems · Espacio usado: .*'
     timeout: 15000
 - tapOn: "Más opciones"
 - tapOn: "Borrar"
 - assertVisible: "Solo se puede borrar un lote vacío."
 - takeScreenshot: 02_delete_guard.png
 # Delete needs an empty batch: drop the photo first, then the batch.
-# The lote menu is a modal BottomSheet: dismiss it before touching the row.
-- tapOn: "Cancelar"
 - tapOn: "Lote E2E B"
 - tapOn: 'Foto 0000[0-9]'
-# The photo opens on Contenido (I4 tabs): the delete lives in Ficha.
-- tapOn: "Ficha"
 - scrollUntilVisible:
-    element: 'Borrar «Foto 0000[0-9]»'
+    element: "Borrar foto"
     direction: DOWN
 - scroll
-- tapOn: 'Borrar «Foto 0000[0-9]»'
-# I4 S14 named delete: the first tap arms («Sí, borrar» + warning),
-# the second schedules the deferred delete and returns to the batch.
+- tapOn: "Borrar foto"
 - extendedWaitUntil:
-    visible: "Sí, borrar"
+    visible: "Tocá de nuevo para borrar"
     timeout: 10000
-- tapOn: "Sí, borrar"
+- tapOn: "Tocá de nuevo para borrar"
 - extendedWaitUntil:
     visible: "Todavía no hay capturas en este lote."
     timeout: 15000
 - tapOn: "Volver a Lotes"
-# Navigation closes the modal sheet: reopen it from the row.
-- extendedWaitUntil:
-    visible: "Lote E2E B"
-    timeout: 15000
-- tapOn: "Más opciones"
+# The row menu is still open from the delete-guard test: «Renombrar»
+# visible proves it (and waits for the list reload). The batch is empty
+# now, so «Borrar» is enabled — tap it directly, no blind toggle on
+# hidden menu state.
 - extendedWaitUntil:
     visible: "Renombrar"
     timeout: 15000
-# Empty batch: «Borrar» arms first (S14 confirmation), the second tap deletes.
 - tapOn: "Borrar"
-- tapOn: "Tocá de nuevo para borrar"
 - assertVisible: "Todavía no hay lotes."
 - takeScreenshot: 02_batch_deleted.png

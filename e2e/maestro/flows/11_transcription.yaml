@@ -34,9 +34,8 @@ tags:
     timeout: 30000
 - takeScreenshot: 11_player.png
 - scrollUntilVisible:
-    element: "Transcribir"
+    element: "Transcripción"
     direction: DOWN
-    centerElement: true
 - assertVisible: "Transcribir"
 - assertVisible: "Separar hablantes"
 - takeScreenshot: 11_panel.png
@@ -46,12 +45,7 @@ tags:
     timeout: 30000
 - assertVisible: 'Faltan modelos.*'
 - takeScreenshot: 11_models_missing.png
-# The banner must not block saving the ficha (Ficha tab holds the form).
-# The tabs scrolled out of view above the panel: bring them back first.
-- scrollUntilVisible:
-    element: "Ficha"
-    direction: UP
-- tapOn: "Ficha"
+# The banner must not block saving the ficha.
 - scrollUntilVisible:
     element: "Guardar ficha"
     direction: DOWN

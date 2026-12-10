@@ -29,7 +29,6 @@ import {
   liveRecordingOwnership,
   foreignLiveTransition,
   mayRegisterRecording,
-  canStartInterview,
   shouldRegisterLowSpaceStop,
   statusErrorText,
   stopReasonMessage,
@@ -911,16 +910,5 @@ describe("mayRegisterRecording (T32 S6 JD-A-001)", () => {
         screenRecPath: "/r/b.aac",
       }),
     ).toBe(false);
-  });
-});
-
-describe("interview start gate (S15: no consent switch)", () => {
-  it("starts when idle or after an error, free and no foreign live", () => {
-    expect(canStartInterview({ busy: false, starting: false, foreignLive: false, state: "idle" })).toBe(true);
-    expect(canStartInterview({ busy: false, starting: false, foreignLive: false, state: "error" })).toBe(true);
-    expect(canStartInterview({ busy: true, starting: false, foreignLive: false, state: "idle" })).toBe(false);
-    expect(canStartInterview({ busy: false, starting: true, foreignLive: false, state: "idle" })).toBe(false);
-    expect(canStartInterview({ busy: false, starting: false, foreignLive: true, state: "idle" })).toBe(false);
-    expect(canStartInterview({ busy: false, starting: false, foreignLive: false, state: "recording" })).toBe(false);
   });
 });

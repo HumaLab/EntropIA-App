@@ -4,10 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
-import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
-import android.text.TextUtils
 import android.graphics.drawable.GradientDrawable
 import android.location.LocationListener
 import android.location.LocationManager
@@ -23,10 +20,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.AspectRatio
@@ -68,17 +62,13 @@ import java.util.Locale
  * so the 20:9 screen letterboxes instead of center-cropping. The saved
  * file keeps the full-resolution 4:3 sensor frame (never cropped).
  *
- * Controls (R11, I7): a classic round shutter (white ring + filled inner
- * disc, pressed animation, 76 dp), a «Listo (n)» counter pill, a top bar
- * with a close disc, the mode pill («DOCUMENTO»/«FOTO») and the
- * destination («va a {lote}» when the batch name reaches the activity),
- * and the last-shot thumbnail with a vector trash disc (I7 S10: the
- * 🗑 emoji glyph is gone). I7 armed delete: the first trash tap shows
- * a pill («¿Eliminar la última toma? (N s)» + «Sí, eliminar» + a
- * draining progress) that auto-disarms after 5 s; the second tap
- * inside the window deletes the last shot. Dark style always (S13),
- * accent #9aa4c7 used sparingly (the mode pill, the enabled «Listo»
- * pill). Accessibility labels follow the app language
+ * Controls (R11): a classic round shutter (white ring + filled inner
+ * disc, pressed animation, 76 dp), a «Listo» check icon button, a close
+ * X, and the last-shot thumbnail with a count badge. R14 adds an
+ * «Eliminar última» trash disc over the thumbnail: two taps delete the
+ * last shot only, never earlier ones. Dark style, accent
+ * #9aa4c7 used sparingly (the enabled «Listo» disc), no text-heavy
+ * rectangular buttons. Accessibility labels follow the app language
  * ([EXTRA_LANG] `es`/`en`) or the device locale when absent.
  *
  * The button bar floats above the system navigation bar and display
@@ -130,17 +120,13 @@ class CameraXCaptureActivity : AppCompatActivity() {
 
     /**
      * R14 S7 in-camera delete: trash-disc touch target (≥ 48 dp) and
-     * the armed-confirm window (single source: [CameraChrome]). The
-     * first tap shows the armed pill; the second tap inside the window
-     * deletes, anything else disarms back to the trash disc.
+     * glyph, plus the armed-confirm window. The first tap morphs the
+     * disc into a «¿Eliminar?» pill; the second tap inside this window
+     * deletes, anything else reverts to the trash disc.
      */
     const val DELETE_TOUCH_DP = 48
-
-    /**
-     * I7 S12 top bar: batch destination («va a {lote}»). Optional —
-     * blank or absent shows only the mode pill (see readBatchName).
-     */
-    const val EXTRA_BATCH_NAME = "batch_name"
+    const val DELETE_GLYPH = "🗑"
+    const val DELETE_CONFIRM_TIMEOUT_MS = 5000L
 
     /** `onSaveInstanceState` mode flag: true while a session is active. */
     const val KEY_STATE_SESSION = "capture_state_session"
@@ -186,19 +172,13 @@ class CameraXCaptureActivity : AppCompatActivity() {
   private var thumbView: ImageView? = null
   private var thumbBadge: TextView? = null
   private var bottomBar: View? = null
-  private var topBar: View? = null
-  private var closeButton: ImageButton? = null
-  // I7 S10/S12 in-camera delete: vector trash disc next to the
-  // thumbnail (two taps: arm the pill, then delete the last shot
-  // only). Window state lives in the pure [CameraChrome]; the ticker
-  // refreshes the pill countdown/progress and closes it at zero.
-  private var deleteButton: ImageButton? = null
-  private val deleteChrome = CameraChrome()
-  private val armHandler = Handler(Looper.getMainLooper())
-  private var armTicker: Runnable? = null
-  private var armPill: View? = null
-  private var armLabel: TextView? = null
-  private var armProgress: ProgressBar? = null
+  private var closeButton: Button? = null
+  // R14 S7 in-camera delete: trash disc over the thumbnail (two taps:
+  // arm into a «¿Eliminar?» pill, then delete the last shot only).
+  private var deleteButton: Button? = null
+  private var deleteArmed = false
+  private val deleteHandler = Handler(Looper.getMainLooper())
+  private var deleteRevert: Runnable? = null
   private var busy = false
   private var cameraProvider: ProcessCameraProvider? = null
   private var singleOutputPath: String? = null
@@ -278,28 +258,13 @@ class CameraXCaptureActivity : AppCompatActivity() {
     closeButton = makeCloseButton().apply {
       setOnClickListener { cancelCapture() }
     }
-    val batchName = intent.getStringExtra(EXTRA_BATCH_NAME)
-    if (session) {
-      // I7 S12 top bar: close on the left edge, centered mode pill +
-      // destination («va a {lote}» when the batch name reaches the
-      // activity), over the preview.
-      topBar = makeTopBar(
-        photo = filePrefix == BurstCapture.PHOTO_PREFIX,
-        batchName = batchName
-      )
-      root.addView(topBar)
-    } else {
-      root.addView(closeButton)
-    }
+    root.addView(closeButton)
 
     if (session) {
-      // I7 bottom stack: the armed-delete pill above the button bar so
-      // both ride above the navigation bar through one inset margin.
-      // The row stays a FrameLayout, not a horizontal LinearLayout, so
-      // the shutter sits at the exact horizontal center whatever the
-      // side controls measure (thumbnail on the left, «Listo» right).
-      val bottomWrap = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+      // R11 feedback: a FrameLayout, not a horizontal LinearLayout, so the
+      // shutter sits at the exact horizontal center whatever the side
+      // controls measure (thumbnail on the left, «Listo» on the right).
+      val bar = FrameLayout(this).apply {
         val params = FrameLayout.LayoutParams(
           FrameLayout.LayoutParams.MATCH_PARENT,
           FrameLayout.LayoutParams.WRAP_CONTENT
@@ -307,14 +272,6 @@ class CameraXCaptureActivity : AppCompatActivity() {
         params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         params.bottomMargin = buttonBottomMargin
         layoutParams = params
-      }
-      armPill = makeArmPill().apply { visibility = View.GONE }
-      bottomWrap.addView(armPill)
-      val bar = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT,
-          LinearLayout.LayoutParams.WRAP_CONTENT
-        )
       }
       // Left: last-shot thumbnail with count badge (invisible until
       // the first shot confirms without blocking).
@@ -347,10 +304,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
       thumbWrap.addView(thumbBadge)
       bar.addView(thumbWrap)
 
-      // I7 S10/S12 in-camera delete: a vector trash disc over the
-      // thumbnail's leading edge (48 dp touch target, WindowInsets-safe
-      // inside the bar). First tap arms the pill above the bar, the
-      // second tap deletes the last shot; visible only with ≥ 1 shot.
+      // R14 S7 in-camera delete: a trash disc over the thumbnail's
+      // leading edge (48 dp touch target, WindowInsets-safe inside the
+      // bar). First tap arms it into a «¿Eliminar?» pill, the second
+      // tap deletes the last shot; visible only with ≥ 1 shot.
       deleteButton = makeDeleteButton().apply {
         setOnClickListener { onDeleteTapped() }
       }
@@ -366,31 +323,23 @@ class CameraXCaptureActivity : AppCompatActivity() {
       shutterHolder.addView(shutter)
       bar.addView(shutterHolder)
 
-      // Right: «Listo (n)» counter pill (accent when enabled, dark idle).
-      // I8 (d): same case and style disabled («Listo (0)») as enabled —
-      // never all-caps in either state (see refreshSessionControls).
+      // Right: «Listo» check disc (accent when enabled, dark when idle).
       doneButton = Button(this).apply {
-        text = BurstCapture.doneDescription(appLang, 0)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        typeface = Typeface.DEFAULT_BOLD
-        isAllCaps = false
+        text = "✓"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
         gravity = Gravity.CENTER
         background = doneDrawable(enabled = false)
         setTextColor(Color.parseColor("#6B7280"))
         contentDescription = BurstCapture.doneDescription(appLang, 0)
         isEnabled = false
-        minWidth = dp(80)
-        layoutParams = FrameLayout.LayoutParams(
-          FrameLayout.LayoutParams.WRAP_CONTENT, dp(DISC_DP)
-        ).apply {
+        layoutParams = FrameLayout.LayoutParams(dp(DISC_DP), dp(DISC_DP)).apply {
           gravity = Gravity.END or Gravity.CENTER_VERTICAL
           marginEnd = dp(28)
         }
       }
       bar.addView(doneButton)
-      bottomWrap.addView(bar)
-      root.addView(bottomWrap)
-      bottomBar = bottomWrap
+      root.addView(bar)
+      bottomBar = bar
       doneButton?.setOnClickListener { finishSession() }
     } else {
       val shutter = makeShutter {
@@ -406,15 +355,6 @@ class CameraXCaptureActivity : AppCompatActivity() {
     }
     setContentView(root)
 
-    // S13 the camera is always dark: light icons on both system bars
-    // whatever the system night mode is (L10 left dark-on-dark bars).
-    try {
-      val controller = WindowCompat.getInsetsController(window, window.decorView)
-      controller.isAppearanceLightStatusBars = false
-      controller.isAppearanceLightNavigationBars = false
-    } catch (_: Exception) {
-    }
-
     // Keep the shutter / LISTO above the navigation bar and display
     // cutout (gesture and 3-button navigation). The insets are added
     // to the base margins, never consumed, so children still see them.
@@ -429,20 +369,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
         params.rightMargin = bars.right
         bottomBar?.layoutParams = params
       }
-      val top = topBar
-      if (top != null) {
-        (top.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-          params.topMargin = closeTopMargin + bars.top
-          params.leftMargin = bars.left
-          params.rightMargin = bars.right
-          top.layoutParams = params
-        }
-      } else {
-        (closeButton?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-          params.topMargin = closeTopMargin + bars.top
-          params.leftMargin = dp(16) + bars.left
-          closeButton?.layoutParams = params
-        }
+      (closeButton?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+        params.topMargin = closeTopMargin + bars.top
+        params.leftMargin = dp(16) + bars.left
+        closeButton?.layoutParams = params
       }
       insets
     }
@@ -539,14 +469,13 @@ class CameraXCaptureActivity : AppCompatActivity() {
       setStroke(dp(2), if (enabled) Color.parseColor("#9AA4C7") else Color.parseColor("#4A5060"))
     }
 
-  private fun makeCloseButton(): ImageButton {
-    // I7 S10 vector X (24 grid, 1.75 stroke, round caps — the artboard
-    // symbol); TalkBack reads the content description, never a glyph.
+  private fun makeCloseButton(): Button {
     val size = dp(CLOSE_DP)
-    return ImageButton(this).apply {
-      setImageResource(R.drawable.ic_cam_close)
-      scaleType = ImageView.ScaleType.FIT_CENTER
-      setPadding(dp(12), dp(12), dp(12), dp(12))
+    return Button(this).apply {
+      text = "✕"
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER
       background = circleDrawable(Color.parseColor("#9907080C"))
       contentDescription = BurstCapture.closeDescription(appLang)
       layoutParams = FrameLayout.LayoutParams(size, size).apply {
@@ -555,158 +484,6 @@ class CameraXCaptureActivity : AppCompatActivity() {
         leftMargin = dp(16)
       }
     }
-  }
-
-  /**
-   * I7 S12 top bar: the close disc on the left edge, the mode pill
-   * («DOCUMENTO»/«FOTO») centered with the destination («va a {lote}»
-   * under it, gone when the batch name never reached the activity).
-   * A right spacer the size of the close disc keeps the mode centered;
-   * a long batch name ellipsizes without pushing the pill off-center.
-   * Always dark (S13). Touch targets stay ≥ 48 dp (CLOSE_DP).
-   */
-  private fun makeTopBar(photo: Boolean, batchName: String?): LinearLayout {
-    val bar = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(12), dp(10), dp(12), dp(6))
-      layoutParams = FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        topMargin = closeTopMargin
-      }
-    }
-    // Left edge: the close disc (re-seated from its single-shot
-    // FrameLayout params into this row).
-    closeButton?.let {
-      it.layoutParams = LinearLayout.LayoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
-      bar.addView(it)
-    }
-    // Center: mode pill with the destination under it.
-    val center = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER
-      layoutParams = LinearLayout.LayoutParams(
-        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-      )
-    }
-    val mode = TextView(this).apply {
-      text = BurstCapture.modeLabel(appLang, photo)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      typeface = Typeface.DEFAULT_BOLD
-      setLetterSpacing(0.08f)
-      setTextColor(Color.parseColor("#0A0C12"))
-      background = roundedDrawable(Color.parseColor("#9AA4C7"), 6)
-      setPadding(dp(10), dp(5), dp(10), dp(5))
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-      }
-    }
-    center.addView(mode)
-    val dest = BurstCapture.destinationLabel(appLang, batchName)
-    val destView = TextView(this).apply {
-      text = dest
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      setTextColor(Color.parseColor("#D5DCE8"))
-      maxLines = 1
-      ellipsize = TextUtils.TruncateAt.END
-      gravity = Gravity.CENTER
-      visibility = if (dest == null) View.GONE else View.VISIBLE
-      setPadding(0, dp(2), 0, 0)
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      )
-    }
-    center.addView(destView)
-    bar.addView(center)
-    // Right spacer: balances the close disc so the mode stays centered.
-    bar.addView(View(this).apply {
-      visibility = View.INVISIBLE
-      layoutParams = LinearLayout.LayoutParams(dp(CLOSE_DP), dp(CLOSE_DP))
-    })
-    return bar
-  }
-
-  /**
-   * I7 S10/S12 armed pill: vector trash + the question with its
-   * visible countdown («¿Eliminar la última toma? (5 s)») + the
-   * explicit «Sí, eliminar» action over a draining progress.
-   */
-  private fun makeArmPill(): LinearLayout {
-    val pill = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      background = roundedDrawable(Color.parseColor("#3A1116"), 10).apply {
-        setStroke(dp(1), Color.parseColor("#EC8F9B"))
-      }
-      setPadding(dp(12), dp(6), dp(8), dp(6))
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      ).apply {
-        marginStart = dp(12)
-        marginEnd = dp(12)
-        bottomMargin = dp(6)
-      }
-    }
-    val row = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      )
-    }
-    val icon = ImageView(this).apply {
-      setImageResource(R.drawable.ic_cam_trash)
-      layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-    }
-    row.addView(icon)
-    armLabel = TextView(this).apply {
-      text = BurstCapture.armedDeleteLabel(appLang, CameraChrome.ARM_TIMEOUT_MS.toInt() / 1000)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      setTextColor(Color.parseColor("#FFDFE3"))
-      setPadding(dp(8), 0, dp(8), 0)
-      layoutParams = LinearLayout.LayoutParams(
-        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-      )
-    }
-    row.addView(armLabel)
-    val confirm = Button(this).apply {
-      text = BurstCapture.confirmDeleteLabel(appLang)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      typeface = Typeface.DEFAULT_BOLD
-      isAllCaps = false
-      setTextColor(Color.WHITE)
-      background = roundedDrawable(Color.parseColor("#B3261E"), 8)
-      contentDescription = BurstCapture.confirmDeleteLabel(appLang)
-      minWidth = dp(96)
-      minHeight = dp(48)
-      setPadding(dp(12), dp(8), dp(12), dp(8))
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT
-      )
-      setOnClickListener { deleteLastShot() }
-    }
-    row.addView(confirm)
-    pill.addView(row)
-    armProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-      max = 1000
-      progress = 1000
-      progressTintList = ColorStateList.valueOf(Color.parseColor("#EC8F9B"))
-      progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#00000000"))
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT, dp(4)
-      )
-    }
-    pill.addView(armProgress)
-    return pill
   }
 
   /**
@@ -752,8 +529,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * Refresh «Listo (n)» (enabled pill + count), the shutter state
-   * and the delete disc (visible/enabled only with ≥ 1 confirmed
+   * Refresh «Listo» (enabled disc + count label), the shutter state
+   * and the R14 delete disc (visible/enabled only with ≥ 1 confirmed
    * shot and no capture in flight; arming never survives a capture or
    * an empty session).
    */
@@ -765,9 +542,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
     doneButton?.setTextColor(
       if (enabled) Color.parseColor("#07080C") else Color.parseColor("#6B7280")
     )
-    val doneLabel = BurstCapture.doneDescription(appLang, count)
-    doneButton?.text = doneLabel
-    doneButton?.contentDescription = doneLabel
+    doneButton?.contentDescription = BurstCapture.doneDescription(appLang, count)
     shutterTouch?.isEnabled = !busy
     shutterTouch?.alpha = if (busy) 0.5f else 1f
     shutterInner?.alpha = if (busy) 0.5f else 1f
@@ -776,11 +551,6 @@ class CameraXCaptureActivity : AppCompatActivity() {
     deleteButton?.visibility = if (count > 0) View.VISIBLE else View.INVISIBLE
     deleteButton?.isEnabled = deleteOn
     deleteButton?.alpha = if (deleteOn) 1f else 0.5f
-    // I7 the armed pill only answers while its window is open: a
-    // capture or an empty session closes it above; an expired ticker
-    // closes it below.
-    armPill?.visibility =
-      if (deleteChrome.isArmed() && deleteOn) View.VISIBLE else View.GONE
   }
 
   /** Non-blocking confirmation: thumbnail of the last shot + count badge. */
@@ -812,17 +582,18 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * I7 S10 vector trash disc next to the session thumbnail (same
-   * dark-disc style as the close disc, 48 dp touch target). It answers
-   * through its content description («Eliminar última»/«Delete last»);
-   * while armed a second tap confirms the delete.
+   * R14 S7 in-camera delete control: a 48 dp trash disc over the
+   * thumbnail's leading edge (same dark-disc style as the close X).
+   * The button answers through its content description
+   * («Eliminar última» / «Delete last»).
    */
-  private fun makeDeleteButton(): ImageButton {
+  private fun makeDeleteButton(): Button {
     val size = dp(DELETE_TOUCH_DP)
-    return ImageButton(this).apply {
-      setImageResource(R.drawable.ic_cam_trash)
-      scaleType = ImageView.ScaleType.FIT_CENTER
-      setPadding(dp(12), dp(12), dp(12), dp(12))
+    return Button(this).apply {
+      text = DELETE_GLYPH
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER
       background = circleDrawable(Color.parseColor("#9907080C"))
       contentDescription = BurstCapture.deleteDescription(appLang)
       visibility = View.INVISIBLE
@@ -835,54 +606,56 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * I7 delete tap: ignored while a shot is still being written
+   * R14 S7 delete tap: ignored while a shot is still being written
    * (`busy`) or with no shots. The first tap arms the pill, the
    * second tap inside the window deletes the last shot.
    */
   private fun onDeleteTapped() {
     if (busy || (sessionPaths?.size ?: 0) == 0) return
-    if (deleteChrome.isArmed()) deleteLastShot() else armDelete()
+    if (deleteArmed) deleteLastShot() else armDelete()
   }
 
-  /** First tap: show the pill with its countdown + progress. */
+  /** First tap: morph the disc into the «¿Eliminar?» pill + timeout. */
   private fun armDelete() {
-    deleteChrome.arm()
-    armPill?.visibility = View.VISIBLE
-    refreshArmPill(System.currentTimeMillis())
-    scheduleArmTick()
-  }
-
-  /** Ticker: refresh the countdown/progress, disarm at zero. */
-  private fun scheduleArmTick() {
-    armTicker?.let { armHandler.removeCallbacks(it) }
-    val tick = object : Runnable {
-      override fun run() {
-        val now = System.currentTimeMillis()
-        if (!deleteChrome.isArmed(now)) {
-          disarmDelete()
-          return
-        }
-        refreshArmPill(now)
-        armHandler.postDelayed(this, 250L)
-      }
+    val button = deleteButton ?: return
+    deleteArmed = true
+    val confirm = BurstCapture.deleteConfirmDescription(appLang)
+    button.text = confirm
+    button.contentDescription = confirm
+    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+    button.background = roundedDrawable(Color.parseColor("#B3261E"), 24)
+    button.setPadding(dp(16), 0, dp(16), 0)
+    button.minWidth = dp(DELETE_TOUCH_DP)
+    (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+      params.width = FrameLayout.LayoutParams.WRAP_CONTENT
+      params.height = dp(DELETE_TOUCH_DP)
+      button.layoutParams = params
     }
-    armTicker = tick
-    armHandler.postDelayed(tick, 250L)
-  }
-
-  /** Countdown label + draining progress for the current window. */
-  private fun refreshArmPill(nowMs: Long) {
-    armLabel?.text =
-      BurstCapture.armedDeleteLabel(appLang, deleteChrome.remainingSeconds(nowMs))
-    armProgress?.progress = (deleteChrome.progress(nowMs) * 1000f).toInt()
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    val revert = Runnable { disarmDelete() }
+    deleteRevert = revert
+    deleteHandler.postDelayed(revert, DELETE_CONFIRM_TIMEOUT_MS)
   }
 
   /** Back to the trash disc (timeout, capture start, empty session). */
   private fun disarmDelete() {
-    armTicker?.let { armHandler.removeCallbacks(it) }
-    armTicker = null
-    deleteChrome.disarm()
-    armPill?.visibility = View.GONE
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    deleteRevert = null
+    if (!deleteArmed) return
+    deleteArmed = false
+    val button = deleteButton ?: return
+    button.text = DELETE_GLYPH
+    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+    button.background = circleDrawable(Color.parseColor("#9907080C"))
+    button.contentDescription = BurstCapture.deleteDescription(appLang)
+    button.setPadding(0, 0, 0, 0)
+    button.minWidth = 0
+    val size = dp(DELETE_TOUCH_DP)
+    (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+      params.width = size
+      params.height = size
+      button.layoutParams = params
+    }
   }
 
   /**
@@ -1432,8 +1205,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
-    armTicker?.let { armHandler.removeCallbacks(it) }
-    armTicker = null
+    deleteRevert?.let { deleteHandler.removeCallbacks(it) }
+    deleteRevert = null
     // A session only survives through «Listo» or a single capture: both
     // null the pending list first. Anything still pending here (back press
     // before «Listo») leaves no files behind. Location updates stop here.

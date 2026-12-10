@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { autoCorrectPhoto, captureDocumentSession, capturePhotos, editPhoto, openAppSettings, requestLocationPermission } from "./capture";
+import { autoCorrectPhoto, editPhoto } from "./capture";
 import { withCornerProvenance, withOrientationProvenance } from "./auto-correct";
 import { emptyEditParams, serializeEditParams } from "./edit-params";
 
@@ -140,58 +140,6 @@ describe("autoCorrectPhoto provenance threading (T15 P2)", () => {
     expect(result.cornerConsulted).toBe(true);
     expect(result.cornerPolicyLevel).toBe(3);
     expect(result.rotationDegrees).toBe(180);
-  });
-});
-
-describe("I8 native close-out", () => {
-  it("passes the app language through request_location_permission only when known", async () => {
-    // I8 (a): the GPS dialog follows the app language; absent keeps
-    // the legacy wire exactly so the native side uses the device locale.
-    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
-    await requestLocationPermission(true, "es");
-    expect(invokeMock).toHaveBeenCalledWith(
-      "plugin:capture|request_location_permission",
-      { enable: true, lang: "es" },
-    );
-
-    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
-    await requestLocationPermission();
-    expect(invokeMock).toHaveBeenCalledWith(
-      "plugin:capture|request_location_permission",
-      {},
-    );
-  });
-
-  it("opens the app system settings page through the native command", async () => {
-    // I8 (b): PermissionScreen invokes exactly this command string.
-    invokeMock.mockResolvedValueOnce(undefined);
-    await openAppSettings();
-    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|open_app_settings", {});
-  });
-
-  it("passes the destination batch to the camera only when named", async () => {
-    // I8 (c): the native top bar shows «va a {lote}»; absent/blank
-    // keeps the legacy wire exactly (mode pill only).
-    invokeMock.mockResolvedValueOnce({ paths: [], locations: [] });
-    await captureDocumentSession(true, "es", "AGN 1912");
-    expect(invokeMock).toHaveBeenCalledWith(
-      "plugin:capture|capture_document_session",
-      { gpsEnabled: true, lang: "es", batchName: "AGN 1912" },
-    );
-
-    invokeMock.mockResolvedValueOnce({ paths: [], locations: [] });
-    await captureDocumentSession(true, "es");
-    expect(invokeMock).toHaveBeenCalledWith(
-      "plugin:capture|capture_document_session",
-      { gpsEnabled: true, lang: "es" },
-    );
-
-    invokeMock.mockResolvedValueOnce({ paths: [], locations: [] });
-    await capturePhotos(false, "en", "   ");
-    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|capture_photos", {
-      gpsEnabled: false,
-      lang: "en",
-    });
   });
 });
 

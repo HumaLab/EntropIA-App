@@ -3,13 +3,10 @@ import {
   clampPan,
   clampScale,
   DETAIL_PREVIEW_MAX_DIMENSION,
-  formatZoomPercent,
   LIST_THUMB_MAX_DIMENSION,
   MAX_ZOOM,
   MIN_ZOOM,
   previewMaxDimension,
-  stepZoom,
-  toggleDoubleTapZoom,
   zoomByPinch,
 } from "./photo-viewer-math";
 
@@ -79,27 +76,5 @@ describe("zoomByPinch", () => {
   it("ignores invalid ratios", () => {
     expect(zoomByPinch(2, 0)).toBe(2);
     expect(zoomByPinch(2, Number.NaN)).toBe(2);
-  });
-});
-
-describe("I4 visor zoom (07 s-visor: tag %, double-tap, −/100 %/+)", () => {
-  it("toggles 100 % <-> 200 % on double-tap", () => {
-    expect(toggleDoubleTapZoom(1)).toBe(2);
-    expect(toggleDoubleTapZoom(2)).toBe(1);
-    // Any other zoom double-taps back to the 200 % step.
-    expect(toggleDoubleTapZoom(3)).toBe(2);
-  });
-
-  it("steps ±50 % clamped to the viewer range", () => {
-    expect(stepZoom(1, 1)).toBe(1.5);
-    expect(stepZoom(1.5, -1)).toBe(1);
-    expect(stepZoom(4, 1)).toBe(MAX_ZOOM);
-    expect(stepZoom(1, -1)).toBe(MIN_ZOOM);
-  });
-
-  it("formats the zoom tag as a percent", () => {
-    expect(formatZoomPercent(1)).toBe("100 %");
-    expect(formatZoomPercent(2)).toBe("200 %");
-    expect(formatZoomPercent(1.5)).toBe("150 %");
   });
 });
