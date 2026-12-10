@@ -8,10 +8,10 @@ tags:
 ---
 - runFlow: ../subflows/launch_fresh_pristine.yaml
 - takeScreenshot: 01_cover.png
-# Cover: app title + shortcuts.
+# Cover: app title + shortcuts (buttons merge label and sublabel in one node).
 - assertVisible: "EntropIA"
-- assertVisible: "Foto"
-- assertVisible: "Grabar"
+- assertVisible: "Foto Ráfaga"
+- assertVisible: "Grabar Entrevista"
 - assertVisible: "Lotes"
 - runFlow: ../subflows/goto_ajustes.yaml
 # Consent formula prefilled with the standard text + bracket warning.

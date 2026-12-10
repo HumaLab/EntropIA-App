@@ -40,6 +40,10 @@
 
   interface Props {
     batchId: string;
+    /** Where «Gestionar modelos» leads (App passes a handler that
+        remembers the return route; the href is the fallback). */
+    modelsHref?: string;
+    onManageModels?: (() => void) | null;
     /** Injectables for tests; defaults hit the native bridge. */
     listItemsFn?: (batchId: string) => Promise<ItemSummary[]>;
     getItemFn?: (itemId: string) => Promise<ItemDetail>;
@@ -48,6 +52,8 @@
 
   let {
     batchId,
+    modelsHref = "#/ajustes",
+    onManageModels = null,
     listItemsFn = listItems,
     getItemFn = getItem,
     modelsFn = listModels,
@@ -285,7 +291,16 @@
     <Icon name="document" size={18} />{s.batchOcrAction}
   </button>
   {#if !probing && !installed}
-    <p class="meta" role="note">{s.ocrModelMissing}</p>
+    <div class="banner banner-warning" role="note">
+      <Icon name="warning" size={18} /><span>{s.ocrModelMissing}</span>
+    </div>
+    {#if onManageModels}
+      <button type="button" class="btn btn-ghost block" onclick={onManageModels}>
+        {s.modelsManage}
+      </button>
+    {:else}
+      <a class="btn btn-ghost block" href={modelsHref}>{s.modelsManage}</a>
+    {/if}
   {/if}
   {#if working}
     <p class="loading" role="status">

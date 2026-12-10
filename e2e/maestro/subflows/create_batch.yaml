@@ -1,5 +1,8 @@
 # Creates the shared batch "Lote E2E" from the cover and leaves the batch
 # detail open. Expects the app freshly launched (cover visible).
+# The batch detail has no section header: the bottom capture bar
+# (Documento / Foto / Entrevista + Exportar) proves it is open. Capture-bar
+# buttons merge label and sublabel in one a11y node.
 appId: com.entropia.app
 ---
 - tapOn: "Lotes"
@@ -9,5 +12,5 @@ appId: com.entropia.app
 - hideKeyboard
 - tapOn: "Nuevo lote"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000

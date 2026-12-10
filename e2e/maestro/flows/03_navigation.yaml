@@ -1,6 +1,8 @@
 # (c) Navigation: cover <-> Lotes <-> batch <-> back, Ajustes return paths,
 # Android system back. Unknown hashes always land on the cover (unit-tested
 # in apps/mobile/src/lib/router.test.ts; not reachable from the UI).
+# The batch detail has no section header: the bottom capture bar
+# (Documento / Foto / Entrevista) proves it is open.
 appId: com.entropia.app
 tags:
   - navigation
@@ -14,7 +16,7 @@ tags:
 # Lotes -> batch -> Android system back returns to the list (WebView history).
 - tapOn: "Lote E2E"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000
 - back
 - assertVisible: "Nombre del lote"

@@ -33,12 +33,21 @@
  *            .row-text     <strong> title + <small> meta, ellipsis
  *            .row-actions  secondary per-row buttons (rename/delete…)
  *            .batch-row    Lotes row: .row link + overflow icon button
- *            .batch-menu   collapsible per-row rename/delete actions
- *            .b-dot        10px status dot in batch rows
+ *                          (rename/delete live in the lote BottomSheet)
  *            .chev         chevron (render Icon "back" rotated)
  *            .chip         small state pill with text AND icon
  *            .chip.ok      granted/positive state (never color-only)
- *            .thumb        52px rounded media box in item rows
+ *            .chiprow      status chips under the row meta
+ *            .thumb        56px rounded media box in item rows (batch rows
+ *                          show name initials in the same box)
+ *            .cap          big capture action (Documento/Foto/Entrevista)
+ *            .capture-row  3-column grid of .cap
+ *            .page-batch   batch detail flex column: TopBar + scrolling
+ *                          .batch-body + fixed .capturebar footer
+ *            .capturebar   bottom capture bar (.capbtn grid + export)
+ *            .cover-sub    uppercase offline line on the cover
+ *            .cover-off    offline banner with the real totals
+ *            .sheet-title/.sheet-actions  lote menu sheet content
  *            .cap          big capture action (Documento/Foto/Entrevista)
  *            .capture-row  3-column grid of .cap
  *            .meter        thin space meter (+ <i> fill)
@@ -691,9 +700,9 @@ button.row:hover:not(:disabled) {
   padding: 0 0 var(--sp-3);
 }
 
-/* Batch rows: a single clean row (dot, name, meta, chevron) that opens
-   the batch, plus an overflow button. Rename/delete live in the
-   collapsible .batch-menu below the row, never as permanent buttons. */
+/* Batch rows: a single clean row (56px thumb, name, meta, chevron) that
+   opens the batch, plus an overflow button. Rename/delete live in the
+   lote BottomSheet, never as permanent buttons. */
 .batch-row {
   display: flex;
   align-items: center;
@@ -704,27 +713,6 @@ button.row:hover:not(:disabled) {
   flex: 1;
   min-width: 0;
   width: auto;
-}
-
-.batch-menu {
-  display: grid;
-  gap: var(--sp-1);
-  padding-bottom: var(--sp-2);
-}
-
-.batch-menu .field {
-  margin-top: var(--sp-1);
-}
-
-.batch-menu .row-actions {
-  padding-bottom: 0;
-}
-
-.b-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex: none;
 }
 
 .chev {
@@ -760,8 +748,8 @@ button.row:hover:not(:disabled) {
 }
 
 .thumb {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   border-radius: var(--r8);
   flex: none;
   overflow: hidden;
@@ -772,6 +760,10 @@ button.row:hover:not(:disabled) {
   justify-content: center;
   color: var(--accent);
   position: relative;
+  /* Batch rows show initials (no photo): mono caps like the artboard. */
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-m);
+  font-weight: 700;
 }
 
 /* Batch rows show the cached 512 px thumbnail (edited when present)
@@ -859,7 +851,111 @@ button.row:hover:not(:disabled) {
   border-radius: 3px;
 }
 
-/* ---- forms ---- */
+/* I3 (07 `s-lote`): batch detail as a flex column — TopBar, scrolling
+   body, fixed bottom capture bar in normal flow. The page keeps no
+   bottom nav padding (the footer carries the safe-area inset), and the
+   body scrolls alone so the footer never covers list content. */
+.page-batch {
+  height: 100vh;
+  height: 100dvh;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.batch-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-4);
+  scrollbar-width: thin;
+}
+
+/* I3 (07 `.capturebar`): Documento / Foto / Entrevista + Exportar. */
+.capturebar {
+  flex: 0 0 auto;
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0 calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--hair);
+  margin-inline: calc(
+    max(var(--sp-5), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) * -1
+  );
+  padding-inline: max(
+    var(--sp-5),
+    env(safe-area-inset-left, 0px),
+    env(safe-area-inset-right, 0px)
+  );
+}
+
+.capturebar .capgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.capbtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 60px;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-1);
+  border-radius: var(--r12);
+  border: 1px solid var(--hair);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--fs-c);
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.capbtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--elevated);
+}
+
+.capbtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.capbtn svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.capbtn small {
+  font-size: var(--fs-m);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* I3 (07 `.chiprow`): status chips under the row meta. */
+.chiprow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+/* I3 (07 `ov-lote-menu`): sheet title + stacked actions. */
+.sheet-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.sheet-actions {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -1117,6 +1213,42 @@ button.row:hover:not(:disabled) {
   margin: var(--sp-4) 0 0;
 }
 
+/* I3 (07 `s-portada`): uppercase offline line under the name. */
+.cover-sub {
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-m);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin: var(--sp-1) 0 0;
+}
+
+/* I3 (07 `.cover-off`): offline banner with the real totals. */
+.cover-off {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-c);
+  color: var(--secondary);
+  margin-top: var(--sp-3);
+}
+
+.cover-off svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.cover-off span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .cover-logo {
   flex: 1;
   display: flex;
@@ -1157,6 +1289,13 @@ button.row:hover:not(:disabled) {
 .cover-shortcut svg {
   color: var(--accent);
   flex: none;
+}
+
+.cover-shortcut small {
+  font-size: var(--fs-m);
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 a.cover-shortcut:hover,

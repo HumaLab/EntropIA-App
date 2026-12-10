@@ -255,3 +255,40 @@ describe("T28 receipt safety", () => {
     expect(en.unconfirmReceiptArmed).toContain("again");
   });
 });
+
+/** I3 S12: Portada, Lotes and Lote strings in both languages. */
+describe("I3 cover, batches and batch strings", () => {
+  it("labels the offline cover line and scan entry", () => {
+    expect(es.coverSub).toBe("Archivo de campo · sin conexión");
+    expect(en.coverSub).toBe("Offline field archive");
+    expect(es.coverScanAction).toBe("Elegir lote y escanear documento");
+    expect(en.coverScanAction).toBe("Choose a batch and scan a document");
+    expect(es.coverFotoSub).toBe("Ráfaga");
+    expect(en.coverFotoSub).toBe("Burst");
+    expect(es.coverRecordSub).toBe("Entrevista");
+    expect(en.coverRecordSub).toBe("Interview");
+  });
+
+  it("templates the offline banner with real totals", () => {
+    expect(es.coverOffline).toContain("{items}");
+    expect(es.coverOffline).toContain("{space}");
+    expect(en.coverOffline).toContain("{items}");
+    expect(en.coverOffline).toContain("{space}");
+    expect(en.coverOffline).not.toBe(es.coverOffline);
+  });
+
+  it("labels the empty batches state", () => {
+    expect(es.noBatchesHelp.trim().length).toBeGreaterThan(0);
+    expect(en.noBatchesHelp.trim().length).toBeGreaterThan(0);
+    expect(en.createFirstBatch).not.toBe(es.createFirstBatch);
+  });
+
+  it("labels the review chips and the batch export action", () => {
+    expect(es.reviewed).toBe("Revisada");
+    expect(en.reviewed).toBe("Reviewed");
+    expect(es.unreviewed).toBe("Sin revisar");
+    expect(en.unreviewed).toBe("Not reviewed");
+    expect(es.exportBatch).toBe("Exportar este lote");
+    expect(en.exportBatch).toBe("Export this batch");
+  });
+});
