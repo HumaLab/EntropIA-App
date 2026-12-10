@@ -20,6 +20,7 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 - S15 Decisión del usuario: «Mantener el flujo actual (Recomendado)» para el consentimiento de la entrevista: sin interruptor previo «Aceptó grabar»; se graba, se lee la fórmula y se marca el consentimiento en el audio. Solo cambia el aspecto.
 - S16 Decisión del usuario: «Revisión nativa en partes (Recomendado)»: seis tramos de código (sin capturas ni prototipos), con consentimiento por tramo: T1 I1 (15810b1..ca050db), T2 I2 (ca050db..f432226), T3 I7+I3 (f432226..39ff13b), T4 I4 (39ff13b..820a0c6), T5 I5+I6 (820a0c6..c6c1cef), T6 I8 (c6c1cef..bd9b180).
 - S17 (textual, tras probar 0.1.39 en el S22): «quedó horrible el diseño, volve al diseño de la version 0.1.38 solo camvia al icono de el cesto de basura, usa el que usaste en 0.1.39 pero más chquito y ubicado ene l agulo superios derecho d ela miniatura, sin que desborde el zócalo». Se revierte todo el código de la app al estado de 0.1.38; el único cambio es el ícono vectorial del cesto en la cámara, más chico, en la esquina superior derecha de la miniatura y dentro de la barra inferior.
+- S18 Decisión del usuario («si», tras ver las capturas): reaplicar sobre el diseño de 0.1.38 tres arreglos sin cambio visual: (1) aviso de GPS en el idioma de la app; (2) «Abrir ajustes del sistema» en cámara y micrófono denegados; (3) reservar el alto de las barras del sistema para que listas y botones fijos no queden tapados. El de la transcripción al volver no aplica (era un error de 0.1.39). Antes de publicar, mostrar capturas de cómo queda.
 - S9 No avanzar con la implementación hasta evaluar y acordar una dirección.
 
 ## Tasks
@@ -40,6 +41,7 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 | I6 | Exportar, Ajustes (índice), Modelos (lista compacta), Licencias | S12 | hecha (d847b8c) |
 | I7 | Cámara nativa (modo, destino, contador, tira, cesto vectorial, aviso de 5 s) y pantallas de permiso denegado | S12, S10 | hecha (con I8); antes parcial (10bcd78): falta el nombre del lote destino y los permisos (web) |
 | I8 | Cierre: (a) aviso de GPS en el idioma de la app (`CapturePlugin.kt:734` usa el idioma del sistema); (b) comando nativo para abrir los ajustes de la app (ACTION_APPLICATION_DETAILS_SETTINGS, junto a openUrl ~`CapturePlugin.kt:1957`) y conectarlo en PermissionScreen; (c) pasar el nombre del lote a la cámara (EXTRA_BATCH_NAME); (d) pulido de la cámara («LISTO (0)», X pegada al modo); (e) margen inferior del sistema en la WebView (la manija tapa botones fijos); (f) hojas inferiores invisibles para accesibilidad en pantallas de ítem; (g) 05b con el aviso nuevo; (h) unificar i18n-interview.ts en i18n.ts; suite E2E completa | S12 | hecha (2ad14d4) |
+| F1 | Reaplicar los tres arreglos invisibles sobre 0.1.38 (S18), 0.1.41 | S18 | en curso |
 | E1 | Evaluación comparativa y recomendación → `design/rediseno-ux-movil/evaluacion.md` | S8 | pendiente |
 
 ## Log
