@@ -1,0 +1,2917 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P2 · Captura primero — EntropIA rediseño</title>
+<style>
+:root{
+  --oled:#000000;
+  --ink:#f5f5f4;
+  --ink-dim:#b9b9bd;
+  --ink-faint:#94949b;
+  --signal:#ff4d00;
+  --signal-fg:#000000;
+  --signal-soft:rgba(255,77,0,.18);
+  --sheet-bg:#ffffff;
+  --sheet-ink:#1a1c1e;
+  --sheet-dim:#5b5e63;
+  --sheet-line:#dcdde0;
+  --ok:#5ce092;
+  --warn:#b3261e;
+  --warn-ink:#ff8a80;
+  /* app screen tokens (dark OLED default) */
+  --app-bg:#000000;
+  --card-bg:#111114;
+  --card-bg2:#18181d;
+  --card-border:#2e2e36;
+  --app-ink:#f5f5f4;
+  --app-dim:#b9b9bd;
+  --app-faint:#94949b;
+  --app-signal:#ff4d00;
+  --app-signal-fg:#000000;
+  --app-btn-bg:#ffffff;
+  --app-btn-fg:#000000;
+  --app-ghost-border:#52525c;
+  --app-input-bg:#141418;
+  --app-input-border:#44444e;
+  --app-ok:#5ce092;
+  --app-err:#ff8a80;
+  --app-chip-bg:#1a1a20;
+  --r:14px;
+  --font:"Google Sans",Roboto,"Noto Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"Roboto Mono",SFMono-Regular,Menlo,monospace;
+  --ease:cubic-bezier(.2,0,0,1);
+  --t-short:200ms;
+  --t-long:420ms;
+}
+body.light-stage #phone{
+  --app-bg:#f6f6f7;
+  --card-bg:#ffffff;
+  --card-bg2:#ededf0;
+  --card-border:#d0d2d7;
+  --app-ink:#1a1c1e;
+  --app-dim:#52555a;
+  --app-faint:#5b5e63;
+  --app-signal:#bd3600;
+  --app-signal-fg:#ffffff;
+  --app-btn-bg:#1a1c1e;
+  --app-btn-fg:#ffffff;
+  --app-ghost-border:#767982;
+  --app-input-bg:#ffffff;
+  --app-input-border:#7c7f88;
+  --app-ok:#146c3b;
+  --app-err:#b3261e;
+  --app-chip-bg:#ececef;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:#141416;color:#e8e8ea;font-family:var(--font);font-size:14px;
+  display:flex;align-items:center;justify-content:center;min-height:100vh}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:var(--app-signal);text-decoration:underline}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--signal);outline-offset:2px;border-radius:8px}
+.ic{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.ic svg{display:block}
+/* ===== stage 1280x900 ===== */
+#stage{width:1280px;height:900px;display:flex;gap:24px;align-items:flex-start;
+  background:#1d1d20;border-radius:18px;padding:22px 24px;overflow:hidden}
+body.light-stage #stage{background:#e6e7ea}
+#phoneCol{display:flex;flex-direction:column;align-items:center;gap:10px;flex:none}
+#protoBar{display:flex;gap:8px;align-items:center;color:#cfcfd3;font-size:12px}
+body.light-stage #protoBar{color:#1a1c1e}
+#protoBar .pill{background:#2b2b2f;border:1px solid #3c3c42;border-radius:999px;padding:4px 12px}
+body.light-stage #protoBar .pill{background:#ffffff;border-color:#c8cacf;color:#1a1c1e}
+/* ===== phone 360x780 / 412x780 ===== */
+#phone{width:360px;height:780px;background:#000;border-radius:34px;border:1px solid #3a3a40;
+  overflow:hidden;position:relative;display:flex;flex-direction:column;color:var(--ink);
+  box-shadow:0 24px 70px rgba(0,0,0,.6);font-size:14px}
+#phone.w412{width:412px}
+#phone button,#phone [role="button"],#phone [role="tab"],#phone [role="switch"],#phone summary{
+  min-width:48px;min-height:48px}
+#statusbar{height:24px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px;font-size:12px;line-height:1;color:#fff;background:#000;z-index:60}
+#screen{flex:1;position:relative;overflow:hidden;background:#000}
+#sysnav{flex:none;background:#000;z-index:60;border-top:1px solid #1f1f24}
+#sysnav.gestures{height:22px;display:flex;align-items:center;justify-content:center}
+#sysnav.gestures .handle{width:120px;height:4px;border-radius:99px;background:#e8e8ea}
+#sysnav.btns{height:48px;display:flex;align-items:center;justify-content:space-around}
+#sysnav.btns button{width:64px;height:48px;display:flex;align-items:center;justify-content:center;color:#fff}
+#sysnav.btns button svg{width:20px;height:20px}
+/* screens */
+.screen{position:absolute;inset:0;display:none;flex-direction:column;background:var(--app-bg);color:var(--app-ink);overflow:hidden}
+.screen.active{display:flex}
+#s-hub,#s-visor{background:#000;color:#f5f5f4}
+#s-hub{padding-bottom:206px}
+/* ===== viewfinder hub ===== */
+.vf{flex:1;position:relative;background:linear-gradient(180deg,#0b0b0d 0%,#121216 60%,#070709 100%);
+  overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.vf-frame{position:absolute;inset:60px 38px 46px 38px;border:1.5px solid rgba(255,255,255,.78);
+  border-radius:6px;pointer-events:none;display:none;flex-direction:column;align-items:center;padding-top:8px}
+.vf.sim-doc .vf-frame{display:flex}
+.vf-badge{background:rgba(0,0,0,.78);color:#fff;font-size:12px;letter-spacing:.06em;padding:3px 10px;border-radius:999px}
+.vf .grid{position:absolute;inset:0;display:none;pointer-events:none}
+.vf.grid-on .grid{display:block}
+.vf .grid::before,.vf .grid::after{content:"";position:absolute}
+.vf .grid::before{left:33.3%;right:33.3%;top:0;bottom:0;border-left:1px solid rgba(255,255,255,.32);border-right:1px solid rgba(255,255,255,.32)}
+.vf .grid::after{top:33.3%;bottom:33.3%;left:0;right:0;border-top:1px solid rgba(255,255,255,.32);border-bottom:1px solid rgba(255,255,255,.32)}
+.vf-top{position:absolute;top:6px;left:0;right:0;display:flex;justify-content:center;gap:8px;z-index:5}
+.tgl{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:12px;color:#fff;position:relative}
+.tgl svg{width:22px;height:22px}
+.tgl[aria-pressed="true"]{background:rgba(255,255,255,.18);color:#fff}
+.tgl .dot{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--signal);display:none}
+.tgl[aria-pressed="true"] .dot{display:block}
+.vf-hint{position:relative;z-index:4;text-align:center;font-size:12px;color:#f5f5f4;
+  background:rgba(0,0,0,.72);padding:5px 12px;margin:0 auto 8px;border-radius:999px;max-width:92%}
+.armed-pill{display:none;position:relative;z-index:8;margin:0 auto 8px;background:var(--warn);color:#fff;
+  font-weight:700;font-size:13px;border-radius:999px;padding:10px 18px;min-height:48px;
+  align-items:center;gap:8px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.armed-pill.show{display:inline-flex}
+/* hub interview live bar */
+.hub-rec{display:none;position:relative;z-index:6;padding:8px 12px;background:rgba(0,0,0,.88);
+  border-top:1px solid #26262c;flex-direction:column;gap:6px}
+.hub-rec.show{display:flex}
+.hub-rec-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hub-rec-timer{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;color:#fff}
+.hub-rec-actions{display:flex;gap:6px;flex-wrap:wrap}
+/* mode dial */
+.dial{background:#000;padding:2px 0;z-index:6;border-top:1px solid #1b1b20}
+.dial-track{display:flex;gap:10px;justify-content:center;align-items:center;padding:0 8px}
+.mode-wrap{display:flex;flex-direction:column;align-items:center}
+.mode{min-width:48px;min-height:48px;font-size:12px;letter-spacing:.1em;color:var(--ink-faint);
+  font-weight:700;padding:8px 8px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
+.mode[aria-selected="true"]{color:#fff}
+.mode-dot{height:5px;margin-top:-6px;margin-bottom:2px}
+.mode-dot i{display:block;width:5px;height:5px;border-radius:50%;background:var(--signal);opacity:0}
+.mode-wrap.sel .mode-dot i{opacity:1}
+/* shutter zone */
+.shutter-zone{background:#000;padding:6px 10px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;z-index:6}
+.thumb-group{display:flex;align-items:center;gap:4px;flex:none}
+.thumb{width:52px;height:52px;min-width:52px;min-height:52px;border-radius:12px;overflow:hidden;
+  position:relative;border:1px solid #44444e;background:#1a1a1e;flex:none;display:block}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .n{position:absolute;right:2px;bottom:2px;background:#000;color:#fff;font-size:12px;
+  font-weight:700;border-radius:6px;padding:0 5px;line-height:1.35}
+.thumb-del{width:48px;height:48px;min-width:48px;min-height:48px;display:inline-flex;
+  align-items:center;justify-content:center;flex:none;border-radius:50%}
+.thumb-del .del-disc{width:36px;height:36px;border-radius:50%;background:#ffffff;color:#111111;
+  display:flex;align-items:center;justify-content:center;border:2px solid #000;transition:background var(--t-short) var(--ease)}
+.thumb-del.armed .del-disc{background:var(--warn);color:#ffffff;border-color:#ffffff}
+.thumb-del svg{width:18px;height:18px}
+.shutter{width:76px;height:76px;min-width:76px;min-height:76px;border-radius:50%;border:3px solid #fff;
+  display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.shutter.rec{border-color:var(--signal)}
+.shutter i{display:block;width:58px;height:58px;border-radius:50%;background:#fff;transition:transform var(--t-short) var(--ease)}
+.shutter.rec i{background:var(--signal);border-radius:14px;width:34px;height:34px}
+.shutter:active i{transform:scale(.86)}
+.pulse{position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--signal);opacity:0;pointer-events:none}
+.pulse.go{animation:pulse .45s var(--ease)}
+@keyframes pulse{0%{opacity:.9;transform:scale(.8)}100%{opacity:0;transform:scale(1.22)}}
+.batch-chip{max-width:136px;min-height:48px;font-size:12px;color:#fff;background:#1a1a1f;
+  border:1px solid #44444e;border-radius:999px;padding:6px 10px;display:inline-flex;
+  align-items:center;gap:5px;text-align:left}
+.batch-chip .bname{font-weight:700;max-width:74px;line-height:1.2}
+/* review strip */
+#reviewStrip{position:absolute;left:0;right:0;bottom:0;background:#101014;color:#f5f5f4;
+  border-top:1px solid #32323a;border-radius:18px 18px 0 0;padding:10px 12px 14px;z-index:25;display:none}
+#reviewStrip.open{display:block}
+#reviewStrip .strip{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 0 10px}
+.strip-item{min-width:48px;min-height:48px;text-align:center;font-size:12px;color:#d6d6da;
+  display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px;border-radius:10px}
+.strip-item .fr{width:100%;height:88px;border-radius:8px;overflow:hidden;border:2px solid transparent;background:#222}
+.strip-item.sel .fr{border-color:#ff4d00}
+.strip-item .fr img{width:100%;height:100%;object-fit:cover;display:block}
+.rev-actions{display:flex;gap:6px;flex-wrap:wrap}
+.rev-actions .btn{flex:1;min-width:74px;padding:10px 8px;font-size:13px}
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:48px;min-width:48px;
+  border-radius:12px;padding:10px 14px;font-weight:700;font-size:14px;border:1px solid transparent;text-align:center}
+.btn svg{width:18px;height:18px;flex:none}
+.btn-primary{background:var(--app-btn-bg);color:var(--app-btn-fg)}
+.btn-ghost{border-color:var(--app-ghost-border);color:var(--app-ink);background:transparent}
+.btn-danger{background:var(--warn);color:#ffffff}
+.btn-signal{background:var(--signal);color:var(--signal-fg)}
+.btn-sm{font-size:13px;padding:8px 10px}
+.btn-full{width:100%}
+#s-hub .btn-ghost,#s-visor .btn-ghost{border-color:#5a5a66;color:#ffffff}
+#s-hub .btn-primary,#s-visor .btn-primary{background:#ffffff;color:#000000}
+/* bottom sheet archive (signature light paper sheet over OLED camera) */
+#sheet{position:absolute;left:0;right:0;bottom:0;top:calc(100% - 204px);background:var(--sheet-bg);color:var(--sheet-ink);
+  border-radius:20px 20px 0 0;z-index:15;display:flex;flex-direction:column;
+  transition:top var(--t-long) var(--ease);box-shadow:0 -12px 40px rgba(0,0,0,.55)}
+#sheet.half{top:18%}
+#sheet.full{top:4%}
+#sheet[data-state="peek"] #batchSection{display:none}
+#sheet .grab{width:100%;height:48px;min-height:48px;display:flex;align-items:center;justify-content:center;
+  touch-action:none;cursor:grab;flex:none}
+#sheet .grab i{width:48px;height:5px;border-radius:99px;background:#9a9ca2}
+.sheet-head{display:flex;align-items:center;gap:8px;padding:0 12px 6px;border-bottom:1px solid var(--sheet-line);flex:none}
+.sheet-head h2{font-size:17px;flex:1;color:var(--sheet-ink)}
+.sheet-head .meta{font-size:12px;color:var(--sheet-dim)}
+.icon-btn{width:48px;height:48px;min-width:48px;min-height:48px;display:inline-flex;
+  align-items:center;justify-content:center;border-radius:12px;color:inherit;flex:none}
+.icon-btn svg{width:22px;height:22px}
+.sheet-body{overflow-y:auto;padding:8px 12px 24px;flex:1}
+.peek-label{font-size:12px;letter-spacing:.06em;color:var(--sheet-dim);font-weight:700;
+  margin:0 0 6px;display:flex;align-items:center;gap:6px}
+.peek-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.peek-row .pc{border:1px solid var(--sheet-line);border-radius:12px;overflow:hidden;
+  background:#f3f3f5;min-height:64px;text-align:left;display:flex;flex-direction:column;padding:0;color:var(--sheet-ink)}
+.peek-row .pc img{width:100%;height:44px;object-fit:cover;display:block}
+.peek-row .pc span{font-size:12px;padding:4px 6px;font-weight:600;color:var(--sheet-ink);line-height:1.2}
+.sheet-create{background:#f3f3f5;border:1px solid var(--sheet-line);border-radius:12px;padding:10px;margin:8px 0 12px}
+.sheet-create label{display:block;font-size:12px;font-weight:700;color:var(--sheet-ink);margin-bottom:6px}
+.sheet-create input{width:100%;min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid #8a8d96;
+  background:#ffffff;color:#1a1c1e;font:inherit;font-size:14px}
+.sheet-create .btn-signal{background:#bd3600;color:#ffffff}
+.sheet-err{color:#b3261e;font-size:12px;font-weight:700;margin-top:6px}
+.blist{border-top:1px solid var(--sheet-line)}
+.brow-wrap{border-bottom:1px solid var(--sheet-line);padding:4px 0}
+.brow-main{display:flex;align-items:center;gap:6px}
+.brow{display:flex;flex:1;min-width:0;align-items:center;gap:10px;padding:6px 4px;min-height:56px;text-align:left;color:var(--sheet-ink)}
+.brow .dotk{width:12px;height:12px;border-radius:50%;flex:none}
+.brow .t{flex:1;min-width:0}
+.brow .t b{display:block;font-size:14px;color:var(--sheet-ink)}
+.brow .t span{font-size:12px;color:var(--sheet-dim)}
+.brow .chev{color:var(--sheet-dim);flex:none}
+.bmenu-panel{background:#f3f3f5;border-radius:10px;padding:8px;margin:4px 0 6px;display:flex;flex-direction:column;gap:8px}
+.bmenu-panel input{width:100%;min-height:48px;padding:10px;border:1px solid #8a8d96;border-radius:8px;background:#fff;color:#1a1c1e;font:inherit}
+.bmenu-panel .btn-ghost{border-color:#686b73;color:#1a1c1e}
+/* generic app screens */
+.app{flex:1;overflow-y:auto;padding:10px 14px 36px;background:var(--app-bg);color:var(--app-ink)}
+.app h1{font-size:20px;line-height:1.2}
+.app h2{font-size:15px;margin:12px 0 6px;color:var(--app-ink)}
+.app .sub{font-size:13px;color:var(--app-dim);margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.topbar{display:flex;align-items:center;gap:4px;margin-bottom:8px}
+.topbar h1{flex:1;min-width:0;font-size:18px}
+.card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--r);padding:12px;margin-bottom:10px}
+.card.light{background:#ffffff;color:#1a1c1e;border-color:#d4d5da}
+.rowline{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 2px;
+  border-bottom:1px solid var(--card-border);width:100%;text-align:left;color:var(--app-ink)}
+.rowline:last-child{border-bottom:0}
+.th52{width:48px;height:48px;border-radius:10px;background:var(--card-bg2);border:1px solid var(--card-border);
+  flex:none;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--app-ink)}
+.th52 img{width:100%;height:100%;object-fit:cover}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;
+  border:1px solid var(--card-border);background:var(--app-chip-bg);border-radius:999px;padding:3px 9px;color:var(--app-ink)}
+.chip.ok{border-color:var(--app-ok);color:var(--app-ok)}
+.chip.rec{background:#b3261e;border-color:#b3261e;color:#ffffff}
+.chip.warn{border-color:var(--app-signal);color:var(--app-signal)}
+.field{margin-bottom:10px}
+.field label{display:block;font-size:13px;font-weight:700;margin-bottom:5px;color:var(--app-ink)}
+.field input,.field textarea,.field select{width:100%;background:var(--app-input-bg);
+  border:1px solid var(--app-input-border);color:var(--app-ink);border-radius:10px;
+  min-height:48px;padding:11px 12px;font:inherit;font-size:14px}
+.field textarea{min-height:76px;resize:vertical}
+.field .help{font-size:12px;color:var(--app-dim);margin-top:4px}
+.field .ferr{font-size:12px;color:var(--app-err);font-weight:700;margin-top:4px}
+.prov-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap}
+/* accessible switch with 48dp touch area */
+.sw-btn{min-width:56px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.sw-track{width:48px;height:28px;border-radius:999px;background:#52525c;position:relative;
+  transition:background var(--t-short) var(--ease);display:block;border:1px solid #6e6e7a}
+.sw-track i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#ffffff;
+  transition:transform var(--t-short) var(--ease)}
+.sw-btn[aria-checked="true"] .sw-track{background:var(--app-signal);border-color:var(--app-signal)}
+.sw-btn[aria-checked="true"] .sw-track i{transform:translateX(20px)}
+/* segmented controls */
+.seg-group{display:flex;gap:6px;margin:6px 0}
+.seg-btn{flex:1;min-height:48px;min-width:48px;border-radius:10px;border:1px solid var(--app-ghost-border);
+  padding:8px 6px;font-size:13px;font-weight:700;color:var(--app-ink);background:transparent;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.seg-btn[aria-pressed="true"],.seg-btn[aria-selected="true"]{
+  background:var(--app-btn-bg);color:var(--app-btn-fg);border-color:var(--app-btn-bg)}
+/* details */
+details.adv{border:1px solid var(--card-border);border-radius:12px;padding:4px 12px 10px;margin-bottom:10px;background:var(--card-bg)}
+details.adv summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;
+  font-weight:700;cursor:pointer;list-style:none;color:var(--app-ink)}
+details.adv summary::-webkit-details-marker{display:none}
+/* audio & transcript */
+.timer{font-size:38px;font-weight:800;letter-spacing:.02em;font-variant-numeric:tabular-nums;color:var(--app-ink)}
+.wave{display:flex;align-items:flex-end;gap:3px;height:86px;padding:10px;background:#0d0d10;
+  border:1px solid #2c2c34;border-radius:12px;margin:8px 0}
+.wave i{flex:1;background:#f5f5f4;border-radius:2px;min-height:4px}
+.wave.live i{background:var(--signal)}
+.wave[hidden]{display:none!important}
+.transport{display:flex;gap:8px;margin:8px 0}
+.transport .btn{flex:1;padding:10px 8px;font-size:13px}
+.seek-range{width:100%;height:48px;min-height:48px;accent-color:var(--app-signal);cursor:pointer}
+.seg{border:1px solid var(--card-border);background:var(--card-bg);border-radius:12px;padding:10px 12px;
+  margin-bottom:8px;width:100%;text-align:left;color:var(--app-ink);display:block}
+.seg b{color:var(--app-ink);font-size:13px}
+.seg p{font-size:13px;margin:4px 0;color:var(--app-ink)}
+.seg span{color:var(--app-dim);font-size:12px}
+/* editor canvas */
+.ed-canvas{position:relative;width:100%;height:220px;background:#0d0d10;border:1px solid var(--card-border);
+  border-radius:12px;overflow:hidden;margin-bottom:10px;touch-action:none}
+.ed-page{position:absolute;inset:24px 54px;background:#e8e4d8;color:#1a1c1e;border-radius:4px;
+  padding:14px 12px;display:flex;flex-direction:column;gap:6px;transition:transform var(--t-short) var(--ease),filter var(--t-short) var(--ease)}
+.ed-page .ed-line{height:6px;background:#444;border-radius:3px;width:85%}
+.ed-page .ed-line.s{width:60%}
+.ed-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.crop-handle{position:absolute;width:48px;height:48px;min-width:48px;min-height:48px;
+  margin:-24px 0 0 -24px;z-index:4;display:flex;align-items:center;justify-content:center;touch-action:none}
+.crop-handle span{width:18px;height:18px;border-radius:50%;background:var(--signal);border:2.5px solid #ffffff;
+  box-shadow:0 2px 6px rgba(0,0,0,.6);display:block;pointer-events:none}
+/* visor */
+.visor-stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;padding:16px}
+.visor-btn{width:260px;height:360px;border-radius:10px;overflow:hidden;border:1px solid #3a3a44;background:#1a1a1f;
+  display:flex;align-items:center;justify-content:center;padding:0;transition:transform var(--t-short) var(--ease)}
+.visor-btn img{width:100%;height:100%;object-fit:cover;display:block}
+.visor-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 12px 14px;
+  background:#0a0a0d;border-top:1px solid #26262e}
+/* snackbar positioned cleanly at TOP on hub so it NEVER covers shutter or review strip */
+#snack{position:absolute;left:12px;right:12px;bottom:14px;background:#141418;color:#ffffff;
+  border:1px solid #484854;border-radius:12px;padding:8px 10px 8px 14px;display:none;z-index:55;
+  align-items:center;gap:8px;min-height:54px;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+#snack.top-pos{top:62px;bottom:auto}
+#snack.show{display:flex}
+#snack button{color:#ff6a2b;font-weight:800;min-width:48px;min-height:48px;padding:0 10px;white-space:nowrap}
+/* consent modal */
+.modal{position:absolute;inset:0;background:rgba(0,0,0,.68);display:none;align-items:flex-end;z-index:45}
+.modal.show{display:flex}
+.modal .box{background:#ffffff;color:#1a1c1e;border-radius:20px 20px 0 0;padding:16px 14px 20px;width:100%;max-height:92%;overflow-y:auto}
+.modal .box h2{font-size:18px;margin-bottom:6px;color:#1a1c1e}
+#s-hub .modal .box .btn-ghost,.modal .box .btn-ghost{border-color:#686b73;color:#1a1c1e}
+#s-hub .modal .box .btn-signal,.modal .box .btn-signal{background:#bd3600;color:#ffffff}
+.modal .box select{width:100%;min-height:48px;padding:10px;border-radius:10px;border:1px solid #7c7f88;background:#fff;color:#1a1c1e;font:inherit}
+/* progress & notices */
+.prog{height:8px;border-radius:99px;background:var(--card-bg2);overflow:hidden;margin:8px 0;border:1px solid var(--card-border)}
+.prog i{display:block;height:100%;background:var(--app-ink);width:0%;transition:width var(--t-short) var(--ease)}
+.prog.live i{background:var(--app-signal)}
+.notice{border:1px solid var(--card-border);background:var(--card-bg2);border-radius:12px;padding:10px 12px;
+  margin-bottom:10px;font-size:13px;color:var(--app-ink);display:flex;flex-direction:column;gap:6px}
+.notice.err{border-color:var(--warn)}
+.notice.ok{border-color:var(--app-ok)}
+.notice-row{display:flex;align-items:flex-start;gap:8px}
+.mono-wrap{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;word-break:break-word;color:var(--app-dim)}
+.act-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.act-row .btn{flex:1;min-width:96px}
+.kv-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.kv-box{background:var(--card-bg2);border:1px solid var(--card-border);border-radius:10px;padding:8px;text-align:center}
+.kv-box b{display:block;font-size:15px;color:var(--app-ink)}
+.kv-box span{font-size:12px;color:var(--app-dim)}
+.skel{height:52px;border-radius:12px;background:var(--card-bg2);border:1px solid var(--card-border);margin-bottom:8px;opacity:.75}
+/* ===== side panel ===== */
+#panel{flex:1;background:#26262b;border-radius:14px;padding:16px 18px;overflow:auto;max-height:856px;color:#f0f0f2}
+#panel h2{font-size:15px;margin:16px 0 8px;border-top:1px solid #3c3c42;padding-top:12px}
+#panel h2:first-child{margin-top:0;border:0;padding:0}
+#panel p,#panel li{font-size:12.5px;line-height:1.55;color:#d6d6da}
+#panel ul{padding-left:18px}
+.ctl-row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;align-items:center}
+.ctl{border:1px solid #4c4c55;border-radius:999px;padding:8px 14px;min-height:40px;font-size:12.5px;color:#fff}
+.ctl[aria-pressed="true"]{background:#fff;color:#000;font-weight:800}
+#panel table{width:100%;border-collapse:collapse;font-size:12px;margin:6px 0}
+#panel td,#panel th{border:1px solid #3f3f46;padding:5px 7px;text-align:left}
+.swatches{display:flex;gap:8px;margin:6px 0}
+.sw{flex:1;border-radius:10px;padding:10px 6px;font-size:11px;text-align:center;border:1px solid #4c4c55}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage" role="main" aria-label="Prototipo P2 Captura primero">
+  <div id="phoneCol">
+    <div id="protoBar"><span class="pill">P2 · Captura primero</span><span class="pill" id="sizePill">360 × 780</span></div>
+    <div id="phone" class="w360">
+      <div id="statusbar"><span>09:41</span><span>EntropIA · sin conexión</span><span>100%</span></div>
+      <div id="screen">
+        <!-- ============ 1. HUB DE CAPTURA ============ -->
+        <section class="screen active" id="s-hub" aria-label="Centro de captura">
+          <div class="vf sim-doc" id="vf">
+            <div class="grid"></div>
+            <div class="vf-frame"><span class="vf-badge">A4 · auto-enderezado</span></div>
+            <div class="vf-top" role="toolbar" aria-label="Controles de cámara">
+              <button class="tgl" id="tFlash" aria-pressed="false" aria-label="Flash apagado">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg><span class="dot"></span>
+              </button>
+              <button class="tgl" id="tGrid" aria-pressed="false" aria-label="Grilla de encuadre apagada">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg><span class="dot"></span>
+              </button>
+              <button class="tgl" id="tAuto" aria-pressed="true" aria-label="Corrección automática activada">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z"/><path d="M9 12l2 2 4-4"/></svg><span class="dot"></span>
+              </button>
+            </div>
+            <div class="wave live" id="waveHub" hidden aria-hidden="true"></div>
+            <button class="armed-pill" id="delArmedPill" aria-label="Confirmar borrado de la última captura">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+              <span>¿Eliminar última?</span>
+            </button>
+            <p class="vf-hint" id="vfHint">Encuadrá la hoja · se endereza sola</p>
+            <!-- live interview controls inside hub -->
+            <div class="hub-rec" id="hubRecBar">
+              <div class="hub-rec-top">
+                <span class="chip rec" id="hubRecChip">REC</span>
+                <span class="hub-rec-timer" id="recTimer" aria-live="polite">00:00</span>
+                <span class="chip" id="hubMicTag">Mic integrado</span>
+              </div>
+              <div class="notice err" id="hubCallNotice" hidden>
+                <div class="notice-row">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+                  <span>Grabación pausada por llamada entrante.</span>
+                </div>
+                <button class="btn btn-signal btn-sm btn-full" id="hubCallResume">Continuar grabación</button>
+              </div>
+              <div class="hub-rec-actions">
+                <button class="btn btn-ghost btn-sm" id="hubPauseBtn" style="flex:1">Pausar</button>
+                <button class="btn btn-ghost btn-sm" id="hubMarkBtn" style="flex:1">Marcar momento</button>
+                <button class="btn btn-ghost btn-sm" id="hubOpenInt" data-go="s-entrevista" style="flex:1">Ver detalle</button>
+              </div>
+            </div>
+          </div>
+          <div class="dial" aria-label="Modos de captura">
+            <div class="dial-track" id="dialTrack" role="tablist">
+              <div class="mode-wrap sel"><button class="mode" role="tab" aria-selected="true" data-mode="doc">DOCUMENTO</button><div class="mode-dot"><i></i></div></div>
+              <div class="mode-wrap"><button class="mode" role="tab" aria-selected="false" data-mode="foto">FOTO</button><div class="mode-dot"><i></i></div></div>
+              <div class="mode-wrap"><button class="mode" role="tab" aria-selected="false" data-mode="ent">ENTREVISTA</button><div class="mode-dot"><i></i></div></div>
+            </div>
+          </div>
+          <div class="shutter-zone">
+            <div class="thumb-group">
+              <button class="thumb" id="lastThumb" aria-label="Última captura: página 3 de AGN 1912. Activar para revisar">
+                <img id="lastImg" src="" alt="">
+                <span class="n" id="shotCount">3</span>
+              </button>
+              <button class="thumb-del" id="thumbDel" aria-label="Eliminar última captura">
+                <span class="del-disc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg></span>
+              </button>
+            </div>
+            <button class="shutter" id="shutter" aria-label="Obturador: capturar página"><i></i><span class="pulse" id="pulse"></span></button>
+            <button class="batch-chip" id="batchChip" aria-label="Lote actual AGN 1912. Activar para cambiar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+              <span class="bname" id="batchChipName">AGN 1912</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+          </div>
+          <!-- review strip -->
+          <div id="reviewStrip" aria-label="Tira de revisión">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <p style="font-size:12px;color:#d6d6da">TIRA DE REVISIÓN · <b id="revTitle" style="color:#fff">AGN 1912 · 3 páginas</b></p>
+              <button class="icon-btn" id="revClose" aria-label="Cerrar tira de revisión"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+            </div>
+            <div class="strip" id="revStrip"></div>
+            <div class="rev-actions">
+              <button class="btn btn-ghost" id="revEdit">Editar</button>
+              <button class="btn btn-ghost" id="revRetake">Repetir</button>
+              <button class="btn btn-ghost" id="revDelete">Borrar</button>
+              <button class="btn btn-signal" id="revDone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>Listo (<span id="revDoneN">3</span>)</span></button>
+            </div>
+          </div>
+          <!-- archive sheet -->
+          <div id="sheet" data-state="peek" aria-label="Archivo">
+            <button class="grab" id="grab" aria-label="Expandir o contraer hoja de Archivo"><i></i></button>
+            <div class="sheet-head">
+              <h2>Archivo</h2><span class="meta" id="sheetMeta">4 lotes · 71 ítems</span>
+              <button class="icon-btn" data-go="s-ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg></button>
+            </div>
+            <div class="sheet-body" id="sheetBody">
+              <p class="peek-label">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                <span>ÚLTIMAS 3 CAPTURAS · DESLIZÁ PARA VER LOTES</span>
+              </p>
+              <div class="peek-row" id="peekRow"></div>
+              <div id="batchSection">
+                <div class="sheet-create">
+                  <label for="newBatchIn">Nuevo lote (máx. 100 caracteres)</label>
+                  <div style="display:flex;gap:6px">
+                    <input id="newBatchIn" maxlength="110" placeholder="Ej. Fondo Puerto 1930">
+                    <button class="btn btn-signal" id="newBatchBtn" aria-label="Crear lote">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                      <span>Crear</span>
+                    </button>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;margin-top:4px">
+                    <span class="sheet-err" id="newBatchErr" hidden></span>
+                    <span style="font-size:12px;color:#5b5e63;margin-left:auto" id="newBatchCount">0 / 100</span>
+                  </div>
+                </div>
+                <div class="blist" id="batchList"></div>
+              </div>
+            </div>
+          </div>
+          <!-- consent modal -->
+          <div class="modal" id="consentModal" role="dialog" aria-modal="true" aria-labelledby="consentT">
+            <div class="box">
+              <h2 id="consentT">Antes de grabar</h2>
+              <p style="font-size:13px;color:#52555a">Leé la fórmula en voz alta y registrá la respuesta antes de iniciar.</p>
+              <div class="card light" style="margin:8px 0">
+                <p style="font-size:13px" id="consentFormulaText">“Acepto que esta entrevista se grabe para el archivo del museo y se conserve sin conexión en este dispositivo.”</p>
+              </div>
+              <div class="notice err" id="consentBracketWarn" hidden style="background:#fff3f2;color:#1a1c1e">
+                <span>La fórmula tiene texto entre corchetes sin completar. Revisala en Ajustes.</span>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="preMicSel" style="color:#1a1c1e">Micrófono de entrada</label>
+                <select id="preMicSel">
+                  <option value="int">Micrófono integrado del teléfono</option>
+                  <option value="bt">Bluetooth manos libres (HFP)</option>
+                </select>
+                <p id="preBtNote" style="font-size:12px;color:#5b5e63;margin-top:4px" hidden>Audio por Bluetooth activo · calidad de voz 16 kHz.</p>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;min-height:48px;border-top:1px solid #dcdde0">
+                <span style="font-size:13px;color:#1a1c1e">Guardar copia en tarjeta externa</span>
+                <button class="sw-btn" role="switch" id="preExtSw" aria-checked="true" aria-label="Guardar copia en tarjeta externa"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;min-height:48px;border-top:1px solid #dcdde0;margin-bottom:10px">
+                <span style="font-size:13px;color:#1a1c1e">Permitir respaldo en nube local</span>
+                <button class="sw-btn" role="switch" id="preCloudSw" aria-checked="false" aria-label="Permitir respaldo en nube local"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-ghost" id="consentNo" style="flex:1">No consiente</button>
+                <button class="btn btn-signal" id="consentYes" style="flex:1">Sí, acepta · grabar</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 2. LOTE ============ -->
+        <section class="screen" id="s-batch" aria-label="Lote">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1 id="batchTitle">AGN 1912</h1>
+              <button class="icon-btn" id="batchRenameTgl" aria-label="Renombrar lote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>
+              <button class="icon-btn" id="batchDelBtn" aria-label="Borrar lote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg></button>
+            </div>
+            <p class="sub" id="batchSub">50 ítems · 312 MB · 12 may 2026</p>
+            <div class="card" id="batchRenameBox" hidden>
+              <div class="field">
+                <label for="batchRenameIn">Nuevo nombre del lote</label>
+                <input id="batchRenameIn" maxlength="110" value="AGN 1912">
+                <p class="ferr" id="batchRenameErr" hidden></p>
+              </div>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="batchRenameCancel">Cancelar</button>
+                <button class="btn btn-primary btn-sm" id="batchRenameSave">Guardar nombre</button>
+              </div>
+            </div>
+            <div class="notice err" id="batchDelNotice" hidden>
+              <span id="batchDelMsg"></span>
+              <div class="act-row" id="batchDelConfirmRow" hidden>
+                <button class="btn btn-ghost btn-sm" id="batchDelCancel">Cancelar</button>
+                <button class="btn btn-danger btn-sm" id="batchDelConfirm">Confirmar borrado</button>
+              </div>
+            </div>
+            <div class="card">
+              <p style="font-size:13px;font-weight:700;margin-bottom:8px">Capturar en este lote</p>
+              <div class="seg-group">
+                <button class="seg-btn" id="bCapDoc">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+                  <span>Doc</span>
+                </button>
+                <button class="seg-btn" id="bCapFoto">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 15l-5-5-6 6-2-2-5 5"/></svg>
+                  <span>Foto</span>
+                </button>
+                <button class="seg-btn" id="bCapEnt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
+                  <span>Audio</span>
+                </button>
+              </div>
+            </div>
+            <div class="card" id="ocrCard">
+              <p style="font-size:13px" id="ocrStatus"><b>OCR del lote</b> · 46 de 50 con texto</p>
+              <div class="prog" id="ocrProgWrap"><i id="ocrProgBar" style="width:92%"></i></div>
+              <div class="notice err" id="ocrMissingModel" hidden>
+                <span>Falta el modelo de OCR español para reconocer el lote.</span>
+                <button class="btn btn-ghost btn-sm" data-go="s-modelos">Gestionar modelos</button>
+              </div>
+              <p class="help" id="ocrSummary" style="font-size:12px;color:var(--app-dim);margin-bottom:8px" hidden></p>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="ocrRun">Reconocer 4 pendientes</button>
+                <button class="btn btn-danger btn-sm" id="ocrCancel" hidden>Cancelar</button>
+              </div>
+            </div>
+            <h2>Ítems recientes</h2>
+            <div id="batchLoading" hidden>
+              <div class="skel"></div><div class="skel"></div><div class="skel"></div>
+            </div>
+            <div id="batchItems"></div>
+            <button class="btn btn-primary btn-full" data-go="s-exportar" style="margin-top:10px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+              <span>Exportar lote</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ============ 3. DOCUMENTO ============ -->
+        <section class="screen" id="s-documento" aria-label="Documento">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Carta 14 · AGN 1912</h1>
+              <button class="icon-btn" data-go="s-mover" aria-label="Mover a otro lote"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+            </div>
+            <p class="sub"><span id="docPageMeta">4 páginas</span><span class="chip ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>Texto</span></span></p>
+            <button class="btn btn-primary btn-full" id="docCapMore" style="margin-bottom:10px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Capturar páginas</span>
+            </button>
+            <div id="docPages"></div>
+            <div class="act-row">
+              <button class="btn btn-ghost" data-go="s-ficha">Ficha del ítem</button>
+              <button class="btn btn-ghost" data-go="s-mover">Mover lote</button>
+            </div>
+            <button class="btn btn-danger btn-full" id="docDelBtn" style="margin-top:8px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+              <span>Borrar documento</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ============ 4. EDITOR DE PÁGINA ============ -->
+        <section class="screen" id="s-editor" aria-label="Editor de página">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Cerrar editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+              <h1 id="edTitle">Editar pág. 1 de 4</h1>
+              <button class="icon-btn" id="edPrev" aria-label="Página anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <button class="icon-btn" id="edNext" aria-label="Página siguiente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <div class="seg-group" role="tablist" aria-label="Modo de encuadre">
+              <button class="seg-btn" id="edModeCrop" role="tab" aria-selected="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+                <span>Recorte</span>
+              </button>
+              <button class="seg-btn" id="edModePersp" role="tab" aria-selected="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M4 6l16-2v16l-16-2V6z"/></svg>
+                <span>Perspectiva</span>
+              </button>
+            </div>
+            <div class="ed-canvas" id="edCanvas">
+              <div class="ed-page" id="edDocPreview">
+                <div style="font-size:12px;font-weight:700;color:#1a1c1e" id="edPageLbl">ACTA 14 · FOLIO 1</div>
+                <div class="ed-line"></div>
+                <div class="ed-line s"></div>
+                <div class="ed-line"></div>
+                <div class="ed-line s"></div>
+                <div class="ed-line"></div>
+              </div>
+              <svg class="ed-svg" id="edPolySvg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <polygon id="edPoly" points="16,14 84,14 84,86 16,86" fill="rgba(255,77,0,0.12)" stroke="#ff4d00" stroke-width="1.2"/>
+              </svg>
+              <button class="crop-handle" id="hTL" data-corner="tl" aria-label="Manija superior izquierda" style="left:16%;top:14%"><span></span></button>
+              <button class="crop-handle" id="hTR" data-corner="tr" aria-label="Manija superior derecha" style="left:84%;top:14%"><span></span></button>
+              <button class="crop-handle" id="hBL" data-corner="bl" aria-label="Manija inferior izquierda" style="left:16%;top:86%"><span></span></button>
+              <button class="crop-handle" id="hBR" data-corner="br" aria-label="Manija inferior derecha" style="left:84%;top:86%"><span></span></button>
+            </div>
+            <div class="notice err" id="edErr" hidden><span>Esquina inválida: los vértices no pueden cruzarse.</span></div>
+            <div class="card">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px">
+                <label for="edStraight" style="font-size:13px;font-weight:700">Enderezar</label>
+                <span style="font-size:13px;font-weight:700" id="edStraightVal">0.0°</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button class="icon-btn" id="edStrMinus" aria-label="Restar 1 grado"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <input type="range" id="edStraight" class="seek-range" min="-10" max="10" step="0.5" value="0" aria-label="Enderezar de menos 10 a más 10 grados">
+                <button class="icon-btn" id="edStrPlus" aria-label="Sumar 1 grado"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+              <div class="seg-group">
+                <button class="seg-btn" id="edRotL" aria-label="Girar 90 grados a la izquierda">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                  <span>Izq.</span>
+                </button>
+                <button class="seg-btn" id="edRotR" aria-label="Girar 90 grados a la derecha">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                  <span>Der.</span>
+                </button>
+                <button class="seg-btn" id="edFlatten" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M3 7c4-2 14-2 18 0M3 12h18M3 17h18"/></svg>
+                  <span>Aplanar</span>
+                </button>
+              </div>
+              <p class="help" id="edMetaLine" style="font-size:12px;color:var(--app-dim);margin-top:4px">Giro: 0° · Aplanado: apagado</p>
+            </div>
+            <div class="card">
+              <p style="font-size:13px;font-weight:700;margin-bottom:6px">Filtro de imagen</p>
+              <div class="seg-group" role="group" aria-label="Filtros">
+                <button class="seg-btn" data-ed-flt="orig" aria-pressed="true">Original</button>
+                <button class="seg-btn" data-ed-flt="enh" aria-pressed="false">Realzado</button>
+                <button class="seg-btn" data-ed-flt="bw" aria-pressed="false">B/N</button>
+              </div>
+            </div>
+            <div class="notice ok" id="edSavedNotice" hidden><span>Edición guardada en esta página.</span></div>
+            <div class="act-row">
+              <button class="btn btn-ghost" id="edReset">Restablecer</button>
+              <button class="btn btn-primary" id="edApply">Aplicar edición</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 5. VISOR DE FOTO / PÁGINA ============ -->
+        <section class="screen" id="s-visor" aria-label="Visor de imagen">
+          <div class="topbar" style="padding:8px 10px 0;margin-bottom:0">
+            <button class="icon-btn" data-back aria-label="Cerrar visor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+            <h1 id="visorTitle" style="color:#fff">Página 1 de 4</h1>
+            <button class="btn btn-ghost btn-sm" id="visorEditBtn" data-go="s-editor">Editar</button>
+          </div>
+          <p style="font-size:12px;color:#b9b9bd;text-align:center;padding:4px 12px">Doble toque sobre la imagen para alternar zoom · <b id="visorZoomLbl" style="color:#fff">100%</b></p>
+          <div class="visor-stage">
+            <button class="visor-btn" id="visorImgBtn" aria-label="Imagen ampliable. Doble toque para acercar o alejar">
+              <img id="visorImg" src="" alt="Vista ampliada">
+            </button>
+          </div>
+          <div class="visor-bar">
+            <button class="icon-btn" id="visorPrev" aria-label="Imagen anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <button class="icon-btn" id="visorZoomOut" aria-label="Alejar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button class="btn btn-ghost btn-sm" id="visorZoomReset">100%</button>
+            <button class="icon-btn" id="visorZoomIn" aria-label="Acercar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="icon-btn" id="visorNext" aria-label="Imagen siguiente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+        </section>
+
+        <!-- ============ 6. FOTO ============ -->
+        <section class="screen" id="s-foto" aria-label="Foto">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Foto andén 3</h1>
+              <button class="icon-btn" data-go="s-mover" aria-label="Mover a otro lote"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+            </div>
+            <p class="sub">Fondo Ferrocarril Sud · 12 may 2026 <span class="chip ok" id="fotoStateChip">Original</span></p>
+            <button class="card" id="fotoOpenVisor" style="padding:0;overflow:hidden;width:100%;display:block;text-align:left" aria-label="Ver foto en grande">
+              <img id="fotoHero" src="" alt="Foto del andén 3" style="width:100%;height:200px;object-fit:cover;display:block">
+              <span style="display:block;padding:10px 12px;font-size:13px;font-weight:700;color:var(--app-ink)">Tocar para abrir en visor con zoom</span>
+            </button>
+            <div class="act-row">
+              <button class="btn btn-ghost btn-sm" id="fotoRetake">Volver a sacar</button>
+              <button class="btn btn-ghost btn-sm" id="fotoAutoFix">Corregir auto</button>
+            </div>
+            <div class="act-row">
+              <button class="btn btn-ghost btn-sm" id="fotoOpenEd">Editar recorte</button>
+              <button class="btn btn-ghost btn-sm" id="fotoOcr">Reconocer texto</button>
+            </div>
+            <div class="card" id="fotoOcrOut" hidden style="margin-top:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <b style="font-size:13px">Texto reconocido</b>
+                <button class="icon-btn" id="fotoOcrClose" aria-label="Cerrar texto reconocido"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+              </div>
+              <div class="notice err" id="fotoOcrNoModel" hidden>
+                <span>Falta el modelo de OCR español.</span>
+                <button class="btn btn-ghost btn-sm" data-go="s-modelos">Gestionar modelos</button>
+              </div>
+              <div class="field" id="fotoOcrBody">
+                <label for="fotoOcrTxt">Resultado OCR</label>
+                <textarea id="fotoOcrTxt">FERROCARRIL DEL SUD · ANDÉN 3 · 1911</textarea>
+                <div class="act-row">
+                  <button class="btn btn-ghost btn-sm" id="fotoOcrCopy">Copiar</button>
+                  <button class="btn btn-ghost btn-sm" id="fotoOcrRerun">Volver a reconocer</button>
+                </div>
+              </div>
+            </div>
+            <div class="act-row" style="margin-top:10px">
+              <button class="btn btn-ghost" data-go="s-ficha">Ficha del ítem</button>
+              <button class="btn btn-danger" id="fotoDelBtn">Borrar foto</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 7. ENTREVISTA ============ -->
+        <section class="screen" id="s-entrevista" aria-label="Entrevista">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Marta S. · Berisso</h1>
+              <button class="icon-btn" data-go="s-mover" aria-label="Mover a otro lote"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+            </div>
+            <p class="sub">
+              <span class="chip rec" id="intConsentChip">Consentida</span>
+              <span id="intDurationSub">24:18 · con marcas</span>
+            </p>
+            <!-- denied consent banner -->
+            <div class="notice err" id="intDeniedBox" hidden>
+              <b>Consentimiento no otorgado</b>
+              <span>La persona no consintió la grabación. Podés borrar el audio ahora o conservarlo bloqueado para revisión.</span>
+              <div class="act-row">
+                <button class="btn btn-danger btn-sm" id="intDeniedDel">Sí, borrar grabación</button>
+                <button class="btn btn-ghost btn-sm" id="intDeniedKeep">Conservar</button>
+              </div>
+            </div>
+            <!-- call interruption banner -->
+            <div class="notice err" id="intCallBox" hidden>
+              <div class="notice-row">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+                <span>Grabación interrumpida por llamada entrante. El audio se guardó hasta la pausa.</span>
+              </div>
+              <button class="btn btn-signal btn-sm btn-full" id="intCallContinue">Continuar grabación</button>
+            </div>
+            <!-- live recording panel inside interview screen -->
+            <div class="card" id="intLiveCard">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <b style="font-size:13px" id="intRecStatusLbl">Grabación detenida</b>
+                <span class="chip" id="intMicBadge">Mic integrado</span>
+              </div>
+              <div class="timer" id="intTimer" aria-label="Duración">24:18</div>
+              <div class="wave" id="intWave" hidden aria-hidden="true"></div>
+              <div class="act-row">
+                <button class="btn btn-signal btn-sm" id="intStartBtn">Grabar nueva</button>
+                <button class="btn btn-ghost btn-sm" id="intPauseBtn" hidden>Pausar</button>
+                <button class="btn btn-danger btn-sm" id="intStopBtn" hidden>Detener</button>
+              </div>
+              <div id="intLiveTools" hidden style="margin-top:8px">
+                <div class="field" style="margin-bottom:6px">
+                  <label for="markNoteIn">Nota para marcar momento</label>
+                  <div style="display:flex;gap:6px">
+                    <input id="markNoteIn" placeholder="Ej. Recuerdo de la huelga">
+                    <button class="btn btn-primary btn-sm" id="intAddMarkBtn">Marcar</button>
+                  </div>
+                </div>
+                <button class="btn btn-ghost btn-sm btn-full" id="intTriggerCallBtn">Registrar interrupción por llamada</button>
+              </div>
+            </div>
+            <!-- stopped state: audio input & backup switches -->
+            <div class="card">
+              <div class="field">
+                <label for="intMicSel">Entrada de audio</label>
+                <select id="intMicSel">
+                  <option value="int">Micrófono integrado del teléfono</option>
+                  <option value="bt">Bluetooth manos libres (HFP)</option>
+                </select>
+                <p class="help" id="intBtHelp" hidden>Micrófono Bluetooth activo. Mantené el dispositivo cerca.</p>
+              </div>
+              <div class="rowline">
+                <span style="flex:1;font-size:13px">Copia en tarjeta externa</span>
+                <button class="sw-btn" role="switch" id="intExtSw" aria-checked="true" aria-label="Copia en tarjeta externa"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div class="rowline">
+                <span style="flex:1;font-size:13px">Respaldo en nube local</span>
+                <button class="sw-btn" role="switch" id="intCloudSw" aria-checked="false" aria-label="Respaldo en nube local"><span class="sw-track"><i></i></span></button>
+              </div>
+            </div>
+            <!-- custom audio player -->
+            <div class="card">
+              <p style="font-size:13px;font-weight:700;margin-bottom:4px">Reproducción · tocá un tramo o marca para saltar</p>
+              <div class="transport" role="group" aria-label="Controles del reproductor">
+                <button class="btn btn-ghost" id="tBack" aria-label="Retroceder 10 segundos">-10s</button>
+                <button class="btn btn-primary" id="tPlay" aria-label="Escuchar">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                  <span>Escuchar</span>
+                </button>
+                <button class="btn btn-ghost" id="tFwd" aria-label="Adelantar 10 segundos">+10s</button>
+              </div>
+              <input type="range" id="tSeek" class="seek-range" min="0" max="1458" value="175" aria-label="Posición de reproducción">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <span style="font-size:12px;color:var(--app-dim)" id="tPos">02:55 / 24:18</span>
+                <button class="btn btn-ghost btn-sm" id="tFromStart">Desde el inicio</button>
+              </div>
+            </div>
+            <!-- mark consent here in stopped state -->
+            <div class="card">
+              <p style="font-size:13px;font-weight:700;margin-bottom:6px">Consentimiento en audio detenido</p>
+              <p class="help" id="consentMarkStatus" style="font-size:12px;color:var(--app-dim);margin-bottom:8px">Registrado al 00:18 por A. Morales.</p>
+              <div class="field">
+                <label for="consentWhoIn">Quién registra el consentimiento</label>
+                <input id="consentWhoIn" value="A. Morales" placeholder="Nombre de quien registra">
+              </div>
+              <button class="btn btn-ghost btn-full" id="markConsentHereBtn">Marcar consentimiento aquí (02:55)</button>
+            </div>
+            <!-- marks list -->
+            <div class="card">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <b style="font-size:14px">Marcadores</b>
+                <button class="btn btn-ghost btn-sm" id="addMarkStoppedBtn">Marcar aquí</button>
+              </div>
+              <div id="marksList"></div>
+            </div>
+            <!-- transcript panel -->
+            <div class="card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+                <b style="font-size:14px">Transcripción</b>
+                <span class="chip" id="trStateChip">Lista</span>
+              </div>
+              <div class="rowline" style="padding:4px 0">
+                <span style="flex:1;font-size:13px">Separar hablantes</span>
+                <button class="sw-btn" role="switch" id="trDiarSw" aria-checked="true" aria-label="Separar hablantes"><span class="sw-track"><i></i></span></button>
+              </div>
+              <!-- rename speaker inline -->
+              <div style="display:flex;gap:6px;margin:8px 0">
+                <input id="spkRenameIn" value="Marta S." aria-label="Nombre para Hablante 1" style="flex:1;min-height:48px;padding:10px;border-radius:10px;border:1px solid var(--app-input-border);background:var(--app-input-bg);color:var(--app-ink);font:inherit">
+                <button class="btn btn-ghost btn-sm" id="spkRenameBtn">Renombrar H1</button>
+              </div>
+              <!-- transcript in progress -->
+              <div class="notice" id="trProgBox" hidden>
+                <b id="trProgPhase">Detectando voz (VAD) · 25%</b>
+                <div class="prog live"><i id="trProgBar" style="width:25%"></i></div>
+                <button class="btn btn-danger btn-sm" id="trCancelBtn">Cancelar transcripción</button>
+              </div>
+              <!-- transcript empty -->
+              <div class="notice" id="trEmptyBox" hidden>
+                <b>No se detectó habla</b>
+                <span>El audio no contiene voz reconocible. Podés volver a intentar con otro modelo o revisar el archivo.</span>
+                <button class="btn btn-ghost btn-sm" id="trEmptyRetry">Volver a transcribir</button>
+              </div>
+              <!-- transcript model error -->
+              <div class="notice err" id="trErrBox" hidden>
+                <b>Faltan modelos de transcripción</b>
+                <span>Instalá el modelo de voz local para transcribir sin conexión.</span>
+                <button class="btn btn-ghost btn-sm" data-go="s-modelos">Gestionar modelos</button>
+              </div>
+              <!-- transcript edit textarea -->
+              <div id="trEditBox" hidden style="margin:8px 0">
+                <div class="field">
+                  <label for="trEditArea">Editar transcripción</label>
+                  <textarea id="trEditArea" rows="5"></textarea>
+                </div>
+                <div class="act-row">
+                  <button class="btn btn-ghost btn-sm" id="trEditCancel">Cancelar</button>
+                  <button class="btn btn-primary btn-sm" id="trEditSave">Guardar texto</button>
+                </div>
+              </div>
+              <!-- segments list -->
+              <div id="transcript"></div>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="trCopyBtn">Copiar</button>
+                <button class="btn btn-ghost btn-sm" id="trEditBtn">Editar</button>
+              </div>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="trRerunBtn">Volver a transcribir</button>
+                <button class="btn btn-danger btn-sm" id="trDelBtn">Borrar texto</button>
+              </div>
+              <div class="act-row" style="margin-top:8px">
+                <button class="btn btn-ghost btn-sm" id="trShowEmptyBtn">Ver sin habla</button>
+                <button class="btn btn-ghost btn-sm" id="trShowErrBtn">Ver sin modelo</button>
+              </div>
+            </div>
+            <div class="act-row">
+              <button class="btn btn-ghost" data-go="s-ficha">Ficha y participantes</button>
+              <button class="btn btn-danger" id="intDelBtn">Borrar entrevista</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 8. FICHA COMPLETA ============ -->
+        <section class="screen" id="s-ficha" aria-label="Ficha">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Ficha del ítem</h1>
+            </div>
+            <p class="sub">Datos principales arriba; más detalles abajo</p>
+            <div class="field">
+              <label for="fT">Título *</label>
+              <input id="fT" value="Carta 14 — huelga del 12">
+            </div>
+            <div class="field">
+              <label for="fF">Fecha *</label>
+              <input id="fF" value="12/05/1912">
+              <div class="prov-row" id="provFechaRow">
+                <span class="chip warn" id="provFechaChip">De la captura · revisar</span>
+                <button class="btn btn-ghost btn-sm" id="confirmFechaBtn">Confirmar fecha</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="fL">Lugar / GPS *</label>
+              <input id="fL" value="AGN, sala 2 · -34.61, -58.37">
+              <div class="prov-row" id="provLugarRow">
+                <span class="chip warn" id="provLugarChip">De la captura · revisar</span>
+                <button class="btn btn-ghost btn-sm" id="confirmLugarBtn">Confirmar lugar</button>
+              </div>
+            </div>
+            <details class="adv" open>
+              <summary>
+                <span>Más datos de catalogación</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </summary>
+              <div class="field"><label for="fA">Autor</label><input id="fA" value="Sindicato La Fraternidad"></div>
+              <div class="field"><label for="fP">Procedencia</label><input id="fP" value="Archivo General de la Nación · Sala 2"></div>
+              <div class="field"><label for="fI">Idioma</label><input id="fI" value="Español (es-AR)"></div>
+              <div class="field"><label for="fTemas">Temas (separados por ;)</label><input id="fTemas" value="huelga ferroviaria; 1912; correspondencia"></div>
+              <div class="field"><label for="fR">Derechos</label><input id="fR" value="Dominio público"></div>
+              <div class="field"><label for="fD">Descripción</label><textarea id="fD">Manuscrito, 4 carillas, tinta ferrosa, buen estado.</textarea></div>
+            </details>
+            <details class="adv" open>
+              <summary>
+                <span>Participantes (entrevista)</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </summary>
+              <div id="partList"></div>
+              <div class="field" style="margin-top:8px">
+                <label for="partNameIn">Nuevo participante</label>
+                <input id="partNameIn" placeholder="Nombre y apellido">
+              </div>
+              <div class="field">
+                <label for="partRoleSel">Rol</label>
+                <select id="partRoleSel">
+                  <option value="Entrevistado">Entrevistado</option>
+                  <option value="Entrevistador">Entrevistador</option>
+                </select>
+              </div>
+              <button class="btn btn-ghost btn-full" id="partAddBtn">Agregar participante</button>
+            </details>
+            <div class="notice ok" id="fSavedMsg" hidden><span>Ficha guardada.</span></div>
+            <button class="btn btn-primary btn-full" id="fSave">Guardar ficha</button>
+            <div class="act-row">
+              <button class="btn btn-ghost" data-go="s-mover">Mover de lote</button>
+              <button class="btn btn-danger" id="fDel">Borrar ítem</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 9. MOVER ============ -->
+        <section class="screen" id="s-mover" aria-label="Mover">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Mover a otro lote</h1>
+            </div>
+            <div class="card"><p style="font-size:13px">Elegí el lote destino para <b>Carta 14 — huelga del 12</b>:</p></div>
+            <div id="moveList"></div>
+          </div>
+        </section>
+
+        <!-- ============ 10. EXPORTAR ============ -->
+        <section class="screen" id="s-exportar" aria-label="Exportar">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Exportar lote</h1>
+            </div>
+            <p class="sub">AGN 1912 · 3 pasos para entregar con seguridad</p>
+            <div class="card">
+              <p><b>Paso 1 · Qué viaja</b></p>
+              <div class="kv-grid">
+                <div class="kv-box"><b>48</b><span>Exportan</span></div>
+                <div class="kv-box"><b>312 MB</b><span>Tamaño</span></div>
+                <div class="kv-box"><b>14,2 GB</b><span>Libre</span></div>
+              </div>
+              <div class="notice" style="margin-bottom:8px">
+                <span>Hay 3 ítems con datos de captura sin revisar. Podés exportarlos igual o revisarlos antes.</span>
+              </div>
+              <p style="font-size:13px;font-weight:700;margin-bottom:4px">Incluidos (muestra)</p>
+              <div class="rowline" style="min-height:48px"><span style="flex:1;font-size:13px"><b>Carta 14</b> · Documento</span><span style="font-size:12px;color:var(--app-dim)">Revisada · 18 MB</span></div>
+              <div class="rowline" style="min-height:48px"><span style="flex:1;font-size:13px"><b>Andén 3</b> · Foto</span><span style="font-size:12px;color:var(--app-dim)">Sin revisar · 6 MB</span></div>
+              <p style="font-size:13px;font-weight:700;margin:8px 0 4px">No se exportan (2 excluidos)</p>
+              <div class="rowline" style="min-height:48px"><span style="flex:1;font-size:13px"><b>Acta sin título</b> · Documento</span><span class="chip warn">Sin ficha completa</span></div>
+              <div class="rowline" style="min-height:48px"><span style="flex:1;font-size:13px"><b>Audio prueba 04</b> · Entrevista</span><span class="chip rec">Sin consentimiento</span></div>
+            </div>
+            <div class="card">
+              <p><b>Paso 2 · Generar archivo</b></p>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="expPc">ZIP para la PC</button>
+                <button class="btn btn-primary btn-sm" id="expPkg">Paquete EntropIA</button>
+              </div>
+              <div id="expOut" style="margin-top:10px"></div>
+            </div>
+            <div class="card">
+              <p><b>Paso 3 · Acuse de recibo (8 hex)</b></p>
+              <p style="font-size:13px;color:var(--app-dim);margin:4px 0 8px" id="expAck">Ingresá el código de 8 caracteres hexadecimales que muestra EntropIA de escritorio.</p>
+              <div class="field">
+                <label for="ackIn">Código de acuse (8 caracteres 0-9, A-F)</label>
+                <input id="ackIn" maxlength="8" placeholder="Ej. a72a7cfd" style="font-family:var(--mono)">
+                <p class="ferr" id="ackErr" hidden></p>
+              </div>
+              <button class="btn btn-primary btn-full" id="ackConfirmBtn">Confirmar acuse</button>
+              <div class="notice ok" id="ackOkBox" hidden style="margin-top:8px">
+                <span>Acuse confirmado. Ya podés liberar espacio borrando las copias locales confirmadas.</span>
+                <button class="btn btn-danger btn-sm" id="expBulkCleanBtn">Limpiar ítems confirmados</button>
+              </div>
+            </div>
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:6px">Paquetes anteriores (<span id="pkgCount">2</span>)</p>
+              <div id="prevPkgs"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 11. AJUSTES (9 SECCIONES) ============ -->
+        <section class="screen" id="s-ajustes" aria-label="Ajustes">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Ajustes</h1>
+            </div>
+            <p class="sub">Configuración general y procesamiento local</p>
+            <!-- 1. GPS + 2. Autocorrección separada + 3. OCR auto -->
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:4px">Captura y automatización</p>
+              <div class="rowline">
+                <div style="flex:1"><b style="font-size:13px;display:block">Guardar ubicación (GPS)</b><span style="font-size:12px;color:var(--app-dim)">Agrega coordenadas provisionales a la ficha</span></div>
+                <button class="sw-btn" role="switch" id="setGpsSw" aria-checked="true" aria-label="Guardar ubicación GPS"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div class="rowline">
+                <div style="flex:1"><b style="font-size:13px;display:block">Autocorrección en documentos</b><span style="font-size:12px;color:var(--app-dim)">Recorta y endereza páginas al disparar</span></div>
+                <button class="sw-btn" role="switch" id="setAutoDocSw" aria-checked="true" aria-label="Autocorrección en documentos"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div class="rowline">
+                <div style="flex:1"><b style="font-size:13px;display:block">Autocorrección en fotos</b><span style="font-size:12px;color:var(--app-dim)">Ajusta contraste y horizonte en fotografías</span></div>
+                <button class="sw-btn" role="switch" id="setAutoFotoSw" aria-checked="false" aria-label="Autocorrección en fotos"><span class="sw-track"><i></i></span></button>
+              </div>
+              <div class="rowline">
+                <div style="flex:1"><b style="font-size:13px;display:block">OCR automático</b><span style="font-size:12px;color:var(--app-dim)">Reconoce texto al guardar cada documento</span></div>
+                <button class="sw-btn" role="switch" id="setAutoOcrSw" aria-checked="true" aria-label="OCR automático"><span class="sw-track"><i></i></span></button>
+              </div>
+            </div>
+            <!-- 4. Procesamiento y recorte + Modelos -->
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:4px">Procesamiento de imagen</p>
+              <div class="seg-group" role="group" aria-label="Modo de procesamiento">
+                <button class="seg-btn" data-proc="clasica" aria-pressed="false">Clásica</button>
+                <button class="seg-btn" data-proc="inteligente" aria-pressed="true">Inteligente</button>
+                <button class="seg-btn" data-proc="avanzada" aria-pressed="false">Avanzada</button>
+              </div>
+              <p class="help" id="procHelp" style="font-size:12px;color:var(--app-dim);margin-bottom:10px">Inteligente: usa detección local de bordes y orientación.</p>
+              <p style="font-weight:700;font-size:13px;margin-bottom:4px">Criterio de recorte</p>
+              <div class="seg-group" role="group" aria-label="Criterio de recorte">
+                <button class="seg-btn" data-cropmode="prudente" aria-pressed="true">Prudente</button>
+                <button class="seg-btn" data-cropmode="decidido" aria-pressed="false">Decidido</button>
+              </div>
+              <p class="help" id="cropModeHelp" style="font-size:12px;color:var(--app-dim);margin-bottom:10px">Prudente: deja un margen de seguridad para no cortar texto.</p>
+              <button class="btn btn-primary btn-full" data-go="s-modelos" id="setModelsBtn">Gestionar modelos · 310 MB</button>
+            </div>
+            <!-- 5. Idioma -->
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:6px">Idioma de la interfaz</p>
+              <div class="seg-group" role="group" aria-label="Idioma">
+                <button class="seg-btn" data-lang="es" aria-pressed="true">Español</button>
+                <button class="seg-btn" data-lang="en" aria-pressed="false">English</button>
+              </div>
+              <p class="help" id="langStatus" style="font-size:12px;color:var(--app-ok);margin-top:4px">Idioma activo: Español.</p>
+            </div>
+            <!-- 6. Fórmula de consentimiento -->
+            <div class="card">
+              <div class="field">
+                <label for="setFormulaIn">Fórmula de consentimiento (máx. 2000)</label>
+                <textarea id="setFormulaIn" maxlength="2000">Acepto que esta entrevista se grabe para el archivo del museo y se conserve sin conexión en este dispositivo.</textarea>
+                <p class="ferr" id="setFormulaWarn" hidden>Atención: contiene texto entre corchetes sin completar.</p>
+              </div>
+              <button class="btn btn-ghost btn-full" id="setFormulaSave">Guardar fórmula</button>
+            </div>
+            <!-- 7. Valores por defecto de la ficha (5 campos) -->
+            <details class="adv" open>
+              <summary>
+                <span>Valores por defecto de la ficha (5)</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </summary>
+              <div class="field"><label for="defAutor">Autor por defecto</label><input id="defAutor" value="Archivo Histórico Municipal"></div>
+              <div class="field"><label for="defLugar">Lugar por defecto</label><input id="defLugar" value="Buenos Aires, Argentina"></div>
+              <div class="field"><label for="defProc">Procedencia por defecto</label><input id="defProc" value="Relevamiento de campo 2026"></div>
+              <div class="field"><label for="defIdioma">Idioma por defecto</label><input id="defIdioma" value="Español (es-AR)"></div>
+              <div class="field"><label for="defDer">Derechos por defecto</label><input id="defDer" value="CC BY-NC 4.0"></div>
+              <button class="btn btn-ghost btn-full" id="defSaveBtn">Guardar valores por defecto</button>
+            </details>
+            <!-- 8. Licencias (URL + hash) -->
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:8px">Licencias de componentes y modelos</p>
+              <div id="licensesList"></div>
+            </div>
+            <!-- 9. Privacidad (URL + Abrir) + Permisos -->
+            <div class="card">
+              <p style="font-weight:700;margin-bottom:4px">Privacidad</p>
+              <p style="font-size:13px;color:var(--app-dim);margin-bottom:6px">Los datos y modelos permanecen en tu dispositivo sin telemetría.</p>
+              <p class="mono-wrap" style="margin-bottom:8px">https://entropia.archivo.ar/privacidad</p>
+              <div class="act-row">
+                <button class="btn btn-ghost btn-sm" id="privOpenBtn">Abrir</button>
+                <button class="btn btn-ghost btn-sm" data-go="s-permisos">Permisos del sistema</button>
+              </div>
+              <div class="notice" id="privInfoBox" hidden style="margin-top:8px">
+                <span>Política de privacidad local: EntropIA no envía imágenes, audio ni metadatos a servidores externos.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 12. MODELOS (CATÁLOGO DE 9) ============ -->
+        <section class="screen" id="s-modelos" aria-label="Modelos">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Modelos locales</h1>
+            </div>
+            <p class="sub">Catálogo de 9 modelos para trabajar sin conexión</p>
+            <div class="card">
+              <p><b id="mdlSummaryTitle">7 de 9 instalados · listos sin conexión</b></p>
+              <p style="font-size:13px;color:var(--app-dim)" id="mdlSpaceLbl">310 MB usados en este teléfono</p>
+              <div class="prog"><i id="mdlSpaceBar" style="width:68%"></i></div>
+              <div class="act-row">
+                <button class="btn btn-primary btn-sm" id="mdlDownloadMissing">Descargar faltantes</button>
+                <button class="btn btn-ghost btn-sm" id="mdlFromFileBtn">Instalar desde archivo</button>
+              </div>
+              <div class="card" id="mdlFilePicker" hidden style="margin-top:10px;background:var(--card-bg2)">
+                <p style="font-size:13px;font-weight:700;margin-bottom:6px">Seleccionar paquete .entropia-model</p>
+                <div class="field">
+                  <label for="mdlFileSel">Archivo detectado en Descargas</label>
+                  <select id="mdlFileSel">
+                    <option value="ocr-fast">ocr-fast-v2.entropia-model (18 MB · SHA256 ok)</option>
+                    <option value="speaker-emb">speaker-emb-v3.entropia-model (12 MB · SHA256 ok)</option>
+                    <option value="dewarp">dewarp-v1.entropia-model (48 MB · SHA256 ok)</option>
+                  </select>
+                </div>
+                <div class="act-row">
+                  <button class="btn btn-ghost btn-sm" id="mdlFileCancel">Cancelar</button>
+                  <button class="btn btn-primary btn-sm" id="mdlFileConfirm">Instalar archivo</button>
+                </div>
+              </div>
+            </div>
+            <div id="modelsList"></div>
+          </div>
+        </section>
+
+        <!-- ============ 13. PERMISOS DENEGADOS (CÁMARA / MICRO / GPS) ============ -->
+        <section class="screen" id="s-permisos" aria-label="Permisos">
+          <div class="app">
+            <div class="topbar">
+              <button class="icon-btn" data-back aria-label="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <h1>Permisos del sistema</h1>
+            </div>
+            <p class="sub">Necesarios para capturar documentos, entrevistas y ubicación</p>
+            <div class="card" id="permCamCard">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+                <b style="font-size:15px">Cámara</b>
+                <span class="chip rec" id="permCamChip">Denegado</span>
+              </div>
+              <p style="font-size:13px;color:var(--app-dim);margin-bottom:8px">Sin permiso de cámara no se pueden fotografiar documentos ni fotos en ráfaga.</p>
+              <div class="act-row">
+                <button class="btn btn-primary btn-sm" data-perm-retry="cam">Reintentar permiso</button>
+                <button class="btn btn-ghost btn-sm" data-perm-sys="cam">Ajustes del sistema</button>
+              </div>
+            </div>
+            <div class="card" id="permMicCard">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+                <b style="font-size:15px">Micrófono</b>
+                <span class="chip rec" id="permMicChip">Denegado</span>
+              </div>
+              <p style="font-size:13px;color:var(--app-dim);margin-bottom:8px">Sin permiso de micrófono no se pueden grabar entrevistas ni registrar consentimiento oral.</p>
+              <div class="act-row">
+                <button class="btn btn-primary btn-sm" data-perm-retry="mic">Reintentar permiso</button>
+                <button class="btn btn-ghost btn-sm" data-perm-sys="mic">Ajustes del sistema</button>
+              </div>
+            </div>
+            <div class="card" id="permGpsCard">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+                <b style="font-size:15px">Ubicación (GPS)</b>
+                <span class="chip rec" id="permGpsChip">Denegado</span>
+              </div>
+              <p style="font-size:13px;color:var(--app-dim);margin-bottom:8px">Opcional. Sin ubicación, la ficha no completará las coordenadas del lugar de captura.</p>
+              <div class="act-row">
+                <button class="btn btn-primary btn-sm" data-perm-retry="gps">Reintentar permiso</button>
+                <button class="btn btn-ghost btn-sm" data-perm-sys="gps">Ajustes del sistema</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="snack" role="status"><span id="snackTxt" style="flex:1;font-size:13px"></span><button id="snackUndo">Deshacer</button></div>
+      </div>
+      <div id="sysnav" class="gestures" aria-label="Navegación del sistema"><div class="handle"></div></div>
+    </div>
+  </div>
+
+  <!-- ============ SIDE PANEL ============ -->
+  <aside id="panel" aria-label="Controles y ficha del prototipo">
+    <h2>P2 · Captura primero — controles</h2>
+    <p>Estrategia: la app abre lista para capturar, como una cámara profesional. El archivo vive en una hoja clara que se levanta; las pantallas internas adaptan tema oscuro OLED y claro.</p>
+    <div class="ctl-row" role="group" aria-label="Tema">
+      <button class="ctl" id="cThemeD" aria-pressed="true">Oscuro OLED</button>
+      <button class="ctl" id="cThemeL" aria-pressed="false">Claro</button>
+    </div>
+    <div class="ctl-row" role="group" aria-label="Navegación del sistema">
+      <button class="ctl" id="cNavG" aria-pressed="true">Gestos</button>
+      <button class="ctl" id="cNavB" aria-pressed="false">3 botones</button>
+    </div>
+    <div class="ctl-row" role="group" aria-label="Ancho">
+      <button class="ctl" id="cW360" aria-pressed="true">360 dp</button>
+      <button class="ctl" id="cW412" aria-pressed="false">412 dp</button>
+    </div>
+    <div class="ctl-row" role="group" aria-label="Forzar estados">
+      <button class="ctl" id="cEmpty" aria-pressed="false">Vacío</button>
+      <button class="ctl" id="cLoad" aria-pressed="false">Cargando</button>
+      <button class="ctl" id="cDenied" aria-pressed="false">Permisos denegados</button>
+      <button class="ctl" id="cErr" aria-pressed="false">Error + reintento</button>
+      <button class="ctl" id="cCall" aria-pressed="false">Llamada entrante</button>
+    </div>
+    <div class="ctl-row"><label for="goto" style="font-size:12px">Ir a pantalla:</label>
+      <select id="goto" style="background:#111;color:#fff;border-radius:8px;padding:8px;min-height:40px">
+        <option value="s-hub">Hub de captura</option>
+        <option value="s-batch">Lote</option>
+        <option value="s-documento">Documento</option>
+        <option value="s-editor">Editor de página</option>
+        <option value="s-visor">Visor con zoom</option>
+        <option value="s-foto">Foto</option>
+        <option value="s-entrevista">Entrevista</option>
+        <option value="s-ficha">Ficha</option>
+        <option value="s-mover">Mover</option>
+        <option value="s-exportar">Exportar</option>
+        <option value="s-ajustes">Ajustes</option>
+        <option value="s-modelos">Modelos (9)</option>
+        <option value="s-permisos">Permisos denegados</option>
+      </select>
+    </div>
+    <div class="ctl-row">
+      <button class="ctl" id="openSheet">Abrir hoja ½</button>
+      <button class="ctl" id="openReview">Abrir tira</button>
+      <button class="ctl" id="openConsent">Consentimiento</button>
+    </div>
+    <h2>Sistema de diseño</h2>
+    <div class="swatches">
+      <div class="sw" style="background:#000;color:#f5f5f4;border-color:#555">OLED #000<br>texto #F5F5F4 19.25:1</div>
+      <div class="sw" style="background:#ff4d00;color:#000">Señal #FF4D00<br>negro 6.31:1</div>
+      <div class="sw" style="background:#fff;color:#1a1c1e">Hoja #FFF<br>grafito #1A1C1E 17.09:1</div>
+    </div>
+    <table>
+      <tr><th>Rol</th><th>Par de color</th><th>Ratio WCAG</th></tr>
+      <tr><td>Texto / OLED</td><td>#F5F5F4 / #000000</td><td>19.25:1 AAA</td></tr>
+      <tr><td>Atenuado / OLED</td><td>#B9B9BD / #000000</td><td>10.74:1 AAA</td></tr>
+      <tr><td>Señal / negro (oscuro)</td><td>#FF4D00 / #000000</td><td>6.31:1 AA</td></tr>
+      <tr><td>Señal / blanco (claro)</td><td>#BD3600 / #FFFFFF</td><td>5.69:1 AA</td></tr>
+      <tr><td>Grafito / blanco (hoja)</td><td>#1A1C1E / #FFFFFF</td><td>17.09:1 AAA</td></tr>
+      <tr><td>Gris hoja / blanco</td><td>#5B5E63 / #FFFFFF</td><td>6.51:1 AA</td></tr>
+      <tr><td>Peligro / blanco</td><td>#B3261E / #FFFFFF</td><td>6.54:1 AA</td></tr>
+    </table>
+    <p><b>Tipo:</b> pila <span style="font-family:var(--mono)">"Google Sans", Roboto, system-ui</span> (en producción: Roboto Flex). Roles: título 20/700 · dato 14 · acción 14/700 · ayuda 12 (sin texto menor a 12 px) · timer tabular 38/800. <b>Espaciado</b> 4/8/12/16/24 · <b>radios</b> 10/12/18/99 · <b>iconos</b> 100 % SVG propio 24×24, trazo 2, relleno solo en transporte; eliminar = papelera geométrica con tapa y zona táctil ≥ 48 dp. <b>Movimiento:</b> 200 ms corto, 420 ms hojas, curva emphasized; respeta <i>prefers-reduced-motion</i>. <b>Háptica:</b> obturador = <span style="font-family:var(--mono)">VIRTUAL_KEY</span> + pulso visual; REC = <span style="font-family:var(--mono)">LONG_PRESS</span>; borrar = <span style="font-family:var(--mono)">CONFIRM</span> vía <span style="font-family:var(--mono)">navigator.vibrate</span>.</p>
+    <h2>Principios y apuesta</h2>
+    <p><b>Principios:</b> 1) el pulgar manda — obturador y REC abajo, todas las zonas táctiles ≥ 48 dp; 2) un solo color con significado (vermellón para REC/activo); 3) el archivo espera plegado sin competir con la captura. <b>Apuesta: gana</b> velocidad de captura (documento en 3 toques, lote al guardar) y foco visual; <b>sacrifica</b> descubrimiento inmediato del archivo (queda bajo un gesto).</p>
+    <h2>Cobertura (42/42 funciones del inventario)</h2>
+    <ul>
+      <li><b>Portada y lotes (01–05):</b> hub como portada (dial DOC/FOTO/ENTREVISTA + lote activo «Capturas rápidas» o elegido); hoja Archivo con crear lote (validación ≤ 100 / vacío), renombrar lote, borrar lote (bloqueado con motivo si tiene ítems, permitido si está vacío) y captura directa desde `#s-batch`.</li>
+      <li><b>Documento multipágina y OCR (06–08, 15–17):</b> `#s-documento` con Página i de N, original/editada, subir/bajar páginas, capturar más / volver a sacar, corrección automática con confirmación si reemplaza edición, OCR inline por página (copiar / volver a reconocer / aviso falta modelo) y OCR por lote en `#s-batch` con progreso, cancelar y resumen.</li>
+      <li><b>Editor táctil y visor (09–14, 20):</b> `#s-editor` con recorte y perspectiva con 4 manijas arrastrables (Pointer Events + validación de esquinas), enderezar -10° a +10°, girar izq./der., filtros Original/Realzado/B-N, Aplanar, Aplicar edición y Restablecer en 2 pasos; `#s-visor` con zoom (%/doble toque) y anterior/siguiente.</li>
+      <li><b>Cámara en ráfaga (18–19):</b> modos documento/foto, obturador 76 dp, contador, tira de revisión con Listo(n) y botón eliminar última con zona táctil 48×48 dp, ícono vectorial y confirmación armada 5 s (snackbar superior sin tapar el disparador).</li>
+      <li><b>Entrevista y transcripción (21–30):</b> consentimiento previo (fórmula con aviso de corchetes, Registrar / No consiente con opción borrar o conservar), grabar/pausar/reanudar/detener real, marcas interactivas, micrófono/Bluetooth y copia externa/nube, interrupción por llamada con Continuar, reproductor propio ±10 s + desde el inicio + marcar consentimiento aquí, transcripción en curso (fases/%/cancelar), separar y renombrar hablantes, copiar/editar/volver/borrar, estado vacío «No se detectó habla» y error sin modelo.</li>
+      <li><b>Ficha, mover y borrar (31–34):</b> `#s-ficha` con los 9 campos (incluido Procedencia, Idioma, Temas) + Participantes + «De la captura · revisar» con Confirmar; `#s-mover` entre lotes; borrado con nombre/deshacer y última página protegida.</li>
+      <li><b>Exportar en 3 pasos (35–36):</b> `#s-exportar` con resumen, espacio libre, lista de excluidos con motivo, ZIP para PC con Compartir/Guardar, paquete EntropIA con huella, validación de acuse 8-hex, limpieza masiva y lista/borrado armado de paquetes anteriores.</li>
+      <li><b>Ajustes, modelos y permisos (37–42):</b> `#s-ajustes` con las 9 secciones (GPS, autocorrección separada docs/fotos, OCR auto, Clásica/Inteligente/Avanzada, recorte Prudente/Decidido, idioma es/en, fórmula, 5 defectos de ficha, licencias con URL/hash y copiar, privacidad con URL/Abrir); `#s-modelos` con catálogo completo de 9 modelos (descargar/cancelar, actualizar, instalar desde archivo, borrar armado, espacio); `#s-permisos` con cámara, micrófono y GPS denegados + Ajustes del sistema.</li>
+    </ul>
+  </aside>
+</div>
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+
+/* ===== SVG icon helper (24x24 grid, 0 text glyphs) ===== */
+var ICONS={
+  doc:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  photo:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 15l-5-5-6 6-2-2-5 5"/>',
+  mic:'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
+  chevR:'<path d="M9 5l7 7-7 7"/>',
+  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down:'<path d="M12 5v14M6 13l6 6 6-6"/>',
+  trash:'<path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13"/><path d="M10 11v6M14 11v6"/>',
+  check:'<path d="M20 6L9 17l-5-5"/>',
+  dots:'<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>',
+  play:'<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+  pause:'<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
+  flag:'<path d="M5 3v18M5 4h11l-2 4 2 4H5"/>',
+  copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  navBack:'<path d="M16 5l-9 7 9 7V5z"/>',
+  navHome:'<circle cx="12" cy="12" r="6"/>',
+  navRecents:'<rect x="6" y="6" width="12" height="12" rx="2"/>'
+};
+function ic(name,size){
+  var s=size||18;
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="'+s+'" height="'+s+'" aria-hidden="true">'+(ICONS[name]||'')+'</svg>';
+}
+
+/* ===== Self-contained SVG image data URIs ===== */
+function svgURI(bg,fg,label){
+  var s="<svg xmlns='http://www.w3.org/2000/svg' width='160' height='200'><rect width='160' height='200' fill='"+bg+"'/><rect x='20' y='18' width='120' height='154' fill='none' stroke='"+fg+"' stroke-width='2.5'/><line x1='36' y1='52' x2='124' y2='52' stroke='"+fg+"' stroke-width='2' opacity='.6'/><line x1='36' y1='74' x2='110' y2='74' stroke='"+fg+"' stroke-width='2' opacity='.5'/><line x1='36' y1='96' x2='120' y2='96' stroke='"+fg+"' stroke-width='2' opacity='.5'/><text x='80' y='140' font-size='16' font-weight='700' fill='"+fg+"' text-anchor='middle' font-family='sans-serif'>"+label+"</text></svg>";
+  return "data:image/svg+xml,"+encodeURIComponent(s);
+}
+
+/* ===== App State ===== */
+var navStack=["s-hub"];
+var state={
+  mode:"doc",
+  activeBatchId:"b1",
+  selectedStrip:0,
+  rec:false,
+  recPaused:false,
+  recT:0,
+  recTimer:null,
+  callInterrupted:false,
+  mic:"int",
+  copyExt:true,
+  copyCloud:false,
+  playing:false,
+  playTimer:null,
+  playPos:175,
+  playDur:1458,
+  visorIdx:0,
+  visorZoom:100,
+  visorLastTap:0,
+  edIdx:0,
+  edMode:"crop",
+  edCorners:{tl:{x:16,y:14},tr:{x:84,y:14},bl:{x:16,y:86},br:{x:84,y:86}},
+  edStraight:0,
+  edRot:0,
+  edFilter:"orig",
+  edFlatten:false,
+  edResetArmed:false,
+  edResetTimer:null,
+  ocrJob:null,
+  trJob:null,
+  trDiar:true,
+  trMode:"ready",
+  trRerunArmed:false,
+  trDelArmed:false,
+  fotoEdited:false,
+  fotoDelArmed:false,
+  docDelArmed:false,
+  bulkCleanArmed:false,
+  perms:{cam:false,mic:false,gps:false}
+};
+
+var batches=[
+  {id:"b1",n:"AGN 1912",items:50,mb:"312 MB",date:"12 may 2026",c:"#ff4d00"},
+  {id:"b2",n:"Fondo Ferrocarril Sud",items:14,mb:"88 MB",date:"10 may 2026",c:"#7c7f88"},
+  {id:"b3",n:"Entrevistas Berisso 2026",items:7,mb:"1,2 GB",date:"08 may 2026",c:"#7c7f88"},
+  {id:"b4",n:"Capturas rápidas",items:0,mb:"0 MB",date:"Hoy",c:"#52555a"}
+];
+
+var docPages=[
+  {id:1,label:"Pág. 1",edited:true,auto:true,img:svgURI("#222228","#f5f5f4","Folio 1"),ocr:"Buenos Aires, 12 de mayo de 1912. Reunión extraordinaria del gremio ferroviario en la estación Constitución.",ocrOpen:false,delArmed:false,autoConfirm:false},
+  {id:2,label:"Pág. 2",edited:true,auto:false,img:svgURI("#2a2a32","#f5f5f4","Folio 2"),ocr:"Se resuelve elevar petitorio a la gerencia del Ferrocarril del Sud solicitando jornada de ocho horas.",ocrOpen:false,delArmed:false,autoConfirm:false},
+  {id:3,label:"Pág. 3",edited:false,auto:false,img:svgURI("#322926","#ffb38a","Folio 3"),ocr:"Firmas de los delegados presentes: J. Pereyra, M. Saldívar, L. Quiroga y cuarenta y dos operarios.",ocrOpen:false,delArmed:false,autoConfirm:false},
+  {id:4,label:"Pág. 4",edited:false,auto:false,img:svgURI("#22252c","#d6e0f0","Folio 4"),ocr:"Anexo de talleres Remedios de Escalada. Copia archivada en carpeta 14, caja 3.",ocrOpen:false,delArmed:false,autoConfirm:false}
+];
+
+var marks=[
+  {sec:41,txt:"Llegada de la familia a Berisso en 1942"},
+  {sec:175,txt:"Mención a la carta de la huelga ferroviaria"},
+  {sec:192,txt:"Ubicación de la caja de lata con fotos"}
+];
+
+var segs=[
+  {spk:"Hablante 1",sec:41,txt:"Llegamos a Berisso en el cuarenta y dos, mi padre entró al frigorífico ese invierno."},
+  {spk:"Hablante 2",sec:175,txt:"¿Y la carta de la huelga, la conservan todavía en la casa?"},
+  {spk:"Hablante 1",sec:192,txt:"Sí, está en la caja de lata, junto con las fotos del andén tres."}
+];
+
+var participants=[
+  {name:"Marta Saldívar",role:"Entrevistado"},
+  {name:"Agustín Morales",role:"Entrevistador"}
+];
+
+var prevPackages=[
+  {id:"pk1",file:"agn1912-2026-05-10.entropia.zip",date:"10 may 2026",hash:"4f91c2b8",size:"298 MB",status:"Confirmado",delArmed:false},
+  {id:"pk2",file:"agn1912-2026-05-12.entropia.zip",date:"12 may 2026",hash:"a72a7cfd",size:"312 MB",status:"Sin confirmar",delArmed:false}
+];
+
+var licenses=[
+  {name:"EntropIA Móvil",lic:"GPL-3.0",url:"https://entropia.archivo.ar/licencias/app",hash:"sha256:9c4a12e7b8f03d1a"},
+  {name:"PaddleOCR / modelos ES",lic:"Apache-2.0",url:"https://entropia.archivo.ar/licencias/ocr",hash:"sha256:3b81f04e22c91a6d"},
+  {name:"Whisper.cpp / Silero VAD",lic:"MIT",url:"https://entropia.archivo.ar/licencias/voz",hash:"sha256:7d19e5c011a48f22"}
+];
+
+var models=[
+  {id:"orient",name:"Orientación de página",task:"Orientación",mode:"Inteligente",mb:14,lic:"Apache-2.0",status:"installed",delArmed:false,prog:0},
+  {id:"edges",name:"Bordes de documento",task:"Bordes",mode:"Inteligente",mb:22,lic:"Apache-2.0",status:"installed",delArmed:false,prog:0},
+  {id:"dewarp",name:"Aplanado de curvatura",task:"Aplanado",mode:"Avanzada",mb:48,lic:"MIT",status:"installed",delArmed:false,prog:0},
+  {id:"ocr-es",name:"OCR español",task:"OCR",mode:"Inteligente",mb:62,lic:"Apache-2.0",status:"installed",delArmed:false,prog:0},
+  {id:"ocr-fast",name:"OCR rápido",task:"OCR rápido",mode:"Clásica",mb:18,lic:"Apache-2.0",status:"missing",delArmed:false,prog:0},
+  {id:"whisper",name:"Transcripción de voz",task:"Voz",mode:"Inteligente",mb:142,lic:"MIT",status:"installed",delArmed:false,prog:0},
+  {id:"vad",name:"Detección de voz (VAD)",task:"VAD",mode:"Inteligente",mb:4,lic:"MIT",status:"installed",delArmed:false,prog:0},
+  {id:"diar-seg",name:"Segmentación de hablantes",task:"Segmentación",mode:"Inteligente",mb:18,lic:"MIT",status:"installed",delArmed:false,prog:0},
+  {id:"speaker-emb",name:"Huellas de voz",task:"Huellas",mode:"Inteligente",mb:12,lic:"Apache-2.0",status:"update",delArmed:false,prog:0}
+];
+
+function fmtTime(sec){
+  var m=String(Math.floor(sec/60)).padStart(2,"0");
+  var s=String(Math.floor(sec%60)).padStart(2,"0");
+  return m+":"+s;
+}
+function getBatch(id){
+  return batches.find(function(b){return b.id===id})||batches[0];
+}
+function isModelInstalled(id){
+  var m=models.find(function(x){return x.id===id});
+  return !!(m&&(m.status==="installed"||m.status==="update"));
+}
+
+/* ===== Haptics + visual pulse ===== */
+function buzz(ms){
+  try{if(navigator.vibrate&&navigator.userActivation&&navigator.userActivation.hasBeenActive)navigator.vibrate(ms)}catch(e){}
+  var p=$("pulse");
+  if(p){p.classList.remove("go");void p.offsetWidth;p.classList.add("go")}
+}
+
+/* ===== Snackbar (top-positioned on Hub so shutter & reviewStrip are NEVER covered) ===== */
+var undoFn=null;
+function snack(msg,btn,fn){
+  var activeScreen=document.querySelector(".screen.active");
+  var onHub=activeScreen&&activeScreen.id==="s-hub";
+  $("snack").classList.toggle("top-pos",!!onHub);
+  $("snackTxt").textContent=msg;
+  $("snackUndo").textContent=btn||"Aceptar";
+  undoFn=fn||null;
+  $("snack").classList.add("show");
+  clearTimeout(snack._t);
+  snack._t=setTimeout(function(){$("snack").classList.remove("show")},4500);
+}
+$("snackUndo").addEventListener("click",function(){
+  $("snack").classList.remove("show");
+  if(undoFn)undoFn();
+});
+
+/* ===== Real History Navigation ===== */
+function go(id,opts){
+  opts=opts||{};
+  var target=$(id);
+  if(!target)return;
+  if(!opts.skipStack){
+    if(navStack[navStack.length-1]!==id)navStack.push(id);
+  }
+  document.querySelectorAll(".screen").forEach(function(s){
+    s.classList.toggle("active",s.id===id);
+  });
+  if($("goto"))$("goto").value=id;
+  var sc=target.querySelector(".app");
+  if(sc)sc.scrollTop=0;
+  $("snack").classList.remove("show");
+  if(id==="s-editor")paintEditor();
+  if(id==="s-visor")paintVisor();
+  if(id==="s-documento")paintDocs();
+  if(id==="s-batch")paintBatchScreen();
+  if(id==="s-modelos")paintModels();
+  if(id==="s-permisos")paintPerms();
+  if(id==="s-entrevista")paintInterview();
+}
+window.go=go;
+
+function back(){
+  var cur=navStack[navStack.length-1]||"s-hub";
+  if(cur==="s-hub"){
+    if($("consentModal").classList.contains("show")){$("consentModal").classList.remove("show");return}
+    if($("reviewStrip").classList.contains("open")){$("reviewStrip").classList.remove("open");return}
+    if($("sheet").dataset.state!=="peek"){setSheet("peek");return}
+    return;
+  }
+  if(navStack.length>1){
+    navStack.pop();
+    go(navStack[navStack.length-1],{skipStack:true});
+  }else{
+    navStack=["s-hub"];
+    go("s-hub",{skipStack:true});
+  }
+}
+window.back=back;
+
+document.querySelectorAll("[data-go]").forEach(function(b){
+  b.addEventListener("click",function(){go(b.getAttribute("data-go"))});
+});
+document.querySelectorAll("[data-back]").forEach(function(b){
+  b.addEventListener("click",function(){buzz(10);back()});
+});
+$("goto").addEventListener("change",function(){go($("goto").value)});
+
+/* Edge-back gesture with Pointer Events AND coordinates relative to #phone */
+(function(){
+  var startRelX=null,startY=null;
+  $("screen").addEventListener("pointerdown",function(e){
+    var rect=$("phone").getBoundingClientRect();
+    startRelX=e.clientX-rect.left;
+    startY=e.clientY-rect.top;
+  });
+  $("screen").addEventListener("pointerup",function(e){
+    if(startRelX===null)return;
+    var rect=$("phone").getBoundingClientRect();
+    var endRelX=e.clientX-rect.left;
+    var endY=e.clientY-rect.top;
+    var dx=endRelX-startRelX;
+    var dy=Math.abs(endY-startY);
+    var wasEdge=startRelX<=28;
+    startRelX=null;startY=null;
+    if(wasEdge&&dx>55&&dy<90){buzz(12);back()}
+  });
+})();
+
+/* ===== Thumbs & Review Strip ===== */
+function paintThumbs(){
+  var n=docPages.length;
+  var curPage=docPages[Math.max(0,n-1)];
+  $("lastImg").src=curPage?curPage.img:svgURI("#222","#fff","Vacío");
+  $("shotCount").textContent=String(n);
+  $("revDoneN").textContent=String(n);
+  $("lastThumb").setAttribute("aria-label","Última captura: página "+n+" de "+getBatch(state.activeBatchId).n+". Activar para revisar");
+  var pk=$("peekRow");pk.innerHTML="";
+  var recents=[
+    {img:curPage?curPage.img:svgURI("#222","#fff","P1"),lbl:"Carta 14 · "+n+" pág.",to:"s-documento"},
+    {img:svgURI("#2c323a","#fff","Andén 3"),lbl:"Andén 3 · foto",to:"s-foto"},
+    {img:svgURI("#2a1e1c","#ff8c5a","24:18"),lbl:"Marta S. · 24:18",to:"s-entrevista"}
+  ];
+  recents.forEach(function(r){
+    var b=document.createElement("button");
+    b.className="pc";
+    b.innerHTML="<img alt=''><span class='plbl'></span>";
+    b.querySelector("img").src=r.img;
+    b.querySelector(".plbl").textContent=r.lbl;
+    b.addEventListener("click",function(){go(r.to)});
+    pk.appendChild(b);
+  });
+  $("fotoHero").src=svgURI("#2c323a","#f5f5f4","Andén 3 · 1911");
+  paintStrip();
+}
+
+function paintStrip(){
+  var st=$("revStrip");st.innerHTML="";
+  if(state.selectedStrip>=docPages.length)state.selectedStrip=Math.max(0,docPages.length-1);
+  docPages.slice(0,4).forEach(function(p,i){
+    var b=document.createElement("button");
+    b.className="strip-item"+(i===state.selectedStrip?" sel":"");
+    b.setAttribute("aria-label","Seleccionar página "+(i+1));
+    b.innerHTML="<div class='fr'><img alt=''></div><span>Pág. "+(i+1)+"</span>";
+    b.querySelector("img").src=p.img;
+    b.addEventListener("click",function(){state.selectedStrip=i;paintStrip()});
+    st.appendChild(b);
+  });
+  $("revTitle").textContent=getBatch(state.activeBatchId).n+" · "+docPages.length+" páginas";
+}
+
+/* ===== Batches (Sheet + Create + Rename + Delete blocked with reason) ===== */
+var openBatchMenuId=null;
+function paintBatches(empty){
+  var bl=$("batchList");bl.innerHTML="";
+  var totalItems=batches.reduce(function(a,b){return a+b.items},0);
+  $("sheetMeta").textContent=batches.length+" lotes · "+totalItems+" ítems";
+  $("batchChipName").textContent=getBatch(state.activeBatchId).n;
+  if(empty){
+    bl.innerHTML="<div class='notice' style='background:#f3f3f5;color:#1a1c1e;border-color:#d4d5da'><b>Sin lotes todavía.</b><span>Creá el primero arriba para organizar capturas sin conexión.</span></div>";
+    return;
+  }
+  batches.forEach(function(b){
+    var wrap=document.createElement("div");
+    wrap.className="brow-wrap";
+    var main=document.createElement("div");
+    main.className="brow-main";
+    var btn=document.createElement("button");
+    btn.className="brow";
+    btn.innerHTML="<span class='dotk' style='background:"+b.c+"'></span><span class='t'><b></b><span></span></span><span class='chev'>"+ic("chevR",18)+"</span>";
+    btn.querySelector("b").textContent=b.n;
+    btn.querySelector(".t span").textContent=b.items+" ítems · "+b.mb+" · "+b.date;
+    btn.setAttribute("aria-label","Abrir lote "+b.n);
+    btn.addEventListener("click",function(){
+      state.activeBatchId=b.id;
+      $("batchChipName").textContent=b.n;
+      go("s-batch");
+    });
+    var more=document.createElement("button");
+    more.className="icon-btn";
+    more.style.color="#1a1c1e";
+    more.setAttribute("aria-label","Opciones de "+b.n);
+    more.innerHTML=ic("dots",20);
+    more.addEventListener("click",function(){
+      openBatchMenuId=(openBatchMenuId===b.id)?null:b.id;
+      paintBatches(false);
+    });
+    main.appendChild(btn);
+    main.appendChild(more);
+    wrap.appendChild(main);
+
+    if(openBatchMenuId===b.id){
+      var mp=document.createElement("div");
+      mp.className="bmenu-panel";
+      mp.innerHTML="<label style='font-size:12px;font-weight:700;color:#1a1c1e'>Renombrar lote</label>"
+        +"<input class='rn-in' maxlength='110'>"
+        +"<span class='sheet-err rn-err' hidden></span>"
+        +"<div style='display:flex;gap:6px'>"
+        +"<button class='btn btn-ghost btn-sm rn-save' style='flex:1'>Guardar nombre</button>"
+        +"<button class='btn btn-danger btn-sm rn-del' style='flex:1'>Borrar lote</button>"
+        +"</div>"
+        +"<span class='sheet-err del-hint' hidden></span>";
+      var rnIn=mp.querySelector(".rn-in");
+      rnIn.value=b.n;
+      mp.querySelector(".rn-save").addEventListener("click",function(){
+        var v=rnIn.value.trim();
+        var err=mp.querySelector(".rn-err");
+        if(!v){err.textContent="Ingresá un nombre para el lote.";err.hidden=false;return}
+        if(v.length>100){err.textContent="Máximo 100 caracteres.";err.hidden=false;return}
+        b.n=v;openBatchMenuId=null;paintBatches(false);paintBatchScreen();paintMoveList();
+        snack("Lote renombrado a "+v,"Aceptar");
+      });
+      mp.querySelector(".rn-del").addEventListener("click",function(){
+        var hint=mp.querySelector(".del-hint");
+        if(b.items>0){
+          hint.textContent="No se puede borrar: tiene "+b.items+" ítems. Movelos o borralos primero.";
+          hint.hidden=false;
+          return;
+        }
+        var removed=b;
+        batches=batches.filter(function(x){return x.id!==b.id});
+        if(state.activeBatchId===b.id&&batches.length)state.activeBatchId=batches[0].id;
+        openBatchMenuId=null;paintBatches(false);paintMoveList();
+        snack("Lote vacío borrado","Deshacer",function(){batches.push(removed);paintBatches(false);paintMoveList()});
+      });
+      wrap.appendChild(mp);
+    }
+    bl.appendChild(wrap);
+  });
+}
+
+$("newBatchIn").addEventListener("input",function(){
+  var len=this.value.length;
+  $("newBatchCount").textContent=len+" / 100";
+  if(len>100){$("newBatchErr").textContent="Supera el máximo de 100 caracteres.";$("newBatchErr").hidden=false}
+  else{$("newBatchErr").hidden=true}
+});
+$("newBatchBtn").addEventListener("click",function(){
+  var v=$("newBatchIn").value.trim();
+  if(!v){$("newBatchErr").textContent="Escribí un nombre para crear el lote.";$("newBatchErr").hidden=false;return}
+  if(v.length>100){$("newBatchErr").textContent="El nombre no puede superar 100 caracteres.";$("newBatchErr").hidden=false;return}
+  $("newBatchErr").hidden=true;
+  var nb={id:"b"+Date.now(),n:v,items:0,mb:"0 MB",date:"Hoy",c:"#ff4d00"};
+  batches.unshift(nb);
+  state.activeBatchId=nb.id;
+  $("newBatchIn").value="";$("newBatchCount").textContent="0 / 100";
+  paintBatches(false);paintMoveList();
+  snack("Lote creado: "+v,"Abrir",function(){go("s-batch")});
+});
+
+/* ===== Batch Screen ===== */
+function paintBatchScreen(){
+  var b=getBatch(state.activeBatchId);
+  $("batchTitle").textContent=b.n;
+  $("batchSub").textContent=b.items+" ítems · "+b.mb+" · "+b.date;
+  $("batchRenameIn").value=b.n;
+  $("batchRenameBox").hidden=true;
+  $("batchDelNotice").hidden=true;
+  $("ocrMissingModel").hidden=isModelInstalled("ocr-es");
+  var bi=$("batchItems");bi.innerHTML="";
+  if(b.items===0){
+    bi.innerHTML="<div class='notice'><b>Lote vacío.</b><span>Usá los accesos de arriba para capturar documentos, fotos o entrevistas en este lote.</span></div>";
+    return;
+  }
+  var list=[
+    {t:"Carta 14 · documento",m:docPages.length+" páginas · Texto listo",ico:"doc",to:"s-documento"},
+    {t:"Andén 3 · foto",m:"12 may 2026 · Texto listo",ico:"photo",to:"s-foto"},
+    {t:"Marta S. · entrevista",m:"24:18 · Consentida · Transcripción",ico:"mic",to:"s-entrevista"}
+  ];
+  list.forEach(function(r){
+    var btn=document.createElement("button");
+    btn.className="rowline";
+    btn.innerHTML="<span class='th52'>"+ic(r.ico,22)+"</span><span style='flex:1;min-width:0'><b>"+r.t+"</b><br><span style='font-size:12px;color:var(--app-dim)'>"+r.m+"</span></span><span style='color:var(--app-dim)'>"+ic("chevR",18)+"</span>";
+    btn.addEventListener("click",function(){go(r.to)});
+    bi.appendChild(btn);
+  });
+}
+
+$("batchRenameTgl").addEventListener("click",function(){
+  $("batchRenameBox").hidden=!$("batchRenameBox").hidden;
+  $("batchRenameErr").hidden=true;
+});
+$("batchRenameCancel").addEventListener("click",function(){$("batchRenameBox").hidden=true});
+$("batchRenameSave").addEventListener("click",function(){
+  var v=$("batchRenameIn").value.trim();
+  if(!v){$("batchRenameErr").textContent="El nombre no puede quedar vacío.";$("batchRenameErr").hidden=false;return}
+  if(v.length>100){$("batchRenameErr").textContent="Máximo 100 caracteres.";$("batchRenameErr").hidden=false;return}
+  var b=getBatch(state.activeBatchId);
+  b.n=v;
+  $("batchRenameBox").hidden=true;
+  paintBatchScreen();paintBatches(false);paintMoveList();
+  snack("Lote renombrado a "+v,"Aceptar");
+});
+$("batchDelBtn").addEventListener("click",function(){
+  var b=getBatch(state.activeBatchId);
+  $("batchDelNotice").hidden=false;
+  if(b.items>0){
+    $("batchDelMsg").textContent="No se puede borrar \""+b.n+"\" porque contiene "+b.items+" ítems. Movelos o borralos primero.";
+    $("batchDelConfirmRow").hidden=true;
+  }else{
+    $("batchDelMsg").textContent="El lote \""+b.n+"\" está vacío. ¿Confirmás borrarlo?";
+    $("batchDelConfirmRow").hidden=false;
+  }
+});
+$("batchDelCancel").addEventListener("click",function(){$("batchDelNotice").hidden=true});
+$("batchDelConfirm").addEventListener("click",function(){
+  var b=getBatch(state.activeBatchId);
+  if(b.items>0)return;
+  var removed=b;
+  batches=batches.filter(function(x){return x.id!==b.id});
+  if(batches.length)state.activeBatchId=batches[0].id;
+  paintBatches(false);paintMoveList();
+  go("s-hub");
+  snack("Lote \""+removed.n+"\" borrado","Deshacer",function(){batches.unshift(removed);state.activeBatchId=removed.id;paintBatches(false);paintMoveList()});
+});
+
+$("bCapDoc").addEventListener("click",function(){setMode("doc");go("s-hub");snack("Capturando documento en "+getBatch(state.activeBatchId).n,"Aceptar")});
+$("bCapFoto").addEventListener("click",function(){setMode("foto");go("s-hub");snack("Capturando foto en "+getBatch(state.activeBatchId).n,"Aceptar")});
+$("bCapEnt").addEventListener("click",function(){setMode("ent");go("s-hub");$("consentModal").classList.add("show")});
+
+/* Batch OCR with progress, cancel & summary */
+$("ocrRun").addEventListener("click",function(){
+  if(!isModelInstalled("ocr-es")){$("ocrMissingModel").hidden=false;return}
+  if(state.ocrJob)return;
+  $("ocrMissingModel").hidden=true;
+  $("ocrSummary").hidden=true;
+  $("ocrCancel").hidden=false;
+  $("ocrProgWrap").classList.add("live");
+  var step=0;
+  var steps=[[25,"Reconociendo 1 de 4 (25%)"],[55,"Reconociendo 2 de 4 (55%)"],[80,"Reconociendo 3 de 4 (80%)"],[100,"OCR completo · 50 de 50 con texto"]];
+  $("ocrStatus").textContent="OCR en curso · iniciando...";
+  $("ocrProgBar").style.width="10%";
+  buzz(15);
+  state.ocrJob=setInterval(function(){
+    var s=steps[step++];
+    if(!s){
+      clearInterval(state.ocrJob);state.ocrJob=null;
+      $("ocrCancel").hidden=true;$("ocrProgWrap").classList.remove("live");
+      $("ocrSummary").textContent="Resumen: 4 reconocidos · 0 omitidos · 0 fallidos.";
+      $("ocrSummary").hidden=false;
+      $("ocrRun").textContent="Volver a ejecutar OCR";
+      snack("OCR del lote finalizado","Aceptar");
+      return;
+    }
+    $("ocrProgBar").style.width=s[0]+"%";
+    $("ocrStatus").textContent=s[1];
+  },450);
+});
+$("ocrCancel").addEventListener("click",function(){
+  if(state.ocrJob){clearInterval(state.ocrJob);state.ocrJob=null}
+  $("ocrCancel").hidden=true;$("ocrProgWrap").classList.remove("live");
+  $("ocrStatus").textContent="OCR cancelado por el usuario";
+  $("ocrSummary").textContent="Resumen parcial: 1 reconocido · 3 omitidos · 0 fallidos.";
+  $("ocrSummary").hidden=false;
+  snack("OCR del lote cancelado","Aceptar");
+});
+
+/* ===== Move List ===== */
+function paintMoveList(){
+  var ml=$("moveList");ml.innerHTML="";
+  batches.forEach(function(b){
+    var m=document.createElement("button");
+    m.className="rowline";
+    m.innerHTML="<span style='flex:1'><b></b><br><span style='font-size:12px;color:var(--app-dim)'></span></span><span style='color:var(--app-dim)'>"+ic("chevR",18)+"</span>";
+    m.querySelector("b").textContent=b.n;
+    m.querySelector("span span").textContent=b.items+" ítems · "+b.mb;
+    m.addEventListener("click",function(){
+      var prev=state.activeBatchId;
+      state.activeBatchId=b.id;
+      paintBatches(false);
+      go("s-batch");
+      snack("Movido a "+b.n,"Deshacer",function(){state.activeBatchId=prev;paintBatches(false);go("s-batch")});
+    });
+    ml.appendChild(m);
+  });
+}
+
+/* ===== Document Multipage (reorder up/down, retake, auto-correct with confirm, OCR copy/rerun, delete 2-tap + last protected) ===== */
+function paintDocs(){
+  $("docPageMeta").textContent=docPages.length+" páginas · original y editadas";
+  var dp=$("docPages");dp.innerHTML="";
+  docPages.forEach(function(p,i){
+    var c=document.createElement("div");
+    c.className="card";
+    var badge=p.edited?(p.auto?"Editada · auto-corregida":"Editada"):"Original";
+    c.innerHTML=
+      "<div style='display:flex;align-items:center;gap:10px;margin-bottom:8px'>"
+      +"<button class='th52 pg-view' aria-label='Ver página "+(i+1)+" en grande'><img alt=''></button>"
+      +"<div style='flex:1;min-width:0'><b style='font-size:14px;display:block'>Página "+(i+1)+" de "+docPages.length+"</b>"
+      +"<span class='chip"+(p.edited?" ok":"")+"'>"+badge+"</span></div>"
+      +"<button class='icon-btn pg-up' aria-label='Subir página "+(i+1)+"'"+(i===0?" disabled style='opacity:.4'":"")+">"+ic("up",18)+"</button>"
+      +"<button class='icon-btn pg-dn' aria-label='Bajar página "+(i+1)+"'"+(i===docPages.length-1?" disabled style='opacity:.4'":"")+">"+ic("down",18)+"</button>"
+      +"</div>"
+      +"<div class='act-row'>"
+      +"<button class='btn btn-ghost btn-sm pg-view2'>Ver en grande</button>"
+      +"<button class='btn btn-ghost btn-sm pg-edit'>Editar</button>"
+      +"</div>"
+      +"<div class='act-row'>"
+      +"<button class='btn btn-ghost btn-sm pg-auto'>Corregir auto</button>"
+      +"<button class='btn btn-ghost btn-sm pg-ocr'>Reconocer texto</button>"
+      +"</div>"
+      +"<div class='act-row'>"
+      +"<button class='btn btn-ghost btn-sm pg-retake'>Volver a sacar</button>"
+      +"<button class='btn "+(p.delArmed?"btn-danger":"btn-ghost")+" btn-sm pg-del'>"+(p.delArmed?"Confirmar borrado":"Borrar página")+"</button>"
+      +"</div>"
+      +"<div class='notice pg-autoconf'"+(p.autoConfirm?"":" hidden")+" style='margin-top:8px'>"
+      +"<span>Reemplaza la edición actual de la página "+(i+1)+".</span>"
+      +"<div class='act-row'><button class='btn btn-ghost btn-sm pg-ac-no'>Cancelar</button><button class='btn btn-primary btn-sm pg-ac-yes'>Reemplazar</button></div>"
+      +"</div>"
+      +"<div class='pg-ocrbox'"+(p.ocrOpen?"":" hidden")+" style='margin-top:8px;border-top:1px solid var(--card-border);padding-top:8px'>"
+      +(isModelInstalled("ocr-es")
+        ?"<div class='field'><label>Texto de página "+(i+1)+"</label><textarea class='pg-ocr-ta'></textarea></div>"
+         +"<div class='act-row'><button class='btn btn-ghost btn-sm pg-ocr-copy'>Copiar</button><button class='btn btn-ghost btn-sm pg-ocr-rerun'>Volver a reconocer</button></div>"
+        :"<div class='notice err'><span>Falta el modelo de OCR español.</span><button class='btn btn-ghost btn-sm pg-ocr-mdl'>Gestionar modelos</button></div>")
+      +"</div>";
+    c.querySelector(".pg-view img").src=p.img;
+    c.querySelector(".pg-view").addEventListener("click",function(){state.visorIdx=i;state.visorZoom=100;go("s-visor")});
+    c.querySelector(".pg-view2").addEventListener("click",function(){state.visorIdx=i;state.visorZoom=100;go("s-visor")});
+    c.querySelector(".pg-edit").addEventListener("click",function(){state.edIdx=i;go("s-editor")});
+    c.querySelector(".pg-up").addEventListener("click",function(){
+      if(i===0)return;
+      var tmp=docPages[i-1];docPages[i-1]=docPages[i];docPages[i]=tmp;
+      paintDocs();paintThumbs();buzz(12);snack("Página movida arriba","Aceptar");
+    });
+    c.querySelector(".pg-dn").addEventListener("click",function(){
+      if(i===docPages.length-1)return;
+      var tmp=docPages[i+1];docPages[i+1]=docPages[i];docPages[i]=tmp;
+      paintDocs();paintThumbs();buzz(12);snack("Página movida abajo","Aceptar");
+    });
+    c.querySelector(".pg-auto").addEventListener("click",function(){
+      if(p.edited){p.autoConfirm=true;paintDocs();return}
+      p.edited=true;p.auto=true;paintDocs();buzz(15);snack("Página "+(i+1)+" corregida automáticamente","Aceptar");
+    });
+    c.querySelector(".pg-ac-no").addEventListener("click",function(){p.autoConfirm=false;paintDocs()});
+    c.querySelector(".pg-ac-yes").addEventListener("click",function(){
+      p.autoConfirm=false;p.edited=true;p.auto=true;paintDocs();buzz(15);snack("Edición reemplazada con corrección automática","Aceptar");
+    });
+    c.querySelector(".pg-ocr").addEventListener("click",function(){p.ocrOpen=!p.ocrOpen;paintDocs()});
+    c.querySelector(".pg-retake").addEventListener("click",function(){setMode("doc");go("s-hub");snack("Volvé a capturar la página "+(i+1),"Aceptar")});
+    c.querySelector(".pg-del").addEventListener("click",function(){
+      if(docPages.length<=1){snack("Última página protegida: un documento debe conservar al menos 1 página","Aceptar");return}
+      if(!p.delArmed){p.delArmed=true;paintDocs();buzz(25);return}
+      var removed=docPages.splice(i,1)[0];removed.delArmed=false;
+      paintDocs();paintThumbs();
+      snack("Página "+(i+1)+" borrada","Deshacer",function(){docPages.splice(i,0,removed);paintDocs();paintThumbs()});
+    });
+    var ta=c.querySelector(".pg-ocr-ta");
+    if(ta){
+      ta.value=p.ocr;
+      ta.addEventListener("input",function(){p.ocr=ta.value});
+      c.querySelector(".pg-ocr-copy").addEventListener("click",function(){
+        this.textContent="Copiado";snack("Texto de página "+(i+1)+" copiado","Aceptar");
+      });
+      c.querySelector(".pg-ocr-rerun").addEventListener("click",function(){
+        var b=this;b.textContent="Reconociendo...";buzz(15);
+        setTimeout(function(){b.textContent="Volver a reconocer";snack("OCR actualizado en página "+(i+1),"Aceptar")},500);
+      });
+    }
+    var mdlBtn=c.querySelector(".pg-ocr-mdl");
+    if(mdlBtn)mdlBtn.addEventListener("click",function(){go("s-modelos")});
+    dp.appendChild(c);
+  });
+}
+
+$("docCapMore").addEventListener("click",function(){setMode("doc");go("s-hub")});
+$("docDelBtn").addEventListener("click",function(){
+  if(!state.docDelArmed){
+    state.docDelArmed=true;this.textContent="Confirmar borrado de Carta 14";buzz(25);return;
+  }
+  state.docDelArmed=false;this.textContent="Borrar documento";
+  go("s-batch");
+  snack("Documento \"Carta 14\" borrado","Deshacer",function(){go("s-documento")});
+});
+
+/* ===== Touch Page Editor (Draggable Crop/Perspective + Straighten -10..+10 + Rotate L/R + Filters + Flatten + 2-step Reset) ===== */
+function updateEditorPreview(){
+  var c=state.edCorners;
+  $("hTL").style.left=c.tl.x+"%";$("hTL").style.top=c.tl.y+"%";
+  $("hTR").style.left=c.tr.x+"%";$("hTR").style.top=c.tr.y+"%";
+  $("hBL").style.left=c.bl.x+"%";$("hBL").style.top=c.bl.y+"%";
+  $("hBR").style.left=c.br.x+"%";$("hBR").style.top=c.br.y+"%";
+  $("edPoly").setAttribute("points",c.tl.x+","+c.tl.y+" "+c.tr.x+","+c.tr.y+" "+c.br.x+","+c.br.y+" "+c.bl.x+","+c.bl.y);
+  var invalid=(c.tl.x>=c.tr.x-8)||(c.bl.x>=c.br.x-8)||(c.tl.y>=c.bl.y-8)||(c.tr.y>=c.br.y-8);
+  $("edErr").hidden=!invalid;
+  var deg=state.edRot+state.edStraight;
+  var perspSkew=state.edMode==="persp"?" perspective(420px) rotateX(6deg)":"";
+  $("edDocPreview").style.transform="rotate("+deg+"deg)"+perspSkew+(state.edFlatten?" scale(1.03)":"");
+  var flt=state.edFilter==="enh"?"contrast(1.35) brightness(1.08)":state.edFilter==="bw"?"grayscale(1) contrast(1.6)":"none";
+  $("edDocPreview").style.filter=flt;
+  var sv=(state.edStraight>0?"+":"")+state.edStraight.toFixed(1)+"°";
+  $("edStraightVal").textContent=sv;
+  $("edStraight").value=String(state.edStraight);
+  $("edMetaLine").textContent="Giro: "+state.edRot+"° · Aplanado: "+(state.edFlatten?"activo":"apagado")+" · Modo: "+(state.edMode==="crop"?"Recorte":"Perspectiva");
+  $("edFlatten").setAttribute("aria-pressed",String(state.edFlatten));
+  $("edModeCrop").setAttribute("aria-selected",String(state.edMode==="crop"));
+  $("edModePersp").setAttribute("aria-selected",String(state.edMode==="persp"));
+  document.querySelectorAll("[data-ed-flt]").forEach(function(b){
+    b.setAttribute("aria-pressed",String(b.getAttribute("data-ed-flt")===state.edFilter));
+  });
+}
+
+function paintEditor(){
+  if(state.edIdx>=docPages.length)state.edIdx=0;
+  $("edTitle").textContent="Editar pág. "+(state.edIdx+1)+" de "+docPages.length;
+  $("edPageLbl").textContent="CARTA 14 · FOLIO "+(state.edIdx+1);
+  $("edSavedNotice").hidden=true;
+  updateEditorPreview();
+}
+
+(function(){
+  var dragCorner=null;
+  var canvas=$("edCanvas");
+  document.querySelectorAll(".crop-handle").forEach(function(h){
+    h.addEventListener("pointerdown",function(e){
+      dragCorner=h.getAttribute("data-corner");
+      if(h.setPointerCapture)try{h.setPointerCapture(e.pointerId)}catch(err){}
+      e.stopPropagation();
+    });
+    h.addEventListener("pointermove",function(e){
+      if(!dragCorner)return;
+      var r=canvas.getBoundingClientRect();
+      var x=Math.max(8,Math.min(92,Math.round(((e.clientX-r.left)/r.width)*100)));
+      var y=Math.max(8,Math.min(92,Math.round(((e.clientY-r.top)/r.height)*100)));
+      state.edCorners[dragCorner]={x:x,y:y};
+      if(state.edMode==="crop"){
+        if(dragCorner==="tl"){state.edCorners.bl.x=x;state.edCorners.tr.y=y}
+        if(dragCorner==="tr"){state.edCorners.br.x=x;state.edCorners.tl.y=y}
+        if(dragCorner==="bl"){state.edCorners.tl.x=x;state.edCorners.br.y=y}
+        if(dragCorner==="br"){state.edCorners.tr.x=x;state.edCorners.bl.y=y}
+      }
+      updateEditorPreview();
+    });
+    h.addEventListener("pointerup",function(){dragCorner=null});
+    h.addEventListener("pointercancel",function(){dragCorner=null});
+  });
+})();
+
+$("edModeCrop").addEventListener("click",function(){
+  state.edMode="crop";
+  state.edCorners={tl:{x:16,y:14},tr:{x:84,y:14},bl:{x:16,y:86},br:{x:84,y:86}};
+  updateEditorPreview();buzz(10);
+});
+$("edModePersp").addEventListener("click",function(){
+  state.edMode="persp";
+  state.edCorners={tl:{x:20,y:14},tr:{x:80,y:18},bl:{x:12,y:86},br:{x:88,y:84}};
+  updateEditorPreview();buzz(10);
+});
+$("edStraight").addEventListener("input",function(){state.edStraight=parseFloat(this.value)||0;updateEditorPreview()});
+$("edStrMinus").addEventListener("click",function(){state.edStraight=Math.max(-10,state.edStraight-1);updateEditorPreview();buzz(8)});
+$("edStrPlus").addEventListener("click",function(){state.edStraight=Math.min(10,state.edStraight+1);updateEditorPreview();buzz(8)});
+$("edRotL").addEventListener("click",function(){state.edRot=(state.edRot-90)%360;updateEditorPreview();buzz(12)});
+$("edRotR").addEventListener("click",function(){state.edRot=(state.edRot+90)%360;updateEditorPreview();buzz(12)});
+$("edFlatten").addEventListener("click",function(){
+  state.edFlatten=!state.edFlatten;updateEditorPreview();buzz(12);
+  snack(state.edFlatten?"Aplanado de curvatura activado":"Aplanado desactivado","Aceptar");
+});
+document.querySelectorAll("[data-ed-flt]").forEach(function(b){
+  b.addEventListener("click",function(){state.edFilter=b.getAttribute("data-ed-flt");updateEditorPreview();buzz(10)});
+});
+$("edPrev").addEventListener("click",function(){state.edIdx=(state.edIdx-1+docPages.length)%docPages.length;paintEditor()});
+$("edNext").addEventListener("click",function(){state.edIdx=(state.edIdx+1)%docPages.length;paintEditor()});
+$("edReset").addEventListener("click",function(){
+  var btn=this;
+  if(!state.edResetArmed){
+    state.edResetArmed=true;
+    btn.className="btn btn-danger";
+    btn.textContent="Confirmar restablecer";
+    clearTimeout(state.edResetTimer);
+    state.edResetTimer=setTimeout(function(){
+      state.edResetArmed=false;btn.className="btn btn-ghost";btn.textContent="Restablecer";
+    },5000);
+    buzz(25);
+    return;
+  }
+  clearTimeout(state.edResetTimer);
+  state.edResetArmed=false;btn.className="btn btn-ghost";btn.textContent="Restablecer";
+  state.edCorners={tl:{x:16,y:14},tr:{x:84,y:14},bl:{x:16,y:86},br:{x:84,y:86}};
+  state.edStraight=0;state.edRot=0;state.edFilter="orig";state.edFlatten=false;state.edMode="crop";
+  updateEditorPreview();
+  snack("Ajustes restablecidos a original","Aceptar");
+});
+$("edApply").addEventListener("click",function(){
+  if(!$("edErr").hidden){snack("Corregí las esquinas antes de aplicar","Aceptar");return}
+  var b=this;b.textContent="Guardando...";buzz(20);
+  setTimeout(function(){
+    if(docPages[state.edIdx])docPages[state.edIdx].edited=true;
+    b.textContent="Aplicar edición";
+    $("edSavedNotice").hidden=false;
+    paintDocs();
+    snack("Edición guardada en página "+(state.edIdx+1),"Aceptar");
+  },350);
+});
+
+/* ===== Photo / Page Viewer with Zoom + Double-Tap + Prev/Next ===== */
+function paintVisor(){
+  if(state.visorIdx>=docPages.length)state.visorIdx=0;
+  var p=docPages[state.visorIdx];
+  $("visorTitle").textContent="Página "+(state.visorIdx+1)+" de "+docPages.length;
+  $("visorImg").src=p?p.img:svgURI("#222","#fff","Vista");
+  $("visorZoomLbl").textContent=state.visorZoom+"%";
+  $("visorZoomReset").textContent=state.visorZoom+"%";
+  $("visorImgBtn").style.transform="scale("+(state.visorZoom/100)+")";
+}
+$("visorZoomIn").addEventListener("click",function(){state.visorZoom=Math.min(300,state.visorZoom+50);paintVisor();buzz(8)});
+$("visorZoomOut").addEventListener("click",function(){state.visorZoom=Math.max(100,state.visorZoom-50);paintVisor();buzz(8)});
+$("visorZoomReset").addEventListener("click",function(){state.visorZoom=100;paintVisor();buzz(8)});
+$("visorImgBtn").addEventListener("click",function(){
+  var now=Date.now();
+  if(now-state.visorLastTap<380){
+    state.visorZoom=state.visorZoom>100?100:200;
+    paintVisor();buzz(12);
+  }
+  state.visorLastTap=now;
+});
+$("visorPrev").addEventListener("click",function(){state.visorIdx=(state.visorIdx-1+docPages.length)%docPages.length;state.visorZoom=100;paintVisor()});
+$("visorNext").addEventListener("click",function(){state.visorIdx=(state.visorIdx+1)%docPages.length;state.visorZoom=100;paintVisor()});
+$("visorEditBtn").addEventListener("click",function(){state.edIdx=state.visorIdx});
+
+/* ===== Photo Screen ===== */
+$("fotoOpenVisor").addEventListener("click",function(){state.visorIdx=0;state.visorZoom=100;go("s-visor")});
+$("fotoRetake").addEventListener("click",function(){setMode("foto");go("s-hub")});
+$("fotoOpenEd").addEventListener("click",function(){state.edIdx=0;go("s-editor")});
+$("fotoAutoFix").addEventListener("click",function(){
+  state.fotoEdited=true;
+  $("fotoStateChip").textContent="Auto-corregida";
+  snack("Foto corregida automáticamente","Deshacer",function(){state.fotoEdited=false;$("fotoStateChip").textContent="Original"});
+});
+$("fotoOcr").addEventListener("click",function(){
+  var o=$("fotoOcrOut");o.hidden=!o.hidden;
+  var has=isModelInstalled("ocr-es");
+  $("fotoOcrNoModel").hidden=has;$("fotoOcrBody").hidden=!has;
+});
+$("fotoOcrClose").addEventListener("click",function(){$("fotoOcrOut").hidden=true});
+$("fotoOcrCopy").addEventListener("click",function(){this.textContent="Copiado";snack("Texto copiado","Aceptar")});
+$("fotoOcrRerun").addEventListener("click",function(){
+  var b=this;b.textContent="Reconociendo...";
+  setTimeout(function(){b.textContent="Volver a reconocer";snack("Texto reconocido nuevamente","Aceptar")},450);
+});
+$("fotoDelBtn").addEventListener("click",function(){
+  if(!state.fotoDelArmed){state.fotoDelArmed=true;this.textContent="Confirmar borrar foto";buzz(25);return}
+  state.fotoDelArmed=false;this.textContent="Borrar foto";
+  go("s-batch");
+  snack("Foto \"Andén 3\" borrada","Deshacer",function(){go("s-foto")});
+});
+
+/* ===== Modes & Hub Camera ===== */
+var modes={
+  doc:{hint:"Encuadrá la hoja · se endereza sola",label:"Obturador: capturar página",rec:false},
+  foto:{hint:"Ráfaga continua · tocá la miniatura para revisar",label:"Obturador: sacar foto",rec:false},
+  ent:{hint:"Entrevista · primero el consentimiento",label:"Grabar entrevista",rec:true}
+};
+function setMode(m){
+  state.mode=m;
+  document.querySelectorAll(".mode").forEach(function(b){
+    var on=b.dataset.mode===m;
+    b.setAttribute("aria-selected",String(on));
+    b.parentElement.classList.toggle("sel",on);
+  });
+  var ent=m==="ent";
+  $("vf").classList.toggle("sim-doc",m==="doc");
+  $("vfHint").textContent=modes[m].hint;
+  $("shutter").setAttribute("aria-label",modes[m].label);
+  $("shutter").classList.toggle("rec",ent&&state.rec);
+  $("waveHub").hidden=!ent;
+  $("hubRecBar").classList.toggle("show",ent&&state.rec);
+  if(ent)paintWave($("waveHub"),state.rec&&!state.recPaused);
+  buzz(10);
+}
+document.querySelectorAll(".mode").forEach(function(b){
+  b.addEventListener("click",function(){setMode(b.dataset.mode)});
+});
+(function(){
+  var x0=null,tr=$("dialTrack");
+  tr.addEventListener("pointerdown",function(e){x0=e.clientX});
+  tr.addEventListener("pointerup",function(e){
+    if(x0===null)return;
+    var dx=e.clientX-x0;x0=null;
+    var ord=["doc","foto","ent"];var i=ord.indexOf(state.mode);
+    if(dx<-30&&i<2)setMode(ord[i+1]);else if(dx>30&&i>0)setMode(ord[i-1]);
+  });
+})();
+
+[["tFlash","Flash"],["tGrid","Grilla de encuadre"],["tAuto","Corrección automática"]].forEach(function(t){
+  $(t[0]).addEventListener("click",function(){
+    var on=this.getAttribute("aria-pressed")==="true";
+    this.setAttribute("aria-pressed",String(!on));
+    this.setAttribute("aria-label",t[1]+(!on?" activada":" apagada"));
+    if(t[0]==="tGrid")$("vf").classList.toggle("grid-on",!on);
+    buzz(10);
+  });
+});
+
+function paintWave(el,live){
+  el.innerHTML="";el.classList.toggle("live",!!live);
+  for(var i=0;i<36;i++){
+    var b=document.createElement("i");
+    b.style.height=(8+Math.abs(Math.sin(i*.75))*(live?68:26))+"px";
+    el.appendChild(b);
+  }
+}
+paintWave($("waveHub"),false);
+paintWave($("intWave"),false);
+
+$("shutter").addEventListener("click",function(){
+  if(state.mode==="ent"){toggleRec();return}
+  var n=docPages.length+1;
+  docPages.push({id:Date.now(),label:"Pág. "+n,edited:false,auto:false,img:svgURI("#262830","#f5f5f4","Folio "+n),ocr:"Texto reconocido de la captura "+n+".",ocrOpen:false,delArmed:false,autoConfirm:false});
+  paintThumbs();paintDocs();buzz(25);
+  $("reviewStrip").classList.add("open");
+});
+
+/* Refined Delete Last (48x48 touch target + 5s armed pill + undo, snackbar at top) */
+var delTimer=null;
+function disarmDel(){
+  clearTimeout(delTimer);
+  $("thumbDel").classList.remove("armed");
+  $("thumbDel").setAttribute("aria-label","Eliminar última captura");
+  $("delArmedPill").classList.remove("show");
+}
+function confirmDeleteLast(){
+  disarmDel();
+  if(docPages.length<=1){snack("Última captura protegida: no se puede borrar","Aceptar");return}
+  var removed=docPages.pop();
+  paintThumbs();paintDocs();buzz([30,40]);
+  snack("Última captura borrada","Deshacer",function(){docPages.push(removed);paintThumbs();paintDocs()});
+}
+$("thumbDel").addEventListener("click",function(){
+  if(docPages.length<=1){snack("Última captura protegida: no se puede borrar","Aceptar");return}
+  if(!this.classList.contains("armed")){
+    this.classList.add("armed");
+    this.setAttribute("aria-label","Confirmar: eliminar última captura");
+    $("delArmedPill").classList.add("show");
+    delTimer=setTimeout(disarmDel,5000);
+    buzz(35);
+  }else{
+    confirmDeleteLast();
+  }
+});
+$("delArmedPill").addEventListener("click",confirmDeleteLast);
+
+$("lastThumb").addEventListener("click",function(){$("reviewStrip").classList.add("open")});
+$("revClose").addEventListener("click",function(){$("reviewStrip").classList.remove("open")});
+$("revEdit").addEventListener("click",function(){$("reviewStrip").classList.remove("open");state.edIdx=state.selectedStrip;go("s-editor")});
+$("revDone").addEventListener("click",function(){
+  $("reviewStrip").classList.remove("open");
+  snack("Guardadas "+docPages.length+" páginas en "+getBatch(state.activeBatchId).n,"Ver lote",function(){go("s-batch")});
+});
+$("revRetake").addEventListener("click",function(){$("reviewStrip").classList.remove("open");buzz(15);snack("Lista para repetir la toma","Aceptar")});
+$("revDelete").addEventListener("click",function(){
+  if(docPages.length<=1){snack("Última página protegida","Aceptar");return}
+  var idx=state.selectedStrip;
+  var removed=docPages.splice(idx,1)[0];
+  paintThumbs();paintDocs();
+  snack("Página "+(idx+1)+" borrada","Deshacer",function(){docPages.splice(idx,0,removed);paintThumbs();paintDocs()});
+});
+$("batchChip").addEventListener("click",function(){setSheet("half")});
+
+/* ===== Interview Recording, Pause/Resume, Marks, Call Interruption, Mic/BT, Consent, Player, Transcript ===== */
+function syncMicUI(){
+  var isBt=state.mic==="bt";
+  $("preMicSel").value=state.mic;
+  $("intMicSel").value=state.mic;
+  $("preBtNote").hidden=!isBt;
+  $("intBtHelp").hidden=!isBt;
+  var tag=isBt?"Bluetooth HFP":"Mic integrado";
+  $("hubMicTag").textContent=tag;
+  $("intMicBadge").textContent=tag;
+}
+function syncBackupUI(){
+  $("preExtSw").setAttribute("aria-checked",String(state.copyExt));
+  $("intExtSw").setAttribute("aria-checked",String(state.copyExt));
+  $("preCloudSw").setAttribute("aria-checked",String(state.copyCloud));
+  $("intCloudSw").setAttribute("aria-checked",String(state.copyCloud));
+}
+$("preMicSel").addEventListener("change",function(){state.mic=this.value;syncMicUI()});
+$("intMicSel").addEventListener("change",function(){state.mic=this.value;syncMicUI()});
+[$("preExtSw"),$("intExtSw")].forEach(function(sw){
+  sw.addEventListener("click",function(){state.copyExt=!state.copyExt;syncBackupUI();buzz(10)});
+});
+[$("preCloudSw"),$("intCloudSw")].forEach(function(sw){
+  sw.addEventListener("click",function(){state.copyCloud=!state.copyCloud;syncBackupUI();buzz(10)});
+});
+
+function startRecording(){
+  state.rec=true;state.recPaused=false;state.callInterrupted=false;state.recT=0;
+  $("intDeniedBox").hidden=true;
+  $("intConsentChip").textContent="Consentida";
+  $("intConsentChip").className="chip ok";
+  $("shutter").classList.add("rec");
+  $("hubRecBar").classList.add("show");
+  $("hubCallNotice").hidden=true;
+  $("intCallBox").hidden=true;
+  paintWave($("waveHub"),true);
+  paintWave($("intWave"),true);
+  clearInterval(state.recTimer);
+  state.recTimer=setInterval(function(){
+    if(!state.rec||state.recPaused)return;
+    state.recT++;
+    var ts=fmtTime(state.recT);
+    $("recTimer").textContent=ts;
+    $("intTimer").textContent=ts;
+  },1000);
+  paintInterview();
+  buzz(45);
+}
+function pauseResumeRec(){
+  if(!state.rec)return;
+  state.recPaused=!state.recPaused;
+  if(!state.recPaused)state.callInterrupted=false;
+  $("hubCallNotice").hidden=!state.callInterrupted;
+  $("intCallBox").hidden=!state.callInterrupted;
+  paintWave($("waveHub"),!state.recPaused);
+  paintWave($("intWave"),!state.recPaused);
+  paintInterview();
+  buzz(15);
+}
+function stopRecording(){
+  state.rec=false;state.recPaused=false;state.callInterrupted=false;
+  clearInterval(state.recTimer);
+  $("shutter").classList.remove("rec");
+  $("hubRecBar").classList.remove("show");
+  $("hubCallNotice").hidden=true;
+  $("intCallBox").hidden=true;
+  paintWave($("waveHub"),false);
+  paintInterview();
+  buzz(50);
+}
+function triggerCallInterruption(){
+  if(!state.rec){startRecording()}
+  state.recPaused=true;
+  state.callInterrupted=true;
+  $("hubCallNotice").hidden=false;
+  $("intCallBox").hidden=false;
+  paintWave($("waveHub"),false);
+  paintWave($("intWave"),false);
+  paintInterview();
+  buzz([30,30,30]);
+}
+function toggleRec(){
+  if(!state.rec){
+    var formula=$("setFormulaIn").value;
+    $("consentFormulaText").textContent="“"+formula+"”";
+    $("consentBracketWarn").hidden=!/\[[^\]]*\]/.test(formula);
+    $("consentModal").classList.add("show");
+    return;
+  }
+  stopRecording();
+  go("s-entrevista");
+}
+
+$("consentYes").addEventListener("click",function(){
+  $("consentModal").classList.remove("show");
+  startRecording();
+});
+$("consentNo").addEventListener("click",function(){
+  $("consentModal").classList.remove("show");
+  $("intDeniedBox").hidden=false;
+  $("intConsentChip").textContent="No consiente";
+  $("intConsentChip").className="chip rec";
+  go("s-entrevista");
+});
+$("hubPauseBtn").addEventListener("click",pauseResumeRec);
+$("hubCallResume").addEventListener("click",pauseResumeRec);
+$("intCallContinue").addEventListener("click",pauseResumeRec);
+$("hubMarkBtn").addEventListener("click",function(){
+  marks.unshift({sec:state.recT,txt:"Momento marcado durante grabación"});
+  paintMarks();buzz(15);snack("Marca guardada en "+fmtTime(state.recT),"Aceptar");
+});
+$("intStartBtn").addEventListener("click",function(){
+  var formula=$("setFormulaIn").value;
+  $("consentFormulaText").textContent="“"+formula+"”";
+  $("consentBracketWarn").hidden=!/\[[^\]]*\]/.test(formula);
+  go("s-hub");setMode("ent");$("consentModal").classList.add("show");
+});
+$("intPauseBtn").addEventListener("click",pauseResumeRec);
+$("intStopBtn").addEventListener("click",function(){stopRecording();snack("Grabación detenida y guardada","Aceptar")});
+$("intAddMarkBtn").addEventListener("click",function(){
+  var txt=$("markNoteIn").value.trim()||"Momento destacado";
+  marks.unshift({sec:state.recT,txt:txt});
+  $("markNoteIn").value="";paintMarks();buzz(15);
+  snack("Marca agregada en "+fmtTime(state.recT),"Aceptar");
+});
+$("intTriggerCallBtn").addEventListener("click",triggerCallInterruption);
+$("intDeniedDel").addEventListener("click",function(){
+  $("intDeniedBox").hidden=true;go("s-batch");
+  snack("Grabación sin consentimiento borrada","Deshacer",function(){$("intDeniedBox").hidden=false;go("s-entrevista")});
+});
+$("intDeniedKeep").addEventListener("click",function(){
+  $("intDeniedBox").hidden=true;snack("Grabación conservada como bloqueada","Aceptar");
+});
+
+function paintInterview(){
+  $("intWave").hidden=!state.rec;
+  $("intPauseBtn").hidden=!state.rec;
+  $("intStopBtn").hidden=!state.rec;
+  $("intLiveTools").hidden=!state.rec;
+  $("intStartBtn").hidden=state.rec;
+  if(state.rec){
+    var lbl=state.recPaused?"En pausa":"Grabando";
+    $("intRecStatusLbl").textContent=lbl;
+    $("intPauseBtn").textContent=state.recPaused?"Reanudar":"Pausar";
+    $("hubPauseBtn").textContent=state.recPaused?"Reanudar":"Pausar";
+    $("hubRecChip").textContent=state.recPaused?"PAUSA":"REC";
+    $("intTimer").textContent=fmtTime(state.recT);
+  }else{
+    $("intRecStatusLbl").textContent="Grabación detenida";
+    $("intTimer").textContent=fmtTime(state.playDur);
+  }
+  syncMicUI();syncBackupUI();paintMarks();paintTranscript();
+}
+
+/* Custom Player */
+function updatePlayerUI(){
+  var pos=fmtTime(state.playPos);
+  var dur=fmtTime(state.playDur);
+  $("tPos").textContent=pos+" / "+dur;
+  $("tSeek").value=String(state.playPos);
+  $("markConsentHereBtn").textContent="Marcar consentimiento aquí ("+pos+")";
+  $("tPlay").innerHTML=(state.playing?ic("pause",18):ic("play",18))+"<span>"+(state.playing?"Pausar":"Escuchar")+"</span>";
+}
+function togglePlay(){
+  state.playing=!state.playing;
+  clearInterval(state.playTimer);
+  if(state.playing){
+    state.playTimer=setInterval(function(){
+      state.playPos=Math.min(state.playDur,state.playPos+1);
+      updatePlayerUI();
+      if(state.playPos>=state.playDur){state.playing=false;clearInterval(state.playTimer);updatePlayerUI()}
+    },1000);
+  }
+  updatePlayerUI();buzz(12);
+}
+$("tPlay").addEventListener("click",togglePlay);
+$("tBack").addEventListener("click",function(){state.playPos=Math.max(0,state.playPos-10);updatePlayerUI();buzz(8)});
+$("tFwd").addEventListener("click",function(){state.playPos=Math.min(state.playDur,state.playPos+10);updatePlayerUI();buzz(8)});
+$("tFromStart").addEventListener("click",function(){state.playPos=0;updatePlayerUI();buzz(10);snack("Reproducción al inicio (00:00)","Aceptar")});
+$("tSeek").addEventListener("input",function(){state.playPos=parseInt(this.value,10)||0;updatePlayerUI()});
+
+$("markConsentHereBtn").addEventListener("click",function(){
+  var who=$("consentWhoIn").value.trim()||"Operador";
+  var ts=fmtTime(state.playPos);
+  $("consentMarkStatus").textContent="Registrado al "+ts+" por "+who+".";
+  $("intConsentChip").textContent="Consentida · "+ts;
+  $("intConsentChip").className="chip ok";
+  buzz(15);snack("Consentimiento marcado en "+ts,"Aceptar");
+});
+
+/* Marks */
+function paintMarks(){
+  var ml=$("marksList");ml.innerHTML="";
+  if(!marks.length){ml.innerHTML="<p style='font-size:13px;color:var(--app-dim)'>Todavía no hay marcadores.</p>";return}
+  marks.forEach(function(m){
+    var b=document.createElement("button");
+    b.className="rowline";
+    b.innerHTML="<span class='chip'>"+ic("flag",14)+"<span>"+fmtTime(m.sec)+"</span></span><span style='flex:1;font-size:13px'></span>";
+    b.querySelector("span:last-child").textContent=m.txt;
+    b.addEventListener("click",function(){
+      state.playPos=m.sec;updatePlayerUI();buzz(10);
+      snack("Saltó a "+fmtTime(m.sec),"Aceptar");
+    });
+    ml.appendChild(b);
+  });
+}
+$("addMarkStoppedBtn").addEventListener("click",function(){
+  marks.unshift({sec:state.playPos,txt:"Marca agregada en revisión"});
+  paintMarks();buzz(12);snack("Marca guardada en "+fmtTime(state.playPos),"Aceptar");
+});
+
+/* Transcript (phases+cancel, diarization toggle, rename speaker, copy/edit/rerun/delete, empty/no-model) */
+function paintTranscript(){
+  var t=$("transcript");t.innerHTML="";
+  var hasMdl=isModelInstalled("whisper");
+  var mode=hasMdl?state.trMode:"error";
+  $("trProgBox").hidden=mode!=="progress";
+  $("trEmptyBox").hidden=mode!=="empty";
+  $("trErrBox").hidden=mode!=="error";
+  $("trStateChip").textContent=mode==="progress"?"En curso":mode==="empty"?"Sin habla":mode==="error"?"Sin modelo":"Lista";
+  if(mode!=="ready")return;
+  segs.forEach(function(s){
+    var b=document.createElement("button");
+    b.className="seg";
+    var hdr=state.trDiar?(s.spk+" · "+fmtTime(s.sec)):fmtTime(s.sec);
+    b.innerHTML="<b></b><p></p><span>Tocar para escuchar desde aquí</span>";
+    b.querySelector("b").textContent=hdr;
+    b.querySelector("p").textContent=s.txt;
+    b.addEventListener("click",function(){
+      state.playPos=s.sec;updatePlayerUI();buzz(12);
+      snack("Escuchando desde "+fmtTime(s.sec),"Aceptar");
+    });
+    t.appendChild(b);
+  });
+}
+function runTranscriptJob(){
+  if(!isModelInstalled("whisper")){state.trMode="error";paintTranscript();return}
+  clearInterval(state.trJob);
+  state.trMode="progress";paintTranscript();
+  var phases=[[25,"Detectando voz (VAD) · 25%"],[65,"Transcribiendo audio · 65%"],[90,"Separando hablantes · 90%"]];
+  var idx=0;
+  $("trProgPhase").textContent=phases[0][1];$("trProgBar").style.width="25%";
+  state.trJob=setInterval(function(){
+    idx++;
+    if(idx>=phases.length){
+      clearInterval(state.trJob);state.trJob=null;
+      state.trMode="ready";paintTranscript();
+      snack("Transcripción completada","Aceptar");
+      return;
+    }
+    $("trProgPhase").textContent=phases[idx][1];
+    $("trProgBar").style.width=phases[idx][0]+"%";
+  },550);
+}
+$("trDiarSw").addEventListener("click",function(){
+  state.trDiar=!state.trDiar;
+  this.setAttribute("aria-checked",String(state.trDiar));
+  paintTranscript();buzz(10);
+});
+$("spkRenameBtn").addEventListener("click",function(){
+  var nv=$("spkRenameIn").value.trim();
+  if(!nv){snack("Escribí un nombre para el hablante","Aceptar");return}
+  var oldName=segs[0]?segs[0].spk:"Hablante 1";
+  segs.forEach(function(s){if(s.spk===oldName)s.spk=nv});
+  paintTranscript();buzz(12);snack("Hablante renombrado a "+nv,"Aceptar");
+});
+$("trCancelBtn").addEventListener("click",function(){
+  clearInterval(state.trJob);state.trJob=null;
+  state.trMode="ready";paintTranscript();snack("Transcripción cancelada","Aceptar");
+});
+$("trCopyBtn").addEventListener("click",function(){
+  this.textContent="Copiado";snack("Transcripción copiada","Aceptar");
+});
+$("trEditBtn").addEventListener("click",function(){
+  $("trEditArea").value=segs.map(function(s){return s.spk+": "+s.txt}).join("\n");
+  $("trEditBox").hidden=false;
+});
+$("trEditCancel").addEventListener("click",function(){$("trEditBox").hidden=true});
+$("trEditSave").addEventListener("click",function(){
+  var lines=$("trEditArea").value.split("\n").filter(Boolean);
+  if(lines.length){
+    segs=lines.map(function(l,i){
+      var parts=l.split(":");
+      var spk=parts.length>1?parts[0].trim():"Hablante 1";
+      var txt=parts.length>1?parts.slice(1).join(":").trim():l.trim();
+      return {spk:spk,sec:(i+1)*45,txt:txt};
+    });
+  }
+  $("trEditBox").hidden=true;state.trMode="ready";paintTranscript();
+  snack("Transcripción guardada","Aceptar");
+});
+$("trRerunBtn").addEventListener("click",function(){
+  if(!state.trRerunArmed){state.trRerunArmed=true;this.textContent="Confirmar volver";buzz(20);return}
+  state.trRerunArmed=false;this.textContent="Volver a transcribir";
+  runTranscriptJob();
+});
+$("trDelBtn").addEventListener("click",function(){
+  if(!state.trDelArmed){state.trDelArmed=true;this.textContent="Confirmar borrar";buzz(25);return}
+  state.trDelArmed=false;this.textContent="Borrar texto";
+  var backup=segs.slice();
+  state.trMode="empty";paintTranscript();
+  snack("Transcripción borrada","Deshacer",function(){segs=backup;state.trMode="ready";paintTranscript()});
+});
+$("trEmptyRetry").addEventListener("click",runTranscriptJob);
+$("trShowEmptyBtn").addEventListener("click",function(){state.trMode="empty";paintTranscript()});
+$("trShowErrBtn").addEventListener("click",function(){state.trMode="error";paintTranscript()});
+$("intDelBtn").addEventListener("click",function(){
+  go("s-batch");snack("Entrevista \"Marta S.\" borrada","Deshacer",function(){go("s-entrevista")});
+});
+
+/* ===== Ficha (all 9 fields + Participants + Confirm provisional) ===== */
+function paintParticipants(){
+  var pl=$("partList");pl.innerHTML="";
+  participants.forEach(function(p,i){
+    var row=document.createElement("div");
+    row.className="rowline";
+    row.innerHTML="<span style='flex:1'><b></b><br><span style='font-size:12px;color:var(--app-dim)'></span></span><button class='btn btn-ghost btn-sm'>Quitar</button>";
+    row.querySelector("b").textContent=p.name;
+    row.querySelector("span span").textContent=p.role;
+    row.querySelector("button").addEventListener("click",function(){
+      participants.splice(i,1);paintParticipants();snack("Participante quitado","Aceptar");
+    });
+    pl.appendChild(row);
+  });
+}
+$("partAddBtn").addEventListener("click",function(){
+  var n=$("partNameIn").value.trim();
+  if(!n){snack("Ingresá el nombre del participante","Aceptar");return}
+  participants.push({name:n,role:$("partRoleSel").value});
+  $("partNameIn").value="";paintParticipants();buzz(10);
+});
+$("confirmFechaBtn").addEventListener("click",function(){
+  $("provFechaChip").textContent="Confirmada";$("provFechaChip").className="chip ok";
+  this.textContent="Confirmada";buzz(10);
+});
+$("confirmLugarBtn").addEventListener("click",function(){
+  $("provLugarChip").textContent="Confirmado";$("provLugarChip").className="chip ok";
+  this.textContent="Confirmado";buzz(10);
+});
+$("fSave").addEventListener("click",function(){
+  if(!$("fT").value.trim()){snack("El título es obligatorio","Aceptar");return}
+  $("fSavedMsg").hidden=false;buzz(15);snack("Ficha guardada","Aceptar");
+});
+$("fDel").addEventListener("click",function(){
+  var t=$("fT").value.trim()||"este ítem";
+  go("s-batch");
+  snack("\""+t+"\" borrado","Deshacer",function(){go("s-ficha")});
+});
+
+/* ===== Exportar (3 steps: summary+excluded, PC ZIP share/save, EntropIA pkg+8-hex ack+prev pkgs delete) ===== */
+function paintPrevPkgs(){
+  $("pkgCount").textContent=String(prevPackages.length);
+  var pp=$("prevPkgs");pp.innerHTML="";
+  if(!prevPackages.length){pp.innerHTML="<p style='font-size:13px;color:var(--app-dim)'>No hay paquetes anteriores guardados.</p>";return}
+  prevPackages.forEach(function(pk,i){
+    var d=document.createElement("div");
+    d.className="rowline";
+    d.style.flexDirection="column";d.style.alignItems="stretch";d.style.gap="6px";
+    d.innerHTML="<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'>"
+      +"<b style='font-size:13px' class='mono-wrap'></b>"
+      +"<span class='chip"+(pk.status==="Confirmado"?" ok":" warn")+"'>"+pk.status+"</span></div>"
+      +"<span style='font-size:12px;color:var(--app-dim)'>"+pk.date+" · Huella "+pk.hash+" · "+pk.size+"</span>"
+      +"<button class='btn "+(pk.delArmed?"btn-danger":"btn-ghost")+" btn-sm pk-del'>"+(pk.delArmed?"Confirmar borrado":"Borrar paquete")+"</button>";
+    d.querySelector("b").textContent=pk.file;
+    d.querySelector(".pk-del").addEventListener("click",function(){
+      if(!pk.delArmed){pk.delArmed=true;paintPrevPkgs();buzz(20);return}
+      var rem=prevPackages.splice(i,1)[0];rem.delArmed=false;paintPrevPkgs();
+      snack("Paquete borrado","Deshacer",function(){prevPackages.splice(i,0,rem);paintPrevPkgs()});
+    });
+    pp.appendChild(d);
+  });
+}
+
+$("expPc").addEventListener("click",function(){
+  $("expOut").innerHTML="<div class='notice ok'><b>ZIP para PC listo</b><span class='mono-wrap'>agn1912-2026-05-12.pc.zip · 48 MB</span>"
+    +"<div class='act-row'><button class='btn btn-ghost btn-sm' id='pcShareBtn'>Compartir</button><button class='btn btn-primary btn-sm' id='pcSaveBtn'>Guardar</button></div></div>";
+  $("pcShareBtn").addEventListener("click",function(){snack("Abriendo selector de compartir del sistema","Aceptar")});
+  $("pcSaveBtn").addEventListener("click",function(){snack("Guardado en Descargas/EntropIA","Aceptar")});
+  buzz(20);
+});
+$("expPkg").addEventListener("click",function(){
+  var hash="a72a7cfd";
+  $("expOut").innerHTML="<div class='notice ok'><b>Paquete EntropIA listo</b><span class='mono-wrap'>agn1912-2026-05-12.entropia.zip</span><span>Fecha: 12 may 2026 · Huella: "+hash+" · 51 MB · Sin confirmar</span></div>";
+  $("expAck").textContent="Paquete generado (huella "+hash+"). Ingresá el acuse de 8 caracteres hexadecimales para confirmarlo.";
+  buzz(20);
+});
+$("ackConfirmBtn").addEventListener("click",function(){
+  var v=$("ackIn").value.trim();
+  if(!/^[0-9a-fA-F]{8}$/.test(v)){
+    $("ackErr").textContent="Debe tener exactamente 8 caracteres hexadecimales (0-9, a-f).";
+    $("ackErr").hidden=false;$("ackOkBox").hidden=true;return;
+  }
+  $("ackErr").hidden=true;$("ackOkBox").hidden=false;
+  if(prevPackages.length)prevPackages[prevPackages.length-1].status="Confirmado";
+  paintPrevPkgs();buzz(20);
+  snack("Acuse "+v.toLowerCase()+" confirmado","Aceptar");
+});
+$("expBulkCleanBtn").addEventListener("click",function(){
+  if(!state.bulkCleanArmed){state.bulkCleanArmed=true;this.textContent="Confirmar limpieza de 48 ítems";buzz(25);return}
+  state.bulkCleanArmed=false;this.textContent="Limpiar ítems confirmados";
+  snack("Espacio liberado: 48 ítems confirmados eliminados del teléfono","Deshacer",function(){snack("Restauración cancelada","Aceptar")});
+});
+
+/* ===== Ajustes (all 9 sections) ===== */
+["setGpsSw","setAutoDocSw","setAutoFotoSw","setAutoOcrSw"].forEach(function(id){
+  $(id).addEventListener("click",function(){
+    var on=this.getAttribute("aria-checked")==="true";
+    this.setAttribute("aria-checked",String(!on));
+    buzz(10);
+    if(id==="setAutoOcrSw"&&!on&&!isModelInstalled("ocr-es")){
+      snack("Falta el modelo OCR español: instalalo en Modelos","Ver",function(){go("s-modelos")});
+    }
+  });
+});
+
+var procNotes={
+  clasica:"Clásica: procesamiento liviano sin redes neuronales, ideal para gama baja.",
+  inteligente:"Inteligente: usa detección local de bordes y orientación.",
+  avanzada:"Avanzada: suma aplanado de curvatura de libros y mayor precisión."
+};
+document.querySelectorAll("[data-proc]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var v=b.getAttribute("data-proc");
+    document.querySelectorAll("[data-proc]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});
+    $("procHelp").textContent=procNotes[v];buzz(10);
+  });
+});
+
+var cropNotes={
+  prudente:"Prudente: deja un margen de seguridad para no cortar texto.",
+  decidido:"Decidido: ajusta al ras del borde detectado de la hoja."
+};
+document.querySelectorAll("[data-cropmode]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var v=b.getAttribute("data-cropmode");
+    document.querySelectorAll("[data-cropmode]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});
+    $("cropModeHelp").textContent=cropNotes[v];buzz(10);
+  });
+});
+
+document.querySelectorAll("[data-lang]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var v=b.getAttribute("data-lang");
+    document.querySelectorAll("[data-lang]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});
+    $("langStatus").textContent=v==="es"?"Idioma activo: Español.":"Active language: English.";
+    buzz(10);snack(v==="es"?"Idioma cambiado a Español":"Language switched to English","Aceptar");
+  });
+});
+
+$("setFormulaIn").addEventListener("input",function(){
+  $("setFormulaWarn").hidden=!/\[[^\]]*\]/.test(this.value);
+});
+$("setFormulaSave").addEventListener("click",function(){
+  var v=$("setFormulaIn").value.trim();
+  if(!v){snack("La fórmula no puede quedar vacía","Aceptar");return}
+  $("setFormulaWarn").hidden=!/\[[^\]]*\]/.test(v);
+  snack("Fórmula de consentimiento guardada","Aceptar");
+});
+$("defSaveBtn").addEventListener("click",function(){
+  snack("Valores por defecto de la ficha guardados","Aceptar");
+});
+
+function paintLicenses(){
+  var ll=$("licensesList");ll.innerHTML="";
+  licenses.forEach(function(l){
+    var d=document.createElement("div");
+    d.className="rowline";d.style.flexDirection="column";d.style.alignItems="stretch";d.style.gap="4px";
+    d.innerHTML="<div style='display:flex;justify-content:space-between;gap:8px'><b style='font-size:13px'>"+l.name+"</b><span class='chip'>"+l.lic+"</span></div>"
+      +"<span class='mono-wrap'>"+l.url+"</span>"
+      +"<span class='mono-wrap'>"+l.hash+"</span>"
+      +"<button class='btn btn-ghost btn-sm lic-copy'>"+ic("copy",16)+"<span>Copiar huella</span></button>";
+    d.querySelector(".lic-copy").addEventListener("click",function(){
+      this.querySelector("span").textContent="Copiada";
+      snack("Huella de "+l.name+" copiada","Aceptar");
+    });
+    ll.appendChild(d);
+  });
+}
+$("privOpenBtn").addEventListener("click",function(){
+  var box=$("privInfoBox");box.hidden=!box.hidden;
+  snack("Política de privacidad abierta","Aceptar");
+});
+
+/* ===== Models Catalog (9 models: download/cancel, update, from file, armed delete, live space) ===== */
+var modelTimers={};
+function paintModels(){
+  var installed=models.filter(function(m){return m.status==="installed"||m.status==="update"});
+  var usedMb=installed.reduce(function(a,m){return a+m.mb},0);
+  var totalMb=models.reduce(function(a,m){return a+m.mb},0);
+  $("mdlSummaryTitle").textContent=installed.length+" de "+models.length+" instalados · trabajo sin conexión";
+  $("mdlSpaceLbl").textContent=usedMb+" MB usados de "+totalMb+" MB del catálogo";
+  $("mdlSpaceBar").style.width=Math.round((usedMb/totalMb)*100)+"%";
+  $("setModelsBtn").textContent="Gestionar modelos · "+usedMb+" MB";
+
+  var ml=$("modelsList");ml.innerHTML="";
+  models.forEach(function(m){
+    var stTxt=m.status==="installed"?"Instalado":m.status==="update"?"Actualización":m.status==="downloading"?"Descargando "+m.prog+"%":"No instalado";
+    var stCls=m.status==="installed"?" ok":m.status==="update"?" warn":"";
+    var c=document.createElement("div");
+    c.className="card";
+    c.innerHTML="<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px'>"
+      +"<b style='font-size:14px'>"+m.name+"</b>"
+      +"<span class='chip"+stCls+"'>"+stTxt+"</span></div>"
+      +"<p style='font-size:12px;color:var(--app-dim)'>"+m.task+" · "+m.mode+" · "+m.mb+" MB · "+m.lic+"</p>"
+      +(m.status==="downloading"?"<div class='prog live'><i style='width:"+m.prog+"%'></i></div>":"")
+      +"<div class='act-row mdl-acts'></div>";
+    var acts=c.querySelector(".mdl-acts");
+    if(m.status==="missing"){
+      var dl=document.createElement("button");dl.className="btn btn-primary btn-sm";dl.textContent="Descargar";
+      dl.addEventListener("click",function(){startModelDownload(m)});
+      acts.appendChild(dl);
+    }else if(m.status==="downloading"){
+      var cn=document.createElement("button");cn.className="btn btn-danger btn-sm";cn.textContent="Cancelar";
+      cn.addEventListener("click",function(){
+        clearInterval(modelTimers[m.id]);m.status="missing";m.prog=0;paintModels();
+        snack("Descarga cancelada: "+m.name,"Aceptar");
+      });
+      acts.appendChild(cn);
+    }else{
+      if(m.status==="update"){
+        var up=document.createElement("button");up.className="btn btn-primary btn-sm";up.textContent="Actualizar";
+        up.addEventListener("click",function(){startModelDownload(m)});
+        acts.appendChild(up);
+      }
+      var del=document.createElement("button");
+      del.className="btn "+(m.delArmed?"btn-danger":"btn-ghost")+" btn-sm";
+      del.textContent=m.delArmed?"Confirmar borrado":"Borrar";
+      del.addEventListener("click",function(){
+        if(!m.delArmed){m.delArmed=true;paintModels();buzz(20);return}
+        m.delArmed=false;m.status="missing";paintModels();
+        snack("Modelo borrado: "+m.name,"Deshacer",function(){m.status="installed";paintModels()});
+      });
+      acts.appendChild(del);
+    }
+    ml.appendChild(c);
+  });
+}
+function startModelDownload(m){
+  clearInterval(modelTimers[m.id]);
+  m.status="downloading";m.prog=20;paintModels();buzz(12);
+  modelTimers[m.id]=setInterval(function(){
+    m.prog+=40;
+    if(m.prog>=100){
+      clearInterval(modelTimers[m.id]);
+      m.status="installed";m.prog=0;paintModels();
+      snack("Modelo listo: "+m.name,"Aceptar");
+    }else{
+      paintModels();
+    }
+  },400);
+}
+$("mdlDownloadMissing").addEventListener("click",function(){
+  var targets=models.filter(function(m){return m.status==="missing"||m.status==="update"});
+  if(!targets.length){snack("Todos los modelos están actualizados","Aceptar");return}
+  targets.forEach(startModelDownload);
+});
+$("mdlFromFileBtn").addEventListener("click",function(){$("mdlFilePicker").hidden=!$("mdlFilePicker").hidden});
+$("mdlFileCancel").addEventListener("click",function(){$("mdlFilePicker").hidden=true});
+$("mdlFileConfirm").addEventListener("click",function(){
+  var id=$("mdlFileSel").value;
+  var m=models.find(function(x){return x.id===id});
+  if(m){m.status="installed";m.delArmed=false}
+  $("mdlFilePicker").hidden=true;paintModels();buzz(20);
+  snack("Modelo instalado desde archivo local","Aceptar");
+});
+
+/* ===== Permissions (Camera, Microphone, GPS) ===== */
+function paintPerms(){
+  [["cam","permCamChip"],["mic","permMicChip"],["gps","permGpsChip"]].forEach(function(p){
+    var ok=state.perms[p[0]];
+    var ch=$(p[1]);
+    ch.textContent=ok?"Concedido":"Denegado";
+    ch.className="chip "+(ok?"ok":"rec");
+  });
+}
+document.querySelectorAll("[data-perm-retry]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var k=b.getAttribute("data-perm-retry");
+    state.perms[k]=true;paintPerms();buzz(15);
+    snack("Permiso concedido","Aceptar");
+  });
+});
+document.querySelectorAll("[data-perm-sys]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var k=b.getAttribute("data-perm-sys");
+    var names={cam:"Cámara",mic:"Micrófono",gps:"Ubicación"};
+    snack("Abriendo Ajustes del sistema para "+names[k],"Aceptar");
+  });
+});
+
+/* ===== Archive Sheet Drag (peek / half / full) ===== */
+var sheetOrder=["peek","half","full"];
+function setSheet(s){
+  var sh=$("sheet");
+  sh.dataset.state=s;
+  sh.classList.remove("half","full");
+  if(s==="half")sh.classList.add("half");
+  if(s==="full")sh.classList.add("full");
+}
+function cycleSheet(){
+  var i=(sheetOrder.indexOf($("sheet").dataset.state)+1)%3;
+  setSheet(sheetOrder[i]);
+}
+$("grab").addEventListener("click",cycleSheet);
+(function(){
+  var y0=null,sh=$("sheet");
+  sh.addEventListener("pointerdown",function(e){y0=e.clientY});
+  sh.addEventListener("pointerup",function(e){
+    if(y0===null)return;
+    var dy=e.clientY-y0;y0=null;
+    var i=sheetOrder.indexOf(sh.dataset.state);
+    if(dy<-40&&i<2)setSheet(sheetOrder[i+1]);
+    else if(dy>40&&i>0)setSheet(sheetOrder[i-1]);
+  });
+})();
+
+/* ===== Side Panel Controls ===== */
+function press(btn,on){btn.setAttribute("aria-pressed",String(on))}
+$("cThemeL").addEventListener("click",function(){press($("cThemeL"),true);press($("cThemeD"),false);document.body.classList.add("light-stage")});
+$("cThemeD").addEventListener("click",function(){press($("cThemeD"),true);press($("cThemeL"),false);document.body.classList.remove("light-stage")});
+$("cNavB").addEventListener("click",function(){
+  press($("cNavB"),true);press($("cNavG"),false);
+  var n=$("sysnav");n.className="btns";
+  n.innerHTML="<button id='navBackBtn' aria-label='Atrás'>"+ic("navBack",20)+"</button>"
+    +"<button id='navHomeBtn' aria-label='Inicio'>"+ic("navHome",20)+"</button>"
+    +"<button id='navRecBtn' aria-label='Recientes'>"+ic("navRecents",20)+"</button>";
+  $("navBackBtn").addEventListener("click",function(){buzz(10);back()});
+  $("navHomeBtn").addEventListener("click",function(){
+    buzz(10);$("consentModal").classList.remove("show");$("reviewStrip").classList.remove("open");setSheet("peek");go("s-hub");
+  });
+  $("navRecBtn").addEventListener("click",function(){buzz(10);go("s-hub");setSheet("half")});
+});
+$("cNavG").addEventListener("click",function(){
+  press($("cNavG"),true);press($("cNavB"),false);
+  var n=$("sysnav");n.className="gestures";n.innerHTML="<div class='handle'></div>";
+});
+$("cW412").addEventListener("click",function(){press($("cW412"),true);press($("cW360"),false);$("phone").classList.add("w412");$("sizePill").textContent="412 × 780"});
+$("cW360").addEventListener("click",function(){press($("cW360"),true);press($("cW412"),false);$("phone").classList.remove("w412");$("sizePill").textContent="360 × 780"});
+$("cEmpty").addEventListener("click",function(){
+  var on=this.getAttribute("aria-pressed")!=="true";press(this,on);
+  paintBatches(on);if(on){go("s-hub");setSheet("half")}
+});
+$("cLoad").addEventListener("click",function(){
+  var on=this.getAttribute("aria-pressed")!=="true";press(this,on);
+  $("batchLoading").hidden=!on;$("batchItems").hidden=on;
+  if(on)go("s-batch");
+});
+$("cDenied").addEventListener("click",function(){
+  var on=this.getAttribute("aria-pressed")!=="true";press(this,on);
+  state.perms={cam:!on,mic:!on,gps:!on};paintPerms();
+  if(on)go("s-permisos");
+});
+$("cErr").addEventListener("click",function(){
+  var on=this.getAttribute("aria-pressed")!=="true";press(this,on);
+  if(on){
+    go("s-exportar");
+    $("expOut").innerHTML="<div class='notice err'><b>Falló la generación por falta de espacio.</b><span>Liberá espacio y volvé a intentar.</span><button class='btn btn-ghost btn-sm' id='expRetryBtn'>Reintentar</button></div>";
+    $("expRetryBtn").addEventListener("click",function(){$("expOut").innerHTML="";press($("cErr"),false);snack("Reintento iniciado","Aceptar")});
+  }else{
+    $("expOut").innerHTML="";
+  }
+});
+$("cCall").addEventListener("click",function(){
+  var on=this.getAttribute("aria-pressed")!=="true";press(this,on);
+  if(on){go("s-entrevista");triggerCallInterruption()}
+  else{stopRecording()}
+});
+$("openSheet").addEventListener("click",function(){go("s-hub");setSheet("half")});
+$("openReview").addEventListener("click",function(){go("s-hub");$("reviewStrip").classList.add("open")});
+$("openConsent").addEventListener("click",function(){go("s-hub");setMode("ent");$("consentModal").classList.add("show")});
+
+/* ===== Init ===== */
+paintThumbs();
+paintBatches(false);
+paintBatchScreen();
+paintMoveList();
+paintDocs();
+paintParticipants();
+paintPrevPkgs();
+paintLicenses();
+paintModels();
+paintPerms();
+paintInterview();
+updatePlayerUI();
+paintEditor();
+paintVisor();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,2038 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>P3 · Tierra expresiva — EntropIA rediseño móvil</title>
+<style>
+*{box-sizing:border-box}
+:root{--r-sm:8px;--r-md:16px;--r-lg:28px;--r-full:999px;--sys-h:20px;--nav-h:64px}
+html[data-theme="light"]{
+  --bg:#FAF3E7;--on-bg:#291E12;--muted:#6C4A2A;--surface:#FFFDF6;--container:#EFE0C8;--container2:#E6D2B4;
+  --primary:#93350A;--on-primary:#FFFFFF;--primary-soft:#F3E5DA;--secondary:#6C4A2A;--tertiary:#5C6236;
+  --outline:#7A6752;--hair:rgba(41,30,18,.18);
+  --error:#A11E1E;--on-error:#FFFFFF;--success:#2F6B3A;--info:#2F5D8A;--warn:#8A5A00;
+  --inv-bg:#291E12;--inv-fg:#FAF3E7;--inv-accent:#F4B082;
+  --scrim:rgba(41,30,18,.45);--shadow:0 8px 24px rgba(41,30,18,.14)
+}
+html[data-theme="dark"]{
+  --bg:#1D150E;--on-bg:#F6E9D7;--muted:#D9BE96;--surface:#251C12;--container:#3A2D1E;--container2:#4A3A25;
+  --primary:#E89862;--on-primary:#2A1608;--primary-soft:#3B281B;--secondary:#D9BE96;--tertiary:#B9C48A;
+  --outline:#B5A085;--hair:rgba(246,233,215,.2);
+  --error:#F08A8A;--on-error:#2E0909;--success:#8FD39A;--info:#9CC4EE;--warn:#E8C26A;
+  --inv-bg:#F6E9D7;--inv-fg:#1D150E;--inv-accent:#93350A;
+  --scrim:rgba(10,6,3,.6);--shadow:0 8px 24px rgba(0,0,0,.5)
+}
+html,body{margin:0;padding:0;background:#14100b;color:#f5ead9;font-family:"Google Sans",Roboto,"Noto Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+body{min-height:100vh;display:flex;align-items:flex-start;justify-content:center}
+.stage{width:1280px;min-height:900px;display:flex;gap:28px;padding:20px;align-items:flex-start}
+.phone-col{display:flex;flex-direction:column;gap:14px;align-items:center;padding-top:10px}
+.device{width:360px;height:780px;border-radius:32px;padding:0;background:#0c0906;box-shadow:0 0 0 10px #0c0906,0 24px 80px rgba(0,0,0,.6);transition:width .35s cubic-bezier(.34,1.56,.64,1);overflow:hidden;position:relative}
+.device.w412{width:412px}
+button{color:inherit;font-family:inherit}
+input,textarea,select{width:100%;border-radius:16px;border:1px solid var(--hair);background:var(--surface);color:var(--on-bg);padding:12px 14px;font-size:14px;min-height:48px;font-family:inherit}
+input[type="range"]{padding:0;border:0;background:transparent;accent-color:var(--primary);min-height:48px}
+a{color:var(--primary)}
+details:not([open])>:not(summary){display:none}
+.screen-shell{width:100%;height:100%;border-radius:32px;overflow:hidden;background:var(--bg);color:var(--on-bg);display:flex;flex-direction:column;position:relative;--sys-h:20px;--nav-h:64px}
+.screen-shell.nav-btns{--sys-h:56px}
+.screen-shell.in-cam{--nav-h:0px}
+.screen-shell.in-cam .bottomnav{display:none}
+.statusbar{height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:12px;font-weight:700;background:var(--bg);color:var(--on-bg)}
+.screen-shell.in-cam .statusbar{background:#0d0a07;color:#F7EAD6}
+.sb-right{display:inline-flex;align-items:center;gap:4px}
+.sb-right svg{width:16px;height:16px;display:block}
+.viewport{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;position:relative}
+.bottomnav{flex:0 0 64px;height:64px;display:flex;background:var(--surface);border-top:1px solid var(--hair);z-index:25}
+.bottomnav button{flex:1;border:0;background:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;font-weight:600;min-height:48px;cursor:pointer;padding:4px 2px}
+.bottomnav button .ind{display:flex;align-items:center;justify-content:center;width:56px;height:32px;border-radius:999px;transition:all .28s cubic-bezier(.34,1.56,.64,1)}
+.bottomnav button[aria-selected="true"]{color:var(--on-bg);font-weight:800}
+.bottomnav button[aria-selected="true"] .ind{background:var(--container);color:var(--primary)}
+.bottomnav svg{width:24px;height:24px}
+.sysnav{flex:0 0 auto;background:var(--surface);display:flex;align-items:center;justify-content:center;z-index:30}
+.screen-shell.in-cam .sysnav{background:#0d0a07;color:#F7EAD6}
+.sysnav.gestures{height:20px;padding:6px 0}
+.sysnav.gestures .pill{width:120px;height:5px;border-radius:99px;background:var(--on-bg);opacity:.72}
+.screen-shell.in-cam .sysnav.gestures .pill{background:#F7EAD6}
+.sysnav.btns{height:56px;display:flex;gap:36px;padding:4px 16px;border-top:1px solid var(--hair)}
+.sysnav.btns button{width:48px;height:48px;min-width:48px;min-height:48px;border-radius:14px;border:1px solid var(--hair);background:var(--bg);color:var(--on-bg);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.screen-shell.in-cam .sysnav.btns button{background:#1b1510;color:#F7EAD6;border-color:rgba(247,234,214,.25)}
+.sysnav.btns svg{width:22px;height:22px}
+.fab{position:absolute;right:16px;bottom:calc(var(--nav-h) + var(--sys-h) + 12px);display:flex;flex-direction:column;align-items:flex-end;gap:8px;z-index:40}
+.fab-main{border:0;cursor:pointer;min-height:56px;padding:0 22px 0 16px;border-radius:28px 36px 28px 8px;background:var(--primary);color:var(--on-primary);font-size:15px;font-weight:800;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow);transition:transform .28s cubic-bezier(.34,1.56,.64,1)}
+.fab-main:active{transform:scale(.94) rotate(-1deg)}
+.fab-menu{display:none;flex-direction:column;gap:8px;align-items:flex-end}
+.fab.open .fab-menu{display:flex}
+.fab-menu button{cursor:pointer;min-height:48px;padding:0 16px;border-radius:18px;background:var(--surface);color:var(--on-bg);border:1px solid var(--hair);font-weight:700;font-size:13px;display:flex;gap:8px;align-items:center;box-shadow:var(--shadow)}
+.scr{display:none;padding:0 0 96px 0;animation:enter .28s cubic-bezier(.34,1.3,.64,1)}
+.scr.active{display:block}
+.scr.no-fab{padding-bottom:24px}
+@keyframes enter{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
+.topbar{padding:14px 16px 10px;background:var(--bg);border-bottom:1px solid var(--hair)}
+.topbar h1{font-size:24px;line-height:1.15;margin:0;letter-spacing:-.02em;font-weight:800;color:var(--on-bg)}
+.topbar p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+.topbar-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rowbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--hair);background:var(--surface);color:var(--on-bg);border-radius:var(--r-lg);padding:12px 14px;min-height:56px;cursor:pointer;margin-top:10px;font-size:14px}
+.lot-row{display:flex;align-items:center;gap:8px;margin:8px 16px}
+.lot-row .rowbtn{margin-top:0;flex:1;min-width:0}
+.lot-dot{width:12px;height:12px;border-radius:50%;flex:0 0 12px;display:inline-block}
+.card{background:var(--surface);border:1px solid var(--hair);border-radius:var(--r-lg);padding:14px;margin:12px 16px;box-shadow:var(--shadow);color:var(--on-bg)}
+.card h2,.card h3{margin:0 0 6px;font-size:17px;color:var(--on-bg)}
+.muted{color:var(--muted);font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px;background:var(--bg)}
+.chip{flex:0 0 auto;border:1px solid var(--hair);background:var(--surface);color:var(--on-bg);border-radius:999px;min-height:48px;padding:0 14px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.chip[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:4px 16px}
+.gcard{background:var(--surface);border:1px solid var(--hair);border-radius:24px;overflow:hidden;cursor:pointer;position:relative;transition:transform .25s cubic-bezier(.34,1.56,.64,1);color:var(--on-bg)}
+.gcard:active{transform:scale(.96)}
+.gcard .thumb{height:104px;display:flex;align-items:center;justify-content:center;background-color:var(--container);background-image:linear-gradient(135deg,var(--container),var(--container2));color:var(--on-bg)}
+.gcard .meta{padding:10px 12px 12px}
+.gcard .meta b{font-size:14px;display:block;color:var(--on-bg)}
+.gcard.selected{outline:3px solid var(--primary);transform:scale(.97)}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:800;border-radius:999px;padding:3px 9px;background:var(--container);color:var(--on-bg);margin:3px 4px 0 0;vertical-align:middle}
+.badge.ok{background:var(--primary-soft);color:var(--primary)}
+.badge svg{width:14px;height:14px;flex:0 0 14px}
+.ico-sm{width:15px;height:15px;vertical-align:-2px;display:inline-block}
+.toolbar{position:absolute;left:12px;right:12px;bottom:calc(var(--nav-h) + var(--sys-h) + 12px);z-index:50;display:none;background:var(--inv-bg);color:var(--inv-fg);border-radius:24px;padding:6px 8px;box-shadow:var(--shadow)}
+.toolbar.show{display:flex;gap:4px;justify-content:space-around}
+.toolbar button{flex:1;border:0;background:none;color:var(--inv-fg);font-size:12px;font-weight:800;min-height:48px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.tabs{display:flex;gap:4px;background:var(--bg);padding:8px 16px;border-bottom:1px solid var(--hair)}
+.tabs button{flex:1;min-height:48px;border:0;border-radius:999px;background:none;color:var(--muted);font-weight:800;font-size:13px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--container);color:var(--primary)}
+.tabpane{display:none;padding:4px 0}
+.tabpane.active{display:block}
+.hero{height:196px;margin:0;position:relative;background-color:#4A240E;background-image:linear-gradient(135deg,#5C2B10,#7A3E18 55%,#3F4724);display:flex;align-items:flex-end;overflow:hidden;transition:height .28s}
+.hero.hero-foto{background-color:#3B4022;background-image:linear-gradient(135deg,#3E4423,#6B481B)}
+.hero .cap{padding:14px 16px;color:#FFFFFF;width:100%}
+.hero .cap p,.hero .cap h1{color:#FFFFFF}
+.hero .badge{background:#FAF3E7;color:#291E12}
+.hero .badge.ok{background:#FAF3E7;color:#93350A}
+.hero.shrunk{height:124px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;min-height:48px;min-width:48px;padding:0 18px;font-size:14px;font-weight:800;cursor:pointer;border:1px solid transparent;text-decoration:none}
+.btn-p{background:var(--primary);color:var(--on-primary)}
+.btn-s{background:var(--surface);color:var(--on-bg);border-color:var(--hair)}
+.btn-d{background:var(--error);color:var(--on-error)}
+.btn-ghost{background:none;color:var(--primary);border-color:transparent;padding:0 12px}
+.btn:disabled{opacity:.48;cursor:not-allowed}
+.iconbtn{width:48px;height:48px;min-width:48px;min-height:48px;border-radius:16px;border:1px solid var(--hair);background:var(--surface);color:var(--on-bg);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 48px}
+.iconbtn svg,.btn svg{width:20px;height:20px;flex:0 0 20px}
+.field{margin:10px 0}
+.scr > .field{margin:10px 16px}
+.field label{display:block;font-size:13px;font-weight:800;margin-bottom:6px;color:var(--on-bg)}
+.switchrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;min-height:56px;background:var(--surface);border:1px solid var(--hair);border-radius:20px;margin:8px 0;color:var(--on-bg)}
+.switch{width:56px;height:48px;min-width:56px;min-height:48px;border:0;background:transparent;position:relative;cursor:pointer;flex:0 0 56px;padding:0}
+.switch::before{content:"";position:absolute;left:0;top:8px;width:56px;height:32px;border-radius:999px;border:2px solid var(--outline);background:var(--container);transition:background .22s,border-color .22s}
+.switch::after{content:"";position:absolute;top:12px;left:4px;width:24px;height:24px;border-radius:50%;background:var(--muted);transition:left .25s cubic-bezier(.34,1.56,.64,1),background .22s}
+.switch[aria-checked="true"]::before{background:var(--primary);border-color:var(--primary)}
+.switch[aria-checked="true"]::after{left:28px;background:var(--on-primary)}
+.banner{display:flex;gap:10px;align-items:flex-start;border-radius:20px;padding:12px 14px;margin:10px 16px;font-size:13px;border:1px solid var(--hair);background:var(--surface);color:var(--on-bg)}
+.card .banner{margin:10px 0}
+.banner svg{width:22px;height:22px;flex:0 0 22px;margin-top:1px}
+.banner.warn{border-left:6px solid var(--warn)}.banner.err{border-left:6px solid var(--error)}.banner.ok{border-left:6px solid var(--success)}.banner.info{border-left:6px solid var(--info)}
+.skel{border-radius:16px;background:linear-gradient(90deg,var(--container),var(--container2),var(--container));background-size:200% 100%;animation:sh 1.2s infinite;min-height:56px;margin:8px 16px}
+@keyframes sh{to{background-position:-200% 0}}
+.progress{height:10px;border-radius:99px;background:var(--container);overflow:hidden;margin:8px 0}
+.progress i{display:block;height:100%;background:var(--primary);border-radius:99px;transition:width .35s}
+.usage{height:14px;border-radius:99px;background:var(--container);overflow:hidden;display:flex;margin:6px 0}
+.usage i{display:block;height:100%}
+.sheet{position:absolute;left:0;right:0;bottom:var(--sys-h);background:var(--surface);color:var(--on-bg);border-radius:28px 28px 0 0;padding:14px 16px 24px;z-index:60;border-top:1px solid var(--hair);box-shadow:var(--shadow);display:none;max-height:74%;overflow:auto}
+.sheet.show{display:block;animation:up .28s cubic-bezier(.34,1.56,.64,1)}
+@keyframes up{from{transform:translateY(48px);opacity:0}to{transform:none;opacity:1}}
+.snack{position:absolute;left:12px;right:12px;bottom:calc(var(--nav-h) + var(--sys-h) + 76px);background:var(--inv-bg);color:var(--inv-fg);border-radius:18px;padding:8px 14px;display:none;align-items:center;justify-content:space-between;gap:10px;z-index:70;font-size:13px;box-shadow:var(--shadow)}
+.screen-shell.in-cam .snack{top:32px;bottom:auto}
+.snack.show{display:flex}
+.snack button{background:none;border:0;color:var(--inv-accent);font-weight:800;min-height:48px;min-width:48px;padding:0 8px;cursor:pointer;font-size:13px;flex:0 0 auto}
+/* CAMERA */
+#s-camara{background:#0d0a07;color:#F7EAD6;min-height:100%;padding:0 0 16px 0}
+.cam-top{padding:10px 14px 8px;background:#0d0a07;color:#F7EAD6;border-bottom:1px solid rgba(247,234,214,.16)}
+.cam-top h1{font-size:18px;margin:0;font-weight:800;color:#F7EAD6}
+.cam-top p{margin:3px 0 0;font-size:13px;color:#DEC6A4}
+.cam-seg{display:flex;background:#1f1811;border-radius:999px;padding:4px;margin:10px 14px 8px}
+.cam-seg button{flex:1;border:0;background:none;min-height:48px;border-radius:999px;font-weight:800;color:#DEC6A4;cursor:pointer;font-size:13px}
+.cam-seg button[aria-selected="true"]{background:#E89862;color:#2A1608}
+.cam{background:#0d0a07;color:#F7EAD6;margin:0 14px;overflow:hidden}
+.cam .muted{color:#DEC6A4}
+.cam .vf{height:356px;border-radius:24px;background-color:#1c140c;background-image:linear-gradient(180deg,#322414,#140e07);position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid rgba(247,234,214,.18)}
+.cam .frame{width:220px;height:256px;border:3px dashed #E89862;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;text-align:center;padding:12px;color:#F7EAD6;gap:6px}
+.cam-count{position:absolute;top:10px;right:10px;background:#0d0a07;color:#F7EAD6;border:1px solid rgba(247,234,214,.28);padding:5px 10px;border-radius:999px;font-family:ui-monospace,"Roboto Mono",monospace;font-size:12px;font-weight:700}
+.cam-thumb{position:absolute;top:10px;left:10px;background:#0d0a07;color:#F7EAD6;border:1px solid rgba(247,234,214,.28);padding:4px 10px;border-radius:12px;font-size:12px;display:none;align-items:center;gap:6px}
+.cam-arm-bar{position:absolute;left:12px;right:12px;bottom:12px;display:none;justify-content:center}
+.cam-arm-bar.show{display:flex}
+.delpill{background:#A11E1E;color:#FFFFFF;border-radius:999px;min-height:48px;padding:0 18px;border:2px solid #F7EAD6;font-weight:800;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+.delpill svg{width:20px;height:20px;flex:0 0 20px}
+.cam .ctl{display:flex;align-items:center;justify-content:space-between;padding:14px 6px 6px;gap:8px}
+.disc{width:56px;height:56px;min-width:56px;min-height:56px;flex:0 0 56px;border-radius:50%;background:#261d14;border:1px solid rgba(247,234,214,.35);color:#F7EAD6;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative}
+.disc.shutter{width:76px;height:76px;min-width:76px;min-height:76px;flex:0 0 76px;border:4px solid #F7EAD6;background:#93350A}
+.disc.done-on{background:#E89862;color:#2A1608;border-color:#E89862}
+.disc:disabled{opacity:.42;cursor:not-allowed}
+.disc-slot{width:56px;height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:center}
+.done-badge{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;border-radius:999px;background:#FAF3E7;color:#291E12;font-size:12px;font-weight:800;display:none;align-items:center;justify-content:center;padding:0 5px}
+.cam .banner{background:#1b140d;color:#F7EAD6;border-color:rgba(247,234,214,.22);margin:8px 0}
+.cam .btn-s{background:#2a2016;color:#F7EAD6;border-color:rgba(247,234,214,.3)}
+/* PLAYER & INTERVIEW */
+.player{background:var(--surface);border:1px solid var(--hair);border-radius:28px;margin:12px 16px;padding:14px;color:var(--on-bg)}
+.player .trow{display:flex;gap:8px;align-items:center;justify-content:center;margin-bottom:8px}
+.tbtn{width:56px;height:56px;min-width:56px;min-height:56px;border-radius:50%;border:0;background:var(--primary);color:var(--on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:0 0 56px}
+.tbtn.sec{background:var(--container);color:var(--on-bg);font-size:13px;font-weight:800}
+.tbtn.danger{background:var(--error);color:var(--on-error)}
+.tbtn svg{width:24px;height:24px}
+.rec-dot{width:10px;height:10px;border-radius:50%;background:var(--error);display:inline-block;vertical-align:middle;margin-right:4px}
+.meter{display:inline-flex;align-items:flex-end;gap:3px;height:14px;vertical-align:middle;margin:0 4px}
+.meter i{width:4px;border-radius:2px;background:var(--primary);display:block}
+.meter i:nth-child(1){height:6px}.meter i:nth-child(2){height:12px}.meter i:nth-child(3){height:9px}.meter i:nth-child(4){height:14px}
+.utt-btn{display:block;width:100%;text-align:left;border:1px solid var(--hair);background:var(--bg);color:var(--on-bg);border-radius:16px;padding:10px 12px;margin:8px 0;min-height:48px;cursor:pointer;font-size:14px;line-height:1.45}
+.utt-btn .spk{display:block;font-weight:800;color:var(--primary);font-size:13px;margin-bottom:2px}
+.utt-btn .ts{font-family:ui-monospace,"Roboto Mono",monospace;font-size:12px;color:var(--muted)}
+.part-row{display:flex;gap:6px;align-items:center;margin-bottom:8px}
+.part-row input{flex:1.2;min-width:0}
+.part-row select{flex:1;min-width:0}
+/* EDITOR */
+.ed-stage{height:210px;border-radius:20px;background-color:#E6D2B4;background-image:linear-gradient(135deg,#EFE0C8,#D6BC96);color:#291E12;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;touch-action:none;border:1px solid var(--hair)}
+.ed-sheet{width:164px;height:148px;background:#FFFDF6;color:#291E12;border-radius:6px;padding:12px;box-shadow:0 6px 18px rgba(41,30,18,.25);transition:transform .2s,filter .2s;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.ed-sheet .ln{height:6px;border-radius:3px;background:#8A7660}
+.ed-sheet .ln.short{width:65%}
+.ed-poly{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.handle{position:absolute;width:48px;height:48px;min-width:48px;min-height:48px;transform:translate(-50%,-50%);background:transparent;border:0;cursor:grab;display:flex;align-items:center;justify-content:center;padding:0;touch-action:none}
+.handle span{width:20px;height:20px;border-radius:50%;background:#93350A;border:3px solid #FFFDF6;box-shadow:0 2px 6px rgba(0,0,0,.45);display:block}
+/* VIEWER */
+.viewer-box{height:260px;border-radius:20px;background-color:var(--container);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;border:1px solid var(--hair)}
+.viewer-page{width:176px;height:208px;background:#FFFDF6;color:#291E12;border-radius:8px;padding:14px;box-shadow:var(--shadow);transition:transform .25s;display:flex;flex-direction:column;gap:8px;text-align:left;font-size:12px}
+.viewer-page .muted{color:#6C4A2A}
+/* MISC */
+.seg{display:flex;background:var(--container);border-radius:999px;padding:4px;margin:10px 16px;gap:2px}
+.card .seg{margin:8px 0}
+.seg button{flex:1;border:0;background:none;min-height:48px;border-radius:999px;font-weight:800;color:var(--muted);cursor:pointer;font-size:13px;padding:0 8px}
+.seg button[aria-selected="true"]{background:var(--surface);color:var(--primary)}
+.listitem{display:flex;gap:12px;align-items:center;width:calc(100% - 32px);text-align:left;background:var(--surface);color:var(--on-bg);border:1px solid var(--hair);border-radius:20px;padding:12px;margin:8px 16px;min-height:64px;cursor:pointer;font-size:14px}
+.card .listitem{width:100%;margin:8px 0}
+.listitem .av{width:48px;height:48px;border-radius:16px;background:var(--container);color:var(--on-bg);display:flex;align-items:center;justify-content:center;flex:0 0 48px}
+.listitem .av svg{width:24px;height:24px}
+.kbd{font-family:ui-monospace,"Roboto Mono",monospace;font-size:12px;background:var(--container);color:var(--on-bg);border-radius:8px;padding:2px 6px}
+.data-tbl{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}
+.data-tbl th,.data-tbl td{border-bottom:1px solid var(--hair);padding:8px 4px;text-align:left;color:var(--on-bg)}
+.data-tbl th{font-size:12px;color:var(--muted)}
+.summary-btn{min-height:48px;display:flex;align-items:center;font-weight:800;cursor:pointer;font-size:14px;color:var(--on-bg)}
+.pulse{position:absolute;width:24px;height:24px;border-radius:50%;border:3px solid var(--primary);pointer-events:none;animation:pl .5s ease-out;z-index:80}
+@keyframes pl{from{transform:scale(.4);opacity:1}to{transform:scale(2);opacity:0}}
+.edge-ind{position:absolute;left:0;top:50%;transform:translateY(-50%) translateX(-44px);width:40px;height:56px;border-radius:0 28px 28px 0;background:var(--primary);color:var(--on-primary);display:flex;align-items:center;justify-content:center;z-index:75;pointer-events:none;transition:transform .15s}
+.edge-ind.show{transform:translateY(-50%) translateX(0)}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+/* SIDE PANEL */
+.panel{flex:1;background:#201913;color:#f5ead9;border-radius:20px;padding:18px 20px;max-height:860px;overflow:auto;min-width:0}
+.panel h2{font-size:15px;margin:18px 0 8px;text-transform:uppercase;letter-spacing:.08em;color:#e89862}
+.panel h1{font-size:20px;margin:0}
+.panel .ctlrow{display:flex;flex-wrap:wrap;gap:8px}
+.panel button,.panel .pbtn{border:1px solid #6b5a44;background:#2c2318;color:#f5ead9;border-radius:999px;min-height:40px;padding:6px 14px;cursor:pointer;font-size:13px}
+.panel button[aria-pressed="true"]{background:#e89862;color:#2a1608;border-color:#e89862;font-weight:800}
+.panel table{width:100%;border-collapse:collapse;font-size:12px}
+.panel td,.panel th{border-bottom:1px solid #4a3a25;padding:6px;text-align:left;vertical-align:top}
+.swatch{display:inline-block;width:44px;height:22px;border-radius:8px;border:1px solid #000;vertical-align:middle}
+code{font-family:ui-monospace,monospace;font-size:12px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+body[data-force="carga"] .only-force-carga{display:flex!important}
+body[data-force="procesando"] .only-force-proc{display:flex!important}
+body[data-force="error"] .only-force-error{display:flex!important}
+body[data-force="vacio"] .only-force-vacio{display:flex!important}
+body[data-force="permiso"] .only-force-perm{display:flex!important}
+body[data-force="sinmodelos"] .only-force-nomod{display:flex!important}
+.only-force-carga,.only-force-proc,.only-force-error,.only-force-vacio,.only-force-perm,.only-force-nomod{display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body data-force="normal">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5M6 10.5V20h5v-5h2v5h5v-9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-home-f" viewBox="0 0 24 24"><path d="M12 3.5 3.5 11.5 5 13v8h5v-5h4v5h5v-8l1.5-1.5Z" fill="currentColor"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5c0-1 1-2 2-2h4l2 2.5h7c1 0 2 1 2 2v8c0 1-1 2-2 2h-13c-1 0-2-1-2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-folder-f" viewBox="0 0 24 24"><path d="M3.5 7.5c0-1 1-2 2-2h4l2 2.5h11c.6 0 1 .4 1 1V18c0 1-1 2-2 2h-16c-1 0-2-1-2-2Z" fill="currentColor"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6Z M14 3.5V8h4 M9 12h6M9 15.5h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-photo" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13.5" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10.5" r="1.8" fill="currentColor"/><path d="m5 17 4.5-4 3.5 3 2.5-2.2L20 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5c0 3.6 2.9 6.5 6.5 6.5s6.5-2.9 6.5-6.5M12 18v3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6V4.8c0-.7.5-1.3 1.2-1.3h2.6c.7 0 1.2.6 1.2 1.3V6M6.5 6.5 7.4 20c.1.8.7 1.5 1.6 1.5h6c.9 0 1.5-.7 1.6-1.5l.9-13.5M10 10.5v6M14 10.5v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5Z" fill="currentColor"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5" width="3.6" height="14" rx="1.4" fill="currentColor"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.4" fill="currentColor"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></symbol>
+<symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 4.5c4-2.2 7 2.2 12 0v9c-5 2.2-8-2.2-12 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8M4.5 13.5V20h15v-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6.5h16M4 11h16M4 15.5h10M4 20h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 22 20H2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="16.6" r="1.3" fill="currentColor"/><path d="M12 9.5v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="16" r="1.3" fill="currentColor"/><path d="M12 11V7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 10.5 5-2.5v8l-5-2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="18.5" r="1.8" fill="currentColor"/></symbol>
+<symbol id="i-rot-l" viewBox="0 0 24 24"><path d="M7.5 8.5A6.5 6.5 0 1 1 6 14M7.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-rot-r" viewBox="0 0 24 24"><path d="M16.5 8.5A6.5 6.5 0 1 0 18 14M16.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-persp" viewBox="0 0 24 24"><path d="M6 5h12l3 14H3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+<symbol id="i-flatten" viewBox="0 0 24 24"><path d="M4 9c4-3 12-3 16 0M4 15h16M12 10v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s6-5.5 6-10.5a6 6 0 1 0-12 0C6 15.5 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="10.5" r="2.2" fill="currentColor"/></symbol>
+<symbol id="i-bt" viewBox="0 0 24 24"><path d="m7 7 10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l11-11-4-4L4 16v4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5M19.5 12a7.5 7.5 0 0 1-13 5M17.5 3.5V7H14M6.5 20.5V17H10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-call" viewBox="0 0 24 24"><path d="M6.5 4.5h3l1.5 4-2 1.5a11 11 0 0 0 5 5l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4.5 6.7a2 2 0 0 1 2-2.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m8.3 10.8 7.4-4.1M8.3 13.2l7.4 4.1" stroke="currentColor" stroke-width="2"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11.5M7.5 11 12 15.5 16.5 11M4.5 19.5h15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-signal" viewBox="0 0 24 24"><rect x="3" y="14" width="4" height="6" rx="1" fill="currentColor"/><rect x="10" y="10" width="4" height="10" rx="1" fill="currentColor"/><rect x="17" y="5" width="4" height="15" rx="1" fill="currentColor"/></symbol>
+<symbol id="i-sys-back" viewBox="0 0 24 24"><path d="M15.5 5.5 8 12l7.5 6.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+<symbol id="i-sys-home" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+<symbol id="i-sys-recents" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</defs>
+</svg>
+<div class="stage">
+<div class="phone-col">
+<div class="device" id="device">
+<div class="screen-shell" id="shell">
+<div class="statusbar"><span>09:41</span><span>EntropIA · sin conexión</span><span class="sb-right"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-signal"/></svg><span>87 %</span></span></div>
+<div class="viewport" id="viewport">
+
+<!-- INICIO -->
+<section class="scr active" id="s-inicio" aria-label="Inicio">
+<div class="topbar"><h1>Buenas, Ana</h1><p>Archivo de campo · sin conexión · <span class="kbd">v2.4.1</span></p></div>
+<div class="card">
+<h2>Accesos rápidos</h2>
+<p class="muted" style="margin:0 0 8px">Foto y Grabar guardan en «Capturas rápidas».</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-p" id="qaFoto" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-photo"/></svg>Foto</button>
+<button class="btn btn-p" id="qaGrabar" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>Grabar</button>
+<button class="btn btn-s" data-go="s-lotes" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg>Lotes</button>
+</div>
+</div>
+<div class="card"><h2>Seguir trabajando</h2>
+<p class="muted" style="margin:0 0 8px">Fondo Ferrocarril Sud · 12 ítems · 48 MB · ayer</p>
+<div class="banner warn" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>3 fichas sin revisar</b> · títulos provisorios de la captura.<div style="margin-top:4px"><button class="btn btn-ghost" data-go="s-lote">Revisar</button></div></div></div>
+<div class="banner info" role="status" id="homeOcrBanner"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div style="flex:1"><b>OCR en curso:</b> <span id="homeOcrTxt">2 de 5 páginas · Reconociendo texto...</span><div style="margin-top:4px"><button class="btn btn-ghost" id="homeOcrCancel">Cancelar</button></div></div></div>
+<div class="progress" aria-label="OCR en curso" id="homeOcrBar"><i style="width:40%"></i></div>
+<div class="banner warn only-force-perm" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>Permiso de cámara denegado.</b> La app sigue usable.<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="btn btn-s" data-go="s-camara">Reintentar</button><button class="btn btn-s" data-sys-settings="cámara">Abrir ajustes</button></div></div></div>
+<div class="banner err only-force-error" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>No se pudo guardar la ráfaga.</b> Queda el borrador.<div style="margin-top:6px"><button class="btn btn-s" id="retryHomeErr">Reintentar</button></div></div></div>
+<div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-p" data-go="s-lote" style="flex:1">Abrir lote</button><button class="btn btn-s" data-go="s-exportar" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export"/></svg>Exportar</button></div>
+</div>
+<div class="card"><h3>Capturas recientes</h3>
+<button class="rowbtn" data-go="s-documento"><span class="av" style="width:48px;height:48px;border-radius:16px;background:var(--container);display:inline-flex;align-items:center;justify-content:center;flex:0 0 48px"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-doc"/></svg></span><span><b>Plano andén 3 — Ferrocarril Sud</b><br><span class="muted">Documento · 4 páginas · hace 2 h</span><br><span class="badge ok">Texto</span><span class="badge">Sin revisar</span></span></button>
+<button class="rowbtn" data-go="s-foto"><span class="av" style="width:48px;height:48px;border-radius:16px;background:var(--container);display:inline-flex;align-items:center;justify-content:center;flex:0 0 48px"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-photo"/></svg></span><span><b>Boletería, fachada norte</b><br><span class="muted">Foto · ayer · <svg class="ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg> corregida</span></span></button>
+<button class="rowbtn" data-go="s-entrevista"><span class="av" style="width:48px;height:48px;border-radius:16px;background:var(--container);display:inline-flex;align-items:center;justify-content:center;flex:0 0 48px"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-mic"/></svg></span><span><b>Entrevista a Don Pocho</b><br><span class="muted">12:41 · 2 marcas · transcripción lista</span></span></button>
+<div class="skel only-force-carga" aria-hidden="true"></div>
+<div class="only-force-vacio banner info"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><span><b>Todavía no hay lotes.</b> Funciona sin internet. Creá el primero o capturá y se guarda en «Capturas rápidas».</span></div>
+</div>
+<div class="card"><h3>Lotes</h3><p class="muted">AGN 1912 · Fondo Ferrocarril Sud · Entrevistas Berisso 2026 · Capturas rápidas</p><button class="btn btn-s" data-go="s-lotes" style="width:100%">Ver todos los lotes</button></div>
+</section>
+
+<!-- LOTES -->
+<section class="scr" id="s-lotes" aria-label="Lotes">
+<div class="topbar"><h1>Lotes</h1><p id="lotesMeta">5 lotes · 96 ítems · 312 MB · <span class="kbd">v2.4.1</span></p></div>
+<div class="field"><label for="nl">Nuevo lote (máx. 100 caracteres)</label><div style="display:flex;gap:8px"><input id="nl" placeholder="p. ej. Parroquia 1931" autocomplete="off"><button class="btn btn-p" id="crearLote" style="flex:0 0 auto"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Crear</button></div><p class="muted" id="nlErr" role="alert" style="margin:6px 0 0"></p></div>
+<div id="listaLotes"></div>
+<div class="banner info" role="note"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><span>Tocá el menú de cada lote para renombrarlo o borrarlo si está vacío.</span></div>
+<div class="banner info only-force-nomod"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div style="flex:1"><b>Sin modelos.</b> Bajá el OCR en español (22 MB) para leer sin internet.<div style="margin-top:6px"><button class="btn btn-p" data-go="s-modelos">Ver modelos</button></div></div></div>
+<div class="skel only-force-carga"></div><div class="skel only-force-carga"></div>
+</section>
+
+<!-- LOTE DETALLE -->
+<section class="scr" id="s-lote" aria-label="Lote">
+<div class="topbar"><div class="topbar-row"><h1 id="loteTitle">Fondo Ferrocarril Sud</h1><button class="btn btn-ghost" data-go="s-exportar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export"/></svg>Exportar</button></div><p id="loteSub">12 ítems · 48 MB</p></div>
+<div class="card" style="padding:10px 14px">
+<p class="muted" style="margin:0 0 8px">Capturar en este lote</p>
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<button class="btn btn-s" id="lotCapDoc" style="flex:1 1 auto;padding:0 12px;font-size:13px;gap:6px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>Documento</button>
+<button class="btn btn-s" id="lotCapFoto" style="flex:1 1 auto;padding:0 12px;font-size:13px;gap:6px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-photo"/></svg>Foto</button>
+<button class="btn btn-s" id="lotCapEnt" style="flex:1 1 auto;padding:0 12px;font-size:13px;gap:6px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>Entrevista</button>
+</div>
+</div>
+<div class="banner info"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div style="flex:1"><b>Reconocimiento:</b> <span id="ocrLine">2 de 5 con texto</span><div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap"><button class="btn btn-ghost" id="ocrLote">Reconocer las 5</button><button class="btn btn-ghost" id="ocrCancel">Cancelar</button></div></div></div>
+<div class="progress" id="ocrBar" aria-label="OCR del lote" style="margin:0 16px"><i style="width:40%"></i></div>
+<div class="chips" role="toolbar" aria-label="Filtros">
+<button class="chip" aria-pressed="true" data-f="">Todos</button>
+<button class="chip" aria-pressed="false" data-f="doc">Documentos</button>
+<button class="chip" aria-pressed="false" data-f="foto">Fotos</button>
+<button class="chip" aria-pressed="false" data-f="ent">Entrevistas</button>
+<button class="chip" aria-pressed="false" data-f="texto">Con texto</button>
+<button class="chip" aria-pressed="false" data-f="norev">Sin revisar</button>
+</div>
+<div class="grid" id="loteGrid">
+<article class="gcard" data-t="doc" data-flags="texto norev" data-name="Plano andén 3" tabindex="0"><div class="thumb"><svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><use href="#i-doc"/></svg></div><div class="meta"><b>Plano andén 3</b><span class="muted">Doc · 4 pág · ayer</span><br><span class="badge">DOC</span><span class="badge ok">Texto</span><span class="badge">Sin revisar</span></div></article>
+<article class="gcard" data-t="foto" data-flags="texto" data-name="Boletería norte" tabindex="0"><div class="thumb"><svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><use href="#i-photo"/></svg></div><div class="meta"><b>Boletería norte</b><span class="muted">Foto · ayer</span><br><span class="badge">FOTO</span><span class="badge ok">Texto</span></div></article>
+<article class="gcard" data-t="ent" data-flags="norev" data-name="Don Pocho" tabindex="0"><div class="thumb"><svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><use href="#i-mic"/></svg></div><div class="meta"><b>Don Pocho</b><span class="muted">Entrevista · 12:41</span><br><span class="badge">AUDIO</span><span class="badge">Sin revisar</span></div></article>
+<article class="gcard" data-t="doc" data-flags="" data-name="Carta 1911" tabindex="0"><div class="thumb"><svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><use href="#i-doc"/></svg></div><div class="meta"><b>Carta 1911</b><span class="muted">Doc · 2 pág · 3 mar</span><br><span class="badge">DOC</span></div></article>
+</div>
+<p class="muted" style="padding:4px 16px">Mantené apretada una tarjeta para seleccionar varias (mover, reconocer, exportar, borrar).</p>
+<div class="toolbar" id="selbar" role="toolbar" aria-label="Acciones de selección">
+<button data-act="mover"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-move"/></svg>Mover</button>
+<button data-act="ocr"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-text"/></svg>Reconocer</button>
+<button data-act="exp"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-export"/></svg>Exportar</button>
+<button data-act="borrar"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button>
+</div>
+</section>
+
+<!-- BUSCAR -->
+<section class="scr" id="s-buscar" aria-label="Buscar">
+<div class="topbar"><h1>Buscar</h1><p>En títulos, texto OCR y transcripciones · sin conexión</p></div>
+<div class="field"><label for="q">Búsqueda global</label><input id="q" placeholder="p. ej. andén, Pocho, ferrocarril" autocomplete="off"></div>
+<div id="resBusca">
+<button class="listitem" data-go="s-documento"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg></span><span><b>Plano andén 3</b><br><span class="muted">OCR: «...andén de carga del Ferrocarril Sud...»</span></span></button>
+<button class="listitem" data-go="s-entrevista"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg></span><span><b>Entrevista a Don Pocho</b><br><span class="muted">Transcripción: «...yo entré al ferrocarril en el 62...» — Hablante 2 · 04:12</span></span></button>
+<button class="listitem" data-go="s-foto"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-photo"/></svg></span><span><b>Boletería, fachada norte</b><br><span class="muted">Ficha: lugar «Estación Berisso»</span></span></button>
+</div>
+</section>
+
+<!-- AJUSTES -->
+<section class="scr" id="s-ajustes" aria-label="Ajustes">
+<div class="topbar"><h1>Ajustes</h1><p>Preferencias de captura, ficha y archivo</p></div>
+
+<div class="card"><h2>Captura y corrección</h2>
+<div class="listitem"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin"/></svg></span><span style="flex:1"><b>GPS en el lugar</b><br><span class="muted">Guarda «De la captura · revisar» en la ficha</span></span><button class="switch" id="swGps" role="switch" aria-checked="true" aria-label="GPS en el lugar"></button></div>
+<div class="banner warn only-force-perm" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin"/></svg><div style="flex:1"><b>Permiso de ubicación denegado.</b> Podés escribir el lugar a mano en cada ficha.<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="btn btn-s" id="retryGpsPerm">Reintentar</button><button class="btn btn-s" data-sys-settings="ubicación">Abrir ajustes del sistema</button></div></div></div>
+<div class="listitem"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg></span><span style="flex:1"><b>Autocorrección de documentos</b><br><span class="muted">Endereza y recorta hojas al capturar</span></span><button class="switch" role="switch" aria-checked="true" aria-label="Autocorrección de documentos"></button></div>
+<div class="listitem"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-photo"/></svg></span><span style="flex:1"><b>Autocorrección de fotos</b><br><span class="muted">Ajusta luz y contraste al capturar fotos</span></span><button class="switch" role="switch" aria-checked="false" aria-label="Autocorrección de fotos"></button></div>
+<div class="listitem"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-text"/></svg></span><span style="flex:1"><b>OCR automático</b><br><span class="muted">Reconoce texto al guardar, sin internet</span></span><button class="switch" role="switch" aria-checked="false" aria-label="OCR automático"></button></div>
+</div>
+
+<div class="card"><h2>Procesamiento y recorte</h2>
+<p class="muted" style="margin:0 0 4px">Calidad de procesamiento</p>
+<div class="seg" id="segProc" role="radiogroup" aria-label="Procesamiento"><button aria-selected="false" data-p="clasica">Clásica</button><button aria-selected="true" data-p="inteligente">Inteligente</button><button aria-selected="false" data-p="avanzada">Avanzada</button></div>
+<p class="muted" id="procDesc">Inteligente: buena lectura en el teléfono sin internet (1,2 a 1,7 s por página).</p>
+<p class="muted" style="margin:10px 0 4px">Margen de recorte automático</p>
+<div class="seg" id="segRecorte" role="radiogroup" aria-label="Recorte"><button aria-selected="true" data-r="prudente">Prudente</button><button aria-selected="false" data-r="decidido">Decidido</button></div>
+<p class="muted" id="recorteDesc">Prudente: deja un margen de seguridad para no cortar sellos ni bordes.</p>
+<button class="btn btn-s" data-go="s-modelos" id="goModelsBtn" style="width:100%;margin-top:6px">Gestionar modelos · 101 MB</button>
+<details style="margin-top:8px"><summary class="summary-btn">Opciones técnicas</summary><p class="muted">Detección de voz (VAD), segmentación de hablantes y huellas SHA-256 para paquetes de archivo.</p></details>
+</div>
+
+<div class="card"><h2>Fórmula de consentimiento</h2>
+<div class="field"><label for="setFormula">Texto que se lee antes de grabar (máx. 2000)</label><textarea id="setFormula" rows="3" maxlength="2000">Soy Ana, archivista del proyecto. Esta entrevista en [lugar] se guarda en el archivo local sin subirse a internet. ¿Nos autorizás a grabar?</textarea></div>
+<div class="banner warn" id="formulaWarn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>Quedan campos entre corchetes ([lugar]) para completar antes de grabar.</span></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-p" id="saveFormula">Guardar fórmula</button><button class="btn btn-s" data-go="s-entrevista">Ver en entrevista</button></div>
+</div>
+
+<div class="card"><h2>Valores por defecto de la ficha</h2>
+<p class="muted" style="margin:0 0 6px">Se precargan en cada captura nueva (5 campos).</p>
+<div class="field"><label for="defAutor">Autor</label><input id="defAutor" value="Ana Paredes"></div>
+<div class="field"><label for="defLugar">Lugar</label><input id="defLugar" value="Berisso, Buenos Aires"></div>
+<div class="field"><label for="defIdioma">Idioma</label><input id="defIdioma" value="Español (es-AR)"></div>
+<div class="field"><label for="defProc">Procedencia</label><input id="defProc" value="Archivo Ferroviario Local"></div>
+<div class="field"><label for="defDer">Derechos</label><input id="defDer" value="Uso académico y patrimonial"></div>
+<button class="btn btn-p" id="saveDefs" style="width:100%">Guardar valores por defecto</button>
+</div>
+
+<div class="card"><h2>Idioma</h2>
+<div class="seg" id="segLang" role="radiogroup" aria-label="Idioma"><button aria-selected="true" data-lang="es">Español</button><button aria-selected="false" data-lang="en" id="toEn">English</button></div>
+<div class="banner ok" id="langBanner" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span id="langMsg">Idioma configurado en Español.</span></div>
+</div>
+
+<div class="card"><h2>Permisos y acerca de</h2>
+<button class="rowbtn" data-go="s-permisos"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="#i-warn"/></svg><span>Permisos del sistema (cámara, micrófono, ubicación)</span></button>
+<button class="rowbtn" data-go="s-licencias"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="#i-doc"/></svg><span>Licencias de modelos y código</span></button>
+<button class="rowbtn" data-go="s-privacidad"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="#i-info"/></svg><span>Privacidad: todo queda en el teléfono</span></button>
+</div>
+</section>
+
+<!-- MODELOS -->
+<section class="scr" id="s-modelos" aria-label="Modelos">
+<div class="topbar"><div class="topbar-row"><h1>Modelos</h1><button class="btn btn-ghost" data-go="s-ajustes">Volver a Ajustes</button></div><p>Catálogo local (9 modelos) para trabajar sin internet</p></div>
+<div class="card"><h2>Espacio usado</h2>
+<div class="usage" id="modUsageBar" aria-label="Espacio usado"><i id="modUsedFill" style="width:45%;background:var(--primary)"></i><i style="width:14%;background:var(--tertiary)"></i></div>
+<p class="muted" id="modSpaceTxt">101 MB instalados de 2,1 GB libres · 6 de 9 modelos listos</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+<button class="btn btn-s" id="modFromFile"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Instalar desde archivo</button>
+<button class="btn btn-s" id="modRetryErr" style="display:none">Reintentar</button>
+</div>
+</div>
+<div class="banner err only-force-error" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>No se pudo verificar el catálogo local.</b><div style="margin-top:6px"><button class="btn btn-s" id="modErrRetry">Reintentar</button></div></div></div>
+<div id="modelsList"></div>
+</section>
+
+<!-- PERMISOS DENEGADOS -->
+<section class="scr" id="s-permisos" aria-label="Permisos">
+<div class="topbar"><div class="topbar-row"><h1>Permisos</h1><button class="btn btn-ghost" data-go="s-ajustes">Volver</button></div><p>Estado de cámara, micrófono y ubicación</p></div>
+<div class="card">
+<h3><svg class="ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg> Cámara denegada</h3>
+<p class="muted">Sin permiso de cámara no se pueden fotografiar documentos ni ráfagas. El archivo existente sigue disponible.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-p" data-perm-retry="Cámara">Reintentar</button><button class="btn btn-s" data-sys-settings="cámara">Abrir ajustes del sistema</button></div>
+</div>
+<div class="card">
+<h3><svg class="ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg> Micrófono denegado</h3>
+<p class="muted">Se usa solo para grabar entrevistas localmente. El audio no sale del teléfono.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-p" data-perm-retry="Micrófono">Reintentar</button><button class="btn btn-s" data-sys-settings="micrófono">Abrir ajustes del sistema</button></div>
+</div>
+<div class="card">
+<h3><svg class="ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin"/></svg> Ubicación (GPS) denegada</h3>
+<p class="muted">Opcional: sirve para sugerir el lugar al capturar. Sin permiso podés cargarlo a mano en la ficha.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-p" data-perm-retry="Ubicación">Reintentar</button><button class="btn btn-s" data-sys-settings="ubicación">Abrir ajustes del sistema</button></div>
+</div>
+</section>
+
+<!-- DOCUMENTO -->
+<section class="scr" id="s-documento" aria-label="Documento">
+<div class="hero" id="heroDoc"><div class="cap"><p style="margin:0;font-size:12px">DOCUMENTO · Fondo Ferrocarril Sud</p><h1 style="margin:2px 0;font-size:24px">Plano andén 3</h1><p style="margin:4px 0 0;font-size:13px">Página <span id="pgN">1</span> de <span id="pgTot">4</span> · <span class="badge ok" id="pgStateBadge"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span id="pgStateTxt">original</span></span> <span class="badge ok">Texto</span></p></div></div>
+<div class="tabs" role="tablist"><button aria-selected="true" data-tab="c-doc">Contenido</button><button aria-selected="false" data-tab="t-doc">Texto</button><button aria-selected="false" data-tab="f-doc">Ficha</button></div>
+<div class="tabpane active" id="c-doc">
+<div class="card">
+<div style="display:flex;gap:8px;align-items:center">
+<button class="iconbtn" aria-label="Página anterior" id="pgPrev"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+<button class="btn btn-p" id="docCapMore" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Capturar páginas</button>
+<button class="iconbtn" aria-label="Página siguiente" id="pgNext"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-next"/></svg></button>
+</div>
+<p class="muted" style="margin:8px 0">Página <span id="pgN2">1</span> de <span id="pgTot2">4</span> (<span id="pgLabel">Hoja 1 · portada</span>) · <button class="btn btn-ghost" data-go="s-visor">Ver en grande</button></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-s" data-go="s-editor"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop"/></svg>Editar página</button>
+<button class="btn btn-s" id="docAutoCorr"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-persp"/></svg>Corregir automáticamente</button>
+<button class="btn btn-s" id="ocrDocBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-text"/></svg>Reconocer texto</button>
+<button class="btn btn-s" id="pgUp"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-up"/></svg>Subir</button>
+<button class="btn btn-s" id="pgDown"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg>Bajar</button>
+</div>
+<div id="docAutoConfirm" class="banner warn" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>Reemplaza la edición actual</b> de esta página.<div style="display:flex;gap:8px;margin-top:6px"><button class="btn btn-p" id="docAutoYes">Reemplazar</button><button class="btn btn-s" id="docAutoNo">Cancelar</button></div></div></div>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+<button class="btn btn-s" id="docReshoot">Volver a sacar</button>
+<button class="btn btn-d" id="docDelPage"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar página</button>
+</div>
+<p class="muted" id="lastPageHint" style="margin:8px 0 0">La última página queda protegida: no se puede borrar.</p>
+</div>
+</div>
+<div class="tabpane" id="t-doc"><div class="card"><h3>Texto reconocido</h3>
+<div class="only-force-nomod banner warn" id="docOcrNoMod"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1">Necesitás el modelo OCR de español (22 MB).<div style="margin-top:6px"><button class="btn btn-p" data-go="s-modelos">Gestionar modelos</button></div></div></div>
+<div class="progress" id="docOcrProg" style="display:none"><i style="width:50%"></i></div>
+<textarea rows="5" id="docOcrTxt" aria-label="Texto reconocido">...plano del andén de carga del Ferrocarril Sud, firmado en 1911... vía segunda y galpón de encomiendas...</textarea>
+<p class="muted" id="docOcrMeta">Parcial · rápido · 96 % confianza</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-s" id="copiarBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button><button class="btn btn-s" id="reOcrDocBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a reconocer</button></div>
+</div></div>
+<div class="tabpane" id="f-doc"><div class="card"><h3 id="fDocHead">Ficha · 1 dato por revisar</h3>
+<div class="field"><label for="fdTit">Título *</label><input id="fdTit" value="Plano andén 3"></div>
+<div class="field"><label for="fdFec">Fecha *</label><input id="fdFec" value="1911-05-02"></div>
+<div class="field"><label for="fdLug">Lugar * <span class="badge ok" id="fdCapBadge">De la captura · revisar</span></label><input id="fdLug" value="Estación Berisso"><button class="btn btn-s" id="fdConfirmCap" style="margin-top:8px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Confirmar</button></div>
+<details><summary class="summary-btn">Más campos (autor, procedencia, idioma, derechos)</summary>
+<div class="field"><label for="fdAut">Autor</label><input id="fdAut" value="Archivo General"></div>
+<div class="field"><label for="fdProc">Procedencia</label><input id="fdProc" value="Fondo Ferrocarril Sud"></div>
+<div class="field"><label for="fdIdi">Idioma</label><input id="fdIdi" value="Español"></div>
+<div class="field"><label for="fdDer">Derechos</label><input id="fdDer" value="Dominio público"></div>
+<div class="field"><label for="fdDes">Descripción</label><textarea id="fdDes" rows="2">Plano manuscrito en tinta ferrogálica sobre papel tela.</textarea></div>
+<div class="field"><label for="fdTem">Temas (separados por ;)</label><input id="fdTem" value="ferrocarril; andén; 1911"></div>
+</details>
+<button class="btn btn-p" id="guardarFicha" style="width:100%;margin-top:8px">Guardar ficha</button>
+<div class="banner ok" id="fichaOk" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span>Ficha guardada.</span></div>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-s" id="moverBtn" data-open-mover="Plano andén 3" style="flex:1">Mover a otro lote</button><button class="btn btn-d" data-del="Documento «Plano andén 3»" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar documento</button></div>
+</div></div>
+</section>
+
+<!-- FOTO -->
+<section class="scr" id="s-foto" aria-label="Foto">
+<div class="hero hero-foto"><div class="cap"><p style="margin:0;font-size:12px">FOTO · Fondo Ferrocarril Sud</p><h1 style="margin:2px 0;font-size:24px">Boletería, fachada norte</h1><p style="margin:4px 0 0;font-size:13px"><span class="badge ok" id="fotoStateBadge"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span id="fotoStateTxt">original</span></span> <span class="badge ok">Texto</span></p></div></div>
+<div class="tabs" role="tablist"><button aria-selected="true" data-tab="c-foto">Contenido</button><button aria-selected="false" data-tab="t-foto">Texto</button><button aria-selected="false" data-tab="f-foto">Ficha</button></div>
+<div class="tabpane active" id="c-foto"><div class="card">
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-p" id="fotoShootBtn" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Sacar foto</button><button class="btn btn-s" data-go="s-visor">Ver en grande</button></div>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+<button class="btn btn-s" data-go="s-editor"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop"/></svg>Editar</button>
+<button class="btn btn-s" id="fotoAutoCorr"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-persp"/></svg>Corregir automáticamente</button>
+<button class="btn btn-s" id="fotoOcrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-text"/></svg>Reconocer texto</button>
+<button class="btn btn-d" data-del="Foto «Boletería norte»"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar foto</button>
+</div>
+</div></div>
+<div class="tabpane" id="t-foto"><div class="card"><h3>Texto en la foto</h3>
+<textarea rows="3" id="fotoOcrTxt" aria-label="Texto en la foto">BOLETERÍA · Ferrocarril del Sud</textarea>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-s" id="copyFotoOcr"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button><button class="btn btn-s" id="reOcrFotoBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a reconocer</button></div>
+</div></div>
+<div class="tabpane" id="f-foto"><div class="card"><h3>Ficha</h3>
+<div class="field"><label for="ffTit">Título *</label><input id="ffTit" value="Boletería, fachada norte"></div>
+<div class="field"><label for="ffLug">Lugar * <span class="badge ok" id="ffCapBadge">De la captura · revisar</span></label><input id="ffLug" value="Estación Berisso"><button class="btn btn-s" id="ffConfirmCap" style="margin-top:8px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Confirmar</button></div>
+<details><summary class="summary-btn">Más campos (fecha, autor, procedencia, derechos)</summary>
+<div class="field"><label for="ffFec">Fecha</label><input id="ffFec" value="2026-03-11"></div>
+<div class="field"><label for="ffAut">Autor</label><input id="ffAut" value="Ana Paredes"></div>
+<div class="field"><label for="ffProc">Procedencia</label><input id="ffProc" value="Relevamiento de campo"></div>
+<div class="field"><label for="ffIdi">Idioma</label><input id="ffIdi" value="Español"></div>
+<div class="field"><label for="ffDer">Derechos</label><input id="ffDer" value="CC BY-NC 4.0"></div>
+<div class="field"><label for="ffTem">Temas (;)</label><input id="ffTem" value="arquitectura; boletería; estación"></div>
+</details>
+<button class="btn btn-p" id="saveFotoFicha" style="width:100%;margin-top:8px">Guardar ficha</button>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-s" data-open-mover="Boletería norte" style="flex:1">Mover a otro lote</button><button class="btn btn-d" data-del="Foto «Boletería norte»" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar foto</button></div>
+</div></div>
+</section>
+
+<!-- ENTREVISTA -->
+<section class="scr" id="s-entrevista" aria-label="Entrevista">
+<div class="topbar"><h1>Entrevista a Don Pocho</h1><p id="entSub">Entrevistas Berisso 2026 · detenida · 12:41</p></div>
+<div class="seg" id="segEnt" role="tablist" aria-label="Estado de entrevista"><button aria-selected="false" data-e="previa">Previa</button><button aria-selected="false" data-e="grab">Grabando</button><button aria-selected="true" data-e="det">Escuchar</button></div>
+
+<div id="e-previa" style="display:none">
+<div class="card"><h3>Antes de grabar</h3>
+<p class="muted" id="prevFormulaTxt">Fórmula v3: «Soy Ana, archivista del proyecto. Esta entrevista en [lugar] se guarda en el archivo local sin subirse a internet. ¿Nos autorizás a grabar?»</p>
+<div class="banner warn" id="prevBracketWarn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>Recordá reemplazar [lugar] al leerla en voz alta.</span></div>
+<div class="field"><label for="micSel">Micrófono</label><select id="micSel"><option value="tel">Teléfono (integrado)</option><option value="bt">Bluetooth · Auricular de campo</option><option value="usb">Micrófono USB-C</option></select></div>
+<div class="banner info" id="btNotice" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bt"/></svg><span>Entrada Bluetooth activa. Revisá el nivel de voz antes de empezar.</span></div>
+<div class="switchrow"><span><b>Copia externa</b><br><span class="muted">Otra app o grabador externo respalda el audio</span></span><button class="switch" role="switch" aria-checked="false" aria-label="Copia externa"></button></div>
+<div class="switchrow"><span><b>Respaldo en nube local</b><br><span class="muted">Desactivado: el audio no sale del teléfono</span></span><button class="switch" role="switch" aria-checked="false" aria-label="Respaldo en nube"></button></div>
+<button class="btn btn-p" id="empezarBtn" style="width:100%;margin-top:8px"><span class="rec-dot" style="background:currentColor"></span>Empezar a grabar</button>
+<div class="banner warn only-force-perm" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg><div style="flex:1"><b>Permiso de micrófono denegado.</b> Solo se usa para grabar tu entrevista en el teléfono.<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="btn btn-s" data-perm-retry="Micrófono">Reintentar</button><button class="btn btn-s" data-sys-settings="micrófono">Abrir ajustes del sistema</button></div></div></div>
+</div>
+</div>
+
+<div id="e-grab" style="display:none">
+<div class="banner warn" id="callBanner" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-call"/></svg><div style="flex:1"><b>Interrupción por llamada entrante.</b> La grabación quedó pausada y a salvo en 04:12.<div style="margin-top:6px"><button class="btn btn-p" id="callContinue"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg>Continuar grabación</button></div></div></div>
+<div class="card" style="text-align:center">
+<p class="muted"><span class="rec-dot" id="recDot"></span><b id="recStateTxt">EN PAUSA</b> · <span class="kbd" id="timer">04:12</span> · nivel <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span> · quedan ~38 min</p>
+<h2 id="timerBig" style="font-size:38px;margin:4px 0;font-variant-numeric:tabular-nums">04:12</h2>
+<div style="display:flex;gap:12px;justify-content:center;margin:10px 0">
+<button class="tbtn" id="pauseRecBtn" aria-label="Reanudar"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
+<button class="tbtn danger" id="stopRecBtn" aria-label="Detener"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-stop"/></svg></button>
+<button class="tbtn sec" id="marcarBtn" aria-label="Marcar momento"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flag"/></svg></button>
+</div>
+<div class="field" style="text-align:left"><label for="markNote">Nota del marcador (opcional)</label><div style="display:flex;gap:8px"><input id="markNote" placeholder="p. ej. menciona huelga 1961"><button class="btn btn-s" id="marcarTxtBtn" style="flex:0 0 auto">Marcar momento</button></div></div>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+<button class="btn btn-s" id="regConsentBtn" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Registrar consentimiento</button>
+<button class="btn btn-s" id="noConsentBtn" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg>No consiente</button>
+</div>
+<div class="banner ok" id="consentOkBanner" style="display:none;text-align:left"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span>Consentimiento registrado en <b id="consentTs">04:12</b>.</span></div>
+<div class="banner err" id="consentDeniedBox" style="display:none;text-align:left"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>Consentimiento denegado.</b> ¿Querés borrar esta grabación?<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-d" id="delDeniedRec">Sí, borrar</button><button class="btn btn-s" id="keepDeniedRec">Conservar</button></div></div></div>
+<div id="marcasGrab" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+</div>
+</div>
+
+<div id="e-det">
+<div class="player">
+<div class="trow">
+<button class="tbtn sec" id="rewBtn" aria-label="Retroceder 10 segundos">-10 s</button>
+<button class="tbtn" aria-label="Reproducir" id="playBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
+<button class="tbtn sec" id="fwdBtn" aria-label="Adelantar 10 segundos">+10 s</button>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+<button class="btn btn-ghost" id="fromStartBtn">Escuchar desde el inicio</button>
+<span class="kbd"><span id="tpos">04:12</span> / 12:41</span>
+</div>
+<input type="range" id="seekBar" min="0" max="761" value="252" aria-label="Progreso de reproducción">
+<p class="muted" id="consentStrip" style="margin:4px 0">Consentimiento: otorgado por Don Pocho</p>
+<button class="btn btn-s" id="markConsentHereBtn" style="width:100%">Marcar consentimiento aquí</button>
+<div id="consentHereForm" style="display:none;margin-top:8px">
+<div class="field"><label for="consentWho">Nombre de quien consiente</label><input id="consentWho" value="Don Pocho"></div>
+<div style="display:flex;gap:8px"><button class="btn btn-p" id="saveConsentHere" style="flex:1">Guardar marca</button><button class="btn btn-s" id="cancelConsentHere" style="flex:1">Cancelar</button></div>
+</div>
+</div>
+
+<div class="card"><h3>Marcadores</h3>
+<div id="detMarks" style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="chip" aria-pressed="false" data-seek="21">0:21 · Ruido de fondo</button>
+<button class="chip" aria-pressed="false" data-seek="252">4:12 · Entró al ferrocarril</button>
+</div>
+</div>
+
+<div class="card">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+<h3 style="margin:0">Transcripción</h3>
+<label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700"><span>Hablantes</span><button class="switch" id="spkSwitch" role="switch" aria-checked="true" aria-label="Separar hablantes"></button></label>
+</div>
+<div class="banner info only-force-proc" id="trProgBanner" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div style="flex:1">Transcribiendo... fase <b id="trPhase">Decodificando · 42 %</b><div class="progress"><i id="trProgFill" style="width:42%"></i></div><button class="btn btn-s" id="trCancel">Cancelar</button></div></div>
+<div class="banner info only-force-vacio" id="trEmptyBanner"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div style="flex:1"><b>No se detectó habla en esta grabación.</b><div style="margin-top:6px"><button class="btn btn-s" id="trEmptyRetry">Volver a transcribir</button></div></div></div>
+<div class="banner warn only-force-nomod"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1"><b>Falta el modelo de transcripción (46 MB).</b><div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="btn btn-p" data-go="s-modelos">Gestionar modelos</button><button class="btn btn-s" id="trModelRetry">Reintentar</button></div></div></div>
+
+<div id="trSearchBox" style="display:none;margin:8px 0"><input id="trSearchInp" placeholder="Buscar palabra en la transcripción" aria-label="Buscar en transcripción"></div>
+<div id="trRenameBox" style="display:none;margin:8px 0;padding:10px;border-radius:16px;background:var(--bg);border:1px solid var(--hair)">
+<div class="field"><label for="rnSpk1">Hablante 1</label><input id="rnSpk1" value="Ana"></div>
+<div class="field"><label for="rnSpk2">Hablante 2</label><input id="rnSpk2" value="Pocho"></div>
+<div style="display:flex;gap:8px"><button class="btn btn-p" id="applySpkRename" style="flex:1">Aplicar</button><button class="btn btn-s" id="cancelSpkRename" style="flex:1">Cancelar</button></div>
+</div>
+<div id="trEditBox" style="display:none;margin:8px 0">
+<textarea id="trEditArea" rows="4" aria-label="Editar transcripción"></textarea>
+<div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-p" id="saveTrEdit" style="flex:1">Guardar</button><button class="btn btn-s" id="cancelTrEdit" style="flex:1">Cancelar</button></div>
+</div>
+
+<div id="trTurns">
+<button class="utt-btn" data-seek="18" id="utt1"><span class="spk" data-spk="1">Hablante 1 — Ana</span><span class="utt-text">Don Pocho, ¿en qué año entró al ferrocarril?</span> <span class="ts">00:18</span></button>
+<button class="utt-btn" data-seek="252" id="wjump"><span class="spk" data-spk="2">Hablante 2 — Pocho</span><span class="utt-text">Yo entré en el 62, a la cuadrilla de vía y obra...</span> <span class="ts">04:12</span></button>
+</div>
+<p class="muted" id="trDeletedMsg" style="display:none">Transcripción borrada. Podés volver a generarla cuando quieras.</p>
+
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+<button class="btn btn-s" id="copyTrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+<button class="btn btn-s" id="editTrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"/></svg>Editar</button>
+<button class="btn btn-s" id="renameSpkBtn">Renombrar hablante</button>
+<button class="btn btn-s" id="searchTrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>Buscar en texto</button>
+<button class="btn btn-s" id="reTrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a transcribir</button>
+<button class="btn btn-d" id="delTrBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar transcripción</button>
+</div>
+</div>
+
+<div class="card"><h3>Ficha y participantes</h3>
+<p class="muted" style="margin:0 0 8px">Participantes de la entrevista</p>
+<div id="partList"></div>
+<button class="btn btn-s" id="addPartBtn" style="width:100%;margin-bottom:8px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Agregar participante</button>
+<details><summary class="summary-btn">Datos de ficha (título, fecha, lugar, derechos)</summary>
+<div class="field"><label for="feTit">Título</label><input id="feTit" value="Entrevista a Don Pocho"></div>
+<div class="field"><label for="feLug">Lugar <span class="badge ok" id="feCapBadge">De la captura · revisar</span></label><input id="feLug" value="Berisso, Club Social"><button class="btn btn-s" id="feConfirmCap" style="margin-top:8px"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Confirmar</button></div>
+<div class="field"><label for="feProc">Procedencia</label><input id="feProc" value="Archivo Oral Berisso"></div>
+<div class="field"><label for="feIdi">Idioma</label><input id="feIdi" value="Español"></div>
+<div class="field"><label for="feDer">Derechos</label><input id="feDer" value="Consentimiento oral registrado"></div>
+<div class="field"><label for="feTem">Temas (;)</label><input id="feTem" value="ferrocarril; vía y obra; 1962"></div>
+</details>
+<button class="btn btn-p" id="saveEntFicha" style="width:100%;margin-top:8px">Guardar ficha</button>
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-s" data-open-mover="Entrevista a Don Pocho" style="flex:1">Mover a otro lote</button><button class="btn btn-d" data-del="Entrevista «Don Pocho»" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button></div>
+</div>
+</div>
+</section>
+
+<!-- EDITOR -->
+<section class="scr no-fab" id="s-editor" aria-label="Editor">
+<div class="topbar">
+<div class="topbar-row">
+<h1 id="edTitle">Editor · Página 1</h1>
+<button class="btn btn-ghost" data-go="s-documento">Listo</button>
+</div>
+<p id="edSaveState">Recorte, giro y filtros · Guardado</p>
+</div>
+<div class="card">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+<button class="iconbtn" id="edPrevPg" aria-label="Página anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+<span class="muted" id="edPgInfo">Página 1 de 4 · <b id="edModeLabel">Recorte</b></span>
+<button class="iconbtn" id="edNextPg" aria-label="Página siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-next"/></svg></button>
+</div>
+<div class="ed-stage" id="edStage">
+<div class="ed-sheet" id="edSheet">
+<b>Ferrocarril Sud · 1911</b>
+<span class="ln"></span><span class="ln short"></span><span class="ln"></span><span class="ln short"></span><span class="ln"></span>
+<span id="edSheetNote">Andén 3 · Berisso</span>
+</div>
+<svg class="ed-poly" viewBox="0 0 280 210" preserveAspectRatio="none" aria-hidden="true"><polygon id="edPoly" points="50,30 230,30 230,180 50,180" fill="rgba(147,53,10,.12)" stroke="#93350A" stroke-width="2.5" stroke-dasharray="6 4"/></svg>
+<button class="handle" data-h="0" style="left:18%;top:15%" aria-label="Esquina superior izquierda"><span></span></button>
+<button class="handle" data-h="1" style="left:82%;top:15%" aria-label="Esquina superior derecha"><span></span></button>
+<button class="handle" data-h="2" style="left:82%;top:85%" aria-label="Esquina inferior derecha"><span></span></button>
+<button class="handle" data-h="3" style="left:18%;top:85%" aria-label="Esquina inferior izquierda"><span></span></button>
+</div>
+<p class="muted" id="edHint" style="margin:6px 0 0">Arrastrá las 4 esquinas para ajustar el recorte.</p>
+
+<div class="seg" id="edModeSeg" role="tablist" aria-label="Modo de edición">
+<button aria-selected="true" data-edmode="recorte">Recorte</button>
+<button aria-selected="false" data-edmode="perspectiva">Perspectiva</button>
+</div>
+
+<div style="display:flex;gap:8px;margin-top:8px">
+<button class="btn btn-s" id="edRotL" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-l"/></svg>Girar izq.</button>
+<button class="btn btn-s" id="edRotR" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-r"/></svg>Girar der.</button>
+</div>
+
+<p class="muted" style="margin:10px 0 4px">Filtro de lectura</p>
+<div class="seg" id="edFilterSeg" role="radiogroup" aria-label="Filtros">
+<button aria-selected="true" data-flt="orig">Original</button>
+<button aria-selected="false" data-flt="realzado">Realzado</button>
+<button aria-selected="false" data-flt="bn">B/N</button>
+</div>
+
+<div style="margin-top:10px">
+<div style="display:flex;align-items:center;justify-content:space-between">
+<label for="edAngle" style="font-size:13px;font-weight:800">Enderezar (-10° a +10°): <span id="edAngleVal">0,0°</span></label>
+<button class="btn btn-ghost" id="edAngleZero">0,0°</button>
+</div>
+<input type="range" id="edAngle" min="-10" max="10" step="0.5" value="0" aria-label="Enderezar de menos 10 a más 10 grados">
+<p class="muted" style="margin:0 0 8px">Doble toque en la barra vuelve a 0,0°.</p>
+</div>
+
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-s" id="edFlatten" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flatten"/></svg>Aplanar</button>
+<button class="btn btn-s" id="edAuto" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-persp"/></svg>Corregir auto</button>
+</div>
+<div class="banner warn only-force-nomod" id="edFlattenWarn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div style="flex:1">Aplanar requiere el modelo de aplanado (14 MB).<div style="margin-top:6px"><button class="btn btn-p" data-go="s-modelos">Gestionar modelos</button></div></div></div>
+
+<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+<button class="btn btn-p" id="edApply" style="flex:1">Aplicar edición</button>
+<button class="btn btn-s" id="edReset" style="flex:1">Restablecer</button>
+</div>
+</div>
+</section>
+
+<!-- VISOR -->
+<section class="scr no-fab" id="s-visor" aria-label="Visor">
+<div class="topbar">
+<div class="topbar-row"><h1 id="visTitle">1 de 4 · 100 %</h1><button class="iconbtn" data-go="s-documento" aria-label="Cerrar visor"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+<p>Doble toque alterna zoom 100 % / 200 %</p>
+</div>
+<div class="card" style="text-align:center">
+<div class="viewer-box" id="viewerBox" tabindex="0" role="button" aria-label="Imagen ampliable con doble toque">
+<div class="viewer-page" id="viewerPage">
+<b id="visPageName">Plano andén 3 · Página 1</b>
+<span class="muted">Fondo Ferrocarril Sud · 1911</span>
+<span style="height:6px;background:#8A7660;border-radius:3px;display:block"></span>
+<span style="height:6px;background:#8A7660;border-radius:3px;width:72%;display:block"></span>
+<span style="height:6px;background:#8A7660;border-radius:3px;display:block"></span>
+<span style="height:6px;background:#8A7660;border-radius:3px;width:60%;display:block"></span>
+</div>
+</div>
+<div style="display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap">
+<button class="iconbtn" id="visZoomOut" aria-label="Alejar zoom"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
+<button class="btn btn-s" id="visZoomToggle">100 %</button>
+<button class="iconbtn" id="visZoomIn" aria-label="Acercar zoom"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+</div>
+<div style="display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap">
+<button class="btn btn-s" id="visPrev"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg>Anterior</button>
+<button class="btn btn-p" data-go="s-editor">Editar</button>
+<button class="btn btn-s" id="visNext">Siguiente<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-next"/></svg></button>
+</div>
+</div>
+</section>
+
+<!-- CAMARA -->
+<section class="scr no-fab" id="s-camara" aria-label="Cámara">
+<div class="cam-top">
+<h1 id="camMode">Documento · Fondo Ferrocarril Sud</h1>
+<p id="camHint">Alineá la hoja al marco y tocá el obturador</p>
+</div>
+<div class="cam-seg" role="tablist" aria-label="Modo de cámara">
+<button aria-selected="true" id="mDoc">Documento</button>
+<button aria-selected="false" id="mFoto">Foto (ráfaga)</button>
+</div>
+<div class="cam">
+<div class="banner warn only-force-perm" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg><div style="flex:1"><b>Permiso de cámara denegado.</b> Habilitalo para capturar hojas o fotos.<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><button class="btn btn-s" data-perm-retry="Cámara">Reintentar</button><button class="btn btn-s" data-sys-settings="cámara">Abrir ajustes</button></div></div></div>
+<div class="vf">
+<div class="cam-thumb" id="camThumb"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-photo"/></svg><span id="camThumbTxt">Última: #1</span></div>
+<div class="frame" id="camFrame"><span id="camFrameTxt">Alineá la hoja al marco</span><span class="muted">Detección de bordes activa</span></div>
+<div id="camCount" class="cam-count">0 fotos</div>
+<div class="cam-arm-bar" id="delArmBar"><button class="delpill" id="delArm"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span>¿Eliminar última? · <b id="armSec">5</b> s</span></button></div>
+</div>
+<div class="ctl">
+<button class="disc" id="camClose" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-close"/></svg></button>
+<div class="disc-slot"><button class="disc" id="delLast" aria-label="Eliminar última" style="display:none"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
+<button class="disc shutter" id="shutter" aria-label="Disparar"></button>
+<button class="disc" id="doneBtn" disabled aria-label="Listo"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><use href="#i-check"/></svg><span class="done-badge" id="doneBadge">0</span></button>
+</div>
+<p class="muted" style="text-align:center;margin:6px 4px" id="camMsg">Sacá al menos una foto para habilitar Listo.</p>
+<div class="banner info"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><span>Al tocar Listo volvés al lote. La sesión se conserva al rotar el teléfono.</span></div>
+</div>
+</section>
+
+<!-- EXPORTAR -->
+<section class="scr" id="s-exportar" aria-label="Exportar">
+<div class="topbar"><h1>Exportar · Ferrocarril Sud</h1><p>2 ítems listos · 1 excluido · 2,1 GB libres</p></div>
+<div class="card"><h3>Paso 1 · qué viaja</h3>
+<table class="data-tbl">
+<thead><tr><th>Ítem</th><th>Revisión</th><th>Tamaño</th></tr></thead>
+<tbody>
+<tr><td>Doc · Plano andén 3</td><td>Sin revisar</td><td>28 MB</td></tr>
+<tr><td>Foto · Boletería norte</td><td>Revisada</td><td>12 MB</td></tr>
+</tbody>
+</table>
+<p class="muted" style="margin:6px 0">Total a exportar: <b>40 MB</b> · Espacio libre: <b>2,1 GB</b></p>
+<div class="banner warn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span><b>No se exporta (1):</b> Entrevista vecina · motivo: consentimiento pendiente.</span></div>
+</div>
+<div class="card"><h3>Paso 2 · generar</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-p" id="genPc">Generar ZIP para PC</button>
+<button class="btn btn-p" id="genPaq">Generar paquete EntropIA</button>
+</div>
+<div class="progress" id="expBar" style="display:none"><i style="width:60%"></i></div>
+<p class="muted" id="expMsg" style="margin:8px 0 4px">Archivo: <span class="kbd">ferrocarril-sud-2026-03-12-rev3.pc.zip</span> (3,3 MB)</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+<button class="btn btn-s" id="expShare"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-share"/></svg>Compartir</button>
+<button class="btn btn-s" id="expSave"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Guardar en el teléfono</button>
+</div>
+</div>
+<div class="card"><h3>Paso 3 · confirmar acuse</h3>
+<p class="muted" id="paqStatusLine">Paquete <span class="kbd">ferrocarril-sud.entropia.zip</span> · huella <span class="kbd">ea568862</span> · <b id="paqStateTxt">falta el acuse de la PC</b></p>
+<div class="field"><label for="acuse">Código de acuse (8 caracteres hexadecimales)</label><input id="acuse" maxlength="8" placeholder="p. ej. a1b2c3d4" autocomplete="off"></div>
+<p class="muted" id="acuseErr" role="alert" style="margin:0 0 6px"></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-p" id="confAcuse">Confirmar acuse</button>
+<button class="btn btn-d" data-del="Paquete ea568862"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar paquete</button>
+</div>
+</div>
+<div class="card" id="prevPaqsCard"><h3>Paquetes anteriores (1)</h3>
+<div id="prevPaqRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+<div><b>ferrocarril-sud-2026-02-18.entropia.zip</b><br><span class="muted">Huella <span class="kbd">9c4011ab</span> · Confirmado · 36 MB</span></div>
+<button class="btn btn-d" id="delPrevPaq"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button>
+</div>
+</div>
+</section>
+
+<!-- LICENCIAS -->
+<section class="scr" id="s-licencias" aria-label="Licencias">
+<div class="topbar"><div class="topbar-row"><h1>Licencias</h1><button class="btn btn-ghost" data-go="s-ajustes">Volver</button></div><p>Modelos locales y código fuente</p></div>
+<div class="card">
+<h3>Silero VAD · MIT</h3>
+<p class="muted">https://github.com/snakers4/silero-vad<br>SHA-256: <span class="kbd">a72a7cfd84e190b2</span></p>
+<button class="btn btn-s" data-copy-hash="a72a7cfd84e190b2"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar hash</button>
+</div>
+<div class="card">
+<h3>pyannote-audio · MIT</h3>
+<p class="muted">https://github.com/pyannote/pyannote-audio<br>SHA-256: <span class="kbd">9ed41b027c31fa09</span></p>
+<button class="btn btn-s" data-copy-hash="9ed41b027c31fa09"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar hash</button>
+</div>
+<div class="card">
+<h3>WeSpeaker · Apache-2.0</h3>
+<p class="muted">https://github.com/wenet-e2e/wespeaker<br>SHA-256: <span class="kbd">4f81c20e12d4b881</span></p>
+<button class="btn btn-s" data-copy-hash="4f81c20e12d4b881"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar hash</button>
+</div>
+</section>
+
+<!-- PRIVACIDAD -->
+<section class="scr" id="s-privacidad" aria-label="Privacidad">
+<div class="topbar"><div class="topbar-row"><h1>Privacidad</h1><button class="btn btn-ghost" data-go="s-ajustes">Volver</button></div><p>Archivo local sin cuentas ni telemetría</p></div>
+<div class="card">
+<h2>Todo queda en tu teléfono</h2>
+<p class="muted">EntropIA funciona completamente sin conexión. Tus documentos, fotos, audios y fichas nunca se suben a servidores externos. Solo salen cuando vos elegís exportar un lote.</p>
+<p class="muted">Política completa: <span class="kbd">https://entropia.ar/privacidad</span></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn btn-p" id="openPrivacyUrl">Abrir en el navegador</button>
+<button class="btn btn-s" data-go="s-ajustes">Volver a Ajustes</button>
+</div>
+</div>
+</section>
+
+</div><!-- /viewport -->
+
+<nav class="bottomnav" aria-label="Principal">
+<button data-go="s-inicio" aria-selected="true"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-home-f"/></svg></span>Inicio</button>
+<button data-go="s-lotes" aria-selected="false"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg></span>Lotes</button>
+<button data-go="s-buscar" aria-selected="false"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg></span>Buscar</button>
+<button data-go="s-ajustes" aria-selected="false"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gear"/></svg></span>Ajustes</button>
+</nav>
+
+<div class="sysnav gestures" id="sysnav" aria-label="Barra del sistema"><div class="pill"></div></div>
+
+<div class="fab" id="fab">
+<div class="fab-menu">
+<button id="fabDoc"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-doc"/></svg>Documento</button>
+<button id="fabFoto"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-photo"/></svg>Foto</button>
+<button id="fabEnt"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#i-mic"/></svg>Entrevista</button>
+</div>
+<button class="fab-main" id="fabBtn" aria-expanded="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-plus"/></svg>Capturar</button>
+</div>
+
+<div class="edge-ind" id="edgeInd" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><use href="#i-back"/></svg></div>
+
+<!-- SHEETS -->
+<div class="sheet" id="moveSheet" role="dialog" aria-label="Mover a otro lote">
+<h3 style="margin:4px 0 8px" id="moveSheetTitle">Mover a otro lote</h3>
+<button class="rowbtn" data-close-mover="AGN 1912">AGN 1912 · 50 ítems</button>
+<button class="rowbtn" data-close-mover="Fondo Ferrocarril Sud">Fondo Ferrocarril Sud · 12 ítems</button>
+<button class="rowbtn" data-close-mover="Entrevistas Berisso 2026">Entrevistas Berisso 2026 · 6 ítems</button>
+<button class="btn btn-s" id="moverCancel" style="width:100%;margin-top:10px">Cancelar</button>
+</div>
+
+<div class="sheet" id="delSheet" role="alertdialog" aria-label="Confirmar borrado">
+<h3 style="margin:4px 0 6px" id="delTitle">Borrar</h3>
+<p class="muted" id="delMsg"></p>
+<div style="display:flex;gap:8px;margin-top:10px">
+<button class="btn btn-s" id="delCancel" style="flex:1">Conservar</button>
+<button class="btn btn-d" id="delOk" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Sí, borrar</button>
+</div>
+</div>
+
+<div class="sheet" id="loteSheet" role="dialog" aria-label="Opciones del lote">
+<h3 style="margin:4px 0 8px" id="loteSheetTitle">Lote</h3>
+<div class="field"><label for="renameLoteInp">Renombrar lote (máx. 100)</label><input id="renameLoteInp" autocomplete="off"></div>
+<p class="muted" id="renameLoteErr" role="alert" style="margin:0 0 8px"></p>
+<button class="btn btn-p" id="saveRenameLote" style="width:100%">Guardar nombre</button>
+<div id="delLoteBlock" class="banner warn" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span id="delLoteBlockTxt"></span></div>
+<div style="display:flex;gap:8px;margin-top:10px">
+<button class="btn btn-d" id="delLoteBtn" style="flex:1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar lote</button>
+<button class="btn btn-s" id="loteSheetCancel" style="flex:1">Cerrar</button>
+</div>
+</div>
+
+<div class="sheet" id="fileSheet" role="dialog" aria-label="Instalar modelo desde archivo">
+<h3 style="margin:4px 0 6px">Instalar desde archivo</h3>
+<p class="muted">Elegí un archivo de modelo guardado en el teléfono (.onnx / .bin):</p>
+<button class="rowbtn" data-install-file="Aplanado|14">aplanado-doc-v2.onnx · 14 MB</button>
+<button class="rowbtn" data-install-file="Segmentación de hablantes|13">pyannote-seg-3.onnx · 13 MB</button>
+<button class="rowbtn" data-install-file="Huellas de hablante|9">wespeaker-emb.onnx · 9 MB</button>
+<button class="btn btn-s" id="fileSheetCancel" style="width:100%;margin-top:10px">Cancelar</button>
+</div>
+
+<div class="snack" id="snack" role="status"><span id="snackMsg">Hecho.</span><button id="snackUndo">Deshacer</button></div>
+
+</div><!-- /screen-shell -->
+</div><!-- /device -->
+<div style="display:flex;flex-direction:column;gap:6px;align-items:center;color:#f5ead9;font-size:12px">
+<div style="display:flex;gap:8px;align-items:center"><button class="pbtn" id="backBtn" style="border:1px solid #6b5a44;background:#2c2318;color:#f5ead9;border-radius:10px;min-width:48px;min-height:48px;padding:0 14px;cursor:pointer">Atrás</button><span id="crumb">Inicio</span></div>
+<span>Ancho + gestos/3 botones al costado · atrás predictivo: deslizar desde el borde izquierdo del teléfono</span>
+</div>
+</div>
+
+<aside class="panel" aria-label="Controles y ficha">
+<h1>P3 · Tierra expresiva <span class="kbd">03-tierra-expresiva</span></h1>
+<p style="font-size:13px">M3 Expressive con identidad propia: paleta tierra cálida, formas cookie/scalloped, resorte, sans redondeada del sistema. Lienzo exacto 360×780 (y 412×780) con barra de estado 24 dp y barra del sistema al borde inferior.</p>
+<h2>Controles del prototipo</h2>
+<p style="font-size:12px">Tema (claro/oscuro, AA medido abajo)</p><div class="ctlrow"><button id="tL" aria-pressed="true">Claro</button><button id="tD" aria-pressed="false">Oscuro</button></div>
+<p style="font-size:12px">Navegación del sistema</p><div class="ctlrow"><button id="nG" aria-pressed="true">Gestos (manija 20 dp)</button><button id="nB" aria-pressed="false">3 botones (48 dp)</button></div>
+<p style="font-size:12px">Ancho</p><div class="ctlrow"><button id="w360" aria-pressed="true">360 dp (S22)</button><button id="w412" aria-pressed="false">412 dp (Pixel)</button></div>
+<p style="font-size:12px">Forzar estado</p><div class="ctlrow"><button data-force="normal" aria-pressed="true">Normal</button><button data-force="carga" aria-pressed="false">Carga</button><button data-force="procesando" aria-pressed="false">Procesando</button><button data-force="error" aria-pressed="false">Error</button><button data-force="vacio" aria-pressed="false">Vacío</button><button data-force="permiso" aria-pressed="false">Permiso denegado</button><button data-force="sinmodelos" aria-pressed="false">Sin modelos</button></div>
+<p style="font-size:12px">Ir a pantalla</p><div class="ctlrow" id="goBtns">
+<button data-go="s-inicio">Inicio</button><button data-go="s-lotes">Lotes</button><button data-go="s-lote">Lote</button><button data-go="s-buscar">Buscar</button><button data-go="s-documento">Documento</button><button data-go="s-foto">Foto</button><button data-go="s-entrevista">Entrevista</button><button data-go="s-editor">Editor</button><button data-go="s-visor">Visor</button><button data-go="s-camara">Cámara</button><button data-go="s-exportar">Exportar</button><button data-go="s-ajustes">Ajustes</button><button data-go="s-modelos">Modelos</button><button data-go="s-permisos">Permisos</button>
+</div>
+<p style="font-size:12px">Háptica: cada acción dispara <code>navigator.vibrate</code> (tras gesto de usuario) + pulso visual. Tipos Android: <code>VIRTUAL_KEY / LONG_PRESS / CONFIRM</code>. Respeta <code>prefers-reduced-motion</code>.</p>
+
+<h2>Ficha del sistema de diseño</h2>
+<table><tr><th>Rol</th><th>Claro</th><th>Oscuro</th><th>Ratio WCAG</th></tr>
+<tr><td>Texto / fondo</td><td><span class="swatch" style="background:#291E12"></span> #291E12 / #FAF3E7</td><td><span class="swatch" style="background:#F6E9D7"></span> #F6E9D7 / #1D150E</td><td>14.77 / 15.06 AA</td></tr>
+<tr><td>Primario terracota / sobre</td><td><span class="swatch" style="background:#93350A"></span> #93350A / #FFFFFF</td><td><span class="swatch" style="background:#E89862"></span> #E89862 / #2A1608</td><td>7.62 / 7.48 AA</td></tr>
+<tr><td>Primario / fondo</td><td>#93350A sobre #FAF3E7</td><td>#E89862 sobre #1D150E</td><td>6.91 / 7.80 AA</td></tr>
+<tr><td>Secundario arcilla / fondo</td><td>#6C4A2A sobre #FAF3E7</td><td>#D9BE96 sobre #1D150E</td><td>7.18 / 10.08 AA</td></tr>
+<tr><td>Oliva / fondo</td><td>#5C6236 sobre #FAF3E7</td><td>#B9C48A sobre #1D150E</td><td>5.85 / 9.71 AA</td></tr>
+<tr><td>Error / sobre error</td><td>#A11E1E / #FFFFFF</td><td>#F08A8A / #2E0909</td><td>7.72 / 7.51 AA</td></tr>
+<tr><td>Error / fondo</td><td>#A11E1E sobre #FAF3E7</td><td>#F08A8A sobre #1D150E</td><td>7.00 / 7.47 AA</td></tr>
+</table>
+<p style="font-size:12px"><b>Tipo (sans sistema, enfatizada):</b> Título 24/800 · Tarjeta 17/800 · Cuerpo 14–15 · Ayuda/badges 12–13 (mín. 12 px en toda la UI) · Mono <code>ui-monospace</code>. <b>Espaciado:</b> 4/8/12/16/24. <b>Radios:</b> 8/16/28/full; tarjetas 28; FAB cookie <code>28px 36px 28px 8px</code>; indicador activo 56×32. <b>Táctil:</b> todos los controles ≥ 48×48 dp (incluidos switches 56×48, manijas del editor y saltos de transcripción). <b>Movimiento:</b> resorte <code>cubic-bezier(.34,1.56,.64,1)</code> 280 ms. <b>Íconos:</b> set SVG propio en rejilla 24×24, trazo 2, sin emojis ni glifos de texto, incluida barra de 3 botones.</p>
+<p style="font-size:12px"><b>Principios.</b> Lo cálido también es preciso: tierra y papel, no violeta genérico. Una sola acción abajo al alcance del pulgar. Revelado progresivo: lo frecuente visible, lo técnico plegado. Nada se pierde sin nombre ni Deshacer. <b>Apuesta.</b> Gana calidez nativa y ergonomía; sacrifica densidad: tarjetas grandes muestran menos ítems por pantalla.</p>
+
+<h2>Cobertura (42 funciones del inventario · todas interactivas)</h2>
+<table>
+<tr><td>Portada y accesos rápidos</td><td>Inicio: accesos Foto y Grabar (hacia «Capturas rápidas»), Lotes, Seguir trabajando, FAB Capturar</td></tr>
+<tr><td>Lotes: crear, renombrar, borrar</td><td>Lotes: alta con validación (vacío / >100), menú por lote con Renombrar inline y Borrar (bloqueado con motivo si tiene ítems, operativo en lote vacío)</td></tr>
+<tr><td>Lote: capturar, OCR, filtros, multiselección</td><td>Lote: botones Documento/Foto/Entrevista + FAB, OCR con progreso/cancelar/resumen, filtros en chips sin scroll horizontal, grilla con long-press y barra contextual</td></tr>
+<tr><td>Documento multipágina + autocorrección</td><td>Documento → Contenido: Página i de N, original/editada, Subir/Bajar, Capturar/Volver a sacar, Corregir automáticamente (con confirmación si ya editada), Borrar página con protección de última</td></tr>
+<tr><td>Editor táctil completo</td><td>Editor: 4 manijas arrastrables (Recorte y Perspectiva), Girar izq./der., filtros Original/Realzado/B-N, Enderezar -10° a +10° con doble toque 0°, Aplanar, Corregir auto, Aplicar edición y Restablecer en 2 pasos</td></tr>
+<tr><td>OCR y Visor de foto</td><td>Tabs Texto en Doc y Foto (copiar, volver a reconocer, aviso falta modelo); Visor con zoom +/-/doble toque 100–200 % y Anterior/Siguiente</td></tr>
+<tr><td>Entrevista completa</td><td>Previa (fórmula con aviso corchetes, micrófono/BT, copia externa/nube), Grabando (interrupción por llamada + Continuar, pausa/reanudar/detener, marcas con nota, Registrar consentimiento / No consiente), Escuchar (player propio ±10 s + scrubber, Marcar consentimiento aquí, marcadores)</td></tr>
+<tr><td>Transcripción completa</td><td>Fases + % + Cancelar, Separar hablantes, Renombrar hablante, Copiar, Editar, Buscar en texto, Volver a transcribir, Borrar con Deshacer, estado «No se detectó habla» y error de modelos</td></tr>
+<tr><td>Ficha completa + participantes</td><td>Título, Fecha, Lugar con «De la captura · revisar» + Confirmar, Autor, Procedencia, Idioma, Derechos, Descripción, Temas (;), Participantes editables en Entrevista, Mover a otro lote y Borrar con Deshacer</td></tr>
+<tr><td>Exportar en 3 pasos</td><td>Resumen + tabla + excluidos con motivo + libre, ZIP PC con Compartir/Guardar, paquete EntropIA con huella y validación de acuse 8-hex, paquetes anteriores con borrado</td></tr>
+<tr><td>Ajustes, Modelos y Permisos</td><td>Fórmula consentimiento (2000), 5 valores por defecto de ficha, GPS, autocorrección separada docs/fotos, OCR auto, Clásica/Inteligente/Avanzada, recorte Prudente/Decidido, idioma ES/EN, licencias con URL/hash copiable, privacidad con URL/Abrir; catálogo de 9 modelos (descargar, actualizar, cancelar, desde archivo, borrar, espacio); permisos denegados de cámara, micrófono y ubicación con Reintentar y Abrir ajustes del sistema</td></tr>
+</table>
+</aside>
+</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function buzz(ms=12){
+  try{
+    if(navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+    navigator.vibrate && navigator.vibrate(ms);
+  }catch(e){}
+}
+function pulse(x,y){
+  if(reduced)return;
+  const v=$('#viewport');
+  if(!v)return;
+  const d=document.createElement('div');
+  d.className='pulse';
+  d.style.left=x+'px';
+  d.style.top=y+'px';
+  v.appendChild(d);
+  setTimeout(()=>d.remove(),520);
+}
+$('#viewport').addEventListener('pointerdown',e=>{
+  const r=$('#viewport').getBoundingClientRect();
+  pulse(e.clientX-r.left,e.clientY-r.top+$('#viewport').scrollTop);
+});
+
+const hist=[];
+let camReturn='s-lote';
+let undoAction=null;
+function closeSheets(){
+  $$('.sheet.show').forEach(s=>s.classList.remove('show'));
+  $('#fab').classList.remove('open');
+  $('#fabBtn').setAttribute('aria-expanded','false');
+}
+function show(id,push=true){
+  if(!document.getElementById(id))return;
+  closeSheets();
+  if(!undoAction)$('#snack').classList.remove('show');
+  const cur=$('.scr.active');
+  if(cur&&cur.id!==id&&push)hist.push(cur.id);
+  $$('.scr').forEach(s=>s.classList.toggle('active',s.id===id));
+  $('#viewport').scrollTop=0;
+  $('#shell').classList.toggle('in-cam',id==='s-camara');
+  $$('.bottomnav button').forEach(b=>{
+    const on=b.dataset.go===id||(id==='s-lote'&&b.dataset.go==='s-lotes')||(['s-modelos','s-licencias','s-privacidad','s-permisos'].includes(id)&&b.dataset.go==='s-ajustes');
+    b.setAttribute('aria-selected',on?'true':'false');
+  });
+  syncNavIcons(id);
+  const labelMap={'s-inicio':'Inicio','s-lotes':'Lotes','s-lote':'Lote','s-buscar':'Buscar','s-documento':'Documento','s-foto':'Foto','s-entrevista':'Entrevista','s-editor':'Editor','s-visor':'Visor','s-camara':'Cámara','s-exportar':'Exportar','s-ajustes':'Ajustes','s-modelos':'Modelos','s-licencias':'Licencias','s-privacidad':'Privacidad','s-permisos':'Permisos'};
+  $('#crumb').textContent=labelMap[id]||id;
+  $('#fab').style.display=(['s-camara','s-editor','s-visor'].includes(id))?'none':'flex';
+  buzz(8);
+}
+function syncNavIcons(id){
+  const map={'s-inicio':0,'s-lotes':1,'s-lote':1,'s-buscar':2,'s-ajustes':3,'s-modelos':3,'s-licencias':3,'s-privacidad':3,'s-permisos':3};
+  const idx=map[id];
+  const off=['#i-home','#i-folder','#i-search','#i-gear'];
+  const on=['#i-home-f','#i-folder-f','#i-search','#i-gear'];
+  $$('.bottomnav button').forEach((b,i)=>{
+    const u=b.querySelector('use');
+    if(u)u.setAttribute('href',i===idx?on[i]:off[i]);
+  });
+}
+function goBack(){
+  const openSheet=$('.sheet.show');
+  if(openSheet){openSheet.classList.remove('show');buzz(6);return;}
+  if($('#fab').classList.contains('open')){$('#fab').classList.remove('open');$('#fabBtn').setAttribute('aria-expanded','false');return;}
+  const p=hist.pop();
+  buzz(6);
+  show(p||'s-inicio',false);
+}
+
+document.addEventListener('click',e=>{
+  const g=e.target.closest('[data-go]');
+  if(g){buzz(10);show(g.dataset.go);return;}
+  const sys=e.target.closest('[data-sys-settings]');
+  if(sys){snack('Abriendo ajustes del sistema para '+sys.dataset.sysSettings);buzz(10);return;}
+  const pr=e.target.closest('[data-perm-retry]');
+  if(pr){document.body.dataset.force='normal';$$('[data-force]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.force==='normal'?'true':'false'));snack('Permiso de '+pr.dataset.permRetry+' concedido');buzz(14);return;}
+  const mv=e.target.closest('[data-open-mover]');
+  if(mv){$('#moveSheetTitle').textContent='Mover «'+mv.dataset.openMover+'» a...';$('#moveSheet').classList.add('show');buzz(10);return;}
+  const ch=e.target.closest('[data-copy-hash]');
+  if(ch){snack('Hash copiado: '+ch.dataset.copyHash);buzz(10);return;}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheets();});
+$('#backBtn').onclick=goBack;
+$('#fabBtn').onclick=e=>{const f=$('#fab');const open=f.classList.toggle('open');$('#fabBtn').setAttribute('aria-expanded',open);buzz(open?18:10);e.stopPropagation()};
+$('#fabDoc').onclick=()=>{openCamera('doc','Fondo Ferrocarril Sud','s-lote')};
+$('#fabFoto').onclick=()=>{openCamera('foto','Capturas rápidas','s-lote')};
+$('#fabEnt').onclick=()=>{show('s-entrevista');setEntSeg('previa')};
+$('#qaFoto').onclick=()=>{openCamera('foto','Capturas rápidas','s-inicio')};
+$('#qaGrabar').onclick=()=>{show('s-entrevista');setEntSeg('previa')};
+$('#lotCapDoc').onclick=()=>{openCamera('doc',$('#loteTitle').textContent,'s-lote')};
+$('#lotCapFoto').onclick=()=>{openCamera('foto',$('#loteTitle').textContent,'s-lote')};
+$('#lotCapEnt').onclick=()=>{show('s-entrevista');setEntSeg('previa')};
+
+// Home OCR & error retry
+$('#homeOcrCancel').onclick=()=>{$('#homeOcrTxt').textContent='Cancelado · se conservaron 2 páginas.';$('#homeOcrBar').firstElementChild.style.width='40%';snack('OCR cancelado')};
+$('#retryHomeErr').onclick=()=>{document.body.dataset.force='normal';$$('[data-force]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.force==='normal'?'true':'false'));snack('Ráfaga guardada correctamente')};
+
+// Switches
+$$('.switch').forEach(s=>s.onclick=e=>{
+  e.stopPropagation();
+  const next=s.getAttribute('aria-checked')!=='true';
+  s.setAttribute('aria-checked',String(next));
+  buzz(12);
+  if(s.id==='spkSwitch') renderTranscript();
+  if(s.id==='swGps') snack(next?'GPS activado para nuevas capturas':'GPS desactivado');
+});
+
+// Tabs
+$$('.tabs button').forEach(b=>b.onclick=()=>{
+  const tabs=[...b.parentElement.querySelectorAll('button')];
+  tabs.forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  const scr=b.closest('.scr');
+  scr.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
+  const target=scr.querySelector('#'+b.dataset.tab);
+  if(target)target.classList.add('active');
+  buzz(6);
+});
+
+// Snack
+function snack(m,onUndo=null){
+  undoAction=onUndo;
+  $('#snackMsg').textContent=m;
+  $('#snackUndo').style.display=onUndo?'inline-block':'none';
+  $('#snack').classList.add('show');
+  clearTimeout(snack._t);
+  snack._t=setTimeout(()=>$('#snack').classList.remove('show'),4200);
+}
+$('#snackUndo').onclick=()=>{
+  $('#snack').classList.remove('show');
+  if(typeof undoAction==='function'){const fn=undoAction;undoAction=null;fn();}
+  snack('Acción deshecha');
+};
+
+// ===== LOTES (crear, renombrar, borrar bloqueado / vacío) =====
+let batches=[
+  {id:'b1',name:'AGN 1912',items:50,mb:180,date:'3 mar 2026',color:'var(--primary)'},
+  {id:'b2',name:'Fondo Ferrocarril Sud',items:12,mb:48,date:'ayer',color:'var(--tertiary)'},
+  {id:'b3',name:'Entrevistas Berisso 2026',items:6,mb:72,date:'hoy',color:'var(--secondary)'},
+  {id:'b4',name:'Capturas rápidas',items:28,mb:12,date:'hoy',color:'var(--info)'},
+  {id:'b5',name:'Borrador de campo',items:0,mb:0,date:'hoy',color:'var(--warn)'}
+];
+let activeBatchId='b2';
+let editBatchId=null;
+
+function renderBatches(){
+  const host=$('#listaLotes');
+  host.innerHTML='';
+  const totItems=batches.reduce((a,b)=>a+b.items,0);
+  const totMb=batches.reduce((a,b)=>a+b.mb,0);
+  $('#lotesMeta').innerHTML=`${batches.length} lotes · ${totItems} ítems · ${totMb} MB · <span class="kbd">v2.4.1</span>`;
+  batches.forEach(b=>{
+    const wrap=document.createElement('div');
+    wrap.className='lot-row';
+    const openBtn=document.createElement('button');
+    openBtn.className='rowbtn';
+    openBtn.innerHTML=`<span class="lot-dot" style="background:${b.color}" aria-hidden="true"></span><span><b>${esc(b.name)}</b><br><span class="muted">${b.items} ítems · ${b.mb} MB · ${b.date}</span></span>`;
+    openBtn.onclick=()=>{activeBatchId=b.id;$('#loteTitle').textContent=b.name;$('#loteSub').textContent=`${b.items} ítems · ${b.mb} MB`;show('s-lote')};
+    const optBtn=document.createElement('button');
+    optBtn.className='iconbtn';
+    optBtn.setAttribute('aria-label','Opciones de '+b.name);
+    optBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dots"/></svg>';
+    optBtn.onclick=()=>openLoteSheet(b.id);
+    wrap.append(openBtn,optBtn);
+    host.appendChild(wrap);
+  });
+}
+function openLoteSheet(id){
+  const b=batches.find(x=>x.id===id);
+  if(!b)return;
+  editBatchId=id;
+  $('#loteSheetTitle').textContent='Lote · '+b.name;
+  $('#renameLoteInp').value=b.name;
+  $('#renameLoteErr').textContent='';
+  if(b.items>0){
+    $('#delLoteBlock').style.display='flex';
+    $('#delLoteBlockTxt').textContent=`No se puede borrar: tiene ${b.items} ítems. Primero movelos o borralos.`;
+  }else{
+    $('#delLoteBlock').style.display='none';
+  }
+  $('#loteSheet').classList.add('show');
+  buzz(10);
+}
+$('#saveRenameLote').onclick=()=>{
+  const v=$('#renameLoteInp').value.trim();
+  if(!v){$('#renameLoteErr').textContent='Poné un nombre para el lote.';return;}
+  if(v.length>100){$('#renameLoteErr').textContent='El nombre no puede superar 100 caracteres.';return;}
+  const b=batches.find(x=>x.id===editBatchId);
+  if(b){
+    b.name=v;
+    if(activeBatchId===b.id)$('#loteTitle').textContent=v;
+    renderBatches();
+    $('#loteSheet').classList.remove('show');
+    snack('Lote renombrado a «'+v+'»');
+  }
+};
+$('#delLoteBtn').onclick=()=>{
+  const b=batches.find(x=>x.id===editBatchId);
+  if(!b)return;
+  if(b.items>0){
+    $('#delLoteBlock').style.display='flex';
+    $('#delLoteBlockTxt').textContent=`Bloqueado: «${b.name}» tiene ${b.items} ítems. Solo se puede borrar un lote vacío.`;
+    snack('No se puede borrar: el lote tiene '+b.items+' ítems');
+    buzz(20);
+    return;
+  }
+  $('#loteSheet').classList.remove('show');
+  askDel('Lote vacío «'+b.name+'»',()=>{
+    const idx=batches.findIndex(x=>x.id===b.id);
+    const removed=batches.splice(idx,1)[0];
+    renderBatches();
+    snack('Lote «'+removed.name+'» borrado',()=>{batches.splice(idx,0,removed);renderBatches();});
+  },true);
+};
+$('#loteSheetCancel').onclick=()=>$('#loteSheet').classList.remove('show');
+$('#crearLote').onclick=()=>{
+  const v=$('#nl').value.trim();
+  if(!v){$('#nlErr').textContent='Poné un nombre (obligatorio).';return;}
+  if(v.length>100){$('#nlErr').textContent='Máx. 100 caracteres (actual: '+v.length+').';return;}
+  $('#nlErr').textContent='';
+  batches.unshift({id:'b'+Date.now(),name:v,items:0,mb:0,date:'ahora',color:'var(--primary)'});
+  renderBatches();
+  snack('Lote «'+v+'» creado');
+  $('#nl').value='';
+};
+renderBatches();
+
+// ===== LOTE FILTERS & MULTISELECT =====
+$$('.chips .chip').forEach(c=>c.onclick=()=>{
+  c.parentElement.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed','false'));
+  c.setAttribute('aria-pressed','true');
+  const f=c.dataset.f;
+  $$('#loteGrid .gcard').forEach(g=>{
+    const ok=!f||g.dataset.t===f||g.dataset.flags.includes(f);
+    g.style.display=ok?'':'none';
+  });
+  buzz(6);
+});
+let pressT=null,sel=new Set();
+$$('#loteGrid .gcard').forEach(g=>{
+  g.addEventListener('pointerdown',()=>{pressT=setTimeout(()=>{toggleSel(g);buzz(28)},450)});
+  g.addEventListener('pointerup',()=>clearTimeout(pressT));
+  g.addEventListener('pointerleave',()=>clearTimeout(pressT));
+  g.addEventListener('click',()=>{
+    if(sel.size){toggleSel(g);}
+    else{show(g.dataset.t==='doc'?'s-documento':g.dataset.t==='foto'?'s-foto':'s-entrevista');}
+  });
+  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleSel(g);}});
+});
+function toggleSel(g){
+  g.classList.toggle('selected');
+  g.classList.contains('selected')?sel.add(g.dataset.name):sel.delete(g.dataset.name);
+  $('#selbar').classList.toggle('show',sel.size>0);
+  snack(sel.size?sel.size+' seleccionados':'Selección limpia');
+}
+$$('#selbar button').forEach(b=>b.onclick=()=>{
+  const a=b.dataset.act;
+  if(a==='mover'){$('#moveSheetTitle').textContent='Mover '+sel.size+' ítems a...';$('#moveSheet').classList.add('show');}
+  else if(a==='borrar'){askDel([...sel].join(', ')||'selección',()=>{sel.clear();$$('.gcard.selected').forEach(g=>g.classList.remove('selected'));$('#selbar').classList.remove('show');snack('Elementos borrados',()=>{});});}
+  else if(a==='ocr'){snack('Reconociendo '+sel.size+' ítems...');}
+  else if(a==='exp'){show('s-exportar');snack('Preparando exportación de '+sel.size+' ítems');}
+  buzz(14);
+});
+$('#moverCancel').onclick=()=>$('#moveSheet').classList.remove('show');
+$$('[data-close-mover]').forEach(b=>b.onclick=()=>{
+  $('#moveSheet').classList.remove('show');
+  snack('Movido a «'+b.dataset.closeMover+'»');
+  sel.clear();
+  $$('.gcard.selected').forEach(g=>g.classList.remove('selected'));
+  $('#selbar').classList.remove('show');
+});
+
+// ===== DELETE DIALOG =====
+let pendingDelFn=null,lastDelName='';
+$$('[data-del]').forEach(b=>b.onclick=()=>askDel(b.dataset.del));
+function askDel(name,onConfirm=null,irreversible=false){
+  lastDelName=name;
+  pendingDelFn=onConfirm;
+  $('#delTitle').textContent='¿Borrar '+name+'?';
+  $('#delMsg').textContent=irreversible?'Esta acción elimina definitivamente el elemento y no se puede deshacer.':'Podrás deshacer el borrado desde el aviso inferior.';
+  $('#delSheet').classList.add('show');
+  buzz(22);
+}
+$('#delCancel').onclick=()=>{$('#delSheet').classList.remove('show');pendingDelFn=null;};
+$('#delOk').onclick=()=>{
+  $('#delSheet').classList.remove('show');
+  if(typeof pendingDelFn==='function'){const fn=pendingDelFn;pendingDelFn=null;fn();}
+  else{snack('Borrado: '+lastDelName,()=>{});}
+};
+
+// ===== DOCUMENTO (páginas, subir/bajar, autocorrección, OCR, ficha) =====
+let pages=[
+  {num:1,label:'Hoja 1 · portada',state:'original',ocr:'...plano del andén de carga del Ferrocarril Sud, firmado en 1911... vía segunda y galpón de encomiendas...'},
+  {num:2,label:'Hoja 2 · corte lateral',state:'editada',ocr:'Corte transversal del andén 3. Escala 1:100. Ingeniero jefe M. Saldías.'},
+  {num:3,label:'Hoja 3 · notas al dorso',state:'original',ocr:'Aprobado por inspección de obras el 2 de mayo de 1911.'},
+  {num:4,label:'Hoja 4 · sello oficial',state:'original',ocr:'Archivo General de Ferrocarriles · Folio 184.'}
+];
+let curPg=0;
+function renderDocPage(){
+  if(curPg>=pages.length)curPg=pages.length-1;
+  if(curPg<0)curPg=0;
+  const p=pages[curPg];
+  const n=curPg+1,tot=pages.length;
+  $('#pgN').textContent=n;$('#pgN2').textContent=n;
+  $('#pgTot').textContent=tot;$('#pgTot2').textContent=tot;
+  $('#pgLabel').textContent=p.label;
+  $('#pgStateTxt').textContent=p.state;
+  $('#docOcrTxt').value=p.ocr;
+  $('#pgPrev').disabled=curPg===0;
+  $('#pgNext').disabled=curPg===tot-1;
+  $('#pgUp').disabled=curPg===0;
+  $('#pgDown').disabled=curPg===tot-1;
+  $('#docAutoConfirm').style.display='none';
+  syncEditorFromPage();
+  syncViewerFromPage();
+}
+$('#pgPrev').onclick=()=>{if(curPg>0){curPg--;renderDocPage();buzz(8);}};
+$('#pgNext').onclick=()=>{if(curPg<pages.length-1){curPg++;renderDocPage();buzz(8);}};
+$('#pgUp').onclick=()=>{
+  if(curPg===0)return;
+  [pages[curPg-1],pages[curPg]]=[pages[curPg],pages[curPg-1]];
+  curPg--;renderDocPage();snack('Página subida al lugar '+(curPg+1));
+};
+$('#pgDown').onclick=()=>{
+  if(curPg>=pages.length-1)return;
+  [pages[curPg+1],pages[curPg]]=[pages[curPg],pages[curPg+1]];
+  curPg++;renderDocPage();snack('Página bajada al lugar '+(curPg+1));
+};
+$('#docCapMore').onclick=()=>openCamera('doc','Plano andén 3','s-documento');
+$('#docReshoot').onclick=()=>openCamera('doc','Volver a sacar · Página '+(curPg+1),'s-documento');
+$('#docAutoCorr').onclick=()=>{
+  if(pages[curPg].state==='editada'){$('#docAutoConfirm').style.display='flex';buzz(14);return;}
+  runDocAutoCorr();
+};
+$('#docAutoYes').onclick=()=>{$('#docAutoConfirm').style.display='none';runDocAutoCorr();};
+$('#docAutoNo').onclick=()=>{$('#docAutoConfirm').style.display='none';};
+function runDocAutoCorr(){
+  snack('Corrigiendo página '+(curPg+1)+' automáticamente...');
+  setTimeout(()=>{pages[curPg].state='editada';renderDocPage();snack('Página '+(curPg+1)+' corregida automáticamente');},350);
+}
+$('#docDelPage').onclick=()=>{
+  if(pages.length<=1){snack('No se puede borrar la única página del documento');buzz(20);return;}
+  const idx=curPg,pg=pages[idx];
+  askDel('Página '+(idx+1)+' de «Plano andén 3»',()=>{
+    pages.splice(idx,1);
+    renderDocPage();
+    snack('Página borrada',()=>{pages.splice(idx,0,pg);curPg=idx;renderDocPage();});
+  });
+};
+function runDocOcr(){
+  if(document.body.dataset.force==='sinmodelos'||!models.find(m=>m.id==='ocr_es'&&m.status==='Instalado')){
+    $('#docOcrNoMod').style.display='flex';
+    snack('Falta el modelo OCR de español');
+    return;
+  }
+  $('#docOcrNoMod').style.display='none';
+  $('#docOcrProg').style.display='block';
+  $('#docOcrMeta').textContent='Reconociendo texto...';
+  setTimeout(()=>{
+    $('#docOcrProg').style.display='none';
+    $('#docOcrMeta').textContent='Texto actualizado · 98 % confianza';
+    snack('OCR completado para página '+(curPg+1));
+  },500);
+}
+$('#ocrDocBtn').onclick=()=>{document.querySelector('[data-tab="t-doc"]').click();runDocOcr();};
+$('#reOcrDocBtn').onclick=runDocOcr;
+$('#copiarBtn').onclick=()=>snack('Texto OCR copiado');
+$('#fdConfirmCap').onclick=()=>{
+  $('#fdCapBadge').textContent='Confirmado';
+  $('#fDocHead').textContent='Ficha · revisada';
+  $('#fdConfirmCap').disabled=true;
+  snack('Lugar de captura confirmado');
+};
+$('#guardarFicha').onclick=()=>{$('#fichaOk').style.display='flex';snack('Ficha guardada');buzz(14);};
+
+// Foto actions
+$('#fotoShootBtn').onclick=()=>openCamera('foto','Boletería, fachada norte','s-foto');
+$('#fotoAutoCorr').onclick=()=>{
+  $('#fotoStateTxt').textContent='editada';
+  snack('Foto corregida automáticamente');
+};
+$('#fotoOcrBtn').onclick=()=>{document.querySelector('[data-tab="t-foto"]').click();snack('Texto reconocido en la foto');};
+$('#copyFotoOcr').onclick=()=>snack('Texto de la foto copiado');
+$('#reOcrFotoBtn').onclick=()=>snack('Reconociendo texto de la foto...');
+$('#ffConfirmCap').onclick=()=>{$('#ffCapBadge').textContent='Confirmado';$('#ffConfirmCap').disabled=true;snack('Lugar de captura confirmado');};
+$('#saveFotoFicha').onclick=()=>snack('Ficha de foto guardada');
+
+// ===== EDITOR INTERACTIVO =====
+const ed={mode:'recorte',rot:0,angle:0,filter:'orig',flat:false,pts:[[18,15],[82,15],[82,85],[18,85]],resetArm:false,resetT:null};
+function syncEditorFromPage(){
+  $('#edTitle').textContent='Editor · Página '+(curPg+1);
+  $('#edPgInfo').innerHTML=`Página ${curPg+1} de ${pages.length} · <b id="edModeLabel">${ed.mode==='recorte'?'Recorte':'Perspectiva'}</b>`;
+  $('#edSheetNote').textContent=pages[curPg]?pages[curPg].label:'Hoja 1';
+}
+function applyEditorVisual(){
+  const flt=ed.filter==='realzado'?'contrast(1.35) saturate(1.15)':ed.filter==='bn'?'grayscale(1) contrast(1.55)':'none';
+  const skew=ed.flat?'scaleY(1.02)':'';
+  $('#edSheet').style.transform=`rotate(${ed.rot+ed.angle}deg) ${skew}`;
+  $('#edSheet').style.filter=flt;
+  $('#edAngleVal').textContent=(ed.angle>0?'+':'')+ed.angle.toFixed(1).replace('.',',')+'°';
+  $('#edAngle').value=ed.angle;
+  const polyPts=ed.pts.map(p=>`${(p[0]*2.8).toFixed(1)},${(p[1]*2.1).toFixed(1)}`).join(' ');
+  $('#edPoly').setAttribute('points',polyPts);
+  $$('#edStage .handle').forEach((h,i)=>{h.style.left=ed.pts[i][0]+'%';h.style.top=ed.pts[i][1]+'%';});
+}
+function edMarkSaved(msg='Guardado'){
+  $('#edSaveState').textContent='Guardando...';
+  clearTimeout(edMarkSaved._t);
+  edMarkSaved._t=setTimeout(()=>{$('#edSaveState').textContent=msg;},260);
+}
+$$('#edModeSeg button').forEach(b=>b.onclick=()=>{
+  $$('#edModeSeg button').forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  ed.mode=b.dataset.edmode;
+  $('#edModeLabel').textContent=ed.mode==='recorte'?'Recorte':'Perspectiva';
+  $('#edHint').textContent=ed.mode==='recorte'?'Arrastrá las 4 esquinas para ajustar el recorte.':'Modo perspectiva: mové cada esquina de forma independiente.';
+  buzz(8);
+});
+$$('#edFilterSeg button').forEach(b=>b.onclick=()=>{
+  $$('#edFilterSeg button').forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  ed.filter=b.dataset.flt;
+  applyEditorVisual();
+  edMarkSaved('Filtro '+b.textContent+' guardado');
+  buzz(8);
+});
+$('#edRotL').onclick=()=>{ed.rot=(ed.rot-90+360)%360;applyEditorVisual();edMarkSaved('Girado a '+ed.rot+'°');buzz(10);};
+$('#edRotR').onclick=()=>{ed.rot=(ed.rot+90)%360;applyEditorVisual();edMarkSaved('Girado a '+ed.rot+'°');buzz(10);};
+$('#edAngle').addEventListener('input',e=>{ed.angle=parseFloat(e.target.value);applyEditorVisual();edMarkSaved('Enderezado '+$('#edAngleVal').textContent);});
+$('#edAngle').addEventListener('dblclick',()=>{ed.angle=0;applyEditorVisual();edMarkSaved('Enderezado en 0,0°');});
+$('#edAngleZero').onclick=()=>{ed.angle=0;applyEditorVisual();edMarkSaved('Enderezado en 0,0°');buzz(8);};
+$('#edFlatten').onclick=()=>{
+  if(document.body.dataset.force==='sinmodelos'){snack('Falta el modelo de aplanado (14 MB)');return;}
+  ed.flat=!ed.flat;
+  applyEditorVisual();
+  $('#edFlatten').classList.toggle('btn-p',ed.flat);
+  $('#edFlatten').classList.toggle('btn-s',!ed.flat);
+  edMarkSaved(ed.flat?'Curvatura aplanada':'Aplanado desactivado');
+  snack(ed.flat?'Página aplanada':'Aplanado desactivado');
+};
+$('#edAuto').onclick=()=>{
+  ed.pts=[[14,12],[86,12],[86,88],[14,88]];ed.angle=0;ed.filter='realzado';
+  $$('#edFilterSeg button').forEach(x=>x.setAttribute('aria-selected',x.dataset.flt==='realzado'?'true':'false'));
+  applyEditorVisual();edMarkSaved('Corrección automática aplicada');snack('Corrección automática aplicada');
+};
+$('#edApply').onclick=()=>{
+  pages[curPg].state='editada';
+  renderDocPage();
+  edMarkSaved('Edición aplicada');
+  snack('Edición aplicada a Página '+(curPg+1));
+  buzz(16);
+};
+$('#edReset').onclick=()=>{
+  if(!ed.resetArm){
+    ed.resetArm=true;
+    $('#edReset').textContent='Confirmar restablecer';
+    $('#edReset').className='btn btn-d';
+    clearTimeout(ed.resetT);
+    ed.resetT=setTimeout(()=>{ed.resetArm=false;$('#edReset').textContent='Restablecer';$('#edReset').className='btn btn-s';},5000);
+    buzz(16);
+    return;
+  }
+  clearTimeout(ed.resetT);
+  ed.resetArm=false;
+  $('#edReset').textContent='Restablecer';
+  $('#edReset').className='btn btn-s';
+  ed.rot=0;ed.angle=0;ed.filter='orig';ed.flat=false;ed.pts=[[18,15],[82,15],[82,85],[18,85]];
+  $('#edFlatten').className='btn btn-s';
+  $$('#edFilterSeg button').forEach(x=>x.setAttribute('aria-selected',x.dataset.flt==='orig'?'true':'false'));
+  applyEditorVisual();
+  pages[curPg].state='original';
+  renderDocPage();
+  edMarkSaved('Restablecido al original');
+  snack('Página restablecida al original');
+};
+$('#edPrevPg').onclick=()=>{if(curPg>0){curPg--;renderDocPage();}};
+$('#edNextPg').onclick=()=>{if(curPg<pages.length-1){curPg++;renderDocPage();}};
+// Draggable handles
+let dragH=null;
+$$('#edStage .handle').forEach(h=>{
+  h.addEventListener('pointerdown',e=>{dragH=Number(h.dataset.h);h.setPointerCapture(e.pointerId);e.stopPropagation();});
+  h.addEventListener('pointermove',e=>{
+    if(dragH===null)return;
+    const r=$('#edStage').getBoundingClientRect();
+    let x=Math.max(8,Math.min(92,((e.clientX-r.left)/r.width)*100));
+    let y=Math.max(10,Math.min(90,((e.clientY-r.top)/r.height)*100));
+    if(ed.mode==='recorte'){
+      const opp=(dragH+2)%4;
+      const hx=dragH===0||dragH===3?0:1;
+      const vy=dragH<2?0:1;
+      ed.pts[dragH]=[x,y];
+      if(dragH===0){ed.pts[3][0]=x;ed.pts[1][1]=y;}
+      if(dragH===1){ed.pts[2][0]=x;ed.pts[0][1]=y;}
+      if(dragH===2){ed.pts[1][0]=x;ed.pts[3][1]=y;}
+      if(dragH===3){ed.pts[0][0]=x;ed.pts[2][1]=y;}
+    }else{
+      ed.pts[dragH]=[x,y];
+    }
+    applyEditorVisual();
+  });
+  h.addEventListener('pointerup',()=>{if(dragH!==null){dragH=null;edMarkSaved('Recorte guardado');}});
+});
+applyEditorVisual();
+
+// ===== VISOR DE FOTO =====
+let visZoom=100;
+function syncViewerFromPage(){
+  const p=pages[curPg]||pages[0];
+  $('#visTitle').textContent=`${curPg+1} de ${pages.length} · ${visZoom} %`;
+  $('#visPageName').textContent=`Plano andén 3 · Página ${curPg+1}`;
+  $('#visZoomToggle').textContent=visZoom+' %';
+  $('#viewerPage').style.transform=`scale(${visZoom/100})`;
+  $('#visPrev').disabled=curPg===0;
+  $('#visNext').disabled=curPg===pages.length-1;
+}
+function setZoom(z){visZoom=Math.max(100,Math.min(250,z));syncViewerFromPage();buzz(8);}
+$('#visZoomIn').onclick=()=>setZoom(visZoom+50);
+$('#visZoomOut').onclick=()=>setZoom(visZoom-50);
+$('#visZoomToggle').onclick=()=>setZoom(visZoom===100?200:100);
+$('#viewerBox').ondblclick=()=>setZoom(visZoom===100?200:100);
+$('#visPrev').onclick=()=>{if(curPg>0){curPg--;renderDocPage();}};
+$('#visNext').onclick=()=>{if(curPg<pages.length-1){curPg++;renderDocPage();}};
+renderDocPage();
+
+// ===== CAMARA =====
+let shots=0,armT=null,armInt=null,camModeType='doc';
+function openCamera(mode,dest,ret){
+  camReturn=ret||'s-lote';
+  setCamMode(mode,dest);
+  show('s-camara');
+}
+function setCamMode(mode,dest){
+  camModeType=mode;
+  $('#mDoc').setAttribute('aria-selected',mode==='doc'?'true':'false');
+  $('#mFoto').setAttribute('aria-selected',mode==='foto'?'true':'false');
+  if(mode==='doc'){
+    $('#camMode').textContent='Documento · '+(dest||'Fondo Ferrocarril Sud');
+    $('#camHint').textContent='Alineá la hoja al marco y tocá el obturador';
+    $('#camFrameTxt').textContent='Alineá la hoja al marco';
+  }else{
+    $('#camMode').textContent='Foto (ráfaga) · '+(dest||'Capturas rápidas');
+    $('#camHint').textContent='Ráfaga: cada disparo suma una toma a la sesión';
+    $('#camFrameTxt').textContent='Encuadrá la escena · modo ráfaga';
+  }
+}
+function clearArm(){
+  clearTimeout(armT);clearInterval(armInt);
+  $('#delArmBar').classList.remove('show');
+  if(shots)$('#delLast').style.display='flex';
+}
+function camUI(){
+  $('#camCount').textContent=shots+(shots===1?' foto':' fotos');
+  $('#doneBtn').disabled=!shots;
+  $('#doneBtn').classList.toggle('done-on',shots>0);
+  $('#doneBadge').style.display=shots?'flex':'none';
+  $('#doneBadge').textContent=shots;
+  $('#delLast').style.display=shots&&!$('#delArmBar').classList.contains('show')?'flex':'none';
+  $('#camThumb').style.display=shots?'flex':'none';
+  $('#camThumbTxt').textContent='Última: #'+shots;
+  $('#camMsg').textContent=shots?`Listo (${shots}) disponible · tocá la papelera para descartar la última`:'Sacá al menos una foto para habilitar Listo.';
+}
+$('#shutter').onclick=()=>{clearArm();shots++;camUI();$('#camMsg').textContent=`Toma ${shots} guardada · Listo (${shots}) disponible`;buzz(24);};
+$('#delLast').onclick=()=>{
+  $('#delLast').style.display='none';
+  $('#delArmBar').classList.add('show');
+  let left=5;$('#armSec').textContent=left;
+  buzz(26);
+  clearTimeout(armT);clearInterval(armInt);
+  armInt=setInterval(()=>{left--;if(left>0)$('#armSec').textContent=left;},1000);
+  armT=setTimeout(()=>{clearArm();camUI();},5000);
+};
+$('#delArm').onclick=()=>{
+  clearArm();
+  const prev=shots;
+  shots=Math.max(0,shots-1);
+  camUI();
+  snack('Última toma eliminada',()=>{shots=prev;camUI();});
+};
+$('#doneBtn').onclick=()=>{if(shots){clearArm();const n=shots;shots=0;camUI();show(camReturn);snack(n+(n===1?' toma agregada':' tomas agregadas'));}};
+$('#camClose').onclick=()=>{clearArm();show(camReturn);};
+$('#mDoc').onclick=()=>setCamMode('doc','Fondo Ferrocarril Sud');
+$('#mFoto').onclick=()=>setCamMode('foto','Capturas rápidas');
+camUI();
+
+// ===== ENTREVISTA =====
+let recSec=252,recPaused=true;
+function setEntSeg(which){
+  $$('#segEnt button').forEach(x=>x.setAttribute('aria-selected',x.dataset.e===which?'true':'false'));
+  $('#e-previa').style.display=which==='previa'?'':'none';
+  $('#e-grab').style.display=which==='grab'?'':'none';
+  $('#e-det').style.display=which==='det'?'':'none';
+}
+$$('#segEnt button').forEach(b=>b.onclick=()=>{setEntSeg(b.dataset.e);buzz(8);});
+$('#micSel').addEventListener('change',e=>{$('#btNotice').style.display=e.target.value==='bt'?'flex':'none';});
+$('#empezarBtn').onclick=()=>{
+  setEntSeg('grab');
+  recPaused=false;
+  $('#callBanner').style.display='none';
+  updateRecControls();
+  snack('Grabación iniciada');
+};
+function fmtSec(s){const m=String(Math.floor(s/60)).padStart(2,'0'),r=String(s%60).padStart(2,'0');return m+':'+r;}
+function updateRecControls(){
+  $('#recStateTxt').textContent=recPaused?'EN PAUSA':'GRABANDO';
+  $('#pauseRecBtn').setAttribute('aria-label',recPaused?'Reanudar':'Pausar');
+  $('#pauseRecBtn').querySelector('use').setAttribute('href',recPaused?'#i-play':'#i-pause');
+}
+$('#callContinue').onclick=()=>{
+  $('#callBanner').style.display='none';
+  recPaused=false;
+  updateRecControls();
+  snack('Grabación retomada tras la llamada');
+  buzz(14);
+};
+$('#pauseRecBtn').onclick=()=>{
+  recPaused=!recPaused;
+  if(!recPaused)$('#callBanner').style.display='none';
+  updateRecControls();
+  snack(recPaused?'Grabación en pausa':'Grabación reanudada');
+  buzz(12);
+};
+$('#stopRecBtn').onclick=()=>{
+  recPaused=true;updateRecControls();
+  $('#entSub').textContent='Entrevistas Berisso 2026 · detenida · '+fmtSec(recSec);
+  setEntSeg('det');
+  snack('Grabación detenida y guardada');
+  buzz(20);
+};
+setInterval(()=>{
+  if($('#e-grab').style.display!=='none'&&!recPaused){
+    recSec++;const t=fmtSec(recSec);
+    $('#timer').textContent=t;$('#timerBig').textContent=t;
+  }
+},1000);
+function addMark(){
+  const t=fmtSec(recSec);
+  const note=$('#markNote').value.trim()||'Momento marcado';
+  const chip=document.createElement('button');
+  chip.className='chip';chip.setAttribute('aria-pressed','false');
+  chip.textContent=t+' · '+note;
+  chip.dataset.seek=recSec;
+  chip.onclick=()=>seekTo(recSec,note);
+  $('#marcasGrab').appendChild(chip);
+  const chip2=chip.cloneNode(true);
+  chip2.onclick=()=>seekTo(recSec,note);
+  $('#detMarks').appendChild(chip2);
+  $('#markNote').value='';
+  buzz(18);
+  snack('Momento marcado en '+t);
+}
+$('#marcarBtn').onclick=addMark;
+$('#marcarTxtBtn').onclick=addMark;
+$('#regConsentBtn').onclick=()=>{
+  $('#consentTs').textContent=fmtSec(recSec);
+  $('#consentOkBanner').style.display='flex';
+  $('#consentDeniedBox').style.display='none';
+  $('#consentStrip').textContent='Consentimiento: registrado en '+fmtSec(recSec);
+  snack('Consentimiento registrado');
+  buzz(16);
+};
+$('#noConsentBtn').onclick=()=>{
+  $('#consentDeniedBox').style.display='flex';
+  $('#consentOkBanner').style.display='none';
+  recPaused=true;updateRecControls();
+  buzz(20);
+};
+$('#delDeniedRec').onclick=()=>{$('#consentDeniedBox').style.display='none';snack('Grabación sin consentimiento borrada');show('s-lote');};
+$('#keepDeniedRec').onclick=()=>{$('#consentDeniedBox').style.display='none';$('#consentStrip').textContent='Consentimiento: pendiente (no otorgado)';snack('Grabación conservada como pendiente');};
+
+// Player & markers
+let playPos=252,playing=false,playInt=null;
+function seekTo(s,label){
+  playPos=Math.max(0,Math.min(761,s));
+  $('#tpos').textContent=fmtSec(playPos);
+  $('#seekBar').value=playPos;
+  if(label)snack('Audio en '+fmtSec(playPos)+' · '+label);
+  buzz(8);
+}
+$('#playBtn').onclick=function(){
+  playing=!playing;
+  this.querySelector('use').setAttribute('href',playing?'#i-pause':'#i-play');
+  this.setAttribute('aria-label',playing?'Pausar':'Reproducir');
+  clearInterval(playInt);
+  if(playing){playInt=setInterval(()=>{playPos=Math.min(761,playPos+1);$('#tpos').textContent=fmtSec(playPos);$('#seekBar').value=playPos;},1000);}
+  buzz(10);
+};
+$('#rewBtn').onclick=()=>seekTo(playPos-10,'-10 s');
+$('#fwdBtn').onclick=()=>seekTo(playPos+10,'+10 s');
+$('#fromStartBtn').onclick=()=>seekTo(0,'Desde el inicio');
+$('#seekBar').addEventListener('input',e=>seekTo(Number(e.target.value)));
+$$('#detMarks .chip').forEach(c=>c.onclick=()=>seekTo(Number(c.dataset.seek),c.textContent));
+$('#markConsentHereBtn').onclick=()=>{$('#consentHereForm').style.display='block';buzz(8);};
+$('#cancelConsentHere').onclick=()=>{$('#consentHereForm').style.display='none';};
+$('#saveConsentHere').onclick=()=>{
+  const who=$('#consentWho').value.trim()||'Entrevistado';
+  $('#consentStrip').textContent=`Consentimiento marcado en ${fmtSec(playPos)} · ${who}`;
+  $('#consentHereForm').style.display='none';
+  snack('Consentimiento marcado en '+fmtSec(playPos));
+  buzz(14);
+};
+
+// Transcript
+let spkNames={1:'Ana',2:'Pocho'};
+let trDeleted=false;
+let trTimer=null;
+function renderTranscript(){
+  const showSpk=$('#spkSwitch').getAttribute('aria-checked')==='true';
+  $$('#trTurns .spk').forEach(el=>{
+    const n=el.dataset.spk;
+    el.textContent=`Hablante ${n} — ${spkNames[n]}`;
+    el.style.display=showSpk?'block':'none';
+  });
+  $('#trTurns').style.display=trDeleted?'none':'block';
+  $('#trDeletedMsg').style.display=trDeleted?'block':'none';
+}
+$('#utt1').onclick=()=>seekTo(18,'Hablante 1');
+$('#wjump').onclick=()=>seekTo(252,'«Yo entré en el 62»');
+$('#copyTrBtn').onclick=()=>snack('Transcripción copiada');
+$('#renameSpkBtn').onclick=()=>{
+  $('#rnSpk1').value=spkNames[1];$('#rnSpk2').value=spkNames[2];
+  $('#trRenameBox').style.display=$('#trRenameBox').style.display==='none'?'block':'none';
+};
+$('#applySpkRename').onclick=()=>{
+  spkNames[1]=$('#rnSpk1').value.trim()||'Hablante 1';
+  spkNames[2]=$('#rnSpk2').value.trim()||'Hablante 2';
+  renderTranscript();
+  $('#trRenameBox').style.display='none';
+  snack('Nombres de hablantes actualizados');
+};
+$('#cancelSpkRename').onclick=()=>{$('#trRenameBox').style.display='none';};
+$('#editTrBtn').onclick=()=>{
+  const txt=$$('#trTurns .utt-text').map(x=>x.textContent).join('\n');
+  $('#trEditArea').value=txt;
+  $('#trEditBox').style.display='block';
+};
+$('#saveTrEdit').onclick=()=>{
+  const lines=$('#trEditArea').value.split('\n').filter(Boolean);
+  const els=$$('#trTurns .utt-text');
+  if(lines[0]&&els[0])els[0].textContent=lines[0];
+  if(lines[1]&&els[1])els[1].textContent=lines[1];
+  $('#trEditBox').style.display='none';
+  snack('Transcripción editada y guardada');
+};
+$('#cancelTrEdit').onclick=()=>{$('#trEditBox').style.display='none';};
+$('#searchTrBtn').onclick=()=>{
+  const box=$('#trSearchBox');
+  box.style.display=box.style.display==='none'?'block':'none';
+  if(box.style.display==='block')$('#trSearchInp').focus();
+};
+$('#trSearchInp').addEventListener('input',e=>{
+  const q=e.target.value.toLowerCase();
+  $$('#trTurns .utt-btn').forEach(b=>b.style.display=b.textContent.toLowerCase().includes(q)?'':'none');
+});
+function runTranscribe(){
+  if(document.body.dataset.force==='sinmodelos'){snack('Falta el modelo de transcripción');return;}
+  clearInterval(trTimer);
+  $('#trProgBanner').style.display='flex';
+  const phases=[['Preparando audio · 20 %',20],['Detectando voz (VAD) · 48 %',48],['Decodificando · 76 %',76],['Separando hablantes · 95 %',95]];
+  let i=0;
+  $('#trPhase').textContent=phases[0][0];$('#trProgFill').style.width='20%';
+  trTimer=setInterval(()=>{
+    i++;
+    if(i<phases.length){$('#trPhase').textContent=phases[i][0];$('#trProgFill').style.width=phases[i][1]+'%';}
+    else{clearInterval(trTimer);$('#trProgBanner').style.display='none';trDeleted=false;renderTranscript();snack('Transcripción actualizada');}
+  },450);
+}
+$('#reTrBtn').onclick=runTranscribe;
+$('#trEmptyRetry').onclick=runTranscribe;
+$('#trModelRetry').onclick=runTranscribe;
+$('#trCancel').onclick=()=>{clearInterval(trTimer);$('#trProgBanner').style.display='none';snack('Transcripción cancelada');};
+$('#delTrBtn').onclick=()=>{
+  askDel('Transcripción de «Don Pocho»',()=>{
+    trDeleted=true;renderTranscript();
+    snack('Transcripción borrada',()=>{trDeleted=false;renderTranscript();});
+  });
+};
+renderTranscript();
+
+// Participantes
+let participants=[{name:'Ana Paredes',role:'Entrevistador'},{name:'Don Pocho',role:'Entrevistado'}];
+function renderParticipants(){
+  const host=$('#partList');host.innerHTML='';
+  participants.forEach((p,idx)=>{
+    const row=document.createElement('div');row.className='part-row';
+    const inp=document.createElement('input');inp.value=p.name;inp.setAttribute('aria-label','Nombre participante '+(idx+1));
+    inp.oninput=e=>{p.name=e.target.value;};
+    const sel=document.createElement('select');sel.setAttribute('aria-label','Rol participante '+(idx+1));
+    ['Entrevistador','Entrevistado'].forEach(r=>{const o=document.createElement('option');o.value=r;o.textContent=r;if(p.role===r)o.selected=true;sel.appendChild(o);});
+    sel.onchange=e=>{p.role=e.target.value;};
+    const rm=document.createElement('button');rm.className='iconbtn';rm.setAttribute('aria-label','Quitar participante '+p.name);
+    rm.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg>';
+    rm.onclick=()=>{if(participants.length>1){participants.splice(idx,1);renderParticipants();snack('Participante quitado');}else{snack('Debe quedar al menos un participante');}};
+    row.append(inp,sel,rm);
+    host.appendChild(row);
+  });
+}
+$('#addPartBtn').onclick=()=>{participants.push({name:'',role:'Entrevistado'});renderParticipants();snack('Participante agregado');};
+$('#feConfirmCap').onclick=()=>{$('#feCapBadge').textContent='Confirmado';$('#feConfirmCap').disabled=true;snack('Lugar confirmado');};
+$('#saveEntFicha').onclick=()=>snack('Ficha de entrevista guardada');
+renderParticipants();
+
+// ===== OCR LOTE =====
+let ocrTimer=null;
+$('#ocrLote').onclick=()=>{
+  clearInterval(ocrTimer);
+  let p=40;
+  snack('Reconociendo las 5 páginas...');
+  ocrTimer=setInterval(()=>{
+    p+=20;
+    $('#ocrBar').firstElementChild.style.width=p+'%';
+    $('#ocrLine').textContent=Math.min(5,Math.round(p/20))+' de 5 con texto';
+    if(p>=100){clearInterval(ocrTimer);snack('OCR listo: 4 con texto · 1 omitida');}
+  },450);
+};
+$('#ocrCancel').onclick=()=>{clearInterval(ocrTimer);snack('OCR cancelado · se conserva lo hecho');};
+
+// ===== EXPORTAR =====
+$('#genPc').onclick=()=>{
+  $('#expBar').style.display='block';
+  snack('Generando ZIP para PC...');
+  setTimeout(()=>{$('#expBar').style.display='none';$('#expMsg').innerHTML='Listo: <span class="kbd">ferrocarril-sud-2026-03-12-rev3.pc.zip</span> · 3,3 MB';snack('ZIP para PC listo');},500);
+};
+$('#genPaq').onclick=()=>{
+  $('#expBar').style.display='block';
+  setTimeout(()=>{$('#expBar').style.display='none';$('#paqStateTxt').textContent='falta el acuse de la PC';snack('Paquete listo · huella ea568862 · falta el acuse');},500);
+};
+$('#expShare').onclick=()=>snack('Abriendo hoja del sistema para compartir ferrocarril-sud-2026-03-12-rev3.pc.zip');
+$('#expSave').onclick=()=>snack('Guardado en Descargas/EntropIA/ferrocarril-sud-2026-03-12-rev3.pc.zip');
+$('#confAcuse').onclick=()=>{
+  const v=$('#acuse').value.trim();
+  if(!/^[0-9a-fA-F]{8}$/.test(v)){$('#acuseErr').textContent='El código tiene que tener 8 caracteres hexadecimales.';return;}
+  $('#acuseErr').textContent='';
+  $('#paqStateTxt').textContent='Confirmado ('+v.toLowerCase()+')';
+  snack('Acuse confirmado · paquete entregado');
+};
+$('#delPrevPaq').onclick=()=>{
+  askDel('Paquete anterior 9c4011ab',()=>{
+    $('#prevPaqsCard').style.display='none';
+    snack('Paquete anterior borrado',()=>{$('#prevPaqsCard').style.display='block';});
+  },true);
+};
+
+// ===== AJUSTES =====
+const procDescs={
+  clasica:'Clásica: rápida y liviana, sin modelos pesados (ideal para teléfonos de gama baja).',
+  inteligente:'Inteligente: buena lectura en el teléfono sin internet (1,2 a 1,7 s por página).',
+  avanzada:'Avanzada: máxima precisión con aplanado y segmentación de hablantes (usa más memoria).'
+};
+$$('#segProc button').forEach(b=>b.onclick=()=>{
+  $$('#segProc button').forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  $('#procDesc').textContent=procDescs[b.dataset.p];
+  snack('Procesamiento: '+b.textContent);
+  buzz(8);
+});
+$$('#segRecorte button').forEach(b=>b.onclick=()=>{
+  $$('#segRecorte button').forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  $('#recorteDesc').textContent=b.dataset.r==='prudente'?'Prudente: deja un margen de seguridad para no cortar sellos ni bordes.':'Decidido: recorta ajustado al borde exacto del documento.';
+  snack('Recorte: '+b.textContent);
+  buzz(8);
+});
+$('#setFormula').addEventListener('input',e=>{
+  const hasBr=/\[[^\]]+\]/.test(e.target.value);
+  $('#formulaWarn').style.display=hasBr?'flex':'none';
+  $('#prevFormulaTxt').textContent='Fórmula v3: «'+e.target.value+'»';
+  $('#prevBracketWarn').style.display=hasBr?'flex':'none';
+});
+$('#saveFormula').onclick=()=>snack('Fórmula de consentimiento guardada');
+$('#saveDefs').onclick=()=>snack('Valores por defecto de la ficha guardados');
+$$('#segLang button').forEach(b=>b.onclick=()=>{
+  $$('#segLang button').forEach(x=>x.setAttribute('aria-selected','false'));
+  b.setAttribute('aria-selected','true');
+  $('#langBanner').style.display='flex';
+  $('#langMsg').textContent=b.dataset.lang==='en'?'Language switched to English (saved locally).':'Idioma configurado en Español.';
+  snack(b.dataset.lang==='en'?'Language: English':'Idioma: Español');
+  buzz(8);
+});
+$('#retryGpsPerm').onclick=()=>{document.body.dataset.force='normal';$$('[data-force]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.force==='normal'?'true':'false'));snack('Permiso de ubicación concedido');};
+$('#openPrivacyUrl').onclick=()=>snack('Abriendo https://entropia.ar/privacidad en el navegador');
+
+// ===== MODELOS (9 modelos del inventario, 100 % interactivos) =====
+let models=[
+  {id:'orient',name:'Orientación de página',task:'Documento · clásico',mb:4,lic:'Apache-2.0',status:'Instalado',upd:false},
+  {id:'edges',name:'Detección de bordes',task:'Documento · inteligente',mb:6,lic:'Apache-2.0',status:'Instalado',upd:false},
+  {id:'flat',name:'Aplanado de curva',task:'Editor · avanzada',mb:14,lic:'MIT',status:'Sin instalar',upd:false},
+  {id:'ocr_es',name:'OCR español',task:'Lectura de texto · esencial',mb:22,lic:'Apache-2.0',status:'Instalado',upd:true},
+  {id:'ocr_fast',name:'OCR rápido',task:'Lectura liviana',mb:8,lic:'Apache-2.0',status:'Instalado',upd:false},
+  {id:'asr',name:'Transcripción de voz',task:'Entrevista · español',mb:46,lic:'MIT',status:'Instalado',upd:false},
+  {id:'vad',name:'Detección de voz (VAD)',task:'Entrevista · pausas',mb:2,lic:'MIT',status:'Instalado',upd:false},
+  {id:'seg',name:'Segmentación de hablantes',task:'Entrevista · turnos',mb:13,lic:'MIT',status:'Parcial',upd:false},
+  {id:'emb',name:'Huellas de hablante',task:'Entrevista · identificación',mb:9,lic:'Apache-2.0',status:'Sin instalar',upd:false}
+];
+const modTimers={};
+function renderModels(){
+  const host=$('#modelsList');host.innerHTML='';
+  const inst=models.filter(m=>m.status==='Instalado');
+  const mb=inst.reduce((a,m)=>a+m.mb,0);
+  $('#modUsedFill').style.width=Math.min(85,Math.round((mb/124)*80))+'%';
+  $('#modSpaceTxt').textContent=`${mb} MB instalados de 2,1 GB libres · ${inst.length} de ${models.length} modelos listos`;
+  $('#goModelsBtn').textContent=`Gestionar modelos · ${mb} MB`;
+  models.forEach(m=>{
+    const card=document.createElement('div');card.className='card';
+    const stBadge=m.status==='Instalado'?'<span class="badge ok"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Instalado</span>':`<span class="badge">${esc(m.status)}</span>`;
+    card.innerHTML=`<h3>${esc(m.name)} · ${m.mb} MB</h3><p class="muted">${esc(m.task)} · ${esc(m.lic)} · ${stBadge}${m.upd?' <span class="badge">Actualización</span>':''}</p><div class="progress" id="mp-${m.id}" style="display:${m.busy?'block':'none'}"><i style="width:${m.pct||35}%"></i></div>`;
+    const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+    if(m.busy){
+      const can=document.createElement('button');can.className='btn btn-s';can.textContent='Cancelar';
+      can.onclick=()=>{clearInterval(modTimers[m.id]);m.busy=false;renderModels();snack('Descarga cancelada: '+m.name);};
+      row.appendChild(can);
+    }else if(m.status==='Instalado'){
+      if(m.upd){
+        const up=document.createElement('button');up.className='btn btn-p';up.textContent='Actualizar';
+        up.onclick=()=>startModDownload(m,'actualizado');
+        row.appendChild(up);
+      }
+      const del=document.createElement('button');del.className='btn btn-d';
+      del.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar';
+      del.onclick=()=>askDel('Modelo «'+m.name+'»',()=>{
+        m.status='Sin instalar';renderModels();
+        snack('Modelo borrado: '+m.name,()=>{m.status='Instalado';renderModels();});
+      });
+      row.appendChild(del);
+    }else{
+      const dl=document.createElement('button');dl.className='btn btn-p';dl.textContent=m.status==='Parcial'?'Descargar lo que falta':'Descargar ('+m.mb+' MB)';
+      dl.onclick=()=>startModDownload(m,'instalado');
+      row.appendChild(dl);
+    }
+    card.appendChild(row);
+    host.appendChild(card);
+  });
+}
+function startModDownload(m,doneWord){
+  m.busy=true;m.pct=25;renderModels();
+  snack('Descargando '+m.name+'...');
+  modTimers[m.id]=setInterval(()=>{
+    m.pct=(m.pct||25)+30;
+    if(m.pct>=100){
+      clearInterval(modTimers[m.id]);
+      m.busy=false;m.status='Instalado';m.upd=false;
+      renderModels();
+      snack(m.name+' '+doneWord);
+    }else{
+      const bar=$('#mp-'+m.id);if(bar)bar.firstElementChild.style.width=m.pct+'%';
+    }
+  },350);
+}
+$('#modFromFile').onclick=()=>{$('#fileSheet').classList.add('show');buzz(10);};
+$('#fileSheetCancel').onclick=()=>$('#fileSheet').classList.remove('show');
+$$('[data-install-file]').forEach(b=>b.onclick=()=>{
+  const [name]=b.dataset.installFile.split('|');
+  const m=models.find(x=>x.name.toLowerCase().includes(name.toLowerCase()));
+  if(m){m.status='Instalado';m.busy=false;renderModels();}
+  $('#fileSheet').classList.remove('show');
+  snack('Modelo «'+name+'» instalado desde archivo');
+});
+$('#modErrRetry').onclick=()=>{document.body.dataset.force='normal';$$('[data-force]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.force==='normal'?'true':'false'));snack('Catálogo de modelos actualizado');};
+renderModels();
+
+// ===== BUSCAR =====
+$('#q').addEventListener('input',e=>{
+  const q=e.target.value.toLowerCase();
+  $$('#resBusca .listitem').forEach(li=>li.style.display=li.textContent.toLowerCase().includes(q)?'':'none');
+});
+
+// ===== CONTROLES LATERALES (tema / nav / ancho / force) =====
+function theme(t){
+  document.documentElement.dataset.theme=t;
+  $('#tL').setAttribute('aria-pressed',t==='light');
+  $('#tD').setAttribute('aria-pressed',t==='dark');
+  buzz(6);
+}
+$('#tL').onclick=()=>theme('light');
+$('#tD').onclick=()=>theme('dark');
+
+function setSysNavMode(mode){
+  const nav=$('#sysnav');
+  const sh=$('#shell');
+  if(mode==='gest'){
+    sh.classList.remove('nav-btns');
+    nav.className='sysnav gestures';
+    nav.innerHTML='<div class="pill"></div>';
+    $('#nG').setAttribute('aria-pressed','true');
+    $('#nB').setAttribute('aria-pressed','false');
+  }else{
+    sh.classList.add('nav-btns');
+    nav.className='sysnav btns';
+    nav.innerHTML='<button id="sysBack" aria-label="Atrás"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sys-back"/></svg></button><button id="sysHome" aria-label="Inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sys-home"/></svg></button><button id="sysRecents" aria-label="Recientes"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sys-recents"/></svg></button>';
+    $('#sysBack').onclick=goBack;
+    $('#sysHome').onclick=()=>show('s-inicio');
+    $('#sysRecents').onclick=()=>snack('EntropIA activa · sin otras apps recientes');
+    $('#nB').setAttribute('aria-pressed','true');
+    $('#nG').setAttribute('aria-pressed','false');
+  }
+}
+$('#nG').onclick=()=>setSysNavMode('gest');
+$('#nB').onclick=()=>setSysNavMode('btn');
+
+$('#w360').onclick=()=>{$('#device').classList.remove('w412');$('#w360').setAttribute('aria-pressed','true');$('#w412').setAttribute('aria-pressed','false');};
+$('#w412').onclick=()=>{$('#device').classList.add('w412');$('#w412').setAttribute('aria-pressed','true');$('#w360').setAttribute('aria-pressed','false');};
+$$('[data-force]').forEach(b=>b.onclick=()=>{
+  document.body.dataset.force=b.dataset.force;
+  $$('[data-force]').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+  buzz(8);
+});
+
+// Collapsing hero on scroll
+$('#viewport').addEventListener('scroll',()=>{
+  const h=$('#heroDoc');
+  if(h)h.classList.toggle('shrunk',$('#viewport').scrollTop>100);
+});
+
+// Predictive edge swipe back (relative to phone bounding box, Pointer Events)
+let swStartX=null,swStartY=null,swActive=false;
+$('#device').addEventListener('pointerdown',e=>{
+  const r=$('#device').getBoundingClientRect();
+  const relX=e.clientX-r.left;
+  if(relX>=0 && relX<=32){
+    swStartX=e.clientX;swStartY=e.clientY;swActive=true;
+  }else{swActive=false;}
+});
+$('#device').addEventListener('pointermove',e=>{
+  if(!swActive)return;
+  const dx=e.clientX-swStartX,dy=Math.abs(e.clientY-swStartY);
+  if(dx>24 && dy<60){$('#edgeInd').classList.add('show');}
+});
+function finishSwipe(e){
+  if(!swActive)return;
+  const dx=e.clientX-swStartX,dy=Math.abs(e.clientY-swStartY);
+  swActive=false;swStartX=null;
+  $('#edgeInd').classList.remove('show');
+  if(dx>=60 && dy<80){goBack();}
+}
+$('#device').addEventListener('pointerup',finishSwipe);
+$('#device').addEventListener('pointercancel',()=>{swActive=false;$('#edgeInd').classList.remove('show');});
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+</script>
+</body>
+</html>

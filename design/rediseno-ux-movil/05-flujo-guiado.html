@@ -1,0 +1,3556 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P5 · Flujo guiado — EntropIA rediseño</title>
+<style>
+:root{
+  --mint:#dcefe4; --sage:#7fb69a; --sage-d:#2f6b4f; --sage-dd:#1d4a37;
+  --ink:#1e2a26; --mut:#5c6f67; --line:#cfe0d6; --card:#ffffff;
+  --bg:#eef4f0; --accent:#1f7a52; --accent-ink:#ffffff;
+  --danger:#b3261e; --danger-bg:#fde8e8; --danger-ink:#8c1d18;
+  --warn:#8a5a00; --warn-bg:#fdf0d3; --warn-ink:#5c3d00;
+  --ok:#1f7a52; --ok-bg:#dff0e4; --ok-ink:#14532d;
+  --info:#2a5f8a; --info-bg:#e5f1fa; --info-ink:#1b4566;
+  --r-s:8px; --r-m:14px; --r-l:22px; --r-full:999px;
+  --touch:48px;
+  --font:"Google Sans",Roboto,"Noto Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"Roboto Mono",Menlo,monospace;
+}
+[data-theme="dark"]{
+  --mint:#122b21; --sage:#5da98a; --sage-d:#9fd4b8; --sage-dd:#cde9d8;
+  --ink:#e8f1ec; --mut:#a9bdb3; --line:#27453a; --card:#16281f;
+  --bg:#0b1a14; --accent:#7fd0a4; --accent-ink:#0b1a14;
+  --danger:#f2a49b; --danger-bg:#3b1716; --danger-ink:#f7b5ad;
+  --warn:#e8c06a; --warn-bg:#3a2f10; --warn-ink:#e8c06a;
+  --ok:#7fd0a4; --ok-bg:#123324; --ok-ink:#b9e8cd;
+  --info:#9cc8ee; --info-bg:#132a3c; --info-ink:#b8dbf7;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#3a4441;color:#111;font-family:var(--font)}
+button,input,select,textarea{font-family:inherit;color:inherit}
+a{color:var(--accent);text-decoration:underline}
+
+.stage{width:1280px;height:900px;margin:0 auto;display:flex;gap:24px;padding:20px;background:#3a4441}
+.phone-col{display:flex;flex-direction:column;align-items:center;gap:10px}
+.phone-title{color:#fff;font-size:13px;letter-spacing:.04em}
+
+#phone{
+  width:360px;height:780px;background:var(--bg);border-radius:36px;border:6px solid #101715;
+  overflow:hidden;display:flex;flex-direction:column;position:relative;color:var(--ink);
+  touch-action:pan-y;
+}
+#phone.w412{width:412px}
+#phone.in-camera .bottomnav{display:none}
+
+.statusbar{
+  height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px;font-size:12px;font-weight:600;background:var(--card);color:var(--ink);
+  border-bottom:1px solid var(--line);z-index:20;
+}
+
+.app-area{
+  flex:1;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden;
+}
+
+.viewport{flex:1;min-height:0;overflow:hidden;position:relative}
+.screen{display:none;height:100%;overflow-y:auto;overflow-x:hidden;padding:14px 14px 24px;scrollbar-width:thin}
+.screen.active{display:block;animation:slidein .22s cubic-bezier(.2,0,0,1)}
+#s-camara{padding:0;overflow:hidden}
+@media (prefers-reduced-motion:reduce){
+  .screen.active{animation:none}
+  *{transition:none!important;animation:none!important}
+}
+@keyframes slidein{from{transform:translateX(20px);opacity:.4}to{transform:none;opacity:1}}
+
+.topbar{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.topbar-txt{flex:1;min-width:0}
+.topbar h1{font-size:20px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.topbar p{margin:2px 0 0;font-size:12px;color:var(--mut)}
+
+.icon-btn{
+  width:48px;height:48px;min-width:48px;min-height:48px;flex:0 0 48px;
+  border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;
+}
+.icon-btn:disabled{opacity:.42;cursor:not-allowed}
+.icon-btn:focus-visible,.btn:focus-visible,a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{
+  outline:3px solid var(--accent);outline-offset:2px;
+}
+
+.btn{
+  min-height:48px;min-width:48px;border-radius:var(--r-m);border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:14px;font-weight:600;
+  padding:10px 14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+  gap:6px;width:100%;line-height:1.2;text-align:center;
+}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+.btn.danger-fill{background:#b3261e;color:#ffffff;border-color:transparent}
+.btn.sm{width:auto;min-height:48px;min-width:48px;padding:10px 12px;font-size:13px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn-row > .btn{flex:1 1 auto}
+.btn-row > .btn.sm{flex:0 1 auto}
+
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);
+  padding:12px;margin:10px 0;box-shadow:0 1px 0 rgba(20,40,30,.06);color:var(--ink);
+}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.sub{font-size:12px;color:var(--mut)}
+
+.stepper{display:flex;gap:6px;margin:10px 0}
+.step{
+  flex:1;min-width:48px;min-height:52px;background:var(--card);color:var(--ink);
+  border:1px solid var(--line);border-radius:var(--r-s);padding:6px 4px;
+  text-align:center;font-size:12px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+}
+.step b{display:block;font-size:12px;font-weight:700;color:var(--ink)}
+.step span{font-size:12px;color:var(--ink)}
+.step[aria-current="step"]{border:2px solid var(--accent);background:var(--mint);color:var(--ink)}
+
+.ring{width:64px;height:64px;flex:0 0 64px}
+.todo{
+  display:flex;gap:10px;align-items:center;background:var(--card);
+  border:1px solid var(--line);border-radius:var(--r-m);padding:10px;margin:8px 0;
+}
+.todo .txt{flex:1;min-width:0}
+.todo .txt b{font-size:14px;display:block;color:var(--ink)}
+.todo .txt span{font-size:12px;color:var(--mut)}
+
+.chip{
+  display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;
+  border-radius:var(--r-full);padding:4px 10px;border:1px solid var(--line);
+  background:var(--mint);color:var(--ink);line-height:1.3;
+}
+.chip.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:var(--sage)}
+.chip.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:var(--warn)}
+.chip.err{background:var(--danger-bg);color:var(--danger-ink);border-color:var(--danger)}
+
+.row-item{
+  display:flex;gap:10px;align-items:center;background:var(--card);
+  border:1px solid var(--line);border-radius:var(--r-m);padding:10px;margin:8px 0;
+}
+.row-body{flex:1;min-width:0}
+.row-body b{font-size:14px;color:var(--ink);display:block}
+.thumb{
+  width:52px;height:52px;border-radius:10px;background:var(--mint);color:var(--ink);
+  display:flex;align-items:center;justify-content:center;flex:0 0 52px;
+  border:1px solid var(--line);overflow:hidden;font-size:13px;font-weight:700;
+}
+
+/* Bottom nav stacked ABOVE sysnav (never overlapping sysnav or viewport) */
+.bottomnav{
+  flex:0 0 auto;position:relative;background:var(--card);border-top:1px solid var(--line);
+  padding:8px 12px 6px;z-index:5;
+}
+.dock{margin-bottom:6px}
+.dock .btn{min-height:50px;border-radius:var(--r-l);font-size:15px}
+.tabs{display:flex;gap:4px}
+.tabs button{
+  flex:1;background:none;border:0;min-height:48px;min-width:48px;font-size:12px;font-weight:700;
+  color:var(--mut);cursor:pointer;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:2px;border-radius:10px;padding:4px;
+}
+.tabs button[aria-current="page"]{color:var(--accent)}
+
+/* System nav bar ALWAYS pinned to bottom of #phone */
+.sysnav{
+  flex:0 0 auto;position:relative;z-index:30;background:var(--card);
+  border-top:1px solid var(--line);display:flex;align-items:center;justify-content:center;
+  height:24px;
+}
+.sysnav.gesture .handle{width:120px;height:4px;border-radius:4px;background:var(--mut)}
+.sysnav.buttons{height:48px;justify-content:space-around}
+.sysnav.buttons button{
+  width:56px;height:48px;min-width:48px;min-height:48px;background:none;border:0;
+  color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:12px;
+}
+
+/* Sheets, Dialogs, Toast inside .app-area */
+.overlay{
+  position:absolute;inset:0;background:rgba(10,15,12,.55);display:none;
+  align-items:flex-end;justify-content:center;z-index:22;
+}
+.overlay.open{display:flex}
+.overlay.center{align-items:center;padding:16px}
+.sheet{
+  width:100%;max-height:85%;overflow-y:auto;background:var(--card);color:var(--ink);
+  border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:10px 14px 18px;
+  box-shadow:0 -8px 30px rgba(0,0,0,.25);
+}
+.sheet .grab{
+  width:48px;height:5px;border-radius:5px;background:var(--line);margin:4px auto 12px;cursor:grab;
+}
+.dialog-box{
+  width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line);
+  border-radius:var(--r-l);padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.3);
+}
+
+.toast{
+  position:absolute;left:12px;right:12px;bottom:136px;background:#101715;color:#ffffff;
+  border-radius:12px;padding:8px 12px;display:none;z-index:26;font-size:13px;
+  box-shadow:0 6px 20px rgba(0,0,0,.35);
+}
+#phone.in-camera .toast{top:72px;bottom:auto}
+.toast.open{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.toast button{
+  background:none;border:0;color:#8fe3b2;font-weight:700;font-size:13px;
+  min-height:48px;min-width:48px;padding:0 8px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;
+}
+
+/* Edge back visual indicator */
+.edge-ind{
+  position:absolute;left:0;top:50%;transform:translate(-56px,-50%);
+  width:44px;height:44px;border-radius:0 22px 22px 0;background:var(--accent);
+  color:var(--accent-ink);display:flex;align-items:center;justify-content:center;
+  z-index:28;pointer-events:none;opacity:0;transition:opacity .12s,transform .12s;
+}
+.edge-ind.show{opacity:1}
+
+/* Camera (always dark studio chrome, high contrast regardless of light/dark theme) */
+.cam{
+  height:100%;background:#0a0f0c;color:#ffffff;display:flex;flex-direction:column;
+}
+.cam-top{
+  display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;
+}
+.cam-title{font-size:13px;font-weight:700;color:#ffffff;text-align:center;flex:1;min-width:0}
+.cam-chip{
+  display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;
+  border-radius:999px;padding:5px 10px;background:#1a2c24;color:#e8f1ec;border:1px solid #3d6352;
+  flex:0 0 auto;
+}
+.cam .vf{
+  flex:1;min-height:0;margin:4px 12px 8px;border:2px dashed #7fb69a;border-radius:18px;
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;
+  background:linear-gradient(180deg,#14201a,#0a0f0c);padding:10px;text-align:center;position:relative;
+}
+.cam-strip{display:flex;gap:6px;min-height:36px;align-items:center;justify-content:center;flex-wrap:wrap}
+.cam-mini{
+  width:32px;height:36px;border-radius:6px;background:#1e3529;border:1px solid #7fb69a;
+  color:#e8f1ec;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;
+}
+.cam .controls{display:flex;align-items:center;justify-content:space-around;padding:10px 12px}
+.disc{
+  width:60px;height:60px;min-width:60px;min-height:60px;border-radius:50%;
+  background:#22302a;border:1px solid #486b59;color:#ffffff;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.disc:disabled{opacity:.4;cursor:not-allowed}
+.disc.done-ready{background:#7fd0a4;color:#0b1a14;border-color:transparent}
+.shutter{
+  width:76px;height:76px;min-width:76px;min-height:76px;border-radius:50%;
+  border:4px solid #ffffff;background:#7fb69a;cursor:pointer;
+}
+.shutter:active{transform:scale(.92)}
+.cam-armed{
+  margin:0 12px 8px;background:#b3261e;color:#ffffff;border-radius:16px;padding:8px 10px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:700;
+}
+.cam-armed button{
+  min-height:48px;min-width:48px;border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;
+  cursor:pointer;border:1px solid #ffffff;
+}
+.cam-armed .arm-yes{background:#ffffff;color:#8c1d18;border-color:#ffffff}
+.cam-armed .arm-no{background:transparent;color:#ffffff}
+.cam-footer{padding:4px 12px 12px;display:flex;gap:8px}
+.cam-btn{
+  flex:1;min-height:48px;min-width:48px;border-radius:14px;padding:10px 12px;
+  font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;
+  justify-content:center;gap:6px;background:#1d2d25;color:#ffffff;border:1px solid #486b59;
+}
+.cam-btn.primary{background:#7fd0a4;color:#0b1a14;border-color:transparent}
+
+.pulse{animation:pulse .35s}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(31,122,82,.6)}100%{box-shadow:0 0 0 18px rgba(31,122,82,0)}}
+
+.field{margin:10px 0}
+.field label{font-size:12px;font-weight:700;display:block;margin-bottom:6px;color:var(--ink)}
+.input,select,textarea{
+  width:100%;max-width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);
+  padding:10px 12px;font-size:15px;background:var(--card);color:var(--ink);font-family:var(--font);
+}
+textarea{min-height:74px;resize:vertical}
+.form-err{font-size:12px;font-weight:700;color:var(--danger);margin-top:4px}
+
+/* Switch: 56x48 touch box with 56x32 visual pill */
+.switchrow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:2px 0}
+.switchrow span{font-size:14px;color:var(--ink);flex:1;min-width:0}
+.switch{
+  width:56px;height:48px;min-width:56px;min-height:48px;flex:0 0 56px;
+  background:transparent;border:0;padding:0;position:relative;cursor:pointer;
+}
+.switch::before{
+  content:"";position:absolute;top:8px;left:0;width:56px;height:32px;
+  border-radius:999px;background:var(--line);transition:background .15s;
+}
+.switch::after{
+  content:"";position:absolute;top:12px;left:4px;width:24px;height:24px;
+  border-radius:50%;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s;
+}
+.switch[aria-checked="true"]::before{background:var(--accent)}
+.switch[aria-checked="true"]::after{left:28px}
+[data-theme="dark"] .switch[aria-checked="true"]::after{background:#0b1a14}
+
+details.card{padding:8px 12px}
+details.card summary{
+  min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  cursor:pointer;list-style:none;font-size:14px;font-weight:600;color:var(--ink);
+}
+details.card summary::-webkit-details-marker{display:none}
+details[open] summary .chev-d{transform:rotate(180deg)}
+.chev-d{transition:transform .18s}
+
+.seg{display:flex;background:var(--mint);border-radius:12px;padding:4px;gap:4px}
+.seg button{
+  flex:1;border:0;background:none;min-height:48px;min-width:48px;border-radius:9px;
+  font-weight:700;font-size:13px;color:var(--ink);cursor:pointer;padding:6px 4px;
+}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+
+.progress{height:10px;border-radius:99px;background:var(--line);overflow:hidden}
+.progress i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .25s}
+
+.skel{border-radius:10px;background:linear-gradient(90deg,var(--line),var(--mint),var(--line));height:52px;margin:8px 0;animation:sh 1.2s infinite}
+@keyframes sh{50%{opacity:.6}}
+
+.banner{
+  border-radius:12px;padding:10px 12px;display:flex;gap:8px;align-items:flex-start;
+  font-size:13px;margin:8px 0;border:1px solid var(--line);background:var(--card);color:var(--ink);
+}
+.banner.err{border-color:var(--danger);background:var(--danger-bg);color:var(--danger-ink)}
+.banner.okk{border-color:var(--ok);background:var(--ok-bg);color:var(--ok-ink)}
+.banner.warn{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink)}
+
+.qcard{
+  background:var(--card);border:2px solid var(--accent);border-radius:var(--r-l);
+  padding:16px;margin:10px 0;text-align:center;color:var(--ink);
+}
+.qcard h3{margin:6px 0 10px;font-size:18px;color:var(--ink)}
+.qbtns{display:flex;gap:8px}.qbtns .btn{flex:1}
+.illo{display:flex;justify-content:center;padding:4px 0}
+
+/* Editor stage */
+.ed-stage{
+  position:relative;height:210px;border-radius:14px;border:1px solid var(--line);
+  background:var(--mint);overflow:hidden;display:flex;align-items:center;justify-content:center;
+  touch-action:none;margin:8px 0;
+}
+.ed-doc-wrap{
+  width:154px;height:186px;background:#ffffff;color:#1e2a26;border:1px solid #8aa697;
+  border-radius:4px;padding:10px;box-shadow:0 4px 12px rgba(0,0,0,.15);
+  transition:transform .15s,filter .15s;position:relative;user-select:none;
+}
+.ed-doc-wrap.flattened{box-shadow:none;border-color:#1f7a52}
+.ed-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ed-handle{
+  position:absolute;width:48px;height:48px;min-width:48px;min-height:48px;
+  transform:translate(-50%,-50%);background:transparent;border:0;padding:0;
+  cursor:grab;touch-action:none;display:flex;align-items:center;justify-content:center;
+}
+.ed-handle::after{
+  content:"";width:18px;height:18px;border-radius:50%;background:var(--accent);
+  border:3px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,.35);
+}
+
+/* Photo viewer stage */
+.viewer-stage{
+  position:relative;height:220px;border-radius:14px;border:1px solid var(--line);
+  background:#122019;color:#eef4f0;overflow:hidden;display:flex;align-items:center;justify-content:center;
+  cursor:zoom-in;margin:8px 0;
+}
+.viewer-img{transition:transform .2s;transform-origin:center center}
+
+/* Audio player */
+.player{background:var(--card);border:1px solid var(--line);border-radius:var(--r-l);padding:12px}
+.seek-btn{
+  width:100%;min-height:48px;background:transparent;border:0;padding:0;cursor:pointer;
+  display:flex;align-items:center;
+}
+.seek-btn .progress{width:100%}
+.player .tbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.pbtn{
+  width:56px;height:56px;min-width:56px;min-height:56px;flex:0 0 56px;border-radius:50%;border:0;
+  background:var(--accent);color:var(--accent-ink);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.seg2{
+  display:flex;flex-direction:column;gap:4px;background:var(--mint);color:var(--ink);
+  border-radius:12px;padding:10px 12px;margin:6px 0;cursor:pointer;border:1px solid var(--line);
+  width:100%;text-align:left;min-height:48px;
+}
+.seg2[aria-current="true"]{border:2px solid var(--accent)}
+
+.table-mini{width:100%;border-collapse:collapse;font-size:12px;margin:6px 0}
+.table-mini th,.table-mini td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;color:var(--ink)}
+
+.mono{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;word-break:break-word}
+.hidden{display:none!important}
+svg.ic{width:20px;height:20px;flex:0 0 20px;display:inline-block;vertical-align:middle}
+svg.ic.sm{width:16px;height:16px;flex:0 0 16px}
+
+/* Side panel (outside phone) */
+.panel{flex:1;background:#f4f7f5;border-radius:16px;padding:16px 18px;overflow-y:auto;height:860px;color:#1c2622;font-size:13px}
+.panel h2{font-size:15px;margin:14px 0 6px}.panel h3{font-size:13px;margin:10px 0 4px}
+.panel .ctl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.panel button.pill{border:1px solid #b9c9c0;background:#fff;color:#1c2622;border-radius:999px;padding:7px 11px;min-height:38px;cursor:pointer;font-size:12px;font-weight:600}
+.panel button.pill[aria-pressed="true"]{background:#1f7a52;color:#fff;border-color:#1f7a52}
+.panel table{width:100%;border-collapse:collapse;font-size:12px}
+.panel td,.panel th{border:1px solid #cfdbd4;padding:5px 7px;text-align:left;vertical-align:top}
+code{background:#e7eeea;padding:1px 5px;border-radius:6px;font-size:12px}
+.ext-bar{display:flex;gap:8px}
+.ext-bar button{border:1px solid #666;background:#222;color:#fff;border-radius:99px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:600}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<!-- Set propio P5: trazo 2 px, round, grilla 24x24 -->
+<g id="i-hoy" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2.2"/></g>
+<g id="i-lotes" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9.5h17M8 13.5h8M8 16.8h5"/></g>
+<g id="i-ajustes" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></g>
+<g id="i-cam" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="3.5"/><circle cx="12" cy="13.2" r="3.6"/><path d="M8.5 7l1.4-2h4.2L15.5 7"/></g>
+<g id="i-mic" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></g>
+<g id="i-bt" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/></g>
+<g id="i-doc" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4 4V20.5H6z"/><path d="M14 3.5V7.5h4M9 12h6M9 15.5h6"/></g>
+<g id="i-foto" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 16.5l4.5-4 3.5 3 2.5-2 5.5 4.5"/></g>
+<g id="i-check" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5 10-11"/></g>
+<g id="i-x" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></g>
+<g id="i-back" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></g>
+<g id="i-chev-r" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></g>
+<g id="i-chev-d" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></g>
+<g id="i-up" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></g>
+<g id="i-down" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></g>
+<g id="i-arrow-r" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></g>
+<g id="i-plus" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></g>
+<g id="i-minus" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></g>
+<g id="i-dots" fill="currentColor"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></g>
+<g id="i-trash" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h15M9.5 6V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6M6.5 6.5l1 13a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-13"/><path d="M10 10.5v7M14 10.5v7"/></g>
+<g id="i-undo" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5L3.5 9.5 8 14"/><path d="M4 9.5h9a6 6 0 0 1 0 12h-2"/></g>
+<g id="i-play" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></g>
+<g id="i-pause" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.4"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.4"/></g>
+<g id="i-stop" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></g>
+<g id="i-rec"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/></g>
+<g id="i-flag" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4"/><path d="M6 4.5h11l-2.5 4 2.5 4H6"/></g>
+<g id="i-export" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8"/><path d="M4 14v6.5h16V14"/></g>
+<g id="i-warn" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5L22 20H2z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="17" r="1.2" fill="currentColor" stroke="none"/></g>
+<g id="i-info" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor" stroke="none"/></g>
+<g id="i-gps" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/></g>
+<g id="i-crop" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3v14.5H21M3 6.5h14.5V21"/></g>
+<g id="i-persp" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h12l3 15H3z"/></g>
+<g id="i-rot-l" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L5 9l4 4"/><path d="M5.5 9H14a5.5 5.5 0 1 1-4.5 8.6"/></g>
+<g id="i-rot-r" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l4 4-4 4"/><path d="M18.5 9H10a5.5 5.5 0 1 0 4.5 8.6"/></g>
+<g id="i-flat" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9c3-2.5 5-2.5 8 0s5 2.5 8 0"/><path d="M4 16h16"/></g>
+<g id="i-magic" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20L15 9M12 4v3M18 10h3M17 5l-1.5 1.5"/></g>
+<g id="i-copy" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></g>
+<g id="i-edit" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l11-11-4-4L4 16v4z"/></g>
+<g id="i-refresh" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/></g>
+<g id="i-call" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4h3l1.5 4-2 1.8a11 11 0 0 0 5.2 5.2l1.8-2 4 1.5v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4.5 6.2 2 2 0 0 1 6.5 4z"/></g>
+<g id="i-folder" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5A2 2 0 0 1 5.5 4.5h4l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></g>
+<g id="i-download" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 19.5h16"/></g>
+<g id="i-sys-back" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5.5L8 12l8 6.5z"/></g>
+<g id="i-sys-home" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6.5"/></g>
+<g id="i-sys-recents" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></g>
+</defs>
+</svg>
+
+<div class="stage">
+<div class="phone-col">
+<div class="phone-title" id="phone-title">EntropIA · P5 «Flujo guiado» · 360 × 780 dp</div>
+<div id="phone" data-theme="light">
+  <div class="statusbar"><span>9:41</span><span>EntropIA · sin internet · 82%</span></div>
+
+  <div class="app-area" id="app-area">
+    <div class="viewport" id="viewport">
+
+      <!-- HOY -->
+      <section class="screen active" id="s-hoy" aria-label="Hoy">
+        <div class="topbar">
+          <div class="topbar-txt">
+            <div class="eyebrow">Hoy · martes 9 de dic</div>
+            <h1>Hola, Ana</h1>
+            <p>Te queda poco para cerrar el día</p>
+          </div>
+          <button class="icon-btn" data-go="s-ajustes" aria-label="Ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ajustes"/></svg></button>
+        </div>
+        <div id="forced-banner-hoy"></div>
+        <div class="illo" aria-hidden="true">
+          <svg width="220" height="58" viewBox="0 0 220 58" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--sage-d)">
+            <path d="M14 46c20-24 40-24 60-7s40 13 62-4 40-15 60-4"/>
+            <circle cx="30" cy="18" r="6.5"/>
+            <path d="M168 12h24M168 20h16M48 40l-4 8M62 36v9M76 36l4 8"/>
+          </svg>
+        </div>
+        <div class="eyebrow">Tu día en 3 pasos</div>
+        <div class="todo">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-foto"/></svg>
+          <div class="txt"><b>12 fotos sin revisar en AGN 1912</b><span>De ayer · 2 min</span></div>
+          <button class="btn sm primary" data-go="s-lote">Revisar</button>
+        </div>
+        <div class="todo">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>
+          <div class="txt"><b>Transcripción lista: Entrevista 00015</b><span>Hablantes 1 y 2 · revisar nombres</span></div>
+          <button class="btn sm" data-go="s-entrevista">Escuchar</button>
+        </div>
+        <div class="todo" id="todo-model">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+          <div class="txt"><b>Falta la voz en español (22 MB)</b><span>Para transcribir sin internet</span></div>
+          <button class="btn sm" data-go="s-modelos">Bajar</button>
+        </div>
+
+        <div class="eyebrow" style="margin-top:12px">Captura rápida (va a «Capturas rápidas»)</div>
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn primary" data-cam="foto" data-cam-dest="Capturas rápidas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Foto</button>
+            <button class="btn" data-go="s-entrevista" data-ent-dest="Capturas rápidas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>Grabar</button>
+            <button class="btn" data-go="s-lotes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lotes"/></svg>Lotes</button>
+          </div>
+        </div>
+        <div class="banner"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><span>Todo funciona sin internet. Los pasos se marcan solos cuando terminás.</span></div>
+      </section>
+
+      <!-- LOTES -->
+      <section class="screen" id="s-lotes" aria-label="Lotes">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-hoy" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Lotes · v0.9.4</div>
+            <h1>Tus archivos</h1>
+            <p id="lotes-summary">4 lotes · 84 ítems</p>
+          </div>
+        </div>
+        <div id="forced-banner-lotes"></div>
+        <div id="lotes-loading" class="hidden">
+          <div class="card"><div class="skel"></div><div class="skel"></div><b>Cargando lotes...</b></div>
+        </div>
+        <div id="lotes-list"></div>
+        <div id="lotes-empty" class="card hidden" style="text-align:center">
+          <div class="eyebrow">Empezá tu primer lote</div>
+          <p style="font-size:14px">Un lote es una caja: todo lo que captures queda ordenado y sin internet.</p>
+          <button class="btn primary" id="btn-first-lote"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Crear lote «AGN 1912»</button>
+        </div>
+
+        <div class="card">
+          <div class="field" style="margin-top:0">
+            <label for="nl">Nuevo lote (hasta 100 caracteres)</label>
+            <input class="input" id="nl" maxlength="120" value="" placeholder="Ej. Fondo Judicial 1930">
+            <div style="display:flex;justify-content:space-between;margin-top:4px">
+              <span class="sub" id="nl-count">0 / 100</span>
+            </div>
+            <div class="form-err hidden" id="nl-err" role="alert"></div>
+          </div>
+          <button class="btn primary" id="btn-add-lote"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Crear lote</button>
+        </div>
+      </section>
+
+      <!-- LOTE con stepper -->
+      <section class="screen" id="s-lote" aria-label="Lote">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-lotes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow" id="lote-eyebrow">Lote · AGN 1912</div>
+            <h1 id="lote-title">AGN 1912</h1>
+            <p id="lote-meta">50 ítems · 312 MB</p>
+          </div>
+          <svg class="ring" viewBox="0 0 64 64" role="img" aria-label="Progreso del lote 62 por ciento">
+            <circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="8"/>
+            <circle cx="32" cy="32" r="26" fill="none" stroke="var(--accent)" stroke-width="8" stroke-dasharray="163" stroke-dashoffset="62" stroke-linecap="round" transform="rotate(-90 32 32)"/>
+            <text x="32" y="37" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">62%</text>
+          </svg>
+        </div>
+        <div id="forced-banner-lote"></div>
+
+        <div class="stepper" role="tablist" aria-label="Etapas del lote">
+          <button class="step" data-stage="0" role="tab"><b>1 · Capt.</b><span>8</span></button>
+          <button class="step" data-stage="1" role="tab" aria-current="step"><b>2 · Rev.</b><span>12</span></button>
+          <button class="step" data-stage="2" role="tab"><b>3 · Desc.</b><span>20</span></button>
+          <button class="step" data-stage="3" role="tab"><b>4 · Entr.</b><span>10</span></button>
+        </div>
+        <div class="banner" id="stage-hint">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg>
+          <span><b>Paso 2 · Revisar:</b> marcá las fotos cuando estén derechas y legibles.</span>
+        </div>
+
+        <div id="stage-list">
+          <div class="row-item" id="item-foto21">
+            <div class="thumb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-foto"/></svg></div>
+            <div class="row-body">
+              <b>Foto 00021</b>
+              <span class="sub">Enderezada · falta describir</span>
+              <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap"><span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Editada</span></div>
+            </div>
+            <button class="btn sm" data-go="s-foto">Ver</button>
+            <button class="btn sm primary" data-mark="Foto 00021">Revisada</button>
+          </div>
+
+          <div class="row-item" id="item-acta1908">
+            <div class="thumb">5 pág</div>
+            <div class="row-body">
+              <b>Acta 1908</b>
+              <span class="sub">Documento · 5 páginas · hoy</span>
+              <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap"><span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Texto</span></div>
+            </div>
+            <button class="btn sm primary" data-go="s-doc">Abrir</button>
+          </div>
+
+          <div class="row-item" id="item-ent15">
+            <div class="thumb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg></div>
+            <div class="row-body">
+              <b>Entrevista 00015 · 2:07</b>
+              <span class="sub">Consentimiento registrado · texto listo</span>
+              <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap"><span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Texto</span></div>
+            </div>
+            <button class="btn sm" data-go="s-entrevista">Abrir</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="eyebrow">Capturar en este lote</div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn primary" data-cam="doc"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>Documento</button>
+            <button class="btn" data-cam="foto"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Foto</button>
+            <button class="btn" data-go="s-entrevista"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>Grabar</button>
+          </div>
+
+          <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+            <div class="eyebrow">Reconocer texto del lote</div>
+            <div class="banner warn hidden" id="batch-ocr-nomodel">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <div><b>Falta el modelo de lectura (OCR).</b><div style="margin-top:6px"><button class="btn sm" data-go="s-modelos">Gestionar modelos</button></div></div>
+            </div>
+            <div class="btn-row" style="margin-top:8px">
+              <button class="btn ghost" id="btn-batchocr"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>Reconocer 12 páginas</button>
+              <button class="btn sm danger hidden" id="btn-batchocr-cancel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>Cancelar</button>
+            </div>
+            <div class="progress hidden" id="ocrprog" style="margin-top:8px"><i style="width:0%"></i></div>
+            <p class="mono hidden" id="ocrmsg" style="margin:6px 0 0">Reconociendo 0 de 12...</p>
+          </div>
+
+          <button class="btn ghost" data-go="s-exportar" style="margin-top:8px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export"/></svg>Ir a Entregar (Exportar lote)</button>
+        </div>
+      </section>
+
+      <!-- DOCUMENTO -->
+      <section class="screen" id="s-doc" aria-label="Documento">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Paso 2 · Revisar</div>
+            <h1>Acta 1908</h1>
+            <p id="doc-sub">5 páginas · 4 revisadas · AGN 1912</p>
+          </div>
+        </div>
+        <div class="progress"><i id="doc-prog" style="width:80%"></i></div>
+
+        <div id="doc-pages-list"></div>
+
+        <!-- Inline OCR Panel -->
+        <div class="card hidden" id="doc-ocr-panel" aria-live="polite">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <b id="doc-ocr-title">Texto reconocido · Página 1</b>
+            <button class="icon-btn" id="btn-ocr-close" aria-label="Cerrar texto reconocido"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="banner warn hidden" id="doc-ocr-nomodel">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+            <div><span>Falta el modelo de lectura (OCR) para reconocer esta página.</span><div style="margin-top:6px"><button class="btn sm" data-go="s-modelos">Gestionar modelos</button></div></div>
+          </div>
+          <div id="doc-ocr-busy" class="hidden" style="margin:8px 0">
+            <p class="mono" style="margin:0 0 6px">Reconociendo texto...</p>
+            <div class="progress"><i id="doc-ocr-bar" style="width:0%"></i></div>
+          </div>
+          <div id="doc-ocr-body">
+            <div class="field">
+              <label for="doc-ocr-text">Texto extraído (editable para revisar)</label>
+              <textarea id="doc-ocr-text"></textarea>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm primary" id="btn-ocr-copy"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+              <button class="btn sm" id="btn-ocr-rerun"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a reconocer</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <button class="btn primary" id="btn-doc-capture"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Capturar páginas</button>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn sm" data-go="s-ficha">Describir<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-r"/></svg></button>
+            <button class="btn sm ghost" data-move="Acta 1908"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg>Mover</button>
+            <button class="btn sm danger" data-del="documento «Acta 1908»"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- EDITOR -->
+      <section class="screen" id="s-editor" aria-label="Editor de página">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-doc" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow" id="ed-eyebrow">Página 2 de 5</div>
+            <h1>Enderezar y recortar</h1>
+          </div>
+          <span class="chip ok" id="ed-status"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Listo</span>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:6px">
+          <button class="btn sm" id="ed-prev"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg>Anterior</button>
+          <button class="btn sm" id="ed-next">Siguiente<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
+        </div>
+
+        <div class="ed-stage" id="ed-stage" aria-label="Vista previa del documento con manijas de recorte">
+          <div class="ed-doc-wrap" id="ed-doc-wrap">
+            <div style="font-size:12px;font-weight:800;border-bottom:1px solid #2f6b4f;padding-bottom:4px;margin-bottom:6px">ACTA 1908 · TUCUMÁN</div>
+            <div style="font-size:12px;line-height:1.35">En San Miguel de Tucumán, a 14 de mayo de 1908, reunidos los representantes de ingenios...</div>
+            <svg width="130" height="44" viewBox="0 0 130 44" aria-hidden="true" style="margin-top:8px;color:#2f6b4f">
+              <path d="M4 10h116M4 20h100M4 30h84" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="110" cy="30" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+          </div>
+          <svg class="ed-overlay" id="ed-svg" viewBox="0 0 320 210" preserveAspectRatio="none" aria-hidden="true">
+            <polygon id="ed-poly" points="70,16 250,16 250,194 70,194" fill="rgba(31,122,82,0.12)" stroke="#1f7a52" stroke-width="2.5" stroke-dasharray="6 4"/>
+          </svg>
+          <button class="ed-handle" data-corner="0" aria-label="Esquina superior izquierda" style="left:22%;top:8%"></button>
+          <button class="ed-handle" data-corner="1" aria-label="Esquina superior derecha" style="left:78%;top:8%"></button>
+          <button class="ed-handle" data-corner="2" aria-label="Esquina inferior derecha" style="left:78%;top:92%"></button>
+          <button class="ed-handle" data-corner="3" aria-label="Esquina inferior izquierda" style="left:22%;top:92%"></button>
+        </div>
+        <p class="sub" id="ed-hint" style="margin:4px 0 8px">Arrastrá las 4 esquinas para encuadrar la hoja.</p>
+
+        <div class="seg" role="group" aria-label="Modo de encuadre">
+          <button id="ed-mode-crop" aria-pressed="true"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop"/></svg> Recorte</button>
+          <button id="ed-mode-persp" aria-pressed="false"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-persp"/></svg> Perspectiva</button>
+        </div>
+
+        <div class="card">
+          <div class="eyebrow">Giro y aplanado</div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn sm" id="ed-rot-l"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-l"/></svg>Girar izq.</button>
+            <button class="btn sm" id="ed-rot-r"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-r"/></svg>Girar der.</button>
+            <button class="btn sm" id="ed-flatten" aria-pressed="false"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flat"/></svg>Aplanar</button>
+          </div>
+          <p class="sub" id="ed-rot-info" style="margin:6px 0 0">Rotación: 0° · Aplanado: no</p>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <label for="ed-angle" style="font-size:13px;font-weight:700">Enderezar (-10° a +10°)</label>
+            <span class="mono" id="ed-angle-val">0.0°</span>
+          </div>
+          <input type="range" id="ed-angle" min="-10" max="10" step="0.5" value="0" style="width:100%;min-height:48px" aria-label="Enderezar de menos 10 a más 10 grados">
+          <div class="eyebrow" style="margin-top:6px">Filtro</div>
+          <div class="seg" role="group" aria-label="Filtros de página" style="margin-top:6px">
+            <button data-filter="original" aria-pressed="true">Original</button>
+            <button data-filter="realzado" aria-pressed="false">Realzado</button>
+            <button data-filter="bn" aria-pressed="false">B/N</button>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn primary" id="ed-apply"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Aplicar edición</button>
+          <button class="btn danger" id="ed-reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-undo"/></svg>Restablecer</button>
+        </div>
+      </section>
+
+      <!-- FOTO / VISOR -->
+      <section class="screen" id="s-foto" aria-label="Foto y visor">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Paso 2 · Revisar</div>
+            <h1 id="foto-title">Foto 00021</h1>
+            <p id="foto-meta">3 de 12 · 100% · editada</p>
+          </div>
+          <button class="icon-btn" data-go="s-lote" aria-label="Cerrar visor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </div>
+
+        <div class="viewer-stage" id="viewer-stage" tabindex="0" role="button" aria-label="Vista grande de foto, doble toque para acercar o alejar">
+          <svg class="viewer-img" id="viewer-img" width="240" height="170" viewBox="0 0 240 170" aria-hidden="true">
+            <rect x="6" y="6" width="228" height="158" rx="8" fill="#dcefe4" stroke="#7fb69a" stroke-width="2"/>
+            <circle cx="64" cy="48" r="16" fill="#7fb69a"/>
+            <path d="M14 134l54-46 40 30 38-38 80 54z" fill="#2f6b4f"/>
+            <rect x="6" y="134" width="228" height="30" rx="6" fill="#122019"/>
+            <text id="viewer-svg-label" x="120" y="153" text-anchor="middle" font-size="13" font-weight="700" fill="#eef4f0">Foto 00021 · Ingenio San Pablo</text>
+          </svg>
+        </div>
+
+        <div class="btn-row" style="margin:8px 0">
+          <button class="btn sm" id="foto-prev" style="flex:1" aria-label="Foto anterior"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg>Anterior</button>
+          <button class="btn sm" id="foto-next" style="flex:1" aria-label="Foto siguiente">Siguiente<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:4px 0 8px">
+          <button class="icon-btn" id="foto-zout" aria-label="Alejar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
+          <span class="chip" id="foto-zoom-pct">100%</span>
+          <button class="icon-btn" id="foto-zin" aria-label="Acercar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        </div>
+
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn sm primary" data-go="s-editor"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop"/></svg>Editar</button>
+            <button class="btn sm" id="foto-autocorr"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-magic"/></svg>Corregir auto</button>
+            <button class="btn sm" id="foto-ocr"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>Texto (OCR)</button>
+            <button class="btn sm" id="foto-reshoot"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>Volver a sacar</button>
+            <button class="btn sm ghost" data-move="Foto 00021"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg>Mover</button>
+            <button class="btn sm danger" data-del="foto «Foto 00021»"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button>
+          </div>
+          <div id="foto-ocr-box" class="hidden" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
+            <div class="eyebrow">Texto en la foto</div>
+            <p style="font-size:13px;margin:6px 0">«Ingenio San Pablo · Cosecha 1912 · Sector calderas»</p>
+            <button class="btn sm" id="foto-ocr-copy"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar texto</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CAMARA -->
+      <section class="screen" id="s-camara" aria-label="Cámara">
+        <div class="cam" role="region" aria-label="Cámara">
+          <div class="cam-top">
+            <button class="disc" id="cam-close" aria-label="Cerrar cámara"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+            <div class="cam-title" id="cam-mode">DOCUMENTO · va a AGN 1912</div>
+            <span class="cam-chip" id="cam-count">0 fotos</span>
+          </div>
+
+          <div class="vf">
+            <svg width="200" height="120" viewBox="0 0 200 120" fill="none" stroke="#7fb69a" stroke-width="2" aria-hidden="true">
+              <rect x="38" y="10" width="124" height="100" rx="6"/>
+              <path d="M38 42h124" stroke-dasharray="5 5"/>
+            </svg>
+            <span id="cam-hint" style="font-size:13px;color:#e8f1ec">Sacá la primera foto y encuadrá la hoja</span>
+            <div class="cam-strip" id="cam-strip" aria-label="Tira de fotos capturadas"></div>
+          </div>
+
+          <div class="cam-armed hidden" id="cam-armed" role="alertdialog" aria-label="Confirmar eliminar última toma">
+            <span id="cam-armed-txt">¿Eliminar última? (5 s)</span>
+            <div style="display:flex;gap:6px">
+              <button class="arm-yes" id="cam-arm-yes">Sí</button>
+              <button class="arm-no" id="cam-arm-no">No</button>
+            </div>
+          </div>
+
+          <div class="controls">
+            <button class="disc" id="cam-del" aria-label="Eliminar última" title="Eliminar última" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>
+            </button>
+            <button class="shutter" id="cam-shoot" aria-label="Disparar"></button>
+            <button class="disc" id="cam-done" aria-label="Listo" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>
+            </button>
+          </div>
+
+          <div class="cam-footer">
+            <button class="cam-btn" id="cam-switch">Cambiar a Foto</button>
+            <button class="cam-btn primary hidden" id="cam-finish">Listo (0)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ENTREVISTA -->
+      <section class="screen" id="s-entrevista" aria-label="Entrevista">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-hoy" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow" id="ent-eyebrow">Entrevista 00015 · Berisso</div>
+            <h1 id="ent-title">Antes de grabar</h1>
+          </div>
+        </div>
+
+        <div class="seg" role="group" aria-label="Estado de entrevista">
+          <button data-ent="previa" aria-pressed="true">Previa</button>
+          <button data-ent="grabando" aria-pressed="false">Grabar</button>
+          <button data-ent="detenida" aria-pressed="false">Escuchar</button>
+          <button data-ent="trans" aria-pressed="false">Texto</button>
+        </div>
+
+        <!-- Previa -->
+        <div id="ent-previa">
+          <div class="card">
+            <div class="eyebrow">Consentimiento en criollo</div>
+            <p id="ent-formula-txt" style="font-size:14px;margin:8px 0">«¿Te puedo grabar para el archivo de Berisso? La guardamos en este teléfono, no sale a internet.»</p>
+            <div class="banner warn hidden" id="ent-bracket-warn">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <span>La fórmula tiene corchetes sin completar. Revisala en Ajustes.</span>
+            </div>
+            <div id="ent-consent-status" class="chip ok hidden" style="margin-bottom:8px"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Consentimiento registrado</div>
+            <div class="btn-row">
+              <button class="btn sm primary" id="btn-consent-ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Registrar consentimiento</button>
+              <button class="btn sm danger" id="btn-consent-no"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>No consiente</button>
+            </div>
+          </div>
+
+          <div class="card hidden" id="ent-denied-box">
+            <div class="banner err">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <span><b>Consentimiento denegado.</b> No se incluirá en exportaciones.</span>
+            </div>
+            <p style="font-size:14px;margin:8px 0">¿Querés borrar la grabación o conservarla bloqueada?</p>
+            <div class="btn-row">
+              <button class="btn sm danger" id="btn-denied-del"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Sí, borrar</button>
+              <button class="btn sm" id="btn-denied-keep">Conservar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="field" style="margin-top:0">
+              <label for="ent-mic">Entrada de audio</label>
+              <select id="ent-mic">
+                <option value="phone">Micrófono del teléfono</option>
+                <option value="bt">Bluetooth (manos libres)</option>
+                <option value="usb">Micrófono USB externo</option>
+              </select>
+            </div>
+            <div class="banner hidden" id="ent-bt-banner">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bt"/></svg>
+              <span>Micrófono Bluetooth activo. Revisá batería y acercalo al hablante.</span>
+            </div>
+            <div class="switchrow">
+              <span>Copia externa (tarjeta / USB)</span>
+              <button class="switch" id="sw-ext-copy" role="switch" aria-checked="false" aria-label="Guardar copia externa"></button>
+            </div>
+            <div class="switchrow">
+              <span>Permitir copia en la nube</span>
+              <button class="switch" id="sw-cloud-copy" role="switch" aria-checked="false" aria-label="Permitir copia en la nube"></button>
+            </div>
+            <button class="btn primary" data-ent-go="grabando" style="margin-top:8px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>Empezar a grabar</button>
+          </div>
+        </div>
+
+        <!-- Grabando -->
+        <div id="ent-grabando" class="hidden">
+          <div class="banner warn" id="ent-call-banner">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-call"/></svg>
+            <div style="flex:1">
+              <b>Interrupción por llamada entrante.</b> El audio previo quedó a salvo en el teléfono.
+              <div style="margin-top:8px"><button class="btn sm primary" id="btn-call-continue"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg>Continuar grabación</button></div>
+            </div>
+          </div>
+
+          <div class="card" style="text-align:center">
+            <div class="mono" id="ent-timer" style="font-size:28px;font-weight:800">00:42</div>
+            <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+              <span class="chip err" id="ent-rec-chip"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>Grabando</span>
+              <svg width="36" height="18" viewBox="0 0 36 18" aria-label="Nivel de audio" role="img" style="color:var(--accent)">
+                <rect x="2" y="10" width="5" height="6" rx="1.5" fill="currentColor"/>
+                <rect x="10" y="6" width="5" height="10" rx="1.5" fill="currentColor"/>
+                <rect x="18" y="3" width="5" height="13" rx="1.5" fill="currentColor"/>
+                <rect x="26" y="7" width="5" height="9" rx="1.5" fill="currentColor"/>
+              </svg>
+              <span class="sub">Quedan ~180 min</span>
+            </div>
+
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn primary" id="btn-pause"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pause"/></svg>Pausar</button>
+              <button class="btn danger" id="btn-stop-rec"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-stop"/></svg>Detener</button>
+            </div>
+
+            <div class="field" style="text-align:left;margin-top:12px">
+              <label for="mark-note">Nota para marcador (opcional)</label>
+              <input class="input" id="mark-note" placeholder="Ej. llegada al puerto">
+            </div>
+            <button class="btn ghost" id="btn-mark"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flag"/></svg>Marcar momento</button>
+            <div id="marks" style="text-align:left;margin-top:8px;font-size:13px"></div>
+          </div>
+        </div>
+
+        <!-- Detenida -->
+        <div id="ent-detenida" class="hidden">
+          <div class="player">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <b>Escuchar entrevista</b>
+              <span class="mono" id="play-time">0:12 / 2:07</span>
+            </div>
+            <button class="seek-btn" id="seek-btn" aria-label="Avanzar en la reproducción">
+              <span class="progress"><i id="playbar" style="width:10%"></i></span>
+            </button>
+            <div class="tbar">
+              <button class="pbtn" id="btn-play" aria-label="Reproducir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
+              <button class="btn sm" id="btn-rw10">-10 s</button>
+              <button class="btn sm" id="btn-ff10">+10 s</button>
+              <button class="btn sm ghost" id="btn-from0">Desde el inicio</button>
+            </div>
+
+            <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+              <div class="field" style="margin-top:0">
+                <label for="cons-by">Quién marca el consentimiento</label>
+                <input class="input" id="cons-by" value="Ana">
+              </div>
+              <button class="btn sm primary" id="btn-consmark"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Marcar consentimiento aquí</button>
+              <p class="sub" id="cons-stamped" style="margin:6px 0 0">Sin marca todavía</p>
+            </div>
+
+            <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
+              <div class="eyebrow">Marcadores (tocar salta al audio)</div>
+              <div id="marks2" style="margin-top:6px"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="btn-row">
+              <button class="btn primary" data-ent-go="trans">Ver transcripción</button>
+              <button class="btn sm" data-go="s-ficha">Ficha y participantes</button>
+              <button class="btn sm ghost" data-move="Entrevista 00015"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg>Mover</button>
+              <button class="btn sm danger" data-del="entrevista «Entrevista 00015»"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transcripcion -->
+        <div id="ent-trans" class="hidden">
+          <div class="card hidden" id="trans-loading" aria-live="polite">
+            <b id="trans-phase">Fase 1/3 · Preparando audio... 15%</b>
+            <div class="progress" style="margin:8px 0"><i id="trans-bar" style="width:15%"></i></div>
+            <button class="btn sm danger" id="btn-trans-cancel"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>Cancelar</button>
+          </div>
+
+          <div class="card hidden" id="trans-empty">
+            <div class="banner warn">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <span><b>No se detectó habla en esta grabación.</b> Revisá el volumen o intentá otra vez.</span>
+            </div>
+            <button class="btn primary" id="btn-trans-from-empty"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a transcribir</button>
+          </div>
+
+          <div class="card hidden" id="trans-err">
+            <div class="banner err">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <span><b>Falta el modelo de voz en español.</b> Bajalo una vez para transcribir sin internet.</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm primary" data-go="s-modelos">Gestionar modelos</button>
+              <button class="btn sm" id="btn-trans-retry">Reintentar</button>
+            </div>
+          </div>
+
+          <div class="card" id="trans-done">
+            <div class="switchrow">
+              <span>Separar hablantes</span>
+              <button class="switch" id="sw-diar" role="switch" aria-checked="true" aria-label="Separar hablantes"></button>
+            </div>
+            <div class="eyebrow" style="margin-top:4px">Tocar un tramo salta al audio</div>
+            <div id="trans-segs"></div>
+
+            <div id="trans-rename-box" class="hidden" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+              <div class="field"><label for="rn-s1">Nombre para Hablante 1</label><input class="input" id="rn-s1" value="Hablante 1"></div>
+              <div class="field"><label for="rn-s2">Nombre para Hablante 2</label><input class="input" id="rn-s2" value="Hablante 2"></div>
+              <div class="btn-row">
+                <button class="btn sm primary" id="btn-rn-save">Guardar nombres</button>
+                <button class="btn sm ghost" id="btn-rn-cancel">Cancelar</button>
+              </div>
+            </div>
+
+            <div id="trans-edit-box" class="hidden" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+              <div class="field"><label for="trans-edit-ta">Editar transcripción</label><textarea id="trans-edit-ta"></textarea></div>
+              <div class="btn-row">
+                <button class="btn sm primary" id="btn-tr-save">Guardar texto</button>
+                <button class="btn sm ghost" id="btn-tr-cancel">Cancelar</button>
+              </div>
+            </div>
+
+            <div class="btn-row" style="margin-top:10px">
+              <button class="btn sm" id="btn-tr-rename">Renombrar hablantes</button>
+              <button class="btn sm" id="btn-tr-copy"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+              <button class="btn sm" id="btn-tr-edit"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"/></svg>Editar</button>
+              <button class="btn sm" id="btn-tr-rerun"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>Volver a transcribir</button>
+              <button class="btn sm danger" id="btn-tr-del"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>Borrar texto</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FICHA: card stack + full form -->
+      <section class="screen" id="s-ficha" aria-label="Ficha">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-doc" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Paso 3 · Describir · 2 de 5</div>
+            <h1>Una pregunta por vez</h1>
+          </div>
+          <button class="btn sm ghost" id="btn-fullform">Ver todo</button>
+        </div>
+
+        <div id="qstack">
+          <div class="qcard" data-q="0">
+            <div class="eyebrow">Pregunta 1 de 5</div>
+            <h3>¿Fecha correcta?<br><span id="q-fecha-val">7 dic 2026</span></h3>
+            <div class="field hidden" id="q-fecha-edit"><label for="q-fecha-in">Corregir fecha</label><input class="input" id="q-fecha-in" value="7 dic 2026"></div>
+            <div class="qbtns">
+              <button class="btn primary" data-next>Sí</button>
+              <button class="btn" id="btn-q-fecha">Cambiar</button>
+            </div>
+            <button class="btn ghost" data-next style="margin-top:8px">Saltar</button>
+          </div>
+
+          <div class="qcard hidden" data-q="1">
+            <div class="eyebrow">Pregunta 2 de 5</div>
+            <h3>¿Lugar?</h3>
+            <div style="margin:6px 0"><span class="chip warn" id="q-gps-chip"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gps"/></svg>De la captura · revisar</span></div>
+            <p class="mono" id="q-gps-val">-34.9214, -57.9544 · La Plata</p>
+            <div class="field hidden" id="q-gps-edit"><label for="q-gps-in">Corregir lugar</label><input class="input" id="q-gps-in" value="La Plata, Buenos Aires"></div>
+            <div class="qbtns">
+              <button class="btn primary" id="btn-q-gps-ok">Confirmar</button>
+              <button class="btn" id="btn-q-gps-edit">Corregir</button>
+            </div>
+            <button class="btn ghost" data-next style="margin-top:8px">Saltar</button>
+          </div>
+
+          <div class="qcard hidden" data-q="2">
+            <div class="eyebrow">Pregunta 3 de 5</div>
+            <h3>¿Quién aparece o participa?</h3>
+            <div class="field"><label for="q-who-in">Autor / participantes</label><input class="input" id="q-who-in" value="Familia Ramírez"></div>
+            <div class="qbtns"><button class="btn primary" data-next>Guardar y seguir</button></div>
+            <button class="btn ghost" data-next style="margin-top:8px">Saltar</button>
+          </div>
+
+          <div class="qcard hidden" data-q="3">
+            <div class="eyebrow">Pregunta 4 de 5</div>
+            <h3>¿De qué trata?</h3>
+            <div class="field"><label for="q-desc-in">Descripción breve</label><input class="input" id="q-desc-in" placeholder="Una línea basta"></div>
+            <div class="qbtns"><button class="btn primary" data-next>Guardar y seguir</button></div>
+            <button class="btn ghost" data-next style="margin-top:8px">Saltar</button>
+          </div>
+
+          <div class="qcard hidden" data-q="4">
+            <div class="eyebrow">Pregunta 5 de 5</div>
+            <h3>¿Procedencia y temas?</h3>
+            <div class="field"><label for="q-proc-in">Procedencia</label><input class="input" id="q-proc-in" value="AGN · Fondo Interior · Caja 14"></div>
+            <div class="field"><label for="q-temas-in">Temas (separados por ;)</label><input class="input" id="q-temas-in" value="zafra; ingenios; trabajo rural"></div>
+            <div class="qbtns"><button class="btn primary" data-next>Terminar ficha</button></div>
+            <button class="btn ghost" data-next style="margin-top:8px">Saltar</button>
+          </div>
+
+          <div class="card hidden" id="q-done" style="text-align:center">
+            <span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Ficha lista</span>
+            <p style="font-size:14px">Podés pasar a la siguiente ficha o volver al lote.</p>
+            <div class="btn-row">
+              <button class="btn primary" data-go="s-lote">Volver al flujo</button>
+              <button class="btn" id="btn-q-restart">Revisar preguntas</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="fullform" class="hidden">
+          <div class="card">
+            <div class="field" style="margin-top:0"><label for="f-titulo">Título</label><input class="input" id="f-titulo" value="Acta 1908 — zafra"></div>
+            <div class="field"><label for="f-desc">Descripción</label><textarea id="f-desc">Reunión de representantes azucareros sobre condiciones de cosecha en Tucumán.</textarea></div>
+            <div class="field"><label for="f-fecha">Fecha</label><input class="input" id="f-fecha" value="7 dic 2026"></div>
+            <div class="field"><label for="f-autor">Autor</label><input class="input" id="f-autor" value="Ana Gómez"></div>
+            <div class="field">
+              <label for="f-lugar">Lugar</label>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+                <span class="chip warn" id="ff-gps-chip"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gps"/></svg>De la captura · revisar</span>
+                <button class="btn sm primary" id="btn-ff-gps-ok">Confirmar</button>
+              </div>
+              <input class="input" id="f-lugar" value="La Plata (-34.9214, -57.9544)">
+            </div>
+            <div class="field"><label for="f-idioma">Idioma</label><select id="f-idioma"><option>Español</option><option>Inglés</option><option>Guaraní</option><option>Otro</option></select></div>
+          </div>
+
+          <div class="card">
+            <div class="eyebrow">Participantes (entrevista)</div>
+            <div id="part-list" style="margin:6px 0"></div>
+            <div class="field"><label for="part-name">Nuevo participante</label><input class="input" id="part-name" placeholder="Nombre y apellido"></div>
+            <div class="field"><label for="part-role">Rol</label><select id="part-role"><option>Entrevistado</option><option>Entrevistador</option></select></div>
+            <button class="btn sm" id="btn-add-part"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Agregar participante</button>
+          </div>
+
+          <details class="card" open>
+            <summary><span>Más campos (procedencia, temas, derechos)</span><svg class="ic chev-d" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+            <div class="field"><label for="f-proc">Procedencia</label><input class="input" id="f-proc" value="AGN · Fondo Interior · Caja 14"></div>
+            <div class="field"><label for="f-temas">Temas (separados por ;)</label><input class="input" id="f-temas" value="zafra; ingenios; trabajo rural"></div>
+            <div class="field"><label for="f-der">Derechos</label><input class="input" id="f-der" value="Uso de archivo e investigación"></div>
+          </details>
+
+          <div class="banner okk hidden" id="ficha-saved-banner"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span>Ficha guardada.</span></div>
+          <button class="btn primary" id="btn-save-ficha"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Guardar ficha</button>
+        </div>
+      </section>
+
+      <!-- EXPORTAR -->
+      <section class="screen" id="s-exportar" aria-label="Exportar">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Paso 4 · Entregar</div>
+            <h1>Llevar a la compu</h1>
+            <p>3 pasos · 1,2 GB libres</p>
+          </div>
+        </div>
+
+        <div class="stepper" role="tablist" aria-label="Pasos de entrega">
+          <button class="step" data-exp-step="1" aria-current="step"><b>1 · Qué viaja</b></button>
+          <button class="step" data-exp-step="2"><b>2 · Generar</b></button>
+          <button class="step" data-exp-step="3"><b>3 · Acuse</b></button>
+        </div>
+
+        <!-- Paso 1 -->
+        <div id="exp-step-1">
+          <div class="card">
+            <b>Van 40 ítems · 280 MB.</b>
+            <p class="sub" style="margin:4px 0 8px">Espacio libre: 1,2 GB · 10 ítems quedan fuera por ahora.</p>
+            <table class="table-mini" aria-label="Resumen para exportar">
+              <tr><th>Ítem</th><th>Revisión</th><th>MB</th></tr>
+              <tr><td>Acta 1908 (Doc.)</td><td>Revisada</td><td>42</td></tr>
+              <tr><td>Foto 00021 (Foto)</td><td>Revisada</td><td>8</td></tr>
+              <tr><td>Entrevista 00015</td><td>Texto listo</td><td>19</td></tr>
+            </table>
+          </div>
+
+          <div class="card">
+            <div class="eyebrow">No se exportan (10)</div>
+            <div class="row-item"><div class="row-body"><b>Foto 00034</b><span class="sub">Motivo: falta revisar encuadre</span></div><span class="chip warn">Excluida</span></div>
+            <div class="row-item"><div class="row-body"><b>Entrevista 00018</b><span class="sub">Motivo: sin consentimiento</span></div><span class="chip err">Excluida</span></div>
+            <div class="row-item"><div class="row-body"><b>Acta 1911</b><span class="sub">Motivo: falta completar ficha</span></div><span class="chip warn">Excluida</span></div>
+            <button class="btn sm" data-go="s-ficha" style="margin-top:6px">Describir pendientes</button>
+          </div>
+          <button class="btn primary" data-exp-step="2">Seguir a Generar<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-r"/></svg></button>
+        </div>
+
+        <!-- Paso 2 -->
+        <div id="exp-step-2" class="hidden">
+          <div class="card" id="exp-gen">
+            <b>Para la compu (ZIP)</b>
+            <p class="mono" style="margin:6px 0">lote-agn1912-2026-12-09.pc.zip</p>
+            <button class="btn primary" id="btn-exp"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export"/></svg>Generar zip para la PC</button>
+            <div class="progress hidden" id="expprog" style="margin-top:8px"><i style="width:0%"></i></div>
+            <p class="mono hidden" id="expmsg" style="margin:6px 0 0">Generando...</p>
+          </div>
+
+          <div class="card hidden" id="exp-ok">
+            <span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>ZIP listo para llevar</span>
+            <p class="mono" style="margin:6px 0">lote-agn1912-2026-12-09.pc.zip · 281 MB</p>
+            <div class="btn-row">
+              <button class="btn sm primary" id="btn-exp-share">Compartir</button>
+              <button class="btn sm" id="btn-exp-save">Guardar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <b>Paquete para EntropIA escritorio</b>
+            <p class="mono" style="margin:6px 0" id="pkg-name">lote-agn1912-2026-12-09.entropia.zip</p>
+            <p class="sub" id="pkg-meta" style="margin:0 0 8px">Huella: a72a7cfd · 281 MB · Sin confirmar</p>
+            <div class="btn-row">
+              <button class="btn sm primary" id="btn-pkg-gen">Generar paquete</button>
+              <button class="btn sm" id="btn-pkg-copy"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar huella</button>
+            </div>
+            <div class="progress hidden" id="pkgprog" style="margin-top:8px"><i style="width:0%"></i></div>
+            <p class="mono hidden" id="pkgmsg" style="margin:6px 0 0">Armando paquete...</p>
+          </div>
+          <button class="btn" data-exp-step="3">Ir a confirmar acuse<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-r"/></svg></button>
+        </div>
+
+        <!-- Paso 3 -->
+        <div id="exp-step-3" class="hidden">
+          <div class="card">
+            <b>Confirmar acuse de EntropIA escritorio</b>
+            <p class="sub" style="margin:4px 0 8px">Ingresá los 8 caracteres hexadecimales que mostró la compu al importar.</p>
+            <div class="field" style="margin-top:0">
+              <label for="acuse-hex">Código de acuse (8 hex, ej. a72a7cfd)</label>
+              <input class="input mono" id="acuse-hex" maxlength="8" placeholder="a72a7cfd">
+              <div class="form-err hidden" id="acuse-err" role="alert"></div>
+            </div>
+            <button class="btn primary" id="btn-acuse-ok"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Confirmar acuse</button>
+            <div class="banner okk hidden" id="acuse-done" style="margin-top:10px">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>
+              <div>
+                <b>Acuse confirmado.</b> Ya podés liberar espacio borrando los 40 ítems entregados.
+                <div style="margin-top:8px"><button class="btn sm danger" id="btn-bulk-clean">Borrar 40 ítems entregados</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="eyebrow">Paquetes anteriores</div>
+            <div id="prev-pkgs"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AJUSTES -->
+      <section class="screen" id="s-ajustes" aria-label="Ajustes">
+        <div class="topbar">
+          <div class="topbar-txt">
+            <div class="eyebrow">Ajustes</div>
+            <h1>Como a vos te guste</h1>
+          </div>
+        </div>
+
+        <div class="seg" role="group" aria-label="Modo de ajustes">
+          <button id="m-rec" aria-pressed="true">Recomendado</button>
+          <button id="m-per" aria-pressed="false">Personalizado</button>
+        </div>
+
+        <div class="card" id="aj-simple">
+          <span class="chip ok"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Recomendado</span>
+          <p style="font-size:14px;margin:8px 0">Corregimos documentos, guardamos el lugar y bajamos modelos solo cuando hacen falta.</p>
+          <div class="eyebrow" style="margin-top:8px">Idioma de la app</div>
+          <div class="seg" role="group" aria-label="Idioma" style="margin-top:6px">
+            <button data-lang="es" aria-pressed="true">Español</button>
+            <button data-lang="en" aria-pressed="false">English</button>
+          </div>
+          <div class="banner okk hidden" id="lang-banner"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><span id="lang-msg">Idioma guardado: Español</span></div>
+        </div>
+
+        <div id="aj-full" class="hidden">
+          <div class="card">
+            <b>Fórmula de consentimiento</b>
+            <div class="field">
+              <label for="set-formula">Texto para leer antes de grabar (máx. 2000)</label>
+              <textarea id="set-formula" maxlength="2000">¿Te puedo grabar para el archivo [nombre del fondo]? La grabación queda en este teléfono.</textarea>
+            </div>
+            <div class="banner warn" id="set-formula-warn">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+              <span>Hay texto entre corchetes [ ]. Reemplazalo por el nombre real de tu archivo.</span>
+            </div>
+            <button class="btn sm primary" id="btn-save-formula">Guardar fórmula</button>
+          </div>
+
+          <div class="card">
+            <b>Valores por defecto de la ficha (5 campos)</b>
+            <div class="field"><label for="def-autor">Autor</label><input class="input" id="def-autor" value="Ana Gómez"></div>
+            <div class="field"><label for="def-proc">Procedencia</label><input class="input" id="def-proc" value="Archivo General de la Nación"></div>
+            <div class="field"><label for="def-lugar">Lugar</label><input class="input" id="def-lugar" value="La Plata, Buenos Aires"></div>
+            <div class="field"><label for="def-idioma">Idioma</label><select id="def-idioma"><option>Español</option><option>English</option><option>Guaraní</option></select></div>
+            <div class="field"><label for="def-der">Derechos</label><input class="input" id="def-der" value="Uso de archivo e investigación"></div>
+            <button class="btn sm primary" id="btn-save-defs">Guardar valores</button>
+          </div>
+
+          <div class="card">
+            <b>Procesamiento de imágenes</b>
+            <div class="seg" role="group" aria-label="Nivel de procesamiento" style="margin-top:8px">
+              <button data-proc="clasica" aria-pressed="false">Clásica</button>
+              <button data-proc="inteligente" aria-pressed="true">Inteligente</button>
+              <button data-proc="avanzada" aria-pressed="false">Avanzada</button>
+            </div>
+            <p class="sub" id="proc-desc" style="margin:6px 0 10px">Inteligente: detecta bordes y endereza automáticamente usando los modelos instalados.</p>
+
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label for="recorte-rng" style="font-size:13px;font-weight:700">Recorte automático</label>
+              <span class="chip" id="recorte-val">Equilibrado</span>
+            </div>
+            <input type="range" id="recorte-rng" min="0" max="2" step="1" value="1" style="width:100%;min-height:48px" aria-label="Recorte de Prudente a Decidido">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--mut)"><span>Prudente</span><span>Decidido</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <button class="btn ghost" id="btn-adv" aria-expanded="false">Avanzado: GPS, autocorrección, OCR y modelos<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev-d"/></svg></button>
+          <div id="adv" class="hidden" style="margin-top:8px">
+            <div class="switchrow"><span>Ubicación (GPS) en capturas</span><button class="switch" id="sw-gps" role="switch" aria-checked="true" aria-label="Ubicación GPS en capturas"></button></div>
+            <div class="switchrow"><span>Autocorrección en documentos</span><button class="switch" id="sw-auto-doc" role="switch" aria-checked="true" aria-label="Autocorrección en documentos"></button></div>
+            <div class="switchrow"><span>Autocorrección en fotos</span><button class="switch" id="sw-auto-foto" role="switch" aria-checked="false" aria-label="Autocorrección en fotos"></button></div>
+            <div class="switchrow"><span>OCR automático al capturar</span><button class="switch" id="sw-auto-ocr" role="switch" aria-checked="false" aria-label="OCR automático al capturar"></button></div>
+            <div class="banner warn hidden" id="auto-ocr-warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>El OCR automático usa más batería durante sesiones largas.</span></div>
+          </div>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn sm" data-go="s-modelos">Modelos</button>
+            <button class="btn sm" data-go="s-licencias">Licencias</button>
+            <button class="btn sm ghost" data-go="s-permisos">Permisos</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODELOS -->
+      <section class="screen" id="s-modelos" aria-label="Modelos">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-ajustes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Modelos sin internet</div>
+            <h1>Voz y lectura</h1>
+            <p id="mod-space">53 MB usados · 1,2 GB libres</p>
+          </div>
+        </div>
+
+        <div class="card" id="mod-hero" style="text-align:center">
+          <span class="chip warn" id="mod-hero-chip">Falta la voz en español · 22 MB</span>
+          <p id="mod-hero-txt" style="font-size:14px;margin:8px 0">Bajala una vez y transcribí entrevistas sin internet.</p>
+          <div class="btn-row">
+            <button class="btn primary" id="btn-model"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg>Bajar ahora</button>
+            <button class="btn sm danger hidden" id="btn-model-cancel"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>Cancelar</button>
+          </div>
+          <div class="progress hidden" id="modprog" style="margin-top:8px"><i style="width:0%"></i></div>
+          <p class="mono hidden" id="modmsg" style="margin:6px 0 0">Descargando 0%...</p>
+        </div>
+
+        <div class="card">
+          <div class="btn-row">
+            <button class="btn sm" id="btn-mod-file"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg>Instalar desde archivo</button>
+          </div>
+        </div>
+
+        <div id="models-list"></div>
+      </section>
+
+      <!-- LICENCIAS -->
+      <section class="screen" id="s-licencias" aria-label="Licencias y privacidad">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-ajustes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Ajustes</div>
+            <h1>Licencias y privacidad</h1>
+          </div>
+        </div>
+        <div class="row-item">
+          <div class="row-body">
+            <b>OCR español · Apache-2.0</b>
+            <span class="mono">github.com/tesseract-ocr/tesseract</span><br>
+            <span class="mono">sha256: a72a7cfd918b</span>
+          </div>
+          <button class="btn sm" data-copy="a72a7cfd918b">Copiar</button>
+        </div>
+        <div class="row-item">
+          <div class="row-body">
+            <b>Transcripción de voz · MIT</b>
+            <span class="mono">github.com/ggerganov/whisper.cpp</span><br>
+            <span class="mono">sha256: 9f314b2c04e1</span>
+          </div>
+          <button class="btn sm" data-copy="9f314b2c04e1">Copiar</button>
+        </div>
+        <div class="row-item">
+          <div class="row-body">
+            <b>Detección de bordes · Apache-2.0</b>
+            <span class="mono">opencv.org/license</span><br>
+            <span class="mono">sha256: 4c82d1e9a305</span>
+          </div>
+          <button class="btn sm" data-copy="4c82d1e9a305">Copiar</button>
+        </div>
+        <div class="card">
+          <b>Política de privacidad</b>
+          <p class="mono" style="margin:6px 0">https://entropia.ar/privacidad</p>
+          <p class="sub" style="margin:0 0 8px">Tus documentos, fotos y entrevistas se guardan solo en este teléfono.</p>
+          <button class="btn sm primary" id="btn-open-privacy">Abrir privacidad</button>
+        </div>
+      </section>
+
+      <!-- PERMISOS -->
+      <section class="screen" id="s-permisos" aria-label="Permisos denegados">
+        <div class="topbar">
+          <button class="icon-btn" data-go="s-ajustes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <div class="topbar-txt">
+            <div class="eyebrow">Permisos</div>
+            <h1>Te explicamos antes</h1>
+          </div>
+        </div>
+
+        <div class="seg" role="group" aria-label="Tipo de permiso">
+          <button data-perm="cam" aria-pressed="true">Cámara</button>
+          <button data-perm="mic" aria-pressed="false">Micrófono</button>
+          <button data-perm="gps" aria-pressed="false">Ubicación</button>
+        </div>
+
+        <div class="card" id="perm-cam">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="thumb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg></span>
+            <div><b>Permiso de cámara denegado</b><div class="sub">Necesario para fotografiar hojas y fotos</div></div>
+          </div>
+          <div class="banner err"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>Sin cámara podés revisar, describir y exportar lotes existentes, pero no tomar fotos nuevas.</span></div>
+          <div class="btn-row">
+            <button class="btn sm primary" data-perm-sys="Cámara">Ajustes del sistema</button>
+            <button class="btn sm" data-perm-retry="Cámara">Reintentar</button>
+            <button class="btn sm ghost" data-go="s-hoy">Ahora no</button>
+          </div>
+        </div>
+
+        <div class="card hidden" id="perm-mic">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="thumb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg></span>
+            <div><b>Permiso de micrófono denegado</b><div class="sub">El audio queda guardado en este teléfono</div></div>
+          </div>
+          <div class="banner err"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>Sin micrófono no podés grabar entrevistas nuevas, pero podés escuchar y transcribir las existentes.</span></div>
+          <div class="btn-row">
+            <button class="btn sm primary" data-perm-sys="Micrófono">Ajustes del sistema</button>
+            <button class="btn sm" data-perm-retry="Micrófono">Reintentar</button>
+            <button class="btn sm ghost" data-go="s-hoy">Ahora no</button>
+          </div>
+        </div>
+
+        <div class="card hidden" id="perm-gps">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="thumb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gps"/></svg></span>
+            <div><b>Permiso de ubicación denegado</b><div class="sub">Opcional: sugiere el lugar en la ficha</div></div>
+          </div>
+          <div class="banner warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><span>Sin ubicación la captura sigue funcionando normal; podés escribir el lugar a mano en cada ficha.</span></div>
+          <div class="btn-row">
+            <button class="btn sm primary" data-perm-sys="Ubicación">Ajustes del sistema</button>
+            <button class="btn sm" data-perm-retry="Ubicación">Reintentar</button>
+            <button class="btn sm ghost" data-go="s-ajustes">Seguir sin GPS</button>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <nav class="bottomnav" aria-label="Principal">
+      <div class="dock" id="global-dock"></div>
+      <div class="tabs">
+        <button data-go="s-hoy" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-hoy"/></svg>Hoy</button>
+        <button data-go="s-lotes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lotes"/></svg>Lotes</button>
+        <button data-go="s-ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ajustes"/></svg>Ajustes</button>
+      </div>
+    </nav>
+
+    <!-- Overlays inside .app-area (never cover .sysnav) -->
+    <div class="overlay" id="ov-move">
+      <div class="sheet" role="dialog" aria-label="Mover a otro lote">
+        <div class="grab" id="move-grab" title="Deslizá hacia abajo para cerrar"></div>
+        <b id="move-title">Mover «Acta 1908» a otro lote</b>
+        <button class="btn" style="margin-top:8px" data-close-mover="Fondo Ferrocarril Sud">Fondo Ferrocarril Sud</button>
+        <button class="btn" style="margin-top:8px" data-close-mover="Entrevistas Berisso 2026">Entrevistas Berisso 2026</button>
+        <button class="btn" style="margin-top:8px" data-close-mover="Fondo Judicial 1930">Fondo Judicial 1930</button>
+        <button class="btn ghost" data-close-mover-cancel style="margin-top:8px">Cancelar</button>
+      </div>
+    </div>
+
+    <div class="overlay" id="ov-file">
+      <div class="sheet" role="dialog" aria-label="Instalar modelo desde archivo">
+        <div class="grab"></div>
+        <b>Elegí un archivo de modelo en el teléfono</b>
+        <p class="sub" style="margin:4px 0 8px">Carpeta Descargas · se verifica la huella antes de instalar</p>
+        <button class="btn" style="margin-top:6px" data-install-file="voz-es">whisper-es-q5.bin (22 MB · Voz en español)</button>
+        <button class="btn" style="margin-top:6px" data-install-file="huellas">speaker-embed-v2.bin (14 MB · Huellas de hablantes)</button>
+        <button class="btn" style="margin-top:6px" data-install-file="aplanado">dewarp-doc-v3.bin (24 MB · Aplanado de hojas)</button>
+        <button class="btn ghost" id="btn-file-cancel" style="margin-top:8px">Cancelar</button>
+      </div>
+    </div>
+
+    <div class="overlay" id="ov-privacy">
+      <div class="sheet" role="dialog" aria-label="Política de privacidad">
+        <div class="grab"></div>
+        <b>Privacidad · entropia.ar/privacidad</b>
+        <p style="font-size:14px;margin:8px 0">EntropIA funciona completamente sin conexión. No envía fotos, audios, fichas ni métricas a servidores externos. Vos decidís cuándo exportar un ZIP o un paquete.</p>
+        <button class="btn primary" id="btn-privacy-close">Entendido</button>
+      </div>
+    </div>
+
+    <div class="overlay center" id="ov-del">
+      <div class="dialog-box" role="alertdialog" aria-label="Confirmar borrado">
+        <b id="del-title" style="font-size:16px">¿Borrar elemento?</b>
+        <p id="del-body" style="font-size:14px;margin:8px 0 14px">Se borra del teléfono. Si nunca viajó a la compu, se pierde.</p>
+        <div class="btn-row">
+          <button class="btn danger-fill" id="btn-del-ok">Sí, borrar</button>
+          <button class="btn" id="btn-del-no">Conservar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite">
+      <span id="toast-msg">Hecho</span>
+      <button id="toast-undo"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-undo"/></svg>Deshacer</button>
+    </div>
+
+    <div class="edge-ind" id="edge-ind" aria-hidden="true">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg>
+    </div>
+  </div>
+
+  <div class="sysnav gesture" id="sysnav" aria-label="Navegación del sistema">
+    <div class="handle"></div>
+  </div>
+</div>
+
+<div class="ext-bar">
+  <button id="t-nav">Nav: gestos</button>
+  <button id="t-back">Atrás</button>
+</div>
+</div>
+
+<div class="panel" aria-label="Controles y ficha">
+  <h2>Controles del prototipo</h2>
+  <div class="ctl" role="group" aria-label="Tema">
+    <button class="pill" id="c-light" aria-pressed="true">Claro</button>
+    <button class="pill" id="c-dark" aria-pressed="false">Oscuro</button>
+  </div>
+  <div class="ctl" role="group" aria-label="Ancho">
+    <button class="pill" id="c-360" aria-pressed="true">360 dp</button>
+    <button class="pill" id="c-412" aria-pressed="false">412 dp</button>
+  </div>
+  <div class="ctl" role="group" aria-label="Estados">
+    <button class="pill" data-force="carga">Carga</button>
+    <button class="pill" data-force="error">Error</button>
+    <button class="pill" data-force="exito">Éxito</button>
+    <button class="pill" data-force="vacio">Vacío</button>
+    <button class="pill" data-force="permiso">Permiso denegado</button>
+    <button class="pill" data-force="llamada">Llamada en entrevista</button>
+    <button class="pill" data-force="trans-vacia">Transcr. vacía</button>
+    <button class="pill" data-force="trans-err">Transcr. sin modelo</button>
+    <button class="pill" data-force="off">Quitar forzado</button>
+  </div>
+  <div class="ctl" role="group" aria-label="Ir a">
+    <button class="pill" data-go="s-hoy">Hoy</button>
+    <button class="pill" data-go="s-lotes">Lotes</button>
+    <button class="pill" data-go="s-lote">Lote</button>
+    <button class="pill" data-go="s-doc">Documento</button>
+    <button class="pill" data-go="s-editor">Editor</button>
+    <button class="pill" data-go="s-foto">Foto</button>
+    <button class="pill" data-go="s-camara">Cámara</button>
+    <button class="pill" data-go="s-entrevista">Entrevista</button>
+    <button class="pill" data-go="s-ficha">Ficha</button>
+    <button class="pill" data-go="s-exportar">Exportar</button>
+    <button class="pill" data-go="s-ajustes">Ajustes</button>
+    <button class="pill" data-go="s-modelos">Modelos</button>
+    <button class="pill" data-go="s-licencias">Licencias</button>
+    <button class="pill" data-go="s-permisos">Permisos</button>
+  </div>
+
+  <h2>Ficha del sistema · P5 «Flujo guiado»</h2>
+  <p><b>Principios.</b> El archivo es una fila de trabajo, no un museo: cada lote avanza por 4 etapas visibles (Capturar, Revisar, Describir, Entregar). Cada pantalla responde «¿qué sigue?» con un botón primario a la altura del pulgar. Preguntar de a una cosa por vez; el resto usa valores seguros y «De la captura · revisar».</p>
+  <p><b>Apuesta.</b> Gana: carga cognitiva mínima, flujo comprensible sin capacitación, ergonomía a una mano. Sacrifica: densidad de expertos y accesos directos simultáneos (lo técnico vive plegado en «Personalizado» y «Avanzado»).</p>
+
+  <h3>Paleta (roles) y contraste AA medido (WCAG 2.1)*</h3>
+  <table>
+    <tr><th>Par</th><th>Ratio exacto</th></tr>
+    <tr><td>Claro tinta <code>#1e2a26</code> / fondo <code>#eef4f0</code></td><td>13.32:1</td></tr>
+    <tr><td>Claro tinta <code>#1e2a26</code> / tarjeta <code>#ffffff</code></td><td>14.85:1</td></tr>
+    <tr><td>Claro secundario <code>#5c6f67</code> / fondo <code>#eef4f0</code></td><td>4.80:1</td></tr>
+    <tr><td>Claro acento <code>#1f7a52</code> / blanco <code>#ffffff</code></td><td>5.30:1</td></tr>
+    <tr><td>Claro peligro <code>#b3261e</code> / blanco <code>#ffffff</code></td><td>6.54:1</td></tr>
+    <tr><td>Oscuro tinta <code>#e8f1ec</code> / fondo <code>#0b1a14</code></td><td>15.55:1</td></tr>
+    <tr><td>Oscuro tinta <code>#e8f1ec</code> / tarjeta <code>#16281f</code></td><td>13.43:1</td></tr>
+    <tr><td>Oscuro secundario <code>#a9bdb3</code> / fondo <code>#0b1a14</code></td><td>9.06:1</td></tr>
+    <tr><td>Oscuro acento <code>#7fd0a4</code> / tinta <code>#0b1a14</code></td><td>9.78:1</td></tr>
+    <tr><td>Oscuro peligro <code>#f2a49b</code> / tarjeta <code>#16281f</code></td><td>7.78:1</td></tr>
+  </table>
+  <p>*Calculado con luminancia relativa WCAG 2.1 sobre estos hex exactos; texto normal ≥ 4.5:1, íconos y texto grande ≥ 3:1. Texto mínimo 12 px, cuerpo 14–15 px, zonas táctiles ≥ 48 × 48 dp.</p>
+
+  <h3>Tipo / espacio / radios / elevación / movimiento</h3>
+  <p>Títulos 20 (bold, tracking -1%), dato 14–15, ayuda 12–13, mono 12 para hashes/coordenadas. Espaciado 4·8·12·16·24. Radios 8/14/22/full. Elevación 1 nivel (borde + sombra 0 1px 0). Movimiento: 220 ms <code>cubic-bezier(.2,0,0,1)</code> entre pantallas, gesto predictivo desde borde izquierdo (Pointer Events), hojas con arrastre; <code>navigator.vibrate(15)</code> (solo tras gesto) + pulso visual en disparar/grabar/marcar/Deshacer (<code>CLOCK_TICK</code> / <code>CONFIRM</code>); respeta <code>prefers-reduced-motion</code>.</p>
+
+  <h3>Íconos propios (trazo 2 px, round, grilla 24)</h3>
+  <p>Set SVG único con <code>viewBox="0 0 24 24"</code> para toda la app, cámara, reproductor y barra de 3 botones del sistema (cero emojis ni glifos de texto). <b>Eliminar:</b> papelera lineal con tapa y dos ranuras verticales sobre disco 60 dp en cámara; al tocarla se arma la píldora «¿Eliminar última? Sí / No» con cuenta regresiva de 5 s.</p>
+
+  <h3>Componentes clave</h3>
+  <p>Stepper 4 etapas con conteos + anillo de progreso; «Hoy» con pendientes reales; tarjeta Una-pregunta-por-vez + «Ver todo»; presets Recomendado/Personalizado + Avanzado plegado; dock inferior con el siguiente paso apilado sobre la barra del sistema; snackbar con Deshacer real; hojas arrastrables.</p>
+
+  <h2>Cobertura (inventario → dónde vive en P5)</h2>
+  <table>
+    <tr><th>Área del inventario</th><th>En P5 (todo interactivo)</th></tr>
+    <tr><td>Portada + accesos Foto/Grabar/Lotes</td><td><b>Hoy</b>: 3 pendientes + Captura rápida (va a «Capturas rápidas») + tabs inferiores</td></tr>
+    <tr><td>Lotes: crear (≤100 + validación), renombrar, borrar (bloqueado con ítems), versión</td><td><b>Lotes</b>: menú por lote (Renombrar inline, Borrar con bloqueo si tiene ítems o borrado real si está vacío), crear con contador y validación, v0.9.4</td></tr>
+    <tr><td>Lote: capturar Doc/Foto/Entrevista, OCR por lote (progreso/cancelar/resumen), recientes</td><td><b>Lote</b>: stepper 4 etapas + Capturar en este lote + OCR 12 páginas con Cancelar + resumen</td></tr>
+    <tr><td>Documento: páginas i/N, original/editada, subir/bajar, volver a sacar, corregir auto (+confirm), OCR (copiar/re-reconocer/falta modelo), borrar (última protegida)</td><td><b>Documento</b>: lista dinámica de páginas con controles de orden, re-captura, corrección auto, OCR inline, Mover y Borrar</td></tr>
+    <tr><td>Editor: recorte con manijas arrastrables, perspectiva, enderezar -10° a +10°, girar izq./der., filtros Original/Realzado/B-N, Aplanar, Aplicar, Restablecer 2 pasos</td><td><b>Editor</b>: vista previa interactiva con 4 manijas arrastrables, modos Recorte/Perspectiva, giro ±90°, Aplanar, slider -10°..+10°, filtros y Restablecer armado</td></tr>
+    <tr><td>Foto y visor: zoom (%/doble-tap/±), anterior/siguiente, editar, corregir, OCR, mover, borrar</td><td><b>Foto</b>: visor con doble-tap y botones ±, navegación 1..12, OCR y acciones completas</td></tr>
+    <tr><td>Cámara: doc/foto, destino, ráfaga, obturador, contador, tira, eliminar última (SVG + píldora armada 5 s), Listo(n)</td><td><b>Cámara</b>: pantalla completa sin barra de tabs, tira de tomas, borrado armado 5 s con Sí/No</td></tr>
+    <tr><td>Entrevista: previa/consentimiento (registrar/no consiente), mic/BT, copia externa/nube, grabar/pausa/marcas, interrupción por llamada + Continuar, detenida (player propio ±10 s + marcar consent. aquí)</td><td><b>Entrevista</b>: 4 estados completos con interrupción por llamada recuperable, reproductor propio y consentimiento denegado</td></tr>
+    <tr><td>Transcripción: en curso (fases/%/cancelar), vacía («No se detectó habla»), error modelos, separar y renombrar hablantes, copiar/editar/volver/borrar</td><td><b>Entrevista → Texto</b>: flujo con fases reales, estados vacío/sin modelo, switch hablantes, renombrar, editar y borrar armado</td></tr>
+    <tr><td>Ficha: 9 campos (título..derechos) + Participantes + «De la captura · revisar» con Confirmar</td><td><b>Ficha</b>: preguntas una por vez + «Ver todo» con los 9 campos, lista editable de Participantes y confirmación de GPS</td></tr>
+    <tr><td>Exportar: resumen, excluidos con motivo, ZIP PC (compartir/guardar), paquete EntropIA + huella + acuse 8-hex + paquetes anteriores y borrado</td><td><b>Exportar</b>: 3 pasos guiados (Qué viaja / Generar / Acuse 8-hex validado + limpieza + paquetes anteriores)</td></tr>
+    <tr><td>Ajustes: fórmula consent., 5 defaults ficha, GPS, autocorrección docs/fotos separada, Clásica/Inteligente/Avanzada, recorte Prudente..Decidido, OCR auto, idioma es/en, licencias (URL/hash), privacidad</td><td><b>Ajustes + Licencias</b>: Recomendado/Personalizado + Avanzado con todos los controles cableados</td></tr>
+    <tr><td>Modelos: catálogo de 9 modelos, bajar/actualizar/cancelar, instalar desde archivo, borrar armado, espacio</td><td><b>Modelos</b>: destacado de Voz 22 MB + catálogo completo de 9 modelos + hoja Instalar desde archivo</td></tr>
+    <tr><td>Permisos denegados: cámara, micrófono y ubicación + Ajustes del sistema</td><td><b>Permisos</b>: selector con los 3 estados denegados, explicación contextual, Reintentar y Ajustes del sistema</td></tr>
+    <tr><td>Estados: carga, error, éxito, vacío, permiso, llamada, transcripción vacía/error</td><td>Forzables dentro del teléfono desde el panel lateral</td></tr>
+  </table>
+</div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const phone = $("#phone");
+const hist = [];
+let currentBatchId = "agn";
+let currentCamMode = "doc";
+let currentCamDest = "AGN 1912";
+let camReshootIdx = null;
+let camReturnScreen = "s-lote";
+let undoFn = null;
+let toastT = null;
+let navMode = "gesture";
+
+const SVG_IC = (id, cls = "ic") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><use href="#${id}"/></svg>`;
+
+function pulse(el) {
+  if (!el) return;
+  el.classList.remove("pulse");
+  void el.offsetWidth;
+  el.classList.add("pulse");
+  if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+    try { navigator.vibrate(15); } catch (e) {}
+  }
+}
+
+function toast(msg, onUndo) {
+  $("#toast-msg").textContent = msg;
+  undoFn = typeof onUndo === "function" ? onUndo : null;
+  $("#toast-undo").classList.toggle("hidden", !undoFn);
+  $("#toast").classList.add("open");
+  clearTimeout(toastT);
+  toastT = setTimeout(() => $("#toast").classList.remove("open"), 6000);
+}
+
+$("#toast-undo").onclick = () => {
+  $("#toast").classList.remove("open");
+  if (undoFn) {
+    const fn = undoFn;
+    undoFn = null;
+    fn();
+    toast("Acción deshecha");
+  }
+};
+
+function closeOverlays() {
+  $$(".overlay").forEach(o => o.classList.remove("open"));
+}
+
+/* ==================== DOCK & NAVIGATION ==================== */
+const DOCKS = {
+  hoy: ["Capturar ahora", () => { openCamera("doc", "Capturas rápidas", "s-lote"); }, "primary"],
+  lotes: ["Abrir AGN 1912", () => { openBatch("agn"); }, "primary"],
+  lote: ["Revisar Acta 1908", () => go("s-doc"), "primary"],
+  doc: ["Describir esta ficha", () => go("s-ficha"), "primary"],
+  editor: ["Aplicar y volver al documento", () => applyEditor(true), "primary"],
+  foto: ["Marcar foto revisada", () => { toast("Foto marcada como revisada"); go("s-lote"); }, "primary"],
+  entrevista: ["Ir a ficha de entrevista", () => go("s-ficha"), ""],
+  ficha: ["Terminar y volver al lote", () => go("s-lote"), "primary"],
+  exportar: ["Ir al paso siguiente", () => nextExportStep(), "primary"],
+  ajustes: ["Revisar modelos locales", () => go("s-modelos"), "primary"],
+  modelos: ["Volver a Ajustes", () => go("s-ajustes"), ""],
+  licencias: ["Volver a Ajustes", () => go("s-ajustes"), ""],
+  permisos: ["Volver a Hoy", () => go("s-hoy"), ""]
+};
+
+function paintDock() {
+  const act = $(".screen.active");
+  if (!act) return;
+  const key = act.id.replace("s-", "");
+  const g = $("#global-dock");
+  g.innerHTML = "";
+  const d = DOCKS[key];
+  if (d) {
+    const [label, fn, cls] = d;
+    const btn = document.createElement("button");
+    btn.className = "btn " + (cls || "");
+    btn.innerHTML = `<span>Siguiente: ${label}</span>${SVG_IC("i-arrow-r", "ic sm")}`;
+    btn.onclick = () => { pulse(btn); fn(); };
+    g.appendChild(btn);
+  }
+}
+
+function copyText(txt) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).catch(() => {});
+    }
+  } catch (err) {}
+}
+
+function showScreen(id, pushHist) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  closeOverlays();
+  const cur = $(".screen.active");
+  if (pushHist && cur && cur.id !== id) hist.push(cur.id);
+  $$(".screen").forEach(s => s.classList.toggle("active", s.id === id));
+  phone.classList.toggle("in-camera", id === "s-camara");
+  if (id === "s-camara" && (!cur || cur.id !== "s-camara")) {
+    shots = 0;
+    cancelCamArm();
+    paintCam();
+  }
+  target.scrollTop = 0;
+  $$(".tabs button").forEach(b => {
+    const isTab = b.dataset.go === id ||
+      (b.dataset.go === "s-lotes" && ["s-lote", "s-doc", "s-editor", "s-foto", "s-ficha", "s-exportar"].includes(id)) ||
+      (b.dataset.go === "s-ajustes" && ["s-modelos", "s-licencias", "s-permisos"].includes(id));
+    b.setAttribute("aria-current", isTab ? "page" : "false");
+  });
+  paintDock();
+}
+
+function go(id) { showScreen(id, true); }
+
+function back() {
+  const openOv = $(".overlay.open");
+  if (openOv) {
+    openOv.classList.remove("open");
+    return;
+  }
+  const prev = hist.pop();
+  if (prev) {
+    showScreen(prev, false);
+  } else {
+    const cur = $(".screen.active");
+    if (cur && cur.id !== "s-hoy") showScreen("s-hoy", false);
+  }
+}
+
+window.go = go;
+window.back = back;
+
+/* ==================== EDGE-BACK GESTURE (Pointer Events, phone-relative) ==================== */
+const edgeInd = $("#edge-ind");
+let edge = { active: false, x0: 0, y0: 0, dx: 0 };
+
+phone.addEventListener("pointerdown", e => {
+  if (e.target.closest(".ed-handle, input[type=range]")) return;
+  const pr = phone.getBoundingClientRect();
+  const relX = e.clientX - pr.left;
+  if (relX >= 0 && relX <= 28) {
+    edge = { active: true, x0: e.clientX, y0: e.clientY, dx: 0 };
+  }
+});
+
+phone.addEventListener("pointermove", e => {
+  if (!edge.active) return;
+  const dx = e.clientX - edge.x0;
+  const dy = Math.abs(e.clientY - edge.y0);
+  edge.dx = dx;
+  if (dx > 12 && dy < 80) {
+    edgeInd.classList.add("show");
+    const shift = Math.min(0, -44 + dx * 0.55);
+    edgeInd.style.transform = `translate(${shift}px, -50%)`;
+  } else {
+    edgeInd.classList.remove("show");
+  }
+});
+
+function endEdge(e) {
+  if (!edge.active) return;
+  const dx = e.clientX - edge.x0;
+  const dy = Math.abs(e.clientY - edge.y0);
+  edge.active = false;
+  edgeInd.classList.remove("show");
+  edgeInd.style.transform = "translate(-56px, -50%)";
+  if (dx >= 56 && dy < 90) {
+    back();
+  }
+}
+phone.addEventListener("pointerup", endEdge);
+phone.addEventListener("pointercancel", () => {
+  edge.active = false;
+  edgeInd.classList.remove("show");
+});
+
+/* ==================== SYSTEM 3-BUTTON / GESTURE NAV ==================== */
+function renderSysNav() {
+  const n = $("#sysnav");
+  if (navMode === "buttons") {
+    n.className = "sysnav buttons";
+    n.innerHTML =
+      `<button type="button" id="sys-back" aria-label="Atrás">${SVG_IC("i-sys-back")}</button>` +
+      `<button type="button" id="sys-home" aria-label="Inicio">${SVG_IC("i-sys-home")}</button>` +
+      `<button type="button" id="sys-recents" aria-label="Recientes">${SVG_IC("i-sys-recents")}</button>`;
+    $("#sys-back").onclick = e => { pulse(e.currentTarget); back(); };
+    $("#sys-home").onclick = e => { pulse(e.currentTarget); go("s-hoy"); };
+    $("#sys-recents").onclick = e => {
+      pulse(e.currentTarget);
+      const recent = hist.length ? hist.slice(-3).map(s => s.replace("s-", "")).join(" · ") : "Hoy";
+      toast("Pantallas recientes: " + recent);
+    };
+  } else {
+    n.className = "sysnav gesture";
+    n.innerHTML = `<div class="handle"></div>`;
+  }
+}
+renderSysNav();
+
+$("#t-nav").onclick = e => {
+  navMode = navMode === "gesture" ? "buttons" : "gesture";
+  renderSysNav();
+  e.currentTarget.textContent = navMode === "gesture" ? "Nav: gestos" : "Nav: 3 botones";
+};
+$("#t-back").onclick = () => back();
+
+/* ==================== LOTES (crear, renombrar, borrar con bloqueo) ==================== */
+let batches = [
+  { id: "agn", tag: "AGN", name: "AGN 1912", items: 50, mb: 312, date: "9 dic 2026", pct: 62, note: "3 etapas por cerrar" },
+  { id: "fcs", tag: "FCS", name: "Fondo Ferrocarril Sud", items: 22, mb: 148, date: "6 dic 2026", pct: 92, note: "listo para entregar" },
+  { id: "eb", tag: "EB", name: "Entrevistas Berisso 2026", items: 12, mb: 96, date: "4 dic 2026", pct: 40, note: "1 transcripción lista" },
+  { id: "fj", tag: "FJ", name: "Fondo Judicial 1930", items: 0, mb: 0, date: "hoy", pct: 0, note: "lote vacío" }
+];
+let openBatchMenuId = null;
+let renameBatchId = null;
+
+function renderBatches() {
+  const list = $("#lotes-list");
+  const totalItems = batches.reduce((a, b) => a + b.items, 0);
+  $("#lotes-summary").textContent = `${batches.length} lote${batches.length === 1 ? "" : "s"} · ${totalItems} ítems`;
+  $("#lotes-empty").classList.toggle("hidden", batches.length > 0);
+  list.innerHTML = batches.map(b => {
+    const menuOpen = openBatchMenuId === b.id;
+    const renaming = renameBatchId === b.id;
+    return `
+      <div class="card" style="padding:10px;margin:8px 0" data-batch-card="${b.id}">
+        <div style="display:flex;gap:10px;align-items:center">
+          <span class="chip">${b.tag}</span>
+          <div class="row-body">
+            <b>${esc(b.name)}</b>
+            <span class="sub">${b.items} ítems · ${b.mb} MB · ${b.date}</span>
+            <div class="progress" style="margin-top:6px"><i style="width:${b.pct}%"></i></div>
+          </div>
+          <button class="icon-btn" data-open-batch="${b.id}" aria-label="Abrir ${esc(b.name)}">${SVG_IC("i-chev-r")}</button>
+          <button class="icon-btn" data-batch-menu="${b.id}" aria-label="Opciones de ${esc(b.name)}" aria-expanded="${menuOpen}">${SVG_IC("i-dots")}</button>
+        </div>
+        ${menuOpen ? `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+            <div class="btn-row">
+              <button class="btn sm" data-batch-rename="${b.id}">${SVG_IC("i-edit", "ic sm")}Renombrar</button>
+              <button class="btn sm danger" data-batch-del="${b.id}">${SVG_IC("i-trash", "ic sm")}Borrar lote</button>
+            </div>
+            ${b.items > 0 ? `<p class="sub" style="margin:6px 0 0">Solo se puede borrar un lote vacío (tiene ${b.items} ítems).</p>` : ""}
+          </div>` : ""}
+        ${renaming ? `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+            <div class="field" style="margin-top:0">
+              <label for="rn-in-${b.id}">Nuevo nombre (máx. 100)</label>
+              <input class="input" id="rn-in-${b.id}" maxlength="120" value="${esc(b.name)}">
+              <div class="form-err hidden" id="rn-err-${b.id}"></div>
+            </div>
+            <div class="btn-row">
+              <button class="btn sm primary" data-rn-save="${b.id}">Guardar</button>
+              <button class="btn sm ghost" data-rn-cancel="${b.id}">Cancelar</button>
+            </div>
+          </div>` : ""}
+      </div>`;
+  }).join("");
+}
+
+function openBatch(id) {
+  const b = batches.find(x => x.id === id) || batches[0];
+  if (!b) return;
+  currentBatchId = b.id;
+  $("#lote-eyebrow").textContent = "Lote · " + b.name;
+  $("#lote-title").textContent = b.name;
+  $("#lote-meta").textContent = `${b.items} ítems · ${b.mb} MB`;
+  go("s-lote");
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+$("#nl").addEventListener("input", () => {
+  const len = $("#nl").value.length;
+  $("#nl-count").textContent = `${len} / 100`;
+  if (len > 100) {
+    $("#nl-err").textContent = "El nombre puede tener hasta 100 caracteres.";
+    $("#nl-err").classList.remove("hidden");
+  } else {
+    $("#nl-err").classList.add("hidden");
+  }
+});
+
+$("#btn-add-lote").onclick = () => {
+  const v = $("#nl").value.trim();
+  const err = $("#nl-err");
+  if (!v) {
+    err.textContent = "Escribí un nombre para crear el lote.";
+    err.classList.remove("hidden");
+    return;
+  }
+  if (v.length > 100) {
+    err.textContent = "El nombre puede tener hasta 100 caracteres.";
+    err.classList.remove("hidden");
+    return;
+  }
+  err.classList.add("hidden");
+  const tag = v.split(/\s+/).map(w => w[0]).join("").slice(0, 3).toUpperCase() || "LT";
+  const nb = { id: "b" + Date.now(), tag, name: v, items: 0, mb: 0, date: "hoy", pct: 0, note: "lote vacío" };
+  batches.unshift(nb);
+  $("#nl").value = "";
+  $("#nl-count").textContent = "0 / 100";
+  renderBatches();
+  toast("Lote «" + v + "» creado");
+};
+
+$("#btn-first-lote").onclick = () => {
+  batches = [
+    { id: "agn", tag: "AGN", name: "AGN 1912", items: 0, mb: 0, date: "hoy", pct: 0, note: "lote vacío" }
+  ];
+  renderBatches();
+  toast("Lote «AGN 1912» creado");
+};
+
+$("#lotes-list").addEventListener("click", e => {
+  const ob = e.target.closest("[data-open-batch]");
+  if (ob) { pulse(ob); openBatch(ob.dataset.openBatch); return; }
+  const bm = e.target.closest("[data-batch-menu]");
+  if (bm) {
+    const id = bm.dataset.batchMenu;
+    openBatchMenuId = openBatchMenuId === id ? null : id;
+    renameBatchId = null;
+    renderBatches();
+    return;
+  }
+  const br = e.target.closest("[data-batch-rename]");
+  if (br) {
+    renameBatchId = br.dataset.batchRename;
+    openBatchMenuId = null;
+    renderBatches();
+    return;
+  }
+  const rnc = e.target.closest("[data-rn-cancel]");
+  if (rnc) { renameBatchId = null; renderBatches(); return; }
+  const rns = e.target.closest("[data-rn-save]");
+  if (rns) {
+    const id = rns.dataset.rnSave;
+    const inp = $("#rn-in-" + id);
+    const err = $("#rn-err-" + id);
+    const val = inp.value.trim();
+    if (!val) { err.textContent = "El nombre no puede quedar vacío."; err.classList.remove("hidden"); return; }
+    if (val.length > 100) { err.textContent = "Máximo 100 caracteres."; err.classList.remove("hidden"); return; }
+    const b = batches.find(x => x.id === id);
+    if (b) {
+      b.name = val;
+      if (currentBatchId === id) {
+        $("#lote-eyebrow").textContent = "Lote · " + val;
+        $("#lote-title").textContent = val;
+      }
+    }
+    renameBatchId = null;
+    renderBatches();
+    toast("Lote renombrado a «" + val + "»");
+    return;
+  }
+  const bd = e.target.closest("[data-batch-del]");
+  if (bd) {
+    const b = batches.find(x => x.id === bd.dataset.batchDel);
+    if (!b) return;
+    if (b.items > 0) {
+      toast(`No se puede borrar «${b.name}»: tiene ${b.items} ítems`);
+      return;
+    }
+    openDel(`lote vacío «${b.name}»`, () => {
+      const idx = batches.findIndex(x => x.id === b.id);
+      if (idx >= 0) {
+        const removed = batches.splice(idx, 1)[0];
+        openBatchMenuId = null;
+        renderBatches();
+        toast(`Lote «${removed.name}» borrado`, () => {
+          batches.splice(idx, 0, removed);
+          renderBatches();
+        });
+      }
+    });
+  }
+});
+
+/* ==================== LOTE STEPPER & BATCH OCR ==================== */
+const STAGE_HINTS = [
+  "<b>Paso 1 · Capturar:</b> sumá documentos, fotos o entrevistas a este lote.",
+  "<b>Paso 2 · Revisar:</b> marcá las fotos cuando estén derechas y legibles.",
+  "<b>Paso 3 · Describir:</b> completá la ficha una pregunta por vez.",
+  "<b>Paso 4 · Entregar:</b> generá el ZIP o paquete y confirmá el acuse."
+];
+$$(".step[data-stage]").forEach(b => {
+  b.onclick = () => {
+    pulse(b);
+    $$(".step[data-stage]").forEach(x => x.removeAttribute("aria-current"));
+    b.setAttribute("aria-current", "step");
+    $("#stage-hint").innerHTML = `${SVG_IC("i-info")}<span>${STAGE_HINTS[+b.dataset.stage]}</span>`;
+  };
+});
+
+let batchOcrTimer = null;
+$("#btn-batchocr").onclick = () => {
+  if (!isModelInstalled("ocr")) {
+    $("#batch-ocr-nomodel").classList.remove("hidden");
+    toast("Falta el modelo de lectura (OCR)");
+    return;
+  }
+  $("#batch-ocr-nomodel").classList.add("hidden");
+  clearInterval(batchOcrTimer);
+  const bar = $("#ocrprog"), msg = $("#ocrmsg"), cancel = $("#btn-batchocr-cancel");
+  bar.classList.remove("hidden");
+  msg.classList.remove("hidden");
+  cancel.classList.remove("hidden");
+  let n = 0;
+  bar.firstElementChild.style.width = "0%";
+  msg.textContent = "Reconociendo 0 de 12...";
+  batchOcrTimer = setInterval(() => {
+    n += 2;
+    const pct = Math.min(100, Math.round((n / 12) * 100));
+    bar.firstElementChild.style.width = pct + "%";
+    msg.textContent = `Reconociendo ${Math.min(n, 12)} de 12 (${pct}%)...`;
+    if (n >= 12) {
+      clearInterval(batchOcrTimer);
+      cancel.classList.add("hidden");
+      msg.textContent = "Resumen: 10 reconocidas · 1 omitida · 1 fallida";
+      toast("OCR del lote finalizado");
+    }
+  }, 240);
+};
+
+$("#btn-batchocr-cancel").onclick = () => {
+  clearInterval(batchOcrTimer);
+  $("#btn-batchocr-cancel").classList.add("hidden");
+  $("#ocrmsg").textContent = "Reconocimiento cancelado por el usuario.";
+  toast("OCR del lote cancelado");
+};
+
+/* ==================== DOCUMENTO MULTIPÁGINA + OCR + AUTO-CORRECCIÓN ==================== */
+let docPages = [
+  { id: "p1", edited: true, auto: true, hasOcr: true, rot: 0, angle: 0, filter: "realzado", flat: false, ocr: "En San Miguel de Tucumán, a 14 de mayo de 1908, reunidos los representantes de los ingenios azucareros del norte..." },
+  { id: "p2", edited: false, auto: false, hasOcr: false, rot: 0, angle: 0, filter: "original", flat: false, ocr: "Artículo 2. Se deja constancia de la recepción de planillas de cosecha correspondientes a la zafra anual..." },
+  { id: "p3", edited: true, auto: true, hasOcr: true, rot: 0, angle: 0, filter: "bn", flat: true, ocr: "Firmas de los delegados presentes y sello de la gobernación provincial. Folio 3." },
+  { id: "p4", edited: true, auto: false, hasOcr: false, rot: 0, angle: 0, filter: "original", flat: false, ocr: "Anexo I. Listado de carros y vagones despachados por el Ferrocarril Central Córdoba." },
+  { id: "p5", edited: true, auto: false, hasOcr: false, rot: 0, angle: 0, filter: "original", flat: false, ocr: "Cierre del acta a las dieciocho horas. Archivo General de la Nación, caja 14." }
+];
+let currentPageIdx = 1;
+let armedPageDelId = null;
+let pendingAutoCorrIdx = null;
+let activeOcrIdx = 0;
+
+function renderDocPages() {
+  const list = $("#doc-pages-list");
+  const total = docPages.length;
+  const rev = docPages.filter(p => p.edited).length;
+  $("#doc-sub").textContent = `${total} página${total === 1 ? "" : "s"} · ${rev} revisada${rev === 1 ? "" : "s"} · AGN 1912`;
+  $("#doc-prog").style.width = Math.round((rev / Math.max(1, total)) * 100) + "%";
+
+  list.innerHTML = docPages.map((p, i) => {
+    const isArmed = armedPageDelId === p.id;
+    const confirmAuto = pendingAutoCorrIdx === i;
+    return `
+      <div class="card" style="padding:10px;margin:8px 0">
+        <div style="display:flex;gap:10px;align-items:center">
+          <div class="thumb">p.${i + 1}</div>
+          <div class="row-body">
+            <b>Página ${i + 1} de ${total}</b>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+              <span class="chip ${p.edited ? "ok" : ""}">${p.edited ? SVG_IC("i-check", "ic sm") + "Editada" : "Original"}</span>
+              ${p.hasOcr ? `<span class="chip ok">${SVG_IC("i-check", "ic sm")}Texto</span>` : ""}
+              ${p.auto ? `<span class="chip">Auto</span>` : ""}
+            </div>
+          </div>
+          <button class="icon-btn" data-p-up="${i}" ${i === 0 ? "disabled" : ""} aria-label="Subir página ${i + 1}">${SVG_IC("i-up")}</button>
+          <button class="icon-btn" data-p-down="${i}" ${i === total - 1 ? "disabled" : ""} aria-label="Bajar página ${i + 1}">${SVG_IC("i-down")}</button>
+        </div>
+        ${confirmAuto ? `
+          <div class="banner warn" style="margin-top:8px">
+            ${SVG_IC("i-warn")}
+            <div>
+              <b>Reemplaza la edición actual.</b> ¿Aplicar corrección automática igual?
+              <div class="btn-row" style="margin-top:6px">
+                <button class="btn sm primary" data-p-auto-confirm="${i}">Reemplazar</button>
+                <button class="btn sm ghost" data-p-auto-cancel>Cancelar</button>
+              </div>
+            </div>
+          </div>` : ""}
+        <div class="btn-row" style="margin-top:8px">
+          <button class="btn sm primary" data-p-edit="${i}">${SVG_IC("i-crop", "ic sm")}Editar</button>
+          <button class="btn sm" data-p-auto="${i}">${SVG_IC("i-magic", "ic sm")}Corregir</button>
+          <button class="btn sm" data-p-ocr="${i}">${SVG_IC("i-doc", "ic sm")}${p.hasOcr ? "Ver texto" : "OCR"}</button>
+          <button class="btn sm" data-p-reshoot="${i}">${SVG_IC("i-cam", "ic sm")}Re-sacar</button>
+          <button class="btn sm ${isArmed ? "danger-fill" : "danger"}" data-p-del="${p.id}">
+            ${SVG_IC("i-trash", "ic sm")}${isArmed ? "¿Borrar?" : "Borrar"}
+          </button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+$("#doc-pages-list").addEventListener("click", e => {
+  const up = e.target.closest("[data-p-up]");
+  if (up) {
+    const i = +up.dataset.pUp;
+    if (i > 0) {
+      [docPages[i - 1], docPages[i]] = [docPages[i], docPages[i - 1]];
+      renderDocPages();
+      toast(`Página movida a posición ${i}`);
+    }
+    return;
+  }
+  const dn = e.target.closest("[data-p-down]");
+  if (dn) {
+    const i = +dn.dataset.pDown;
+    if (i < docPages.length - 1) {
+      [docPages[i + 1], docPages[i]] = [docPages[i], docPages[i + 1]];
+      renderDocPages();
+      toast(`Página movida a posición ${i + 2}`);
+    }
+    return;
+  }
+  const ed = e.target.closest("[data-p-edit]");
+  if (ed) {
+    openEditor(+ed.dataset.pEdit);
+    return;
+  }
+  const au = e.target.closest("[data-p-auto]");
+  if (au) {
+    const i = +au.dataset.pAuto;
+    if (docPages[i].edited) {
+      pendingAutoCorrIdx = i;
+      renderDocPages();
+    } else {
+      runAutoCorrectPage(i);
+    }
+    return;
+  }
+  const auc = e.target.closest("[data-p-auto-confirm]");
+  if (auc) {
+    const i = +auc.dataset.pAutoConfirm;
+    pendingAutoCorrIdx = null;
+    runAutoCorrectPage(i);
+    return;
+  }
+  if (e.target.closest("[data-p-auto-cancel]")) {
+    pendingAutoCorrIdx = null;
+    renderDocPages();
+    return;
+  }
+  const oc = e.target.closest("[data-p-ocr]");
+  if (oc) {
+    openPageOcr(+oc.dataset.pOcr);
+    return;
+  }
+  const rs = e.target.closest("[data-p-reshoot]");
+  if (rs) {
+    camReshootIdx = +rs.dataset.pReshoot;
+    openCamera("doc", `Reemplazar pág. ${camReshootIdx + 1} · Acta 1908`, "s-doc");
+    return;
+  }
+  const dl = e.target.closest("[data-p-del]");
+  if (dl) {
+    if (docPages.length <= 1) {
+      toast("La última página está protegida: borrá el documento completo.");
+      return;
+    }
+    const id = dl.dataset.pDel;
+    if (armedPageDelId === id) {
+      const idx = docPages.findIndex(p => p.id === id);
+      if (idx >= 0) {
+        const removed = docPages.splice(idx, 1)[0];
+        armedPageDelId = null;
+        renderDocPages();
+        toast(`Página ${idx + 1} borrada`, () => {
+          docPages.splice(idx, 0, removed);
+          renderDocPages();
+        });
+      }
+    } else {
+      armedPageDelId = id;
+      renderDocPages();
+      setTimeout(() => {
+        if (armedPageDelId === id) {
+          armedPageDelId = null;
+          renderDocPages();
+        }
+      }, 5000);
+    }
+  }
+});
+
+function runAutoCorrectPage(i) {
+  const p = docPages[i];
+  p.edited = true;
+  p.auto = true;
+  p.filter = "realzado";
+  p.angle = 0;
+  renderDocPages();
+  toast(`Página ${i + 1} corregida automáticamente`);
+}
+
+function openPageOcr(i, forceRerun = false) {
+  activeOcrIdx = i;
+  const panel = $("#doc-ocr-panel");
+  panel.classList.remove("hidden");
+  $("#doc-ocr-title").textContent = `Texto reconocido · Página ${i + 1}`;
+  if (!isModelInstalled("ocr")) {
+    $("#doc-ocr-nomodel").classList.remove("hidden");
+    $("#doc-ocr-busy").classList.add("hidden");
+    $("#doc-ocr-body").classList.add("hidden");
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    return;
+  }
+  $("#doc-ocr-nomodel").classList.add("hidden");
+  if (!docPages[i].hasOcr || forceRerun) {
+    $("#doc-ocr-busy").classList.remove("hidden");
+    $("#doc-ocr-body").classList.add("hidden");
+    let pct = 0;
+    const t = setInterval(() => {
+      pct += 25;
+      $("#doc-ocr-bar").style.width = pct + "%";
+      if (pct >= 100) {
+        clearInterval(t);
+        const page = docPages[i];
+        if (!page) return;
+        page.hasOcr = true;
+        $("#doc-ocr-busy").classList.add("hidden");
+        $("#doc-ocr-body").classList.remove("hidden");
+        $("#doc-ocr-text").value = page.ocr;
+        renderDocPages();
+        toast(`Texto reconocido en página ${i + 1}`);
+      }
+    }, 180);
+  } else {
+    $("#doc-ocr-busy").classList.add("hidden");
+    $("#doc-ocr-body").classList.remove("hidden");
+    $("#doc-ocr-text").value = docPages[i].ocr;
+  }
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+$("#btn-ocr-close").onclick = () => $("#doc-ocr-panel").classList.add("hidden");
+$("#btn-ocr-copy").onclick = e => {
+  const btn = e.currentTarget;
+  copyText($("#doc-ocr-text").value);
+  btn.innerHTML = `${SVG_IC("i-check", "ic sm")}Copiado`;
+  toast("Texto copiado");
+  setTimeout(() => { btn.innerHTML = `${SVG_IC("i-copy", "ic sm")}Copiar`; }, 2000);
+};
+$("#btn-ocr-rerun").onclick = () => openPageOcr(activeOcrIdx, true);
+$("#btn-doc-capture").onclick = () => {
+  camReshootIdx = null;
+  openCamera("doc", "Acta 1908 · AGN 1912", "s-doc");
+};
+
+/* ==================== EDITOR DE PÁGINA ==================== */
+let edState = {
+  mode: "crop",
+  rot: 0,
+  angle: 0,
+  filter: "original",
+  flat: false,
+  corners: [[22, 8], [78, 8], [78, 92], [22, 92]],
+  resetArmed: false
+};
+let edResetTimer = null;
+
+function openEditor(idx) {
+  currentPageIdx = Math.max(0, Math.min(docPages.length - 1, idx));
+  const p = docPages[currentPageIdx];
+  edState.rot = p.rot || 0;
+  edState.angle = p.angle || 0;
+  edState.filter = p.filter || "original";
+  edState.flat = !!p.flat;
+  edState.corners = [[22, 8], [78, 8], [78, 92], [22, 92]];
+  edState.resetArmed = false;
+  paintEditor();
+  go("s-editor");
+}
+
+function paintEditor() {
+  $("#ed-eyebrow").textContent = `Página ${currentPageIdx + 1} de ${docPages.length}`;
+  $("#ed-prev").disabled = currentPageIdx === 0;
+  $("#ed-next").disabled = currentPageIdx >= docPages.length - 1;
+  $("#ed-angle").value = String(edState.angle);
+  $("#ed-angle-val").textContent = (edState.angle > 0 ? "+" : "") + Number(edState.angle).toFixed(1) + "°";
+  $("#ed-rot-info").textContent = `Rotación: ${edState.rot}° · Aplanado: ${edState.flat ? "sí" : "no"}`;
+  $("#ed-flatten").setAttribute("aria-pressed", edState.flat ? "true" : "false");
+
+  const wrap = $("#ed-doc-wrap");
+  const scale = edState.rot % 180 !== 0 ? 0.78 : 1;
+  wrap.style.transform = `rotate(${edState.rot + edState.angle}deg) scale(${scale})`;
+  wrap.classList.toggle("flattened", edState.flat);
+  wrap.style.filter = edState.filter === "bn"
+    ? "grayscale(1) contrast(1.4)"
+    : edState.filter === "realzado"
+      ? "contrast(1.25) saturate(1.15)"
+      : "none";
+
+  $$("#s-editor [data-filter]").forEach(b => {
+    b.setAttribute("aria-pressed", b.dataset.filter === edState.filter ? "true" : "false");
+  });
+  $("#ed-mode-crop").setAttribute("aria-pressed", edState.mode === "crop" ? "true" : "false");
+  $("#ed-mode-persp").setAttribute("aria-pressed", edState.mode === "persp" ? "true" : "false");
+  $("#ed-hint").textContent = edState.mode === "crop"
+    ? "Modo recorte: arrastrá cualquier esquina para encuadrar la hoja."
+    : "Modo perspectiva: mové cada esquina por separado para corregir el trapecio.";
+
+  // Update handles and SVG polygon
+  const pts = edState.corners.map(([x, y], i) => {
+    const h = $(`.ed-handle[data-corner="${i}"]`);
+    if (h) { h.style.left = x + "%"; h.style.top = y + "%"; }
+    return `${(x * 3.2).toFixed(1)},${(y * 2.1).toFixed(1)}`;
+  }).join(" ");
+  $("#ed-poly").setAttribute("points", pts);
+
+  const rBtn = $("#ed-reset");
+  if (edState.resetArmed) {
+    rBtn.className = "btn danger-fill";
+    rBtn.innerHTML = `${SVG_IC("i-warn")}¿Confirmar restablecer?`;
+  } else {
+    rBtn.className = "btn danger";
+    rBtn.innerHTML = `${SVG_IC("i-undo")}Restablecer`;
+  }
+}
+
+$("#ed-mode-crop").onclick = () => {
+  edState.mode = "crop";
+  edState.corners = [[22, 8], [78, 8], [78, 92], [22, 92]];
+  paintEditor();
+};
+$("#ed-mode-persp").onclick = () => {
+  edState.mode = "persp";
+  edState.corners = [[26, 12], [74, 8], [82, 90], [18, 92]];
+  paintEditor();
+};
+$("#ed-rot-l").onclick = e => { pulse(e.currentTarget); edState.rot = (edState.rot + 270) % 360; paintEditor(); };
+$("#ed-rot-r").onclick = e => { pulse(e.currentTarget); edState.rot = (edState.rot + 90) % 360; paintEditor(); };
+$("#ed-flatten").onclick = e => {
+  pulse(e.currentTarget);
+  edState.flat = !edState.flat;
+  paintEditor();
+  toast(edState.flat ? "Aplanado aplicado" : "Aplanado quitado");
+};
+$("#ed-angle").addEventListener("input", e => {
+  edState.angle = parseFloat(e.target.value);
+  paintEditor();
+});
+$$("#s-editor [data-filter]").forEach(b => {
+  b.onclick = () => { pulse(b); edState.filter = b.dataset.filter; paintEditor(); };
+});
+$("#ed-prev").onclick = () => { if (currentPageIdx > 0) openEditor(currentPageIdx - 1); };
+$("#ed-next").onclick = () => { if (currentPageIdx < docPages.length - 1) openEditor(currentPageIdx + 1); };
+
+// Drag handles with Pointer Events
+let dragCorner = null;
+$$(".ed-handle").forEach(h => {
+  h.addEventListener("pointerdown", e => {
+    dragCorner = +h.dataset.corner;
+    h.setPointerCapture && h.setPointerCapture(e.pointerId);
+  });
+});
+$("#ed-stage").addEventListener("pointermove", e => {
+  if (dragCorner === null) return;
+  const r = $("#ed-stage").getBoundingClientRect();
+  const x = Math.max(8, Math.min(92, ((e.clientX - r.left) / r.width) * 100));
+  const y = Math.max(6, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
+  if (edState.mode === "crop") {
+    const c = edState.corners;
+    c[dragCorner] = [x, y];
+    if (dragCorner === 0) { c[1][1] = y; c[3][0] = x; }
+    if (dragCorner === 1) { c[0][1] = y; c[2][0] = x; }
+    if (dragCorner === 2) { c[3][1] = y; c[1][0] = x; }
+    if (dragCorner === 3) { c[2][1] = y; c[0][0] = x; }
+  } else {
+    edState.corners[dragCorner] = [x, y];
+  }
+  paintEditor();
+});
+window.addEventListener("pointerup", () => { dragCorner = null; });
+
+function applyEditor(returnToDoc = false) {
+  const st = $("#ed-status");
+  st.innerHTML = `${SVG_IC("i-refresh", "ic sm")}Guardando...`;
+  setTimeout(() => {
+    const p = docPages[currentPageIdx];
+    if (!p) return;
+    p.edited = true;
+    p.rot = edState.rot;
+    p.angle = edState.angle;
+    p.filter = edState.filter;
+    p.flat = edState.flat;
+    st.innerHTML = `${SVG_IC("i-check", "ic sm")}Guardado`;
+    renderDocPages();
+    toast(`Edición guardada en página ${currentPageIdx + 1}`);
+    if (returnToDoc) go("s-doc");
+  }, 220);
+}
+$("#ed-apply").onclick = e => { pulse(e.currentTarget); applyEditor(false); };
+
+$("#ed-reset").onclick = () => {
+  if (!edState.resetArmed) {
+    edState.resetArmed = true;
+    paintEditor();
+    clearTimeout(edResetTimer);
+    edResetTimer = setTimeout(() => { edState.resetArmed = false; paintEditor(); }, 5000);
+  } else {
+    clearTimeout(edResetTimer);
+    edState.resetArmed = false;
+    edState.rot = 0;
+    edState.angle = 0;
+    edState.filter = "original";
+    edState.flat = false;
+    edState.corners = [[22, 8], [78, 8], [78, 92], [22, 92]];
+    paintEditor();
+    toast("Página restablecida al original");
+  }
+};
+
+/* ==================== FOTO Y VISOR ==================== */
+const photos = [
+  { num: "00019", place: "Estación Tucumán · 1912" },
+  { num: "00020", place: "Patio de máquinas" },
+  { num: "00021", place: "Ingenio San Pablo" },
+  { num: "00022", place: "Cuadrilla de zafra" },
+  { num: "00023", place: "Archivo fotográfico · caja 4" }
+];
+let fotoIdx = 2;
+let fotoZoom = 100;
+
+function paintFoto() {
+  const f = photos[fotoIdx];
+  $("#foto-title").textContent = "Foto " + f.num;
+  $("#foto-meta").textContent = `${fotoIdx + 1} de ${photos.length} · ${fotoZoom}% · editada`;
+  $("#foto-zoom-pct").textContent = fotoZoom + "%";
+  $("#viewer-img").style.transform = `scale(${fotoZoom / 100})`;
+  $("#viewer-svg-label").textContent = `Foto ${f.num} · ${f.place}`;
+  $("#foto-prev").disabled = fotoIdx === 0;
+  $("#foto-next").disabled = fotoIdx === photos.length - 1;
+}
+$("#foto-prev").onclick = () => { if (fotoIdx > 0) { fotoIdx--; fotoZoom = 100; paintFoto(); } };
+$("#foto-next").onclick = () => { if (fotoIdx < photos.length - 1) { fotoIdx++; fotoZoom = 100; paintFoto(); } };
+$("#foto-zin").onclick = () => { fotoZoom = Math.min(300, fotoZoom + 50); paintFoto(); };
+$("#foto-zout").onclick = () => { fotoZoom = Math.max(100, fotoZoom - 50); paintFoto(); };
+$("#viewer-stage").ondblclick = () => { fotoZoom = fotoZoom === 100 ? 200 : 100; paintFoto(); };
+$("#viewer-stage").onclick = () => {
+  const now = Date.now();
+  if (now - (window._lastTap || 0) < 350) {
+    fotoZoom = fotoZoom === 100 ? 200 : 100;
+    paintFoto();
+  }
+  window._lastTap = now;
+};
+$("#foto-autocorr").onclick = e => { pulse(e.currentTarget); toast("Foto corregida automáticamente"); };
+$("#foto-ocr").onclick = () => { $("#foto-ocr-box").classList.toggle("hidden"); };
+$("#foto-ocr-copy").onclick = () => toast("Texto de la foto copiado");
+$("#foto-reshoot").onclick = () => openCamera("foto", "Reemplazar Foto " + photos[fotoIdx].num, "s-foto");
+
+/* ==================== CÁMARA (ráfaga + eliminar última armado 5 s) ==================== */
+let shots = 0;
+let camArmTimer = null;
+let camArmSec = 5;
+
+function openCamera(mode, dest, ret = "s-lote") {
+  currentCamMode = mode === "foto" ? "foto" : "doc";
+  currentCamDest = dest || "AGN 1912";
+  camReturnScreen = ret;
+  shots = 0;
+  cancelCamArm();
+  paintCam();
+  go("s-camara");
+}
+
+function paintCam() {
+  const pref = currentCamMode === "doc" ? "DOCUMENTO" : "FOTO";
+  $("#cam-mode").textContent = `${pref} · va a ${currentCamDest}`;
+  $("#cam-switch").textContent = currentCamMode === "doc" ? "Cambiar a Foto" : "Cambiar a Documento";
+  $("#cam-count").textContent = `${shots} foto${shots === 1 ? "" : "s"}`;
+  $("#cam-hint").textContent = shots === 0
+    ? (currentCamMode === "doc" ? "Sacá la primera foto y encuadrá la hoja" : "Dispará en ráfaga para sumar fotos")
+    : `${shots} toma${shots === 1 ? "" : "s"} en la tira · tocá Listo para revisar`;
+  const dis = shots === 0;
+  $("#cam-del").disabled = dis;
+  $("#cam-done").disabled = dis;
+  $("#cam-done").classList.toggle("done-ready", !dis);
+  $("#cam-finish").classList.toggle("hidden", dis);
+  $("#cam-finish").textContent = `Listo (${shots})`;
+  const strip = $("#cam-strip");
+  strip.innerHTML = Array.from({ length: Math.min(shots, 6) }, (_, i) => `<span class="cam-mini">${i + 1}</span>`).join("") +
+    (shots > 6 ? `<span class="cam-mini">+${shots - 6}</span>` : "");
+}
+
+function cancelCamArm() {
+  clearInterval(camArmTimer);
+  camArmTimer = null;
+  $("#cam-armed").classList.add("hidden");
+}
+
+function finishCamera() {
+  cancelCamArm();
+  if (camReturnScreen === "s-doc") {
+    if (camReshootIdx !== null && docPages[camReshootIdx]) {
+      docPages[camReshootIdx].edited = false;
+      docPages[camReshootIdx].auto = false;
+      toast(`Página ${camReshootIdx + 1} reemplazada`);
+      camReshootIdx = null;
+    } else if (shots > 0) {
+      for (let i = 0; i < shots; i++) {
+        docPages.push({ id: "p" + Date.now() + "_" + i, edited: false, auto: false, hasOcr: false, rot: 0, angle: 0, filter: "original", flat: false, ocr: "Página recién capturada lista para reconocimiento de texto." });
+      }
+      toast(`${shots} página${shots === 1 ? "" : "s"} sumada${shots === 1 ? "" : "s"} a Acta 1908`);
+    }
+    renderDocPages();
+    go("s-doc");
+  } else {
+    toast(`${shots} toma${shots === 1 ? "" : "s"} guardada${shots === 1 ? "" : "s"} en ${currentCamDest}`);
+    go(camReturnScreen);
+  }
+}
+
+$("#cam-shoot").onclick = e => {
+  pulse(e.currentTarget);
+  cancelCamArm();
+  shots++;
+  paintCam();
+};
+
+$("#cam-del").onclick = () => {
+  if (shots <= 0) return;
+  if (!$("#cam-armed").classList.contains("hidden")) {
+    confirmCamDel();
+    return;
+  }
+  camArmSec = 5;
+  $("#cam-armed-txt").textContent = `¿Eliminar última? (${camArmSec} s)`;
+  $("#cam-armed").classList.remove("hidden");
+  clearInterval(camArmTimer);
+  camArmTimer = setInterval(() => {
+    camArmSec--;
+    if (camArmSec <= 0) {
+      cancelCamArm();
+    } else {
+      $("#cam-armed-txt").textContent = `¿Eliminar última? (${camArmSec} s)`;
+    }
+  }, 1000);
+};
+
+function confirmCamDel() {
+  cancelCamArm();
+  if (shots > 0) {
+    shots--;
+    paintCam();
+    toast("Última toma eliminada");
+  }
+}
+$("#cam-arm-yes").onclick = confirmCamDel;
+$("#cam-arm-no").onclick = cancelCamArm;
+$("#cam-close").onclick = () => { cancelCamArm(); back(); };
+$("#cam-done").onclick = finishCamera;
+$("#cam-finish").onclick = finishCamera;
+$("#cam-switch").onclick = () => {
+  currentCamMode = currentCamMode === "doc" ? "foto" : "doc";
+  paintCam();
+};
+
+/* ==================== ENTREVISTA & TRANSCRIPCIÓN ==================== */
+let recTimer = null;
+let recSec = 42;
+let recPaused = false;
+let playTimer = null;
+let playSec = 12;
+const playDur = 127;
+let playing = false;
+let markers = [
+  { t: 42, note: "llegada al puerto" },
+  { t: 78, note: "trabajo en el frigorífico" }
+];
+let speakers = { s1: "Hablante 1", s2: "Hablante 2" };
+let separateSpeakers = true;
+let transcriptSegs = [
+  { sp: "s1", t: 12, text: "Llegamos a Berisso en el cuarenta y dos desde Corrientes." },
+  { sp: "s2", t: 47, text: "Mi viejo trabajaba en el frigorífico Swift y vivíamos cerca del canal." },
+  { sp: "s1", t: 78, text: "Todavía guardo las libretas de trabajo y las fotos del puerto." }
+];
+let transTimer = null;
+let trRerunArmed = false;
+let trDelArmed = false;
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return `${m}:${ss}`;
+}
+
+function entGo(k) {
+  $$("[data-ent]").forEach(x => x.setAttribute("aria-pressed", x.dataset.ent === k ? "true" : "false"));
+  ["previa", "grabando", "detenida", "trans"].forEach(s => $("#ent-" + s).classList.toggle("hidden", s !== k));
+  $("#ent-title").textContent = { previa: "Antes de grabar", grabando: "Grabando audio", detenida: "Escuchar y marcar", trans: "Transcripción" }[k];
+  if (k === "grabando") startRecTimer();
+  else clearInterval(recTimer);
+}
+$$("[data-ent]").forEach(b => b.onclick = () => entGo(b.dataset.ent));
+$$("[data-ent-go]").forEach(b => b.onclick = () => entGo(b.dataset.entGo));
+
+$("#btn-consent-ok").onclick = () => {
+  $("#ent-denied-box").classList.add("hidden");
+  $("#ent-consent-status").classList.remove("hidden");
+  toast("Consentimiento registrado");
+};
+$("#btn-consent-no").onclick = () => {
+  $("#ent-consent-status").classList.add("hidden");
+  $("#ent-denied-box").classList.remove("hidden");
+  toast("Consentimiento marcado como denegado");
+};
+$("#btn-denied-del").onclick = () => {
+  openDel("grabación sin consentimiento", () => {
+    $("#ent-denied-box").classList.add("hidden");
+    toast("Grabación borrada");
+  });
+};
+$("#btn-denied-keep").onclick = () => {
+  $("#ent-denied-box").classList.add("hidden");
+  toast("Conservada como bloqueada para exportación");
+};
+
+$("#ent-mic").addEventListener("change", e => {
+  $("#ent-bt-banner").classList.toggle("hidden", e.target.value !== "bt");
+  toast("Entrada de audio actualizada");
+});
+
+function startRecTimer() {
+  clearInterval(recTimer);
+  recPaused = false;
+  $("#btn-pause").innerHTML = `${SVG_IC("i-pause")}Pausar`;
+  $("#ent-rec-chip").innerHTML = `${SVG_IC("i-rec", "ic sm")}Grabando`;
+  recTimer = setInterval(() => {
+    if (!recPaused) {
+      recSec++;
+      $("#ent-timer").textContent = String(Math.floor(recSec / 60)).padStart(2, "0") + ":" + String(recSec % 60).padStart(2, "0");
+    }
+  }, 1000);
+}
+
+$("#btn-call-continue").onclick = e => {
+  pulse(e.currentTarget);
+  $("#ent-call-banner").classList.add("hidden");
+  recPaused = false;
+  $("#btn-pause").innerHTML = `${SVG_IC("i-pause")}Pausar`;
+  $("#ent-rec-chip").innerHTML = `${SVG_IC("i-rec", "ic sm")}Grabando`;
+  toast("Grabación continuada tras la llamada");
+};
+
+$("#btn-pause").onclick = e => {
+  recPaused = !recPaused;
+  e.currentTarget.innerHTML = recPaused ? `${SVG_IC("i-play")}Reanudar` : `${SVG_IC("i-pause")}Pausar`;
+  $("#ent-rec-chip").innerHTML = recPaused ? `${SVG_IC("i-pause", "ic sm")}En pausa` : `${SVG_IC("i-rec", "ic sm")}Grabando`;
+  pulse(e.currentTarget);
+};
+
+$("#btn-stop-rec").onclick = () => {
+  clearInterval(recTimer);
+  entGo("detenida");
+  toast("Grabación detenida y guardada");
+};
+
+function renderMarkers() {
+  $("#marks").innerHTML = markers.map(m =>
+    `<div style="display:flex;align-items:center;gap:6px;margin:4px 0">${SVG_IC("i-flag", "ic sm")}<span class="mono">${fmtTime(m.t)}</span><span>${esc(m.note)}</span></div>`
+  ).join("");
+  $("#marks2").innerHTML = markers.map(m =>
+    `<button class="btn sm ghost" style="margin:4px 4px 0 0" data-jump="${m.t}">${SVG_IC("i-flag", "ic sm")}${fmtTime(m.t)} · ${esc(m.note)}</button>`
+  ).join("");
+}
+
+$("#btn-mark").onclick = () => {
+  pulse($("#btn-mark"));
+  const note = $("#mark-note").value.trim() || "momento marcado";
+  markers.push({ t: recSec, note });
+  $("#mark-note").value = "";
+  renderMarkers();
+  toast(`Momento marcado en ${fmtTime(recSec)}`);
+};
+
+function paintPlayer() {
+  $("#play-time").textContent = `${fmtTime(playSec)} / ${fmtTime(playDur)}`;
+  $("#playbar").style.width = Math.round((playSec / playDur) * 100) + "%";
+  $("#btn-play").innerHTML = playing ? SVG_IC("i-pause") : SVG_IC("i-play");
+  $("#btn-play").setAttribute("aria-label", playing ? "Pausar" : "Reproducir");
+}
+
+$("#btn-play").onclick = e => {
+  playing = !playing;
+  pulse(e.currentTarget);
+  clearInterval(playTimer);
+  if (playing) {
+    playTimer = setInterval(() => {
+      playSec = playSec >= playDur ? 0 : playSec + 1;
+      paintPlayer();
+    }, 1000);
+  }
+  paintPlayer();
+};
+$("#btn-rw10").onclick = () => { playSec = Math.max(0, playSec - 10); paintPlayer(); };
+$("#btn-ff10").onclick = () => { playSec = Math.min(playDur, playSec + 10); paintPlayer(); };
+$("#btn-from0").onclick = () => { playSec = 0; playing = true; paintPlayer(); toast("Reproduciendo desde el inicio"); };
+$("#seek-btn").onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  playSec = Math.round(frac * playDur);
+  paintPlayer();
+};
+$("#marks2").addEventListener("click", e => {
+  const b = e.target.closest("[data-jump]");
+  if (b) {
+    playSec = +b.dataset.jump;
+    paintPlayer();
+    toast(`Saltando a ${fmtTime(playSec)}`);
+  }
+});
+$("#btn-consmark").onclick = () => {
+  const who = $("#cons-by").value.trim() || "Ana";
+  $("#cons-stamped").textContent = `Consentimiento marcado en ${fmtTime(playSec)} por ${who}`;
+  toast(`Consentimiento marcado en ${fmtTime(playSec)}`);
+};
+
+function renderTranscript() {
+  const box = $("#trans-segs");
+  if (!separateSpeakers) {
+    const merged = transcriptSegs.map(s => s.text).join(" ");
+    box.innerHTML = `<button class="seg2" data-tjump="12" aria-current="true"><b>Texto continuo · 0:12</b><span>${esc(merged)}</span></button>`;
+  } else {
+    box.innerHTML = transcriptSegs.map((s, i) =>
+      `<button class="seg2" data-tjump="${s.t}" aria-current="${i === 0 ? "true" : "false"}"><b>${esc(speakers[s.sp])} · ${fmtTime(s.t)}</b><span>${esc(s.text)}</span></button>`
+    ).join("");
+  }
+}
+
+$("#trans-segs").addEventListener("click", e => {
+  const b = e.target.closest("[data-tjump]");
+  if (!b) return;
+  $$("#trans-segs .seg2").forEach(x => x.setAttribute("aria-current", "false"));
+  b.setAttribute("aria-current", "true");
+  playSec = +b.dataset.tjump;
+  paintPlayer();
+  toast(`Saltando al audio ${fmtTime(playSec)}`);
+});
+
+function showTransState(st) {
+  ["trans-loading", "trans-empty", "trans-err", "trans-done"].forEach(id => {
+    $("#" + id).classList.toggle("hidden", id !== "trans-" + st);
+  });
+}
+
+function runTranscription() {
+  if (!isModelInstalled("voz-es")) {
+    showTransState("err");
+    toast("Falta el modelo de voz en español");
+    return;
+  }
+  clearInterval(transTimer);
+  showTransState("loading");
+  let pct = 15;
+  const phases = [
+    [35, "Fase 1/3 · Preparando audio..."],
+    [70, "Fase 2/3 · Reconociendo voz..."],
+    [95, "Fase 3/3 · Separando hablantes..."]
+  ];
+  $("#trans-bar").style.width = pct + "%";
+  $("#trans-phase").textContent = "Fase 1/3 · Preparando audio... 15%";
+  transTimer = setInterval(() => {
+    pct += 20;
+    const ph = phases.find(x => pct <= x[0]) || phases[2];
+    $("#trans-bar").style.width = Math.min(100, pct) + "%";
+    $("#trans-phase").textContent = `${ph[1]} ${Math.min(100, pct)}%`;
+    if (pct >= 100) {
+      clearInterval(transTimer);
+      renderTranscript();
+      showTransState("done");
+      toast("Transcripción lista");
+    }
+  }, 260);
+}
+
+$("#btn-trans-cancel").onclick = () => {
+  clearInterval(transTimer);
+  showTransState("empty");
+  toast("Transcripción cancelada");
+};
+$("#btn-trans-from-empty").onclick = runTranscription;
+$("#btn-trans-retry").onclick = runTranscription;
+
+$("#sw-diar").onclick = e => {
+  separateSpeakers = !separateSpeakers;
+  e.currentTarget.setAttribute("aria-checked", separateSpeakers ? "true" : "false");
+  renderTranscript();
+  toast(separateSpeakers ? "Hablantes separados" : "Texto continuo sin separar hablantes");
+};
+
+$("#btn-tr-rename").onclick = () => {
+  $("#rn-s1").value = speakers.s1;
+  $("#rn-s2").value = speakers.s2;
+  $("#trans-rename-box").classList.toggle("hidden");
+  $("#trans-edit-box").classList.add("hidden");
+};
+$("#btn-rn-cancel").onclick = () => $("#trans-rename-box").classList.add("hidden");
+$("#btn-rn-save").onclick = () => {
+  speakers.s1 = $("#rn-s1").value.trim() || "Hablante 1";
+  speakers.s2 = $("#rn-s2").value.trim() || "Hablante 2";
+  $("#trans-rename-box").classList.add("hidden");
+  renderTranscript();
+  toast("Nombres de hablantes guardados");
+};
+
+$("#btn-tr-copy").onclick = e => {
+  const txt = transcriptSegs.map(s => `${speakers[s.sp]} (${fmtTime(s.t)}): ${s.text}`).join("\n");
+  copyText(txt);
+  toast("Transcripción copiada");
+};
+
+$("#btn-tr-edit").onclick = () => {
+  $("#trans-edit-ta").value = transcriptSegs.map(s => s.text).join("\n");
+  $("#trans-edit-box").classList.toggle("hidden");
+  $("#trans-rename-box").classList.add("hidden");
+};
+$("#btn-tr-cancel").onclick = () => $("#trans-edit-box").classList.add("hidden");
+$("#btn-tr-save").onclick = () => {
+  const lines = $("#trans-edit-ta").value.split("\n").map(l => l.trim()).filter(Boolean);
+  if (lines.length) {
+    transcriptSegs = lines.map((line, i) => ({ sp: i % 2 === 0 ? "s1" : "s2", t: 12 + i * 32, text: line }));
+    renderTranscript();
+  }
+  $("#trans-edit-box").classList.add("hidden");
+  toast("Transcripción editada");
+};
+
+$("#btn-tr-rerun").onclick = e => {
+  if (!trRerunArmed) {
+    trRerunArmed = true;
+    e.currentTarget.textContent = "¿Re-transcribir?";
+    setTimeout(() => { trRerunArmed = false; $("#btn-tr-rerun").innerHTML = `${SVG_IC("i-refresh", "ic sm")}Volver a transcribir`; }, 5000);
+  } else {
+    trRerunArmed = false;
+    e.currentTarget.innerHTML = `${SVG_IC("i-refresh", "ic sm")}Volver a transcribir`;
+    runTranscription();
+  }
+};
+
+$("#btn-tr-del").onclick = e => {
+  if (!trDelArmed) {
+    trDelArmed = true;
+    e.currentTarget.className = "btn sm danger-fill";
+    e.currentTarget.textContent = "¿Confirmar?";
+    setTimeout(() => { trDelArmed = false; $("#btn-tr-del").className = "btn sm danger"; $("#btn-tr-del").innerHTML = `${SVG_IC("i-trash", "ic sm")}Borrar texto`; }, 5000);
+  } else {
+    trDelArmed = false;
+    e.currentTarget.className = "btn sm danger";
+    e.currentTarget.innerHTML = `${SVG_IC("i-trash", "ic sm")}Borrar texto`;
+    const backup = [...transcriptSegs];
+    showTransState("empty");
+    toast("Transcripción borrada", () => {
+      transcriptSegs = backup;
+      renderTranscript();
+      showTransState("done");
+    });
+  }
+};
+
+/* ==================== FICHA (una pregunta por vez + Ver todo + Participantes) ==================== */
+let participants = [
+  { name: "Ana Gómez", role: "Entrevistador" },
+  { name: "Héctor Morales", role: "Entrevistado" }
+];
+
+function renderParticipants() {
+  $("#part-list").innerHTML = participants.map((p, i) => `
+    <div class="row-item" style="margin:6px 0">
+      <div class="row-body"><b>${esc(p.name)}</b><span class="sub">${esc(p.role)}</span></div>
+      <button class="icon-btn" data-part-del="${i}" aria-label="Quitar a ${esc(p.name)}">${SVG_IC("i-x")}</button>
+    </div>`).join("");
+}
+
+$("#part-list").addEventListener("click", e => {
+  const d = e.target.closest("[data-part-del]");
+  if (!d) return;
+  const idx = +d.dataset.partDel;
+  const removed = participants.splice(idx, 1)[0];
+  renderParticipants();
+  toast(`Participante «${removed.name}» quitado`, () => {
+    participants.splice(idx, 0, removed);
+    renderParticipants();
+  });
+});
+
+$("#btn-add-part").onclick = () => {
+  const name = $("#part-name").value.trim();
+  if (!name) { toast("Escribí el nombre del participante"); return; }
+  participants.push({ name, role: $("#part-role").value });
+  $("#part-name").value = "";
+  renderParticipants();
+  toast(`Participante «${name}» agregado`);
+};
+
+function nextQ(btn) {
+  pulse(btn);
+  const card = btn.closest(".qcard");
+  if (!card) return;
+  const q = +card.dataset.q;
+  card.classList.add("hidden");
+  const nx = document.querySelector(`.qcard[data-q="${q + 1}"]`);
+  if (nx) nx.classList.remove("hidden");
+  else $("#q-done").classList.remove("hidden");
+}
+
+$("#btn-q-fecha").onclick = () => $("#q-fecha-edit").classList.toggle("hidden");
+$("#q-fecha-in").addEventListener("input", e => { $("#q-fecha-val").textContent = e.target.value; $("#f-fecha").value = e.target.value; });
+
+function confirmGpsChip() {
+  const okHtml = `${SVG_IC("i-check", "ic sm")}Lugar confirmado`;
+  ["q-gps-chip", "ff-gps-chip"].forEach(id => {
+    const el = $("#" + id);
+    el.className = "chip ok";
+    el.innerHTML = okHtml;
+  });
+  toast("Lugar de captura confirmado");
+}
+$("#btn-q-gps-ok").onclick = e => { confirmGpsChip(); nextQ(e.currentTarget); };
+$("#btn-q-gps-edit").onclick = () => $("#q-gps-edit").classList.toggle("hidden");
+$("#q-gps-in").addEventListener("input", e => { $("#q-gps-val").textContent = e.target.value; $("#f-lugar").value = e.target.value; });
+$("#btn-ff-gps-ok").onclick = confirmGpsChip;
+
+$("#btn-q-restart").onclick = () => {
+  $("#q-done").classList.add("hidden");
+  $$("#qstack .qcard").forEach((c, i) => c.classList.toggle("hidden", i !== 0));
+};
+
+$("#btn-fullform").onclick = () => {
+  const f = $("#fullform");
+  const showFull = f.classList.contains("hidden");
+  f.classList.toggle("hidden", !showFull);
+  $("#qstack").classList.toggle("hidden", showFull);
+  $("#btn-fullform").textContent = showFull ? "Una por vez" : "Ver todo";
+};
+
+$("#btn-save-ficha").onclick = () => {
+  $("#ficha-saved-banner").classList.remove("hidden");
+  toast("Ficha guardada");
+};
+
+/* ==================== EXPORTAR (3 pasos + excluidos + ZIP PC + Paquete + Acuse 8-hex + Anteriores) ==================== */
+let expStep = 1;
+let prevPkgs = [
+  { id: "pk1", name: "lote-agn1912-2026-11-28.entropia.zip", info: "Confirmado · 194 MB · huella 4b9c11de", armed: false },
+  { id: "pk2", name: "lote-agn1912-2026-12-02.pc.zip", info: "ZIP para PC · 210 MB", armed: false }
+];
+let bulkCleanArmed = false;
+
+function setExportStep(n) {
+  expStep = n;
+  [1, 2, 3].forEach(i => {
+    $("#exp-step-" + i).classList.toggle("hidden", i !== n);
+  });
+  $$("#s-exportar .stepper .step").forEach(b => {
+    b.toggleAttribute("aria-current", +b.dataset.expStep === n);
+    if (+b.dataset.expStep === n) b.setAttribute("aria-current", "step");
+  });
+}
+
+function nextExportStep() {
+  setExportStep(expStep < 3 ? expStep + 1 : 1);
+}
+
+$$("[data-exp-step]").forEach(b => b.onclick = () => { pulse(b); setExportStep(+b.dataset.expStep); });
+
+function runProg(barSel, msgSel, doneCb) {
+  const b = $(barSel), m = msgSel ? $(msgSel) : null;
+  if (b) b.classList.remove("hidden");
+  if (m) m.classList.remove("hidden");
+  let p = 0;
+  const t = setInterval(() => {
+    p += 25;
+    if (b && b.firstElementChild) b.firstElementChild.style.width = Math.min(100, p) + "%";
+    if (m) m.textContent = `Procesando ${Math.min(100, p)}%...`;
+    if (p >= 100) {
+      clearInterval(t);
+      if (doneCb) doneCb();
+    }
+  }, 200);
+  return t;
+}
+
+$("#btn-exp").onclick = () => runProg("#expprog", "#expmsg", () => {
+  $("#exp-gen").classList.add("hidden");
+  $("#exp-ok").classList.remove("hidden");
+  toast("ZIP para la PC generado");
+});
+$("#btn-exp-share").onclick = () => toast("Compartiendo lote-agn1912-2026-12-09.pc.zip");
+$("#btn-exp-save").onclick = () => toast("Guardado en Descargas/EntropIA");
+
+$("#btn-pkg-gen").onclick = () => runProg("#pkgprog", "#pkgmsg", () => {
+  $("#pkgmsg").textContent = "Paquete listo · huella a72a7cfd";
+  $("#pkg-meta").textContent = "Huella: a72a7cfd · 281 MB · Generado hoy · Sin confirmar";
+  toast("Paquete EntropIA generado");
+});
+$("#btn-pkg-copy").onclick = () => {
+  copyText("a72a7cfd");
+  toast("Huella a72a7cfd copiada");
+};
+
+$("#btn-acuse-ok").onclick = () => {
+  const val = $("#acuse-hex").value.trim();
+  const err = $("#acuse-err");
+  if (!/^[0-9a-fA-F]{8}$/.test(val)) {
+    err.textContent = "Ingresá exactamente 8 caracteres hexadecimales (0-9, a-f).";
+    err.classList.remove("hidden");
+    return;
+  }
+  err.classList.add("hidden");
+  $("#acuse-done").classList.remove("hidden");
+  toast(`Acuse ${val.toLowerCase()} confirmado`);
+};
+
+$("#btn-bulk-clean").onclick = e => {
+  if (!bulkCleanArmed) {
+    bulkCleanArmed = true;
+    e.currentTarget.className = "btn sm danger-fill";
+    e.currentTarget.textContent = "¿Confirmar borrado de 40 ítems?";
+    setTimeout(() => {
+      bulkCleanArmed = false;
+      $("#btn-bulk-clean").className = "btn sm danger";
+      $("#btn-bulk-clean").textContent = "Borrar 40 ítems entregados";
+    }, 5000);
+  } else {
+    bulkCleanArmed = false;
+    e.currentTarget.className = "btn sm danger";
+    e.currentTarget.textContent = "40 ítems liberados";
+    e.currentTarget.disabled = true;
+    toast("280 MB liberados en el teléfono");
+  }
+};
+
+function renderPrevPkgs() {
+  const box = $("#prev-pkgs");
+  if (!prevPkgs.length) {
+    box.innerHTML = `<p class="sub" style="margin:6px 0 0">No quedan paquetes anteriores guardados.</p>`;
+    return;
+  }
+  box.innerHTML = prevPkgs.map(p => `
+    <div class="row-item">
+      <div class="row-body">
+        <b class="mono">${esc(p.name)}</b>
+        <span class="sub">${esc(p.info)}</span>
+      </div>
+      <button class="btn sm ${p.armed ? "danger-fill" : "danger"}" data-del-pkg="${p.id}">
+        ${SVG_IC("i-trash", "ic sm")}${p.armed ? "¿Borrar?" : "Borrar"}
+      </button>
+    </div>`).join("");
+}
+
+$("#prev-pkgs").addEventListener("click", e => {
+  const b = e.target.closest("[data-del-pkg]");
+  if (!b) return;
+  const idx = prevPkgs.findIndex(p => p.id === b.dataset.delPkg);
+  if (idx < 0) return;
+  if (!prevPkgs[idx].armed) {
+    prevPkgs[idx].armed = true;
+    renderPrevPkgs();
+    setTimeout(() => {
+      const item = prevPkgs.find(x => x.id === b.dataset.delPkg);
+      if (item && item.armed) { item.armed = false; renderPrevPkgs(); }
+    }, 5000);
+  } else {
+    const removed = prevPkgs.splice(idx, 1)[0];
+    renderPrevPkgs();
+    toast(`Paquete «${removed.name}» borrado`, () => {
+      removed.armed = false;
+      prevPkgs.splice(idx, 0, removed);
+      renderPrevPkgs();
+    });
+  }
+});
+
+/* ==================== AJUSTES ==================== */
+$("#m-rec").onclick = () => {
+  $("#m-rec").setAttribute("aria-pressed", "true");
+  $("#m-per").setAttribute("aria-pressed", "false");
+  $("#aj-simple").classList.remove("hidden");
+  $("#aj-full").classList.add("hidden");
+};
+$("#m-per").onclick = () => {
+  $("#m-per").setAttribute("aria-pressed", "true");
+  $("#m-rec").setAttribute("aria-pressed", "false");
+  $("#aj-full").classList.remove("hidden");
+  $("#aj-simple").classList.add("hidden");
+};
+$("#btn-adv").onclick = e => {
+  const hidden = $("#adv").classList.toggle("hidden");
+  e.currentTarget.setAttribute("aria-expanded", hidden ? "false" : "true");
+};
+
+$$("[data-lang]").forEach(b => b.onclick = () => {
+  $$("[data-lang]").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  const en = b.dataset.lang === "en";
+  $("#lang-msg").textContent = en ? "Language saved: English" : "Idioma guardado: Español";
+  $("#lang-banner").classList.remove("hidden");
+  toast(en ? "Language set to English" : "Idioma configurado en Español");
+});
+
+$("#set-formula").addEventListener("input", e => {
+  const hasBrackets = /\[[^\]]*\]/.test(e.target.value);
+  $("#set-formula-warn").classList.toggle("hidden", !hasBrackets);
+});
+$("#btn-save-formula").onclick = () => {
+  const txt = $("#set-formula").value.trim();
+  $("#ent-formula-txt").textContent = "«" + txt + "»";
+  $("#ent-bracket-warn").classList.toggle("hidden", !/\[[^\]]*\]/.test(txt));
+  toast("Fórmula de consentimiento guardada");
+};
+$("#btn-save-defs").onclick = () => toast("Valores por defecto de la ficha guardados");
+
+const PROC_DESCS = {
+  clasica: "Clásica: recorte manual y filtros livianos, sin descargar modelos extra.",
+  inteligente: "Inteligente: detecta bordes y endereza automáticamente usando los modelos instalados.",
+  avanzada: "Avanzada: suma aplanado de curvas de lomo y corrección fina de iluminación."
+};
+$$("[data-proc]").forEach(b => b.onclick = () => {
+  $$("[data-proc]").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  $("#proc-desc").textContent = PROC_DESCS[b.dataset.proc];
+  toast("Procesamiento: " + b.textContent);
+});
+
+const RECORTE_LABELS = ["Prudente", "Equilibrado", "Decidido"];
+$("#recorte-rng").addEventListener("input", e => {
+  const lbl = RECORTE_LABELS[+e.target.value] || "Equilibrado";
+  $("#recorte-val").textContent = lbl;
+});
+
+$("#sw-auto-ocr").addEventListener("click", () => {
+  setTimeout(() => {
+    const on = $("#sw-auto-ocr").getAttribute("aria-checked") === "true";
+    $("#auto-ocr-warn").classList.toggle("hidden", !on);
+  }, 10);
+});
+
+/* ==================== MODELOS (catálogo completo de 9 modelos) ==================== */
+let models = [
+  { id: "orient", name: "Orientación de página", task: "Corrección · Inteligente", mb: 6, lic: "Apache-2.0", state: "installed", armed: false },
+  { id: "bordes", name: "Detección de bordes", task: "Corrección · Inteligente", mb: 11, lic: "Apache-2.0", state: "installed", armed: false },
+  { id: "aplanado", name: "Aplanado de hojas", task: "Corrección · Avanzada", mb: 24, lic: "MIT", state: "update", armed: false },
+  { id: "ocr", name: "Lectura de páginas (OCR)", task: "Texto · Español", mb: 18, lic: "Apache-2.0", state: "installed", armed: false },
+  { id: "ocr-fast", name: "OCR rápido", task: "Texto · Vista previa", mb: 7, lic: "Apache-2.0", state: "installed", armed: false },
+  { id: "voz-es", name: "Voz en español (transcripción)", task: "Audio · Entrevistas", mb: 22, lic: "MIT", state: "missing", armed: false },
+  { id: "vad", name: "Detección de voz (VAD)", task: "Audio · Silencios", mb: 2, lic: "MIT", state: "installed", armed: false },
+  { id: "diar", name: "Segmentación de hablantes", task: "Audio · Hablantes", mb: 9, lic: "MIT", state: "partial", armed: false },
+  { id: "huellas", name: "Huellas de hablantes", task: "Audio · Identificación", mb: 14, lic: "Apache-2.0", state: "missing", armed: false }
+];
+let heroModTimer = null;
+
+function isModelInstalled(id) {
+  const m = models.find(x => x.id === id);
+  return !!(m && (m.state === "installed" || m.state === "update"));
+}
+
+function renderModels() {
+  const used = models.filter(m => m.state === "installed" || m.state === "update").reduce((a, m) => a + m.mb, 0);
+  $("#mod-space").textContent = `${used} MB usados · 1,2 GB libres`;
+  const voz = models.find(m => m.id === "voz-es");
+  const vozOk = voz && voz.state === "installed";
+  $("#mod-hero-chip").className = "chip " + (vozOk ? "ok" : "warn");
+  $("#mod-hero-chip").textContent = vozOk ? "Voz en español lista · 22 MB" : "Falta la voz en español · 22 MB";
+  $("#mod-hero-txt").textContent = vozOk
+    ? "Ya podés transcribir entrevistas sin internet."
+    : "Bajala una vez y transcribí entrevistas sin internet.";
+  $("#btn-model").classList.toggle("hidden", vozOk);
+  $("#todo-model").classList.toggle("hidden", vozOk);
+
+  const labels = {
+    installed: ["Instalado", "ok"],
+    update: ["Actualización", "warn"],
+    partial: ["Parcial", "warn"],
+    missing: ["No instalado", ""]
+  };
+
+  $("#models-list").innerHTML = models.map(m => {
+    const [stTxt, stCls] = labels[m.state];
+    return `
+      <div class="card" style="padding:10px;margin:8px 0">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div class="row-body">
+            <b>${esc(m.name)}</b>
+            <span class="sub">${esc(m.task)} · ${m.mb} MB · ${esc(m.lic)}</span>
+          </div>
+          <span class="chip ${stCls}">${stTxt}</span>
+        </div>
+        <div class="btn-row" style="margin-top:8px">
+          ${m.state === "missing" || m.state === "partial" ? `<button class="btn sm primary" data-mod-dl="${m.id}">${SVG_IC("i-download", "ic sm")}Descargar</button>` : ""}
+          ${m.state === "update" ? `<button class="btn sm primary" data-mod-dl="${m.id}">${SVG_IC("i-refresh", "ic sm")}Actualizar</button>` : ""}
+          ${m.state !== "missing" ? `<button class="btn sm ${m.armed ? "danger-fill" : "danger"}" data-mod-del="${m.id}">${SVG_IC("i-trash", "ic sm")}${m.armed ? "¿Confirmar?" : "Borrar"}</button>` : ""}
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function downloadModelById(id) {
+  const m = models.find(x => x.id === id);
+  if (!m) return;
+  clearInterval(heroModTimer);
+  const bar = $("#modprog"), msg = $("#modmsg"), cancel = $("#btn-model-cancel");
+  bar.classList.remove("hidden");
+  msg.classList.remove("hidden");
+  cancel.classList.remove("hidden");
+  let p = 0;
+  bar.firstElementChild.style.width = "0%";
+  msg.textContent = `Descargando ${m.name}: 0%...`;
+  heroModTimer = setInterval(() => {
+    p += 25;
+    bar.firstElementChild.style.width = Math.min(100, p) + "%";
+    msg.textContent = `Descargando ${m.name}: ${Math.min(100, p)}%...`;
+    if (p >= 100) {
+      clearInterval(heroModTimer);
+      cancel.classList.add("hidden");
+      m.state = "installed";
+      m.armed = false;
+      msg.textContent = `${m.name} instalado`;
+      renderModels();
+      toast(`${m.name} instalado`);
+    }
+  }, 200);
+}
+
+$("#btn-model").onclick = () => downloadModelById("voz-es");
+$("#btn-model-cancel").onclick = () => {
+  clearInterval(heroModTimer);
+  $("#btn-model-cancel").classList.add("hidden");
+  $("#modmsg").textContent = "Descarga cancelada.";
+  toast("Descarga cancelada");
+};
+
+$("#models-list").addEventListener("click", e => {
+  const dl = e.target.closest("[data-mod-dl]");
+  if (dl) { downloadModelById(dl.dataset.modDl); return; }
+  const del = e.target.closest("[data-mod-del]");
+  if (del) {
+    const m = models.find(x => x.id === del.dataset.modDel);
+    if (!m) return;
+    if (!m.armed) {
+      m.armed = true;
+      renderModels();
+      setTimeout(() => { if (m.armed) { m.armed = false; renderModels(); } }, 5000);
+    } else {
+      m.armed = false;
+      m.state = "missing";
+      renderModels();
+      toast(`Modelo «${m.name}» borrado (${m.mb} MB liberados)`);
+    }
+  }
+});
+
+$("#btn-mod-file").onclick = () => $("#ov-file").classList.add("open");
+$("#btn-file-cancel").onclick = () => $("#ov-file").classList.remove("open");
+$$("[data-install-file]").forEach(b => b.onclick = () => {
+  const m = models.find(x => x.id === b.dataset.installFile);
+  if (m) m.state = "installed";
+  $("#ov-file").classList.remove("open");
+  renderModels();
+  toast(`${m ? m.name : "Modelo"} instalado desde archivo`);
+});
+
+/* ==================== LICENCIAS & PRIVACIDAD & PERMISOS ==================== */
+$("#btn-open-privacy").onclick = () => $("#ov-privacy").classList.add("open");
+$("#btn-privacy-close").onclick = () => $("#ov-privacy").classList.remove("open");
+
+$$("[data-perm]").forEach(b => b.onclick = () => {
+  const k = b.dataset.perm;
+  $$("[data-perm]").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  ["cam", "mic", "gps"].forEach(p => $("#perm-" + p).classList.toggle("hidden", p !== k));
+});
+
+/* ==================== OVERLAYS: MOVER, BORRAR, GLOBAL CLICKS ==================== */
+let pendingDelAction = null;
+let moveItemName = "Acta 1908";
+
+function openDel(name, onConfirm) {
+  $("#del-title").textContent = "¿Borrar " + name + "?";
+  $("#del-body").textContent = "Se borra del teléfono. Si nunca viajó a la compu, se pierde.";
+  pendingDelAction = onConfirm || (() => toast("Elemento borrado"));
+  $("#ov-del").classList.add("open");
+}
+
+$("#btn-del-no").onclick = () => $("#ov-del").classList.remove("open");
+$("#btn-del-ok").onclick = () => {
+  $("#ov-del").classList.remove("open");
+  if (pendingDelAction) {
+    const fn = pendingDelAction;
+    pendingDelAction = null;
+    fn();
+  }
+};
+
+// Backdrop click closes overlays
+$$(".overlay").forEach(ov => {
+  ov.addEventListener("click", e => {
+    if (e.target === ov) ov.classList.remove("open");
+  });
+});
+
+// Sheet drag-down to dismiss
+let sheetDragY = null;
+$("#move-grab").addEventListener("pointerdown", e => { sheetDragY = e.clientY; });
+window.addEventListener("pointermove", e => {
+  if (sheetDragY !== null && e.clientY - sheetDragY > 50) {
+    sheetDragY = null;
+    $("#ov-move").classList.remove("open");
+  }
+});
+window.addEventListener("pointerup", () => { sheetDragY = null; });
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeOverlays();
+});
+
+document.addEventListener("click", e => {
+  const sw = e.target.closest(".switch");
+  if (sw && sw.id !== "sw-diar") {
+    const next = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", next ? "true" : "false");
+    pulse(sw);
+    return;
+  }
+
+  const g = e.target.closest("[data-go]");
+  if (g) {
+    pulse(g);
+    if (g.dataset.entDest) $("#ent-eyebrow").textContent = "Entrevista nueva · " + g.dataset.entDest;
+    go(g.dataset.go);
+    return;
+  }
+
+  const c = e.target.closest("[data-cam]");
+  if (c) {
+    pulse(c);
+    camReshootIdx = null;
+    const dest = c.dataset.camDest || $("#lote-title").textContent;
+    openCamera(c.dataset.cam, dest, "s-lote");
+    return;
+  }
+
+  const mk = e.target.closest("[data-mark]");
+  if (mk) {
+    const r = mk.closest(".row-item");
+    r.style.opacity = ".5";
+    toast(`${mk.dataset.mark} marcada como revisada`, () => { r.style.opacity = "1"; });
+    return;
+  }
+
+  const dl = e.target.closest("[data-del]");
+  if (dl) {
+    const nm = dl.dataset.del;
+    openDel(nm, () => {
+      toast(`${nm} borrado`, () => {});
+    });
+    return;
+  }
+
+  const mv = e.target.closest("[data-move]");
+  if (mv) {
+    moveItemName = mv.dataset.move || "Acta 1908";
+    $("#move-title").textContent = `Mover «${moveItemName}» a otro lote`;
+    $("#ov-move").classList.add("open");
+    return;
+  }
+
+  const cm = e.target.closest("[data-close-mover]");
+  if (cm) {
+    const targetBatch = cm.dataset.closeMover;
+    $("#ov-move").classList.remove("open");
+    toast(`«${moveItemName}» movido a ${targetBatch}`, () => {});
+    return;
+  }
+
+  if (e.target.closest("[data-close-mover-cancel]")) {
+    $("#ov-move").classList.remove("open");
+    return;
+  }
+
+  if (e.target.closest("[data-next]")) {
+    nextQ(e.target.closest("[data-next]"));
+    return;
+  }
+
+  const cp = e.target.closest("[data-copy]");
+  if (cp) {
+    copyText(cp.dataset.copy);
+    toast("Huella copiada: " + cp.dataset.copy);
+    return;
+  }
+
+  const ps = e.target.closest("[data-perm-sys]");
+  if (ps) {
+    toast(`Abriendo Ajustes del sistema para ${ps.dataset.permSys}`);
+    return;
+  }
+
+  const pr = e.target.closest("[data-perm-retry]");
+  if (pr) {
+    toast(`Permiso de ${pr.dataset.permRetry} solicitado nuevamente`);
+    return;
+  }
+});
+
+/* ==================== PANEL CONTROLS (tema / ancho / estados forzados) ==================== */
+function setTheme(t) {
+  phone.setAttribute("data-theme", t);
+  $("#c-light").setAttribute("aria-pressed", String(t === "light"));
+  $("#c-dark").setAttribute("aria-pressed", String(t === "dark"));
+}
+$("#c-light").onclick = () => setTheme("light");
+$("#c-dark").onclick = () => setTheme("dark");
+
+$("#c-360").onclick = () => {
+  phone.classList.remove("w412");
+  $("#c-360").setAttribute("aria-pressed", "true");
+  $("#c-412").setAttribute("aria-pressed", "false");
+  $("#phone-title").textContent = "EntropIA · P5 «Flujo guiado» · 360 × 780 dp";
+};
+$("#c-412").onclick = () => {
+  phone.classList.add("w412");
+  $("#c-412").setAttribute("aria-pressed", "true");
+  $("#c-360").setAttribute("aria-pressed", "false");
+  $("#phone-title").textContent = "EntropIA · P5 «Flujo guiado» · 412 × 780 dp";
+};
+
+function clearForcedStates() {
+  ["forced-banner-hoy", "forced-banner-lotes", "forced-banner-lote"].forEach(id => { $("#" + id).innerHTML = ""; });
+  $("#lotes-loading").classList.add("hidden");
+  $("#lotes-list").classList.remove("hidden");
+  $("#lotes-empty").classList.toggle("hidden", batches.length > 0);
+}
+
+$$("[data-force]").forEach(b => b.onclick = () => {
+  const k = b.dataset.force;
+  clearForcedStates();
+  if (k === "off") {
+    go("s-hoy");
+    return;
+  }
+  if (k === "carga") {
+    $("#lotes-list").classList.add("hidden");
+    $("#lotes-loading").classList.remove("hidden");
+    go("s-lotes");
+    return;
+  }
+  if (k === "vacio") {
+    $("#lotes-list").classList.add("hidden");
+    $("#lotes-empty").classList.remove("hidden");
+    go("s-lotes");
+    return;
+  }
+  if (k === "error") {
+    $("#forced-banner-lotes").innerHTML = `<div class="banner err">${SVG_IC("i-warn")}<div><b>Sin espacio suficiente.</b> Liberá 200 MB o borrá un paquete anterior.<div style="margin-top:6px"><button class="btn sm" id="btn-retry-forced">Reintentar</button></div></div></div>`;
+    const rb = $("#btn-retry-forced");
+    if (rb) rb.onclick = () => { clearForcedStates(); toast("Espacio verificado"); };
+    go("s-lotes");
+    return;
+  }
+  if (k === "exito") {
+    $("#forced-banner-lote").innerHTML = `<div class="banner okk">${SVG_IC("i-check")}<span><b>Guardado.</b> La ficha y las páginas quedaron listas para entregar.</span></div>`;
+    go("s-lote");
+    return;
+  }
+  if (k === "permiso") {
+    go("s-permisos");
+    return;
+  }
+  if (k === "llamada") {
+    go("s-entrevista");
+    entGo("grabando");
+    $("#ent-call-banner").classList.remove("hidden");
+    return;
+  }
+  if (k === "trans-vacia") {
+    go("s-entrevista");
+    entGo("trans");
+    showTransState("empty");
+    return;
+  }
+  if (k === "trans-err") {
+    go("s-entrevista");
+    entGo("trans");
+    showTransState("err");
+    return;
+  }
+});
+
+/* ==================== INIT ==================== */
+renderBatches();
+renderDocPages();
+paintEditor();
+paintFoto();
+paintCam();
+renderMarkers();
+paintPlayer();
+renderTranscript();
+renderParticipants();
+renderPrevPkgs();
+renderModels();
+paintDock();
+</script>
+</body>
+</html>

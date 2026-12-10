@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "07-archivo-refinado.html",
+  "handoffs": {
+    "07-archivo-refinado.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-10T03:57:58.409Z",
+      "startedAt": "2026-12-10T03:58:13.330Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/rediseno-ux-movil.md",
+      "note": "Elegida por el usuario. Primero se termina la corrección del prototipo (es la especificación); después la implementación por etapas en Svelte + cámara nativa."
+    }
+  }
+}

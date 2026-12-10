@@ -1,0 +1,2732 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P6 · Instrumento — EntropIA rediseño</title>
+<style>
+:root{
+  --bg:#f4f2ec; --surface:#fbfaf6; --raised:#ffffff; --ink:#191b1e; --mut:#52575e; --faint:#686d75;
+  --line:#d9d6cc; --hair:#e5e2d7; --accent:#855200; --accent-ink:#ffffff; --accent-soft:#f5ead0;
+  --rec:#b91c1c; --ok:#196f36; --warn:#7e4c00; --info:#1a5699; --danger:#a9221a;
+  --cam-accent:#ffb000; --cam-ink:#141414;
+  --r:6px; --r2:8px; --grid:4px; --touch:48px;
+  --sans:"Archivo",Roboto,"Helvetica Neue",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --cond:"Roboto Condensed","Arial Narrow",system-ui,sans-serif;
+  --mono:ui-monospace,"Roboto Mono",SFMono-Regular,Menlo,Consolas,monospace;
+}
+[data-theme="dark"]{
+  --bg:#101214; --surface:#16181b; --raised:#1d2024; --ink:#e8eaed; --mut:#a7adb6; --faint:#8d949e;
+  --line:#2c3036; --hair:#22262b; --accent:#ffb000; --accent-ink:#141414; --accent-soft:#332806;
+  --rec:#ff6b4e; --ok:#6fce93; --warn:#f0c360; --info:#8dbcf5; --danger:#f2a49b;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#2b2d30;color:#111;font-family:var(--sans)}
+a{color:var(--info);text-decoration:underline}
+.stage{width:1280px;height:900px;margin:0 auto;display:flex;gap:20px;padding:16px;background:#2b2d30}
+.phone-col{display:flex;flex-direction:column;align-items:center;gap:8px}
+.phone-title{color:#fff;font-size:12px;letter-spacing:.06em;font-family:var(--mono)}
+#phone{width:360px;height:780px;background:var(--bg);border-radius:10px;border:2px solid #000;overflow:hidden;display:flex;flex-direction:column;position:relative;color:var(--ink)}
+#phone.w412{width:412px}
+.statusbar{height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12px;background:var(--surface);border-bottom:1px solid var(--line);font-family:var(--mono);color:var(--ink)}
+.viewport{flex:1;min-height:0;overflow:hidden;position:relative}
+.screen{display:none;height:100%;overflow-y:auto;overflow-x:hidden;padding:8px 8px 20px;scrollbar-width:thin}
+.screen.active{display:block;animation:sl .16s steps(6,end)}
+@media (prefers-reduced-motion:reduce){.screen.active{animation:none}*{transition:none!important;animation:none!important}}
+@keyframes sl{from{transform:translateX(14px);opacity:.5}to{transform:none;opacity:1}}
+.kicker{font-family:var(--cond);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);line-height:1.25;margin:6px 0 4px}
+h1.inst{font-family:var(--cond);font-size:21px;margin:2px 0;font-weight:700;letter-spacing:.02em;text-transform:uppercase;line-height:1.15}
+h1.inst .n{font-family:var(--mono);font-size:12px;color:var(--accent);letter-spacing:0}
+.sub{font-size:12px;color:var(--mut);margin:0 0 8px;line-height:1.3}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mut{color:var(--mut)}
+.meta{font-family:var(--mono);font-size:12px;color:var(--mut);line-height:1.25}
+table.grid{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);table-layout:fixed}
+table.grid th{font-family:var(--cond);font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);text-align:left;padding:6px 5px;border-bottom:1px solid var(--line);background:var(--raised);line-height:1.2}
+table.grid td{padding:6px 5px;border-bottom:1px solid var(--hair);vertical-align:middle;word-wrap:break-word;overflow-wrap:anywhere}
+table.grid td.c-chk,table.grid th.c-chk{width:48px;padding:0;text-align:center}
+table.grid td.c-act,table.grid th.c-act{width:52px;padding:2px;text-align:center}
+table.grid tr:last-child td{border-bottom:0}
+table.grid tr[aria-selected="true"]{background:var(--accent-soft)}
+table.grid tr[data-go]{cursor:pointer}
+table.grid tr[data-go] td{padding:8px 5px}
+.bdg{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);font-size:12px;font-weight:700;border:1px solid var(--line);border-radius:var(--r);padding:1px 5px;background:var(--raised);white-space:nowrap;line-height:1.25;color:var(--ink)}
+.bdg.ok{color:var(--ok);border-color:var(--ok)} .bdg.warn{color:var(--warn);border-color:var(--warn)}
+.bdg.rec{color:var(--rec);border-color:var(--rec)} .bdg.acc{color:var(--accent);border-color:var(--accent)}
+.bdg.err{color:var(--danger);border-color:var(--danger)}
+.bdg svg{width:13px;height:13px;flex:0 0 13px}
+.bdg-wrap{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
+.rowline{display:flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:6px 8px;margin:6px 0;flex-wrap:wrap}
+.mrow{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px;margin:6px 0}
+.mrow .mtop{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.mrow .mbot{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:6px;flex-wrap:wrap}
+.cbox-hit{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;cursor:pointer;flex:0 0 48px;margin:0}
+.cbox{width:20px;height:20px;accent-color:var(--accent);margin:0;cursor:pointer}
+.btn{min-height:48px;min-width:48px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);color:var(--ink);font-family:var(--cond);font-size:14px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:8px 10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.15;text-align:center}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.btn.ghost{background:transparent}
+.btn.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+.btn.danger.armed{background:var(--danger);color:var(--accent-ink);border-color:var(--danger)}
+.btn.sm{width:auto;min-height:48px;min-width:48px;padding:6px 8px;font-size:13px}
+.btn.full{width:100%}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+.btnrow{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}.btnrow .btn{flex:1 1 auto}
+.btnrow.nowrap{flex-wrap:nowrap}
+.icon-btn{width:48px;height:48px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink);flex:0 0 48px}
+.icon-btn.danger{border-color:var(--danger);color:var(--danger)}
+.icon-btn:focus-visible,.btn:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.c-handle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.topbar{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.topbar .tt{flex:1;min-width:0}
+.topbar .tt b{font-family:var(--cond);font-size:16px;text-transform:uppercase;letter-spacing:.03em;display:block;line-height:1.2;word-break:break-word}
+.topbar .tt > span{font-family:var(--mono);font-size:12px;color:var(--mut);display:block;line-height:1.25}
+.dens{display:flex;gap:4px;flex:0 0 auto}.dens button{border:1px solid var(--line);background:var(--surface);color:var(--mut);border-radius:var(--r);min-height:48px;min-width:48px;font-family:var(--mono);font-size:12px;font-weight:700;cursor:pointer}
+.dens button[aria-pressed="true"]{color:var(--accent-ink);background:var(--accent);border-color:transparent}
+.toolbar{display:flex;gap:6px;align-items:center;margin:6px 0}
+.toolbar .q{flex:1;min-width:0;display:flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:0 8px;min-height:48px}
+.toolbar input{border:0;background:none;flex:1;min-width:0;min-height:48px;font-size:14px;color:var(--ink);outline:none;font-family:var(--sans)}
+.toolbar input::placeholder,.input::placeholder,textarea::placeholder{color:var(--mut);opacity:1}
+/* density mode */
+.screen.dens-m table.grid td{padding-top:11px;padding-bottom:11px}
+/* transport / status bar (flex child above bottomnav: never occludes screens) */
+.transport{flex:0 0 auto;position:relative;background:var(--surface);border-top:1px solid var(--accent);z-index:6}
+.transport .tbar{display:flex;align-items:center;gap:6px;min-height:48px;padding:4px 8px;cursor:pointer;border:0;background:none;width:100%;color:var(--ink);font-family:var(--mono);font-size:12px;text-align:left}
+.transport .tbar .dot{width:8px;height:8px;border-radius:2px;background:var(--accent);flex:0 0 8px}
+.transport .tbar.live .dot{animation:blk 1s steps(2) infinite}
+@keyframes blk{50%{opacity:.2}}
+.tray{display:none;position:absolute;left:0;right:0;bottom:100%;background:var(--surface);border-top:2px solid var(--accent);border-bottom:1px solid var(--line);padding:8px;max-height:240px;overflow-y:auto;box-shadow:0 -8px 20px rgba(0,0,0,.35);z-index:12}
+.tray.open{display:block}
+.job{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;padding:6px 0;border-bottom:1px solid var(--hair);flex-wrap:wrap}
+.job:last-child{border-bottom:0}.job .lbl{flex:1;min-width:140px}.job .lbl span{color:var(--mut)}
+.pbar{height:8px;background:var(--hair);border-radius:3px;overflow:hidden;flex:0 0 76px}
+.pbar i{display:block;height:100%;background:var(--accent)}
+/* bottom nav + sysnav (flex child at bottom of phone) */
+.bottomnav{flex:0 0 auto;background:var(--surface);border-top:1px solid var(--line);z-index:5}
+.tabs{display:flex;border-bottom:1px solid var(--hair)}
+.tabs button{flex:1;min-width:0;background:none;border:0;min-height:48px;padding:2px 2px;font-family:var(--cond);font-size:12px;font-weight:700;letter-spacing:.01em;color:var(--mut);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;text-transform:uppercase}
+.tabs button[aria-current="page"]{color:var(--accent);box-shadow:inset 0 2px 0 var(--accent)}
+.sysnav{flex:0 0 auto;background:var(--surface);display:flex;align-items:center;justify-content:center;height:24px;color:var(--ink)}
+.sysnav.gesture .handle{width:116px;height:4px;border-radius:4px;background:var(--mut)}
+.sysnav.buttons{height:48px;justify-content:space-around}
+.sysnav.buttons button{width:48px;height:48px;background:none;border:0;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+/* camera hides app transport & tabs while keeping sysnav at bottom */
+#phone.in-cam .transport,#phone.in-cam .tabs{display:none}
+#phone.in-cam .bottomnav{background:#0b0c0e;border-top-color:#262930}
+#phone.in-cam .sysnav{background:#0b0c0e;color:#ffffff}
+#phone.in-cam .sysnav.gesture .handle{background:#a7adb6}
+#phone.in-cam .sysnav.buttons button{color:#ffffff}
+/* sheets, dialogs, toast */
+.overlay{position:absolute;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;z-index:20}
+.overlay.open{display:flex}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:2px solid var(--accent);border-radius:8px 8px 0 0;padding:8px 10px 16px;z-index:22;max-height:78%;overflow-y:auto}
+.sheet .grab{width:48px;height:4px;border-radius:4px;background:var(--line);margin:2px auto 8px}
+.dialog{position:absolute;left:12px;right:12px;top:24%;background:var(--surface);border:1px solid var(--danger);border-left:6px solid var(--danger);border-radius:var(--r2);padding:14px;z-index:25}
+.toast{position:absolute;left:10px;right:10px;bottom:140px;background:#141414;color:#ffffff;border-radius:var(--r);border-left:6px solid var(--cam-accent);padding:6px 10px;display:none;z-index:30;font-size:13px;font-family:var(--mono);box-shadow:0 4px 16px rgba(0,0,0,.45)}
+#phone.in-cam .toast{bottom:auto;top:92px}
+.toast.open{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.toast button{background:none;border:0;color:var(--cam-accent);font-weight:800;font-size:13px;min-height:48px;min-width:64px;cursor:pointer;font-family:var(--mono);padding:4px 8px}
+/* camera */
+.cam{position:absolute;inset:0;background:#0b0c0e;color:#ffffff;display:flex;flex-direction:column;z-index:8}
+.cam .mhead{display:flex;align-items:center;gap:6px;padding:6px 8px;font-family:var(--mono);font-size:12px;letter-spacing:.03em;flex-wrap:nowrap}
+.cam .mhead .mode{background:var(--cam-accent);color:var(--cam-ink);font-weight:700;padding:4px 8px;border-radius:4px;white-space:nowrap;border:0;min-height:48px;min-width:48px;font-family:var(--mono);font-size:12px;cursor:pointer}
+.cam .vf{flex:1;margin:0 8px;border:1px solid var(--cam-accent);border-radius:6px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;background:linear-gradient(180deg,#1a1d20,#0b0c0e);position:relative;min-height:0;padding:8px;text-align:center}
+.cam .vf .grid3{position:absolute;inset:0;background:linear-gradient(#ffffff14 1px,transparent 1px),linear-gradient(90deg,#ffffff14 1px,transparent 1px);background-size:33.3% 33.3%;pointer-events:none}
+.cam .film{display:flex;gap:6px;padding:6px 8px;overflow-x:auto;min-height:64px;align-items:center}
+.cam .film .fr{width:52px;height:52px;border-radius:6px;border:1px solid var(--cam-accent);background:#1d2024;color:#ffffff;flex:0 0 52px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;font-weight:700;position:relative}
+.cam .film .fr.armed{outline:2px solid #ff6b4e;background:#3a1916}
+.cam .controls{display:flex;align-items:center;justify-content:space-around;padding:8px 8px 10px}
+.disc{width:56px;height:56px;border-radius:8px;background:#1d2024;border:1px solid #4a5058;display:flex;align-items:center;justify-content:center;color:#ffffff;cursor:pointer;min-width:48px;min-height:48px;position:relative}
+.disc:disabled{opacity:.45;cursor:not-allowed}
+.shutter{width:74px;height:74px;border-radius:10px;border:3px solid #ffffff;background:var(--cam-accent);cursor:pointer;min-width:74px;min-height:74px}
+.shutter:active{transform:scale(.94)}
+.shutter:disabled{opacity:.4}
+.confirmpill{background:#b3261e;color:#ffffff;border-radius:8px;padding:4px 8px;margin:0 8px;font-family:var(--mono);font-size:12px;display:flex;gap:6px;align-items:center;min-height:52px}
+.confirmpill span{flex:1}
+.confirmpill button{background:#ffffff;color:#b3261e;border:0;border-radius:6px;min-height:48px;min-width:48px;padding:6px 10px;font-weight:800;cursor:pointer;font-family:var(--mono);font-size:12px}
+/* interview */
+.meterwrap{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px;margin:6px 0}
+.meter{height:22px;background:var(--hair);border-radius:4px;position:relative;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);width:68%}
+.meter .peak{position:absolute;top:0;bottom:0;width:3px;background:var(--rec);left:76%}
+.meter-scale{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;color:var(--mut);margin-top:3px}
+.tc{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:.02em;line-height:1.15}
+.tc small{font-size:15px;color:var(--mut)}
+.wave{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px;margin:6px 0}
+.wave svg{width:100%;height:64px;display:block;cursor:pointer}
+.wave .zoom{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-top:6px;font-family:var(--mono);font-size:12px;flex-wrap:wrap}
+.trseg{border:1px solid var(--hair);border-left:4px solid transparent;border-radius:var(--r);padding:8px;margin:6px 0;background:var(--surface);cursor:pointer;min-height:48px}
+.trseg[aria-current="true"]{border-left-color:var(--accent);background:var(--accent-soft)}
+.trseg .sp{font-family:var(--cond);font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--accent)}
+.trseg p{margin:3px 0;font-size:13px;line-height:1.35}
+.trseg .t{font-family:var(--mono);font-size:12px;color:var(--mut)}
+/* editor dials & interactive preview */
+.dialrow{display:flex;gap:8px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:6px 8px;margin:5px 0}
+.dialrow .dl{flex:1;min-width:0}.dialrow .dl b{font-family:var(--cond);font-size:13px;text-transform:uppercase;letter-spacing:.05em;display:block}
+.dialrow output{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--accent);min-width:54px;text-align:right}
+input[type=range]{width:100%;min-height:48px;accent-color:var(--accent)}
+.prevbox{background:#0b0c0e;border:1px solid var(--line);border-radius:var(--r);height:164px;display:flex;align-items:center;justify-content:center;color:var(--cam-accent);font-family:var(--mono);font-size:12px;position:relative;overflow:hidden;touch-action:none}
+.prevbox .rule{position:absolute;font-size:12px;color:#c9cfd8;background:#0b0c0e;padding:1px 4px;border-radius:3px;z-index:2;pointer-events:none}
+.prev-sheet{width:64%;height:60%;background:#e9e4d5;color:#191b1e;border:1px solid #999;border-radius:2px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8px;text-align:center;font-family:var(--mono);font-size:12px;font-weight:700;transition:transform .12s,filter .12s;user-select:none}
+.prev-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.c-handle{position:absolute;width:48px;height:48px;transform:translate(-50%,-50%);background:transparent;border:0;padding:0;cursor:grab;z-index:4;display:flex;align-items:center;justify-content:center;touch-action:none}
+.c-handle::after{content:"";width:16px;height:16px;border:3px solid var(--cam-accent);background:rgba(11,12,14,.8);border-radius:2px}
+/* settings */
+.setrow{display:flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:6px 8px;margin:5px 0;min-height:48px;flex-wrap:wrap}
+.setrow .st{flex:1;min-width:140px}.setrow .st b{font-size:13px;display:block}.setrow .st span{font-size:12px;color:var(--mut);display:block;line-height:1.25}
+.setrow .help{display:none;font-size:12px;color:var(--mut);border-top:1px dashed var(--line);padding-top:6px;margin-top:6px;width:100%}
+.setrow.exp .help{display:block}
+.setrow .subctl{width:100%;margin-top:6px;padding-top:6px;border-top:1px solid var(--hair)}
+.ibtn{width:48px;height:48px;border:0;background:none;color:var(--accent);font-family:var(--mono);font-size:14px;cursor:pointer;flex:0 0 48px;display:inline-flex;align-items:center;justify-content:center}
+.switch{width:56px;height:48px;padding:0;background:transparent;border:0;position:relative;cursor:pointer;flex:0 0 56px;display:inline-flex;align-items:center;justify-content:center}
+.switch::before{content:"";width:52px;height:28px;border-radius:6px;background:var(--hair);border:1px solid var(--line);display:block;transition:background .12s,border-color .12s}
+.switch::after{content:"";position:absolute;top:13px;left:5px;width:22px;height:22px;border-radius:4px;background:var(--mut);transition:left .12s,background .12s}
+.switch[aria-checked="true"]::before{background:var(--accent);border-color:var(--accent)}
+.switch[aria-checked="true"]::after{left:29px;background:var(--accent-ink)}
+.field{margin:6px 0}.field label{font-family:var(--cond);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:3px;color:var(--mut)}
+.input,select,textarea{width:100%;min-height:48px;border-radius:var(--r);border:1px solid var(--line);padding:8px 10px;font-size:14px;background:var(--surface);color:var(--ink);font-family:var(--sans)}
+textarea{min-height:68px;font-size:13px;line-height:1.35}
+details summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--accent);padding:4px 0}
+.seg{display:flex;background:var(--hair);border-radius:var(--r);padding:3px;gap:3px}
+.seg button{flex:1;min-width:0;border:0;background:none;min-height:48px;border-radius:4px;font-family:var(--cond);font-weight:700;font-size:12px;color:var(--ink);cursor:pointer;text-transform:uppercase;letter-spacing:.02em;padding:4px 4px}
+.seg button[aria-pressed="true"]{background:var(--surface);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.banner{border-radius:var(--r);padding:8px 10px;display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:6px 0;border:1px solid var(--line);border-left:6px solid var(--info);background:var(--surface);line-height:1.35}
+.banner.err{border-left-color:var(--danger)}.banner.okk{border-left-color:var(--ok)}.banner.warn{border-left-color:var(--warn)}
+.banner svg{width:18px;height:18px;flex:0 0 18px;margin-top:1px}
+.banner > div{flex:1;min-width:0}
+.skel{border-radius:var(--r);background:linear-gradient(90deg,var(--hair),var(--line),var(--hair));height:44px;margin:6px 0}
+/* side panel (outside phone) */
+.panel{flex:1;background:#f2f0e9;border-radius:12px;padding:14px 16px;overflow-y:auto;height:868px;color:#222;font-size:12.5px;min-width:0}
+.panel h2{font-size:14px;margin:14px 0 6px;border-bottom:2px solid #855200;padding-bottom:4px}
+.panel h3{font-size:12.5px;margin:10px 0 4px}
+.panel .ctl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.panel button.pill{border:1px solid #b9b4a4;background:#fff;border-radius:6px;padding:7px 9px;min-height:36px;cursor:pointer;font-size:11.5px;font-weight:700;font-family:var(--mono);color:#191b1e}
+.panel button.pill[aria-pressed="true"]{background:#141414;color:#ffb000;border-color:#141414}
+.panel table{width:100%;border-collapse:collapse;font-size:11.5px}.panel td,.panel th{border:1px solid #cfcabd;padding:4px 6px;text-align:left;vertical-align:top}
+code{background:#e4e0d2;padding:1px 5px;border-radius:4px;font-size:11px;font-family:var(--mono)}
+.hidden{display:none!important}
+svg.ic{width:20px;height:20px;flex:0 0 20px}
+svg.ic.s14{width:14px;height:14px;flex-basis:14px}
+svg.ic.s16{width:16px;height:16px;flex-basis:16px}
+.transport .tbar:focus-visible,.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){.transport .tbar.live .dot{animation:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<g id="i-back" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M14.5 5L8 12l6.5 7"/></g>
+<g id="i-gear" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="9" y="9" width="6" height="6"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5M5.3 5.3l2.5 2.5M16.2 16.2l2.5 2.5M18.7 5.3l-2.5 2.5M7.8 16.2l-2.5 2.5"/></g>
+<g id="i-plus" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M12 4.5v15M4.5 12h15"/></g>
+<g id="i-minus" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M4.5 12h15"/></g>
+<g id="i-doc" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4M9 12.5h6M9 16h6"/></g>
+<g id="i-foto" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="3.5" y="6" width="17" height="13.5"/><circle cx="12" cy="12.5" r="3.2"/><path d="M8 6l1.2-2h5.6L16 6"/></g>
+<g id="i-mic" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="9" y="3" width="6" height="11"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5"/></g>
+<g id="i-bt" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></g>
+<g id="i-check" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4.5 12.5l5 5 10-11"/></g>
+<g id="i-x" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M6 6l12 12M18 6L6 18"/></g>
+<g id="i-trash" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M4 6h16M9 6V4h6v2M6.5 6l.9 13.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 6"/><path d="M10 10v7M14 10v7"/></g>
+<g id="i-undo" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M8.5 5L4 9.5 8.5 14"/><path d="M4.5 9.5H13a6 6 0 0 1 0 12h-3"/></g>
+<g id="i-play" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></g>
+<g id="i-pause" fill="currentColor" stroke="none"><rect x="7" y="5" width="3.6" height="14"/><rect x="13.4" y="5" width="3.6" height="14"/></g>
+<g id="i-stop" fill="currentColor" stroke="none"><rect x="6.5" y="6.5" width="11" height="11"/></g>
+<g id="i-rec" fill="currentColor" stroke="none"><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/></g>
+<g id="i-flag" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M6 21.5V3.5"/><path d="M6 4h11.5l-2.5 3.8 2.5 3.7H6"/></g>
+<g id="i-exp" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M12 14.5V3.5M7.5 7.5L12 3l4.5 4.5"/><path d="M4 13.5V20.5h16v-7"/></g>
+<g id="i-save" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M12 3.5v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 14.5V20.5h16v-6"/></g>
+<g id="i-warn" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M12 3.5L21.5 20h-19z"/><path d="M12 9.5V14"/><rect x="11" y="16" width="2" height="2" fill="currentColor" stroke="none"/></g>
+<g id="i-info" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M12 11v5"/><rect x="11" y="7.5" width="2" height="2" fill="currentColor" stroke="none"/></g>
+<g id="i-gps" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M12 21s-6.5-5.4-6.5-10.3a6.5 6.5 0 0 1 13 0C18.5 15.6 12 21 12 21z"/><rect x="10" y="8.7" width="4" height="4"/></g>
+<g id="i-cam" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="3" y="7" width="18" height="13"/><circle cx="12" cy="13.2" r="3.4"/><path d="M8.5 7l1.2-2h4.6L15.5 7"/></g>
+<g id="i-txt" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M5 5h14v14H5z"/><path d="M8 10h8M8 13.5h8M8 17h5"/></g>
+<g id="i-chev" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M9.5 5L16 12l-6.5 7"/></g>
+<g id="i-rot-l" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M7.5 8.5A6.5 6.5 0 1 1 6 14"/><path d="M4 5.5v4h4"/></g>
+<g id="i-rot-r" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M16.5 8.5A6.5 6.5 0 1 0 18 14"/><path d="M20 5.5v4h-4"/></g>
+<g id="i-copy" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><rect x="8" y="8" width="11" height="12"/><path d="M5 16V5h10"/></g>
+<g id="i-edit" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M4 20h4l11-11-4-4L4 16z"/></g>
+<g id="i-nav-back" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M15.5 5.5L8 12l7.5 6.5z"/></g>
+<g id="i-nav-home" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="6.5"/></g>
+<g id="i-nav-rec" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><rect x="6" y="6" width="12" height="12"/></g>
+<g id="i-search" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l5 5"/></g>
+</defs></svg>
+
+<div class="stage">
+<div class="phone-col">
+<div class="phone-title">ENTROPIA · P6 INSTRUMENTO · <span id="wlabel">360</span>×780 · <span id="navlabel">GESTOS</span></div>
+<div id="phone" data-theme="dark">
+  <div class="statusbar" aria-hidden="true"><span class="mono">09:41</span><span class="mono">LOCAL · 82%</span></div>
+  <div class="viewport" id="viewport">
+
+    <!-- PORTADA -->
+    <section class="screen" id="s-portada" aria-label="Portada">
+      <div class="kicker">EntropIA · archivo de campo · v2.4.1</div>
+      <h1 class="inst">EntropIA <span class="n">LOCAL</span></h1>
+      <p class="sub mono">SIN CONEXIÓN · GPS +/-8 m · 3 LOTES · 2 EN CURSO</p>
+      <div class="banner okk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div><b>Todo local.</b> 102 ítems · 686 MB en este equipo. Nada sale sin exportar.</div></div>
+      <div class="btnrow nowrap">
+        <button class="btn primary" id="homeDoc" aria-label="Capturar documento en Capturas rápidas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>DOC</button>
+        <button class="btn primary" id="homeFoto" aria-label="Capturar foto en Capturas rápidas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-foto"/></svg>FOTO</button>
+        <button class="btn" id="homeRec" aria-label="Grabar entrevista en Capturas rápidas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>REC</button>
+      </div>
+      <div class="meta" style="margin-bottom:6px">Accesos directos guardan en «Capturas rápidas».</div>
+      <div class="kicker">Lotes recientes</div>
+      <table class="grid" aria-label="Lotes recientes">
+        <thead><tr><th scope="col" style="width:46%">Lote</th><th scope="col" style="width:15%">Ít.</th><th scope="col" style="width:15%">MB</th><th scope="col" style="width:24%">Estado</th></tr></thead>
+        <tbody>
+        <tr data-go="s-lote"><td><b class="lote-name-agn">AGN 1912</b><br><span class="meta">12 MAY 26</span></td><td class="mono">50</td><td class="mono">188</td><td><span class="bdg acc">OCR</span></td></tr>
+        <tr data-go="s-lote"><td><b>Fondo F. Sud</b><br><span class="meta">03 ABR 26</span></td><td class="mono">34</td><td class="mono">96</td><td><span class="bdg ok"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>REV</span></td></tr>
+        <tr data-go="s-lote"><td><b>Berisso 2026</b><br><span class="meta">28 FEB 26</span></td><td class="mono">18</td><td class="mono">402</td><td><span class="bdg warn">TXT <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></span></td></tr>
+        </tbody>
+      </table>
+      <div class="btnrow"><button class="btn ghost full" data-go="s-lotes">Ver todos los lotes y crear</button></div>
+      <div class="kicker">Herramientas</div>
+      <div class="btnrow nowrap"><button class="btn sm" data-go="s-exportar">Exportar</button><button class="btn sm" data-go="s-modelos">Modelos</button><button class="btn sm" data-go="s-ajustes">Ajustes</button></div>
+    </section>
+
+    <!-- LOTES -->
+    <section class="screen" id="s-lotes" aria-label="Lotes">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-portada" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b id="lotesTitle">Lotes · 03</b><span class="mono">102 ÍTEMS · 686 MB · v2.4.1</span></div>
+        <button class="icon-btn" data-go="s-ajustes" aria-label="Ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gear"/></svg></button>
+      </div>
+      <div id="loteLoading" class="hidden"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+      <div id="loteError" class="banner err hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div><b>No se pudieron cargar los lotes.</b><div class="btnrow"><button class="btn sm" id="btnRetryLotes">Reintentar</button></div></div></div>
+      <div id="loteVacio" class="banner hidden"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div><b>Sin lotes.</b> Funciona sin internet. Creá el primero abajo.</div></div>
+      <div id="lotesList">
+        <div class="toolbar">
+          <div class="q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><input id="qLotes" value="" placeholder="filtrar lotes" aria-label="Filtrar lotes"></div>
+          <div class="dens" role="group" aria-label="Densidad de filas"><button aria-pressed="true" data-dens="c" aria-label="Densidad compacta">C</button><button aria-pressed="false" data-dens="m" aria-label="Densidad media">M</button></div>
+        </div>
+        <table class="grid" id="tblLotes" aria-label="Tabla de lotes">
+          <thead><tr><th scope="col" class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox" id="chkAllLotes" aria-label="Seleccionar todos los lotes"></label></th><th scope="col">Lote · Ít. · MB</th><th scope="col" style="width:84px">Estado</th><th scope="col" class="c-act">Más</th></tr></thead>
+          <tbody id="tblLotesBody"></tbody>
+        </table>
+        <div class="btnrow"><button class="btn sm" id="btnBatchLotes">OCR selección (0)</button><button class="btn sm ghost" id="btnClearSel">Limpiar</button></div>
+      </div>
+      <!-- Renombrar inline -->
+      <div id="renameBox" class="mrow hidden">
+        <div class="kicker" style="margin-top:0">Renombrar lote · máx 100</div>
+        <div class="field"><label for="renameInput">Nuevo nombre</label><input class="input" id="renameInput" value="" placeholder="Nombre del lote"></div>
+        <div class="banner err hidden" id="errRename"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div id="errRenameTx">El nombre no puede estar vacío.</div></div>
+        <div class="btnrow"><button class="btn sm primary" id="btnSaveRename">Guardar</button><button class="btn sm ghost" id="btnCancelRename">Cancelar</button></div>
+      </div>
+      <div class="kicker">Nuevo lote</div>
+      <div class="field"><label for="newLote">Nombre · máx 100 caracteres</label><input class="input" id="newLote" value="" placeholder="ej. AGN 1916 - correspondencia"></div>
+      <div class="banner err hidden" id="errLote"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div id="errLoteTx">El nombre no puede estar vacío.</div></div>
+      <button class="btn primary full" id="btnCrearLote"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Crear lote</button>
+    </section>
+
+    <!-- LOTE DETALLE -->
+    <section class="screen" id="s-lote" aria-label="Lote AGN 1912">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lotes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b class="lote-name-agn">AGN 1912</b><span class="mono">50 ÍTEMS · 188 MB · REV A</span></div>
+        <div class="dens" role="group" aria-label="Densidad de lote"><button aria-pressed="true" data-dens="c" aria-label="Compacta">C</button><button aria-pressed="false" data-dens="m" aria-label="Media">M</button></div>
+      </div>
+      <div class="banner warn" id="loteAviso"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div><span class="mono">FALTA MODELO OCR-RÁPIDO (9 MB)</span><div class="btnrow"><button class="btn sm" data-go="s-modelos">Gestionar modelos</button></div></div></div>
+      <div class="btnrow nowrap">
+        <button class="btn sm primary" id="loteCapDoc"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Doc</button>
+        <button class="btn sm primary" id="loteCapFoto"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Foto</button>
+        <button class="btn sm" id="loteCapEnt"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Entrev.</button>
+      </div>
+      <div class="toolbar">
+        <div class="q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><input id="qItems" placeholder="filtrar: acta, foto, texto" aria-label="Filtrar ítems"></div>
+        <button class="btn sm" id="btnFilterTxt" aria-pressed="false">Texto <svg class="ic s14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></button>
+      </div>
+      <!-- Batch OCR panel -->
+      <div id="batchOcrBox" class="mrow hidden">
+        <div class="job">
+          <div class="lbl" id="batchOcrLbl">OCR LOTE <span>12/50 · en curso</span></div>
+          <div class="pbar"><i id="batchOcrBar" style="width:24%"></i></div>
+          <button class="btn sm" id="btnCancelBatchOcr">Cancelar</button>
+        </div>
+        <div class="meta hidden" id="batchOcrSum">Reconocidos: 14 · Omitidos: 2 · Fallidos: 0</div>
+      </div>
+      <div class="kicker">Ítems · multiselección · <span id="selCount" class="mono">0 SEL</span></div>
+      <table class="grid" id="tblItems" aria-label="Ítems del lote">
+        <thead><tr><th scope="col" class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox" id="chkAllItems" aria-label="Seleccionar todos los ítems"></label></th><th scope="col">Ítem</th><th scope="col" style="width:106px">Estado</th></tr></thead>
+        <tbody>
+        <tr data-txt="1"><td class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox itemSel" aria-label="Seleccionar Acta 014"></label></td><td data-go="s-doc" style="cursor:pointer"><b>Acta 014</b> <span class="bdg">DOC·4P</span><br><span class="meta">12 MAY · 4,1 MB</span></td><td><div class="bdg-wrap"><span class="bdg ok"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></span><span class="bdg ok">R</span><span class="bdg ok">T</span></div></td></tr>
+        <tr data-txt="0"><td class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox itemSel" aria-label="Seleccionar Foto 00021"></label></td><td data-go="s-foto" style="cursor:pointer"><b>Foto 00021</b> <span class="bdg">FOTO</span><br><span class="meta">12 MAY · 2,8 MB</span></td><td><div class="bdg-wrap"><span class="bdg warn">REV</span><span class="bdg warn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>T</span></div></td></tr>
+        <tr data-txt="1"><td class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox itemSel" aria-label="Seleccionar Entrevista E-03"></label></td><td data-go="s-ent-det" style="cursor:pointer"><b>E-03 Marta S.</b> <span class="bdg rec"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>42:10</span><br><span class="meta">11 MAY · 96 MB</span></td><td><div class="bdg-wrap"><span class="bdg ok">R</span><span class="bdg ok">T</span><span class="bdg acc">2H</span></div></td></tr>
+        </tbody>
+      </table>
+      <div class="btnrow"><button class="btn sm" id="btnSelAll">Todas</button><button class="btn sm" id="btnOcrSel">OCR lote</button><button class="btn sm" data-open="ov-mover">Mover</button><button class="btn sm danger" id="btnDelSel">Borrar</button></div>
+      <button class="btn primary full" data-go="s-exportar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-exp"/></svg>Exportar lote</button>
+    </section>
+
+    <!-- DOCUMENTO -->
+    <section class="screen" id="s-doc" aria-label="Documento Acta 014">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b id="docHeadTitle">Acta 014 · DOC 4P</b><span class="mono" id="docHeadSub">AGN 1912 · 4,1 MB</span></div>
+        <button class="icon-btn" id="btnDocMenuTop" aria-label="Opciones de página"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"/></svg></button>
+      </div>
+      <div class="btnrow nowrap">
+        <button class="btn sm primary" id="btnCapPags">Capturar</button>
+        <button class="btn sm" data-go="s-visor">Ver grande</button>
+        <button class="btn sm" data-go="s-editor">Editor</button>
+      </div>
+      <div class="banner warn" id="gpsRevBanner">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gps"/></svg>
+        <div>
+          <div class="mono" id="gpsRevTx">GPS -34.6037, -58.3816 · DE LA CAPTURA · REVISAR</div>
+          <div class="btnrow"><button class="btn sm primary" id="btnConfGps">Confirmar</button></div>
+        </div>
+      </div>
+      <table class="grid" aria-label="Páginas del documento">
+        <thead><tr><th scope="col" class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox" id="chkAllPages" aria-label="Seleccionar todas las páginas"></label></th><th scope="col" style="width:62px">Pág</th><th scope="col">Estado</th><th scope="col" style="width:72px">Acción</th></tr></thead>
+        <tbody id="docPagesBody"></tbody>
+      </table>
+      <div class="kicker">Ficha · campos obligatorios y completos</div>
+      <div class="field"><label for="fTit">Título *</label><input class="input" id="fTit" value="Acta 014 - sesión mayo 1912"></div>
+      <div class="btnrow">
+        <div class="field" style="flex:1;min-width:130px"><label for="fFec">Fecha *</label><input class="input mono" id="fFec" value="1912-05-12"></div>
+        <div class="field" style="flex:1;min-width:130px"><label for="fLug">Lugar *</label><input class="input" id="fLug" value="AGN · Sala VII"></div>
+      </div>
+      <details id="detFicha">
+        <summary>+ 6 CAMPOS (AUTOR · PROCEDENCIA · IDIOMA · TEMAS · DERECHOS · DESC.)</summary>
+        <div class="field"><label for="fAut">Autor</label><input class="input" id="fAut" value="Escribano R. Paz"></div>
+        <div class="field"><label for="fProc">Procedencia</label><input class="input" id="fProc" value="Archivo General de la Nación · Caja 42"></div>
+        <div class="field"><label for="fIdi">Idioma</label><input class="input" id="fIdi" value="Español (es)"></div>
+        <div class="field"><label for="fTem">Temas (separados por ;)</label><input class="input" id="fTem" value="actas; puerto; ferrocarril"></div>
+        <div class="field"><label for="fDer">Derechos</label><input class="input" id="fDer" value="Dominio público · consulta abierta"></div>
+        <div class="field"><label for="fDes">Descripción</label><textarea id="fDes">Foja con sello y firma. Tinta ferrogálica, borde gastado.</textarea></div>
+      </details>
+      <button class="btn primary full" id="btnFicha">Guardar ficha</button>
+      <div class="banner okk hidden" id="fichaOk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div>Ficha guardada. <span class="mono" id="fichaOkTime">12:04:33</span></div></div>
+      <div class="btnrow"><button class="btn sm" data-open="ov-mover">Mover de lote</button><button class="btn sm danger" data-open="ov-borrar">Borrar documento</button></div>
+    </section>
+
+    <!-- FOTO -->
+    <section class="screen" id="s-foto" aria-label="Foto 00021">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Foto 00021</b><span class="mono" id="fotoSub">FOTO · 2,8 MB · 4000x3000</span></div>
+        <button class="icon-btn" data-go="s-visor" aria-label="Ver en grande"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-foto"/></svg></button>
+      </div>
+      <div class="prevbox" id="fotoPrev">
+        <div class="prev-sheet">FOTO 00021<br>100%</div>
+        <span class="rule" style="top:6px;left:8px">4000px</span>
+        <span class="rule" style="bottom:6px;right:8px">3000px</span>
+      </div>
+      <div class="bdg-wrap" style="margin:6px 0">
+        <span class="bdg ok" id="fotoEditBdg">EDIT <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <span class="bdg warn" id="fotoOcrBdg">SIN TEXTO</span>
+        <span class="bdg">GPS <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></span>
+      </div>
+      <div class="btnrow">
+        <button class="btn sm" id="btnFotoOcr">OCR</button>
+        <button class="btn sm" id="btnFotoAuto">Corregir auto</button>
+        <button class="btn sm" data-go="s-editor">Editar</button>
+      </div>
+      <div class="btnrow">
+        <button class="btn sm" data-go="s-camara-foto">Volver a sacar</button>
+        <button class="btn sm" data-open="ov-mover">Mover</button>
+        <button class="btn sm danger" data-open="ov-borrar">Borrar foto</button>
+      </div>
+    </section>
+
+    <!-- VISOR -->
+    <section class="screen" id="s-visor" aria-label="Visor">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-doc" aria-label="Cerrar visor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+        <div class="tt"><b id="visorTitle">Visor · 01/04</b><span class="mono" id="visorSub">ZOOM 100% · DOBLE TOQUE ALTERNA</span></div>
+        <button class="icon-btn" data-go="s-editor" aria-label="Editar página"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"/></svg></button>
+      </div>
+      <div class="prevbox" id="visorBox" style="height:310px;cursor:pointer" role="button" tabindex="0" aria-label="Imagen en visor, tocar dos veces para zoom">
+        <div class="prev-sheet" id="visorSheet" style="width:74%;height:82%">ACTA 014<br>PÁGINA 01 DE 04<br>100%</div>
+        <span class="rule" id="visorRule" style="top:6px;left:8px">01 / 04 · 100%</span>
+      </div>
+      <div class="btnrow nowrap">
+        <button class="icon-btn" id="visorPrevBtn" aria-label="Página anterior"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <button class="btn sm mono" id="zoomBtn" aria-label="Alternar zoom">100% · tocar: 200%</button>
+        <button class="icon-btn" id="visorNextBtn" aria-label="Página siguiente"><svg class="ic" viewBox="0 0 24 24" style="transform:scaleX(-1)" aria-hidden="true"><use href="#i-back"/></svg></button>
+      </div>
+    </section>
+
+    <!-- EDITOR -->
+    <section class="screen" id="s-editor" aria-label="Editor de página">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-doc" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b id="editTitle">Editor · P01</b><span class="mono" id="editSub">REALZADO · 0° · 300 DPI</span></div>
+        <button class="btn sm primary" id="btnApplyEdit">Aplicar</button>
+      </div>
+      <div class="prevbox" id="editPrev">
+        <div class="prev-sheet" id="editSheet">FOJA 01 · ACTA 014<br>REALZADO</div>
+        <svg class="prev-svg" id="editOverlaySvg" viewBox="0 0 320 164" preserveAspectRatio="none" aria-hidden="true">
+          <polygon id="cropPoly" points="56,22 264,22 264,142 56,142" fill="none" stroke="#ffb000" stroke-width="2" stroke-dasharray="5 3"/>
+        </svg>
+        <button type="button" class="c-handle" id="hTL" data-h="tl" aria-label="Manija superior izquierda" style="left:18%;top:22%"></button>
+        <button type="button" class="c-handle" id="hTR" data-h="tr" aria-label="Manija superior derecha" style="left:82%;top:22%"></button>
+        <button type="button" class="c-handle" id="hBR" data-h="br" aria-label="Manija inferior derecha" style="left:82%;top:78%"></button>
+        <button type="button" class="c-handle" id="hBL" data-h="bl" aria-label="Manija inferior izquierda" style="left:18%;top:78%"></button>
+        <span class="rule" id="editRuleTL" style="top:4px;left:6px">RECORTE 92%</span>
+        <span class="rule" id="editRuleBR" style="bottom:4px;right:6px">-1,5°</span>
+      </div>
+      <div class="banner err hidden" id="editCornerErr"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div>Esquina inválida: separá las manijas para mantener un cuadrilátero válido.</div></div>
+      <div class="seg" role="group" aria-label="Herramienta de edición" style="margin:6px 0">
+        <button aria-pressed="true" data-tool="crop">Recorte</button>
+        <button aria-pressed="false" data-tool="persp">Persp.</button>
+        <button aria-pressed="false" data-tool="rot">Ender.</button>
+        <button aria-pressed="false" data-tool="flt">Filtro</button>
+      </div>
+      <div class="seg" role="group" aria-label="Filtro de página" id="fltSeg" style="margin:6px 0">
+        <button aria-pressed="false" data-flt="Original">Original</button>
+        <button aria-pressed="true" data-flt="Realzado">Realzado</button>
+        <button aria-pressed="false" data-flt="B/N">B/N</button>
+      </div>
+      <div class="dialrow"><div class="dl"><b>Enderezar (-10° a +10°)</b><input type="range" id="dRot" min="-10" max="10" step="0.5" value="-1.5" aria-label="Enderezar grados"></div><output id="oRot" class="mono">-1,5°</output></div>
+      <div class="dialrow"><div class="dl"><b>Contraste</b><input type="range" id="dCon" min="-50" max="50" step="1" value="12" aria-label="Contraste"></div><output id="oCon" class="mono">+12</output></div>
+      <div class="dialrow"><div class="dl"><b>Brillo</b><input type="range" id="dBri" min="-50" max="50" step="1" value="-8" aria-label="Brillo"></div><output id="oBri" class="mono">-8</output></div>
+      <div class="dialrow"><div class="dl"><b>Blanco / negro</b><input type="range" id="dThr" min="0" max="255" step="1" value="172" aria-label="Umbral blanco y negro"></div><output id="oThr" class="mono">172</output></div>
+      <div class="btnrow nowrap">
+        <button class="btn sm" id="btnRotL" aria-label="Girar 90 grados a la izquierda"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-l"/></svg>Izq.</button>
+        <button class="btn sm" id="btnRotR" aria-label="Girar 90 grados a la derecha"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rot-r"/></svg>Der.</button>
+        <button class="btn sm" id="btnAplanar" aria-pressed="false">Aplanar</button>
+      </div>
+      <div class="btnrow nowrap">
+        <button class="btn sm danger" id="btnResetEdit">Restablecer</button>
+        <button class="btn sm primary" id="btnApplyEdit2">Aplicar edición</button>
+      </div>
+      <div class="banner okk hidden" id="editSaved"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div class="mono" id="editSavedTx">GUARDADO 12:05:01 · DESHACER 10 S</div></div>
+    </section>
+
+    <!-- CAMARA DOC -->
+    <div class="cam hidden" id="s-camara" role="dialog" aria-label="Cámara documento">
+      <div class="mhead">
+        <button class="mode" id="camModeToFoto" aria-label="Cambiar a modo foto">DOC</button>
+        <span id="camDestDoc" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">AGN 1912</span>
+        <span style="margin-left:auto;white-space:nowrap" class="mono">PÁG <b id="camCount">00</b></span>
+        <button class="disc" data-go="s-lote" aria-label="Cerrar cámara" style="width:48px;height:48px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="vf">
+        <div class="grid3"></div>
+        <div class="mono" style="font-size:12px">GUÍA A4 · BORDES OK · LUZ 82%</div>
+        <div class="mono" id="camEmpty" style="font-size:12px;color:#ffb000">SACÁ LA PRIMERA PÁGINA CON EL DISPARADOR</div>
+      </div>
+      <div class="film" id="camFilm" aria-label="Tira de páginas"></div>
+      <div class="confirmpill hidden" id="camConfirm">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>
+        <span>¿ELIMINAR PÁG <b id="camDelN">01</b>?</span>
+        <button id="camYes">SÍ</button>
+        <button id="camNo">NO</button>
+      </div>
+      <div class="controls">
+        <button class="disc" id="camThumb" aria-label="Miniatura y contador"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg><span class="mono" id="camBadge" style="position:absolute;bottom:3px;right:3px;font-size:12px;font-weight:700;background:#ffb000;color:#141414;border-radius:4px;padding:0 4px">0</span></button>
+        <button class="disc hidden" id="camTrash" aria-label="Eliminar la última toma"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg></button>
+        <button class="shutter" id="camShoot" aria-label="Disparar página"></button>
+        <button class="disc" id="camDone" aria-label="Listo (0)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></button>
+      </div>
+    </div>
+
+    <!-- CAMARA FOTO -->
+    <div class="cam hidden" id="s-camara-foto" role="dialog" aria-label="Cámara foto ráfaga">
+      <div class="mhead">
+        <button class="mode" id="camModeToDoc" aria-label="Cambiar a modo documento">FOTO</button>
+        <span id="camDestFoto" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">CAPTURAS RÁPIDAS</span>
+        <span style="margin-left:auto;white-space:nowrap" class="mono">N <b id="camCountF">00</b></span>
+        <button class="disc" data-go="s-lote" aria-label="Cerrar cámara" style="width:48px;height:48px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="vf">
+        <div class="grid3"></div>
+        <div class="mono" style="font-size:12px">RÁFAGA LIBRE · SIN GUÍA</div>
+        <div class="mono" id="camEmptyF" style="font-size:12px;color:#ffb000">DISPARÁ UNA O VARIAS FOTOS EN RÁFAGA</div>
+      </div>
+      <div class="film" id="camFilmF" aria-label="Tira de fotos"></div>
+      <div class="confirmpill hidden" id="camConfirmF">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg>
+        <span>¿ELIMINAR FOTO <b id="camDelNF">01</b>?</span>
+        <button id="camYesF">SÍ</button>
+        <button id="camNoF">NO</button>
+      </div>
+      <div class="controls">
+        <button class="disc" id="camThumbF" aria-label="Miniatura de foto"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-foto"/></svg><span class="mono" id="camBadgeF" style="position:absolute;bottom:3px;right:3px;font-size:12px;font-weight:700;background:#ffb000;color:#141414;border-radius:4px;padding:0 4px">0</span></button>
+        <button class="disc hidden" id="camTrashF" aria-label="Eliminar la última foto"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg></button>
+        <button class="shutter" id="camShootF" aria-label="Disparar foto"></button>
+        <button class="disc" id="camDoneF" aria-label="Listo (0)" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></button>
+      </div>
+    </div>
+
+    <!-- ENTREVISTA PREVIA -->
+    <section class="screen" id="s-ent-previa" aria-label="Entrevista previa">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>E-04 · Previa</b><span class="mono" id="entPreviaDest">LOTE BERISSO · 48 kHz · MONO</span></div>
+      </div>
+      <div class="field">
+        <label for="eFormula">Fórmula de consentimiento</label>
+        <textarea id="eFormula">Soy [nombre], registro esta entrevista para el archivo [proyecto]. ¿Aceptás que grabemos?</textarea>
+      </div>
+      <div class="banner warn" id="eBracketWarn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div>Quedan corchetes [ ] sin completar en la fórmula.</div></div>
+      <div class="field">
+        <label for="eMic">Entrada de micrófono</label>
+        <select id="eMic" aria-label="Seleccionar micrófono">
+          <option value="interno">Interno del teléfono (mono 48 kHz)</option>
+          <option value="bt">Bluetooth · Auricular HFP</option>
+          <option value="usb">USB-C externo</option>
+        </select>
+      </div>
+      <div class="setrow"><div class="st"><b>Copia externa (SD / USB)</b><span id="eExtSt">Desactivada</span></div><button class="switch" id="swExt" role="switch" aria-checked="false" aria-label="Copia externa"></button></div>
+      <div class="setrow"><div class="st"><b>Copia en nube al conectar</b><span id="eNubeSt">Desactivada · solo local</span></div><button class="switch" id="swNube" role="switch" aria-checked="false" aria-label="Copia en nube"></button></div>
+      <button class="btn primary full" id="btnStartRec"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>Empezar a grabar</button>
+    </section>
+
+    <!-- ENTREVISTA GRABANDO -->
+    <section class="screen" id="s-ent-grab" aria-label="Entrevista grabando">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ent-previa" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b><span class="bdg rec"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg>REC</span> E-04 Marta S.</b><span class="mono" id="grabMeta">48 kHz · QUEDAN ~96 MIN</span></div>
+      </div>
+      <div class="bdg-wrap" style="margin-bottom:4px">
+        <span class="bdg" id="grabMicBdg"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>MIC INTERNO</span>
+        <span class="bdg warn" id="grabConsentBdg">CONSENTIMIENTO PENDIENTE</span>
+      </div>
+      <div style="text-align:center">
+        <div class="tc" id="tcGrab">04:37<small>.42</small></div>
+        <div class="meta">TIMECODE mm:ss.cs · PICO -3,1 dB</div>
+      </div>
+      <div class="meterwrap">
+        <div class="kicker" style="margin-top:0">Nivel · pico retenido · <span id="mDb" class="mono">-12,4 dB</span></div>
+        <div class="meter" role="meter" aria-label="Nivel de grabación" aria-valuenow="72" aria-valuemin="0" aria-valuemax="100"><i id="mFill"></i><span class="peak" id="mPeak"></span></div>
+        <div class="meter-scale"><span>-60</span><span>-24</span><span>-12</span><span>0 dB</span></div>
+      </div>
+      <!-- Consentimiento en vivo -->
+      <div class="btnrow nowrap" id="consentActions">
+        <button class="btn sm primary" id="btnRegConsent"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Registrar cons.</button>
+        <button class="btn sm danger" id="btnNoConsent"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>No consiente</button>
+      </div>
+      <div class="banner err hidden" id="entDeniedBox">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+        <div>
+          <b>No consiente: grabación detenida.</b> ¿Borrar el audio registrado hasta ahora?
+          <div class="btnrow"><button class="btn sm danger" id="btnDelDenied">Sí, borrar</button><button class="btn sm" id="btnKeepDenied">Conservar</button></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flag"/></svg><input id="markNote" placeholder="nota de marca" aria-label="Nota para marcar momento"></div>
+        <button class="btn sm" id="btnMark">Marcar</button>
+      </div>
+      <div id="grabMarks" class="bdg-wrap" style="margin-bottom:4px"></div>
+      <div class="wave">
+        <div class="kicker" style="margin-top:0">Línea de tiempo · marcadores</div>
+        <svg viewBox="0 0 320 64" id="waveSvg" role="img" aria-label="Forma de onda en grabación"><path d="M0 32h320" stroke="currentColor" stroke-width="1" opacity=".3"/><path id="wavePath" d="" stroke="currentColor" stroke-width="1.5" fill="none"/><g id="waveMarks"></g><line id="playhead" x1="120" y1="0" x2="120" y2="64" stroke="#ffb000" stroke-width="2"/></svg>
+        <div class="zoom">
+          <button class="icon-btn" id="wMinus" aria-label="Alejar onda"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-minus"/></svg></button>
+          <span class="mono" id="wZoom">Z 1x · 04:37</span>
+          <button class="icon-btn" id="wPlus" aria-label="Acercar onda"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        </div>
+      </div>
+      <div class="btnrow nowrap">
+        <button class="btn" id="btnPauseRec"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pause"/></svg>Pausar</button>
+        <button class="btn danger" id="btnStopRec"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-stop"/></svg>Detener</button>
+      </div>
+    </section>
+
+    <!-- ENTREVISTA PAUSA -->
+    <section class="screen" id="s-ent-pausa" aria-label="Entrevista en pausa">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ent-grab" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b><span class="bdg warn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pause"/></svg>PAUSA</span> E-04</b><span class="mono">REANUDAR NO PIERDE AUDIO</span></div>
+      </div>
+      <div style="text-align:center;margin:10px 0"><div class="tc" id="tcPausa">04:37<small>.42</small></div></div>
+      <div class="banner warn" id="callInt"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div><b>Interrupción por llamada.</b> La grabación quedó en pausa de forma segura.<div class="btnrow"><button class="btn sm primary" id="btnContCall">Continuar</button></div></div></div>
+      <div class="btnrow nowrap">
+        <button class="btn primary" id="btnResumeRec"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg>Reanudar</button>
+        <button class="btn danger" data-go="s-ent-det"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-stop"/></svg>Detener</button>
+      </div>
+    </section>
+
+    <!-- ENTREVISTA DETENIDA -->
+    <section class="screen" id="s-ent-det" aria-label="Entrevista detenida">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>E-03 · Escuchar</b><span class="mono" id="detConsentSub">42:10 · CONSENTIDO · 96 MB</span></div>
+      </div>
+      <div class="wave">
+        <div class="kicker" style="margin-top:0">Reproductor · tocá la onda para saltar</div>
+        <svg viewBox="0 0 320 64" id="waveSvg2" role="img" aria-label="Onda de entrevista reproducible"><path d="M0 32h320" stroke="currentColor" stroke-width="1" opacity=".3"/><path id="wavePath2" d="" stroke="currentColor" stroke-width="1.5" fill="none"/><g id="waveMarks2"></g><line id="playhead2" x1="74" y1="0" x2="74" y2="64" stroke="#ffb000" stroke-width="2"/></svg>
+        <div class="zoom">
+          <button class="icon-btn" id="ppBtn" aria-label="Reproducir o pausar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
+          <span class="mono" id="ppTc">08:12 / 42:10</span>
+          <button class="btn sm" id="ppRew" aria-label="Retroceder 10 segundos">-10 s</button>
+          <button class="btn sm" id="ppFwd" aria-label="Adelantar 10 segundos">+10 s</button>
+        </div>
+        <div class="btnrow nowrap" style="margin-bottom:0">
+          <button class="btn sm" id="ppStart">Desde inicio</button>
+          <button class="btn sm" id="ppMark"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flag"/></svg>Marca</button>
+          <button class="btn sm primary" data-go="s-ent-tx">Texto</button>
+        </div>
+      </div>
+      <!-- Marcar consentimiento aquí -->
+      <div class="mrow">
+        <div class="kicker" style="margin-top:0">Consentimiento en el audio</div>
+        <div class="field"><label for="consentWho">Quién marca</label><input class="input" id="consentWho" value="Investigadora L. Gómez"></div>
+        <button class="btn sm full" id="btnMarkConsentHere"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Marcar consentimiento aquí</button>
+      </div>
+      <div class="kicker">Marcadores · tocar salta al audio</div>
+      <div id="detMarksList">
+        <div class="trseg" data-t="142"><div class="t mono">02:22 · CONSENTIMIENTO · «Sí, de acuerdo»</div></div>
+        <div class="trseg" data-t="493"><div class="t mono">08:13 · MARCA · «llegada al frigorífico»</div></div>
+        <div class="trseg" data-t="1020"><div class="t mono">17:00 · MARCA · «huelga del 68»</div></div>
+      </div>
+      <!-- Ficha de entrevista con Participantes -->
+      <details id="detEntFicha" open>
+        <summary>PARTICIPANTES Y FICHA DE ENTREVISTA</summary>
+        <div id="partList"></div>
+        <div class="btnrow">
+          <input class="input" id="newPartName" placeholder="Nombre del participante" aria-label="Nombre del participante" style="flex:1;min-width:140px">
+          <select id="newPartRole" aria-label="Rol del participante" style="width:130px;flex:0 0 130px">
+            <option value="Entrevistado">Entrevistado</option>
+            <option value="Entrevistador">Entrevistador</option>
+          </select>
+        </div>
+        <button class="btn sm full" id="btnAddPart"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus"/></svg>Agregar participante</button>
+        <div class="field"><label for="efTit">Título</label><input class="input" id="efTit" value="E-03 Marta S. - memoria del frigorífico"></div>
+        <div class="field"><label for="efProc">Procedencia</label><input class="input" id="efProc" value="Archivo Oral Berisso"></div>
+        <button class="btn primary full" id="btnSaveEntFicha">Guardar ficha</button>
+      </details>
+      <div class="btnrow"><button class="btn sm" data-go="s-ent-tx">Transcripción</button><button class="btn sm" data-open="ov-mover">Mover</button><button class="btn sm danger" data-open="ov-borrar">Borrar</button></div>
+    </section>
+
+    <!-- TRANSCRIPCION -->
+    <section class="screen" id="s-ent-tx" aria-label="Transcripción">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ent-det" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Texto · E-03</b><span class="mono">SINCRONIZADO CON AUDIO</span></div>
+      </div>
+      <div class="seg" role="group" aria-label="Estado de transcripción">
+        <button aria-pressed="true" data-txf="prog">En curso</button>
+        <button aria-pressed="false" data-txf="lista">Lista</button>
+        <button aria-pressed="false" data-txf="vacia">Vacía</button>
+      </div>
+      <div class="banner err hidden" id="txErrMod">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+        <div>
+          <b>Falta el modelo VOZ-ES (180 MB).</b> Instalalo para transcribir sin internet.
+          <div class="btnrow"><button class="btn sm primary" data-go="s-modelos">Gestionar modelos</button><button class="btn sm" id="btnRetryTxMod">Reintentar</button></div>
+        </div>
+      </div>
+      <!-- Fase en curso -->
+      <div id="txProg">
+        <div class="mrow">
+          <div class="job">
+            <div class="lbl" id="txProgLbl">TRANSCRIPCIÓN E-03 <span>· FASE 2/3 · 34%</span></div>
+            <div class="pbar"><i id="txProgBar" style="width:34%"></i></div>
+          </div>
+          <div class="btnrow" style="margin-bottom:0">
+            <button class="btn sm danger" id="btnCancelTx">Cancelar</button>
+            <button class="btn sm hidden" id="btnRestartTx">Reanudar</button>
+          </div>
+        </div>
+        <div class="skel" id="txSkel1"></div>
+        <div class="skel" id="txSkel2"></div>
+      </div>
+      <!-- Fase lista -->
+      <div id="txLista" class="hidden">
+        <div class="setrow">
+          <div class="st"><b>Separar hablantes</b><span id="swSpkSt">Activado · 2 hablantes</span></div>
+          <button class="switch" id="swSpk" role="switch" aria-checked="true" aria-label="Separar hablantes"></button>
+        </div>
+        <div class="mrow" id="spkRenameBox">
+          <div class="kicker" style="margin-top:0">Renombrar hablante</div>
+          <div class="btnrow">
+            <select id="spkSelect" aria-label="Elegir hablante" style="flex:1;min-width:120px"><option value="1">Hablante 1</option><option value="2">Hablante 2</option></select>
+            <input class="input" id="spkNewName" value="Marta S." aria-label="Nuevo nombre del hablante" style="flex:1;min-width:120px">
+          </div>
+          <button class="btn sm full" id="btnSpkRename">Renombrar hablante</button>
+        </div>
+        <div id="txSegList">
+          <div class="trseg" aria-current="true" data-t="493" data-spk="1"><div class="sp"><span class="sp-name">Marta S.</span> · Hablante 1</div><p class="seg-txt">Llegamos al frigorífico en el 62, con mi viejo.</p><div class="t mono">08:13 · tocar para escuchar</div></div>
+          <div class="trseg" data-t="511" data-spk="2"><div class="sp"><span class="sp-name">Entrevistador</span> · Hablante 2</div><p class="seg-txt">¿Y el barrio cómo era en esos años?</p><div class="t mono">08:31 · tocar para escuchar</div></div>
+          <div class="trseg" data-t="1020" data-spk="1"><div class="sp"><span class="sp-name">Marta S.</span> · Hablante 1</div><p class="seg-txt">La huelga del 68 nos paró dos semanas enteras.</p><div class="t mono">17:00 · tocar para escuchar</div></div>
+        </div>
+        <div id="txEditBox" class="hidden mrow">
+          <div class="field"><label for="txEditArea">Editar transcripción</label><textarea id="txEditArea" rows="4"></textarea></div>
+          <div class="btnrow"><button class="btn sm primary" id="btnTxSaveEdit">Guardar</button><button class="btn sm ghost" id="btnTxCancelEdit">Cancelar</button></div>
+        </div>
+        <div class="btnrow">
+          <button class="btn sm" id="btnTxCopy"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+          <button class="btn sm" id="btnTxEdit"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-edit"/></svg>Editar</button>
+        </div>
+        <div class="btnrow">
+          <button class="btn sm" id="btnTxRedo">Volver a transcribir</button>
+          <button class="btn sm danger" id="btnTxDel">Borrar texto</button>
+        </div>
+      </div>
+      <!-- Fase vacía -->
+      <div id="txVacia" class="hidden">
+        <div class="banner">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg>
+          <div><b>No se detectó habla.</b> Revisá el micrófono o volvé a transcribir.<div class="btnrow"><button class="btn sm primary" id="btnTxRetryEmpty">Reintentar</button></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EXPORTAR -->
+    <section class="screen" id="s-exportar" aria-label="Exportar">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Exportar · AGN 1912</b><span class="mono">50 EXPORTAN · 2 EXCL. · REV A</span></div>
+      </div>
+      <div class="banner okk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div><b>Listo para exportar:</b> 50 ítems completos (188 MB).</div></div>
+      <table class="grid" aria-label="Resumen de exportación">
+        <thead><tr><th scope="col">Exportar</th><th scope="col" style="width:82px">Tamaño</th><th scope="col" style="width:82px">Libre</th></tr></thead>
+        <tbody><tr><td class="mono">50 ÍT. · 2 EX.</td><td class="mono">188 MB</td><td class="mono">1,9 GB</td></tr></tbody>
+      </table>
+      <div class="kicker">No se exportan · 02 · con motivo</div>
+      <div class="rowline"><span class="bdg warn">SIN FICHA</span><span style="flex:1;font-size:13px;min-width:120px">Foto 00021 - falta título</span><button class="btn sm" data-go="s-foto">Completar</button></div>
+      <div class="rowline"><span class="bdg warn">SIN TEXTO</span><span style="flex:1;font-size:13px;min-width:120px">Pág 02 Acta 014 - sin OCR</span><button class="btn sm" data-open="ov-ocr">OCR</button></div>
+
+      <div class="kicker">Paso 1 · zip para la PC</div>
+      <div class="mrow">
+        <div class="mono" style="font-size:12px" id="pcZipStatus">agn1912-2026-05-12-revA.pc.zip · 188 MB · GENERADO</div>
+        <div class="btnrow">
+          <button class="btn sm" id="btnGenPcZip">Generar zip</button>
+          <button class="btn sm primary" id="btnShareZip">Compartir</button>
+          <button class="btn sm" id="btnSaveZip">Guardar</button>
+        </div>
+        <div class="banner okk hidden" id="pcZipOk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div id="pcZipOkTx">Guardado en Descargas.</div></div>
+      </div>
+
+      <div class="kicker">Paso 2 · paquete EntropIA + acuse</div>
+      <div class="mrow">
+        <div class="mono" style="font-size:12px" id="pkgStatus">agn1912-revA.entropia.zip · 188 MB</div>
+        <div class="meta" style="margin:4px 0">Fecha: 2026-05-12 · Huella: <b class="mono">a72a7cfd</b> · <span class="bdg warn" id="pkgBdg">SIN CONFIRMAR</span></div>
+        <div class="field"><label for="acuseIn">Código de acuse (8 hexadecimales)</label><input class="input mono" id="acuseIn" maxlength="8" value="" placeholder="ej. a72a7cfd"></div>
+        <div class="banner err hidden" id="acuseErr"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div id="acuseErrTx">Ingresá 8 caracteres hexadecimales (0-9, a-f).</div></div>
+        <div class="btnrow">
+          <button class="btn sm" id="btnGenPkg">Generar</button>
+          <button class="btn sm primary" id="btnConfAcuse">Confirmar acuse</button>
+        </div>
+      </div>
+
+      <div class="kicker">Paquetes anteriores (<span id="pkgCount">2</span>)</div>
+      <div id="pkgList"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="screen" id="s-ajustes" aria-label="Ajustes">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lotes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Ajustes · 09</b><span class="mono">BUSCÁ · AYUDA EN CADA FILA</span></div>
+      </div>
+      <div class="toolbar"><div class="q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><input id="qSet" placeholder="buscar: gps, ocr, idioma" aria-label="Buscar ajustes"></div></div>
+      <div id="setList">
+        <!-- 1. Consentimiento -->
+        <div class="setrow" data-k="consentimiento fórmula legal">
+          <div class="st"><b>Consentimiento · fórmula</b><span class="mono">v7 · máx 2000 caracteres</span></div>
+          <button class="btn sm" id="btnEditFormula">Editar</button>
+          <button class="ibtn" data-help="sh1" aria-label="Ayuda sobre fórmula de consentimiento"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Texto legal versionado que se adjunta a cada entrevista.</div>
+          <div class="subctl hidden" id="setFormulaBox">
+            <div class="field"><label for="setFormulaIn">Texto de fórmula</label><textarea id="setFormulaIn" maxlength="2000">Soy [nombre], registro esta entrevista para el archivo [proyecto]. ¿Aceptás que grabemos?</textarea></div>
+            <div class="banner warn" id="setBracketWarn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div>Hay corchetes [ ] sin reemplazar.</div></div>
+            <button class="btn sm primary full" id="btnSaveFormula">Guardar fórmula</button>
+          </div>
+        </div>
+        <!-- 2. Ficha por defecto (5 campos) -->
+        <div class="setrow" data-k="ficha defectos autor lugar idioma procedencia derechos">
+          <div class="st"><b>Ficha por defecto (5 campos)</b><span>Autor · Lugar · Idioma · Procedencia · Derechos</span></div>
+          <button class="btn sm" id="btnEditDef">Editar</button>
+          <button class="ibtn" data-help="sh2" aria-label="Ayuda sobre ficha por defecto"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Se completan automáticamente en cada ficha nueva.</div>
+          <div class="subctl hidden" id="setDefBox">
+            <div class="field"><label for="defAut">Autor</label><input class="input" id="defAut" value="Equipo Archivo Oral"></div>
+            <div class="field"><label for="defLug">Lugar</label><input class="input" id="defLug" value="Buenos Aires, AR"></div>
+            <div class="field"><label for="defIdi">Idioma</label><input class="input" id="defIdi" value="Español (es)"></div>
+            <div class="field"><label for="defProc">Procedencia</label><input class="input" id="defProc" value="AGN · Fondo 1912"></div>
+            <div class="field"><label for="defDer">Derechos</label><input class="input" id="defDer" value="CC BY-NC 4.0"></div>
+            <button class="btn sm primary full" id="btnSaveDef">Guardar valores por defecto</button>
+          </div>
+        </div>
+        <!-- 3. GPS -->
+        <div class="setrow" data-k="gps lugar ubicación">
+          <div class="st"><b>GPS en ficha</b><span class="mono" id="stGps">ON · +/-8 m</span></div>
+          <button class="switch" id="swGps" role="switch" aria-checked="true" aria-label="Activar GPS en ficha"></button>
+          <button class="ibtn" data-help="sh3" aria-label="Ayuda sobre GPS"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Adjunta coordenadas como «De la captura · revisar» hasta confirmarlas.</div>
+        </div>
+        <!-- 4. Autocorrección separada Docs / Fotos -->
+        <div class="setrow" data-k="corrección automática documentos fotos">
+          <div class="st"><b>Corrección automática</b><span id="stAuto">Documentos ON · Fotos ON</span></div>
+          <button class="ibtn" data-help="sh4" aria-label="Ayuda sobre corrección automática"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Endereza y recorta al capturar, configurable por separado para documentos y fotos.</div>
+          <div class="subctl">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px"><span>Documentos</span><button class="switch" id="swAutoDoc" role="switch" aria-checked="true" aria-label="Corrección automática en documentos"></button></div>
+            <div style="display:flex;align-items:center;justify-content:space-between"><span>Fotos</span><button class="switch" id="swAutoFoto" role="switch" aria-checked="true" aria-label="Corrección automática en fotos"></button></div>
+          </div>
+        </div>
+        <!-- 5. Procesamiento Clásica / Inteligente / Avanzada + Recorte Prudente / Decidido -->
+        <div class="setrow" data-k="procesamiento clásica inteligente avanzada recorte prudente decidido">
+          <div class="st"><b>Procesamiento y recorte</b><span class="mono" id="stProc">INTELIGENTE · DECIDIDO</span></div>
+          <button class="ibtn" data-help="sh5" aria-label="Ayuda sobre procesamiento y recorte"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Clásica = rápida sin modelos; Inteligente = bordes; Avanzada = bordes y aplanado. Prudente deja margen; Decidido recorta al borde.</div>
+          <div class="subctl">
+            <div class="kicker" style="margin-top:0">Procesamiento</div>
+            <div class="seg" role="group" aria-label="Modo de procesamiento" id="segProc">
+              <button aria-pressed="false" data-proc="Clásica">Clásica</button>
+              <button aria-pressed="true" data-proc="Inteligente">Inteligente</button>
+              <button aria-pressed="false" data-proc="Avanzada">Avanzada</button>
+            </div>
+            <div class="kicker">Recorte automático</div>
+            <div class="seg" role="group" aria-label="Agresividad de recorte" id="segCrop">
+              <button aria-pressed="false" data-crop="Prudente">Prudente</button>
+              <button aria-pressed="true" data-crop="Decidido">Decidido</button>
+            </div>
+          </div>
+        </div>
+        <!-- 6. OCR automático -->
+        <div class="setrow" data-k="ocr automático español texto">
+          <div class="st"><b>OCR automático</b><span id="stOcrAuto">ON · al capturar</span></div>
+          <button class="switch" id="swOcrAuto" role="switch" aria-checked="true" aria-label="OCR automático"></button>
+          <button class="ibtn" data-help="sh6" aria-label="Ayuda sobre OCR automático"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Ejecuta el reconocimiento local en segundo plano al guardar una página.</div>
+        </div>
+        <!-- 7. Idioma ES / EN -->
+        <div class="setrow" data-k="idioma español inglés es en">
+          <div class="st"><b>Idioma de la app</b><span id="stLang">Español (ES)</span></div>
+          <button class="ibtn" data-help="sh7" aria-label="Ayuda sobre idioma"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="help">Cambia la interfaz completa entre español e inglés.</div>
+          <div class="subctl">
+            <div class="seg" role="group" aria-label="Idioma" id="segLang">
+              <button aria-pressed="true" data-lang="es">Español (ES)</button>
+              <button aria-pressed="false" data-lang="en">English (EN)</button>
+            </div>
+          </div>
+        </div>
+        <!-- 8. Licencias y privacidad -->
+        <div class="setrow" data-k="licencias modelos privacidad">
+          <div class="st"><b>Licencias · Privacidad</b><span class="mono">9 LIBS · SIN CONEXIÓN</span></div>
+          <button class="icon-btn" data-go="s-lic" aria-label="Abrir licencias y privacidad"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        </div>
+        <!-- 9. Modelos -->
+        <div class="setrow" data-k="modelos gestionar espacio almacenamiento">
+          <div class="st"><b id="setModTitle">Modelos · 7/9 · 412 MB</b><span class="mono" id="setModSub">FALTAN 2 · GESTIONAR</span></div>
+          <button class="icon-btn" data-go="s-modelos" aria-label="Abrir modelos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        </div>
+      </div>
+      <div class="banner okk hidden" id="setSaved"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><div id="setSavedTx">Ajuste guardado.</div></div>
+    </section>
+
+    <!-- MODELOS (catálogo completo de 9 modelos) -->
+    <section class="screen" id="s-modelos" aria-label="Modelos">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ajustes" aria-label="Volver a ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b id="modHeadTitle">Modelos · 7/9</b><span class="mono" id="modHeadSub">412 MB USADOS · 1,9 GB LIBRES</span></div>
+      </div>
+      <div class="banner warn" id="modMissBanner">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg>
+        <div>
+          <b>Catálogo local (9 modelos):</b> descargá los faltantes o instalá desde archivo sin internet.
+          <div class="btnrow">
+            <button class="btn sm primary" id="btnDlMissing">Descargar faltantes</button>
+            <button class="btn sm" data-open="ov-model-file">Instalar desde archivo</button>
+          </div>
+        </div>
+      </div>
+      <div id="modList"></div>
+      <div class="banner"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg><div class="mono" id="modSpaceFoot">ESPACIO: 412 MB / 1,9 GB LIBRES</div></div>
+    </section>
+
+    <!-- LICENCIAS Y PRIVACIDAD -->
+    <section class="screen" id="s-lic" aria-label="Licencias y privacidad">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ajustes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Licencias · Privacidad</b><span class="mono">CÓDIGO ABIERTO · HASH SHA</span></div>
+      </div>
+      <div class="mrow">
+        <div class="mtop"><b>tesseract-es</b><span class="bdg">Apache-2.0</span></div>
+        <div class="meta">github.com/tesseract-ocr/tessdata</div>
+        <div class="mbot"><span class="mono">SHA a72a7cfd</span><button class="btn sm copy-hash" data-hash="a72a7cfd">Copiar hash</button></div>
+      </div>
+      <div class="mrow">
+        <div class="mtop"><b>whisper-es / vad-v3</b><span class="bdg">MIT</span></div>
+        <div class="meta">github.com/ggerganov/whisper.cpp</div>
+        <div class="mbot"><span class="mono">SHA 9ed41b02</span><button class="btn sm copy-hash" data-hash="9ed41b02">Copiar hash</button></div>
+      </div>
+      <div class="mrow">
+        <div class="mtop"><b>onnxruntime-mobile</b><span class="bdg">MIT</span></div>
+        <div class="meta">github.com/microsoft/onnxruntime</div>
+        <div class="mbot"><span class="mono">SHA 4f81c3e0</span><button class="btn sm copy-hash" data-hash="4f81c3e0">Copiar hash</button></div>
+      </div>
+      <div class="kicker">Privacidad</div>
+      <div class="banner">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"/></svg>
+        <div>
+          <b>Todo se procesa en este equipo.</b> Nada se sube sin tu acción explícita.<br>
+          <span class="mono">entropia.archivo.ar/privacidad</span>
+          <div class="btnrow"><button class="btn sm primary" id="btnOpenPriv">Abrir aviso</button></div>
+        </div>
+      </div>
+      <div class="mrow hidden" id="privDetail">
+        <b>Política de privacidad</b>
+        <p style="font-size:13px;margin:4px 0">EntropIA funciona 100% local. Los audios, fotos, fichas y modelos permanecen en el almacenamiento interno del dispositivo hasta que elegís exportar un paquete.</p>
+        <button class="btn sm ghost" id="btnClosePriv">Cerrar aviso</button>
+      </div>
+    </section>
+
+    <!-- PERMISO DENEGADO: CAMARA -->
+    <section class="screen" id="s-perm-cam" aria-label="Permiso de cámara denegado">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-lote" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Permiso · Cámara</b><span class="mono">DENEGADO POR EL SISTEMA</span></div>
+      </div>
+      <div class="banner err">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg>
+        <div>
+          <b>Sin cámara no podemos capturar documentos ni fotos.</b> Habilitá el permiso de cámara para EntropIA en los Ajustes de Android.
+          <div class="btnrow">
+            <button class="btn sm primary perm-sys" data-perm="cámara">Ajustes del sistema</button>
+            <button class="btn sm perm-retry" data-target="s-camara">Reintentar</button>
+          </div>
+          <div class="btnrow"><button class="btn sm ghost" data-go="s-lote">Volver al lote</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PERMISO DENEGADO: MICROFONO -->
+    <section class="screen" id="s-perm-mic" aria-label="Permiso de micrófono denegado">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ent-previa" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Permiso · Micrófono</b><span class="mono">DENEGADO POR EL SISTEMA</span></div>
+      </div>
+      <div class="banner err">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>
+        <div>
+          <b>Sin micrófono no se puede grabar la entrevista.</b> Lo usamos solo mientras grabás audio en campo.
+          <div class="btnrow">
+            <button class="btn sm primary perm-sys" data-perm="micrófono">Ajustes del sistema</button>
+            <button class="btn sm perm-retry" data-target="s-ent-grab">Reintentar</button>
+          </div>
+          <div class="btnrow"><button class="btn sm ghost" data-go="s-ent-previa">Volver</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PERMISO DENEGADO: UBICACION / GPS -->
+    <section class="screen" id="s-perm-gps" aria-label="Permiso de ubicación denegado">
+      <div class="topbar">
+        <button class="icon-btn" data-go="s-ajustes" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="tt"><b>Permiso · Ubicación</b><span class="mono">GPS DENEGADO</span></div>
+      </div>
+      <div class="banner err">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gps"/></svg>
+        <div>
+          <b>Sin ubicación no se guardan coordenadas en la ficha.</b> Podés seguir capturando y escribir el lugar a mano, o habilitar GPS en Ajustes del sistema.
+          <div class="btnrow">
+            <button class="btn sm primary perm-sys" data-perm="ubicación">Ajustes del sistema</button>
+            <button class="btn sm perm-retry" data-target="s-ajustes">Reintentar</button>
+          </div>
+          <div class="btnrow"><button class="btn sm ghost" data-go="s-ajustes">Volver a Ajustes</button></div>
+        </div>
+      </div>
+    </section>
+
+  </div><!-- /viewport -->
+
+  <!-- transport bar -->
+  <div class="transport" aria-label="Trabajos en segundo plano">
+    <div class="tray" id="tray">
+      <div class="job" id="trayOcrJob">
+        <div class="lbl">OCR AGN 1912 <span id="trayOcrSt">· 12/50 · 1,2 s/pág</span></div>
+        <div class="pbar"><i id="trayOcrBar" style="width:24%"></i></div>
+        <button class="btn sm" data-go="s-lote">Ver</button>
+        <button class="btn sm" id="trayStopOcr">Parar</button>
+      </div>
+      <div class="job" id="trayTxJob">
+        <div class="lbl">TRSC E-03 <span id="trayTxSt">· FASE 2/3 · 34%</span></div>
+        <div class="pbar"><i id="trayTxBar" style="width:34%"></i></div>
+        <button class="btn sm" data-go="s-ent-tx">Abrir</button>
+        <button class="btn sm" id="trayStopTx">Parar</button>
+      </div>
+      <div class="job">
+        <div class="lbl">EXPORT <span>· zip 188 MB · LISTO</span></div>
+        <div class="pbar"><i style="width:100%"></i></div>
+        <button class="btn sm" data-go="s-exportar">Abrir</button>
+      </div>
+    </div>
+    <button class="tbar live" id="tbarBtn" aria-expanded="false" aria-controls="tray">
+      <span class="dot"></span>
+      <span id="tbarSummary">OCR <b>12/50</b> · TRSC <b>34%</b> · EXP <b>LISTO</b></span>
+      <span style="margin-left:auto"><svg class="ic s16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"/></svg></span>
+    </button>
+  </div>
+
+  <!-- bottom navigation + system bar -->
+  <nav class="bottomnav" aria-label="Navegación principal">
+    <div class="tabs" role="tablist">
+      <button data-go="s-portada" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg><span>Hoy</span></button>
+      <button data-go="s-lotes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-txt"/></svg><span>Lotes</span></button>
+      <button data-go="s-camara"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cam"/></svg><span>Cámara</span></button>
+      <button data-go="s-ent-grab"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rec"/></svg><span>Grabar</span></button>
+      <button data-go="s-ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gear"/></svg><span>Ajustes</span></button>
+    </div>
+    <div class="sysnav gesture" id="sysnav"><div class="handle"></div></div>
+  </nav>
+
+  <!-- overlays -->
+  <div class="overlay" id="ov-mover"><div class="sheet" role="dialog" aria-label="Mover a otro lote"><div class="grab"></div><div class="kicker">Mover · Acta 014 a otro lote</div>
+    <div class="rowline"><label class="cbox-hit"><input type="radio" name="mv" value="Fondo F. Sud" class="cbox" checked aria-label="Mover a Fondo F. Sud"></label><div style="flex:1"><b>Fondo F. Sud</b> <span class="meta">34 ítems</span></div></div>
+    <div class="rowline"><label class="cbox-hit"><input type="radio" name="mv" value="Berisso 2026" class="cbox" aria-label="Mover a Berisso 2026"></label><div style="flex:1"><b>Berisso 2026</b> <span class="meta">18 ítems</span></div></div>
+    <div class="btnrow"><button class="btn primary" id="btnDoMove">Mover (deshacer 10 s)</button><button class="btn ghost" data-close>Cancelar</button></div>
+  </div></div>
+
+  <div class="overlay" id="ov-borrar"><div class="dialog" role="alertdialog" aria-label="Confirmar borrado"><div class="kicker" style="color:var(--danger)">Borrar · irreversible</div><p style="font-size:14px"><b>«Acta 014 · 4 páginas · 4,1 MB»</b> se borra del lote actual.</p><div class="btnrow"><button class="btn danger" id="btnDoDel">Borrar Acta 014</button><button class="btn ghost" data-close>Conservar</button></div></div></div>
+
+  <div class="overlay" id="ov-ocr"><div class="sheet" role="dialog" aria-label="Reconocer texto"><div class="grab"></div>
+    <div class="kicker" id="ocrSheetTitle">OCR · Pág 02 · modelo OCR-ES</div>
+    <div class="banner err hidden" id="ocrNoModel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div><b>Falta el modelo OCR-ES.</b><div class="btnrow"><button class="btn sm primary" data-go="s-modelos">Gestionar modelos</button></div></div></div>
+    <div class="job" id="ocrProgRow"><div class="lbl" id="ocrProgLbl">RECONOCIDO <span>· 100%</span></div><div class="pbar"><i id="ocrProgBar" style="width:100%"></i></div></div>
+    <div class="field"><label for="ocrTx">Texto reconocido · español</label><textarea id="ocrTx">En la ciudad de Buenos Aires, a doce de mayo de mil novecientos doce, reunida la comisión del archivo...</textarea></div>
+    <div class="btnrow">
+      <button class="btn sm primary" id="btnOcrCopy">Copiar</button>
+      <button class="btn sm" id="btnOcrRerun">Volver a reconocer</button>
+      <button class="btn ghost sm" data-close>Cerrar</button>
+    </div>
+  </div></div>
+
+  <div class="overlay" id="ov-menu-lote"><div class="sheet" role="dialog" aria-label="Opciones de lote"><div class="grab"></div>
+    <div class="kicker" id="menuLoteTitle">AGN 1912 · opciones</div>
+    <div class="btnrow"><button class="btn full" id="btnMenuRename">Renombrar lote</button></div>
+    <div class="btnrow"><button class="btn danger full" id="btnMenuDelLote" disabled>Borrar lote (bloqueado: tiene 50 ítems)</button></div>
+    <div class="btnrow"><button class="btn ghost full" data-close>Cancelar</button></div>
+  </div></div>
+
+  <div class="overlay" id="ov-menu-doc"><div class="sheet" role="dialog" aria-label="Opciones de página"><div class="grab"></div>
+    <div class="kicker" id="menuDocTitle">Pág 01 · opciones</div>
+    <div class="banner warn hidden" id="autoCorrConfirm"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warn"/></svg><div>Reemplaza la edición actual.<div class="btnrow"><button class="btn sm primary" id="btnAutoCorrYes">Confirmar</button><button class="btn sm ghost" id="btnAutoCorrNo">Cancelar</button></div></div></div>
+    <div class="btnrow nowrap"><button class="btn sm" id="btnPageUp">Subir</button><button class="btn sm" id="btnPageDown">Bajar</button></div>
+    <div class="btnrow nowrap"><button class="btn sm" id="btnPageRetake">Volver a sacar</button><button class="btn sm" id="btnPageAuto">Corregir auto</button></div>
+    <div class="btnrow nowrap"><button class="btn sm" id="btnPageOcr">Reconocer texto</button><button class="btn sm danger" id="btnPageDel">Borrar pág</button></div>
+    <div class="btnrow"><button class="btn ghost full" data-close>Cerrar</button></div>
+  </div></div>
+
+  <div class="overlay" id="ov-model-file"><div class="sheet" role="dialog" aria-label="Instalar modelo desde archivo"><div class="grab"></div>
+    <div class="kicker">Instalar desde archivo local</div>
+    <div class="rowline"><div style="flex:1"><b>ocr-rapido-v2.onnx</b><br><span class="meta">9 MB · Carpeta Descargas</span></div><button class="btn sm primary install-file-btn" data-mid="ocr-fast">Instalar</button></div>
+    <div class="rowline"><div style="flex:1"><b>aplanado-doc-v1.onnx</b><br><span class="meta">38 MB · Carpeta Descargas</span></div><button class="btn sm primary install-file-btn" data-mid="dewarp">Instalar</button></div>
+    <div class="btnrow"><button class="btn ghost full" data-close>Cancelar</button></div>
+  </div></div>
+
+  <div class="toast" id="toast" role="status"><span id="toastTx">Hecho.</span><button id="toastBtn">DESHACER</button></div>
+</div>
+<div class="mono" style="color:#d2d6dc;font-size:12px;max-width:360px;text-align:center">Deslizá desde el borde izquierdo = atrás · 3 botones con historial real</div>
+</div>
+
+<!-- PANEL -->
+<aside class="panel" aria-label="Controles y ficha">
+  <h2>Controles del prototipo</h2>
+  <div class="ctl">
+    <button class="pill" id="cTheme" aria-pressed="true">TEMA: OSCURO</button>
+    <button class="pill" id="cNav" aria-pressed="true">NAV: GESTOS</button>
+    <button class="pill" id="cW" aria-pressed="false">ANCHO: 360</button>
+    <button class="pill" id="cTray">TRAY: ABRIR</button>
+    <button class="pill" id="cBack">ATRÁS</button>
+  </div>
+  <div class="ctl" id="goRow" aria-label="Ir a pantalla"></div>
+  <h3>Forzar estados</h3>
+  <div class="ctl">
+    <button class="pill" data-force="loteVacio" data-force-scr="s-lotes">Lotes: vacío</button>
+    <button class="pill" data-force="loteLoading" data-force-scr="s-lotes">Lotes: cargando</button>
+    <button class="pill" data-force="loteError" data-force-scr="s-lotes">Lotes: error</button>
+    <button class="pill" data-force="errLote" data-force-scr="s-lotes">Lotes: error crear</button>
+    <button class="pill" data-force="fichaOk" data-force-scr="s-doc">Ficha: guardada</button>
+    <button class="pill" data-force="editSaved" data-force-scr="s-editor">Editor: guardado</button>
+    <button class="pill" data-force="setSaved" data-force-scr="s-ajustes">Ajustes: ok</button>
+    <button class="pill" data-txfbtn="prog">Transcrip.: en curso</button>
+    <button class="pill" data-txfbtn="vacia">Transcrip.: vacía</button>
+    <button class="pill" data-force="txErrMod" data-force-scr="s-ent-tx">Transcrip.: error modelo</button>
+    <button class="pill" data-go="s-perm-cam">Permiso: cámara</button>
+    <button class="pill" data-go="s-perm-mic">Permiso: micrófono</button>
+    <button class="pill" data-go="s-perm-gps">Permiso: GPS</button>
+  </div>
+  <h2>Ficha del sistema · P6 Instrumento</h2>
+  <p><b>Principios.</b> 1) Densidad legible (≥ 12 px en todo el lienzo, zonas táctiles ≥ 48 dp con hits ampliados para checkboxes y switches). 2) Cada dato lleva unidad y hora en mono tabular. 3) El fondo trabaja solo: barra de transporte persistente que despliega la bandeja de trabajos sin tapar el contenido. <b>Apuesta:</b> velocidad de operario experto con una mano (tablas, multiselección, diales numéricos); <b>sacrifica</b> calidez e ilustración — es una herramienta técnica.</p>
+  <h3>Paleta (roles y contrastes WCAG reales sobre fondo base)</h3>
+  <table><tr><th>Rol</th><th>Claro (`#f4f2ec`)</th><th>Oscuro (`#101214`)</th><th>Contraste real*</th></tr>
+  <tr><td>Tinta / fondo</td><td><code>#191b1e / #f4f2ec</code></td><td><code>#e8eaed / #101214</code></td><td>15.42:1 / 15.58:1</td></tr>
+  <tr><td>Secundario</td><td><code>#52575e</code></td><td><code>#a7adb6</code></td><td>6.51:1 / 8.31:1</td></tr>
+  <tr><td>Acento ámbar</td><td><code>#855200</code></td><td><code>#ffb000</code></td><td>5.85:1 / 10.25:1</td></tr>
+  <tr><td>Grabando (REC)</td><td><code>#b91c1c</code></td><td><code>#ff6b4e</code></td><td>5.78:1 / 6.67:1</td></tr>
+  <tr><td>OK / peligro</td><td><code>#196f36 / #a9221a</code></td><td><code>#6fce93 / #f2a49b</code></td><td>5.57–6.40:1 / 9.44–9.77:1</td></tr>
+  <tr><td>Botón acento</td><td><code>#ffffff / #855200</code></td><td><code>#141414 / #ffb000</code></td><td>6.55:1 / 10.06:1</td></tr></table>
+  <p class="mono">* Calculados con fórmula WCAG 2.1 exacta sobre fondo base (`#f4f2ec` / `#101214`). En superficies elevadas (`#fbfaf6`, `#ffffff`) todos superan 5.2:1. Nada depende solo del color.</p>
+  <h3>Tipo · espaciado · radios · movimiento</h3>
+  <table><tr><th>Token</th><th>Valor</th></tr>
+  <tr><td>Títulos / etiquetas</td><td>Condensada mayúsculas 12–21 px, tracking +0.02 a +0.08 em</td></tr>
+  <tr><td>Datos / timecode</td><td>Mono tabular <code>ui-monospace</code>, 12–30 px</td></tr>
+  <tr><td>Cuerpo</td><td>Sans sistema 13–14 px</td></tr>
+  <tr><td>Grilla / táctiles</td><td>Múltiplos de 4 dp · reglas 1 px · radios 6–8 · todos los táctiles ≥ 48 × 48 dp</td></tr>
+  <tr><td>Movimiento</td><td>160 ms steps(6) pantallas · <code>prefers-reduced-motion</code> lo anula</td></tr>
+  <tr><td>Haptics</td><td>Disparo <code>CLOCK_TICK</code> · REC <code>LONG_PRESS</code> · borrar <code>REJECT</code> + <code>navigator.vibrate</code> tras gesto</td></tr>
+  <tr><td>Iconos</td><td>Set SVG propio 24 × 24 (<code>viewBox="0 0 24 24"</code>) · trazo 1.6 px · terminales cuadradas · incluye barra de 3 botones y papelera técnica</td></tr></table>
+  <h2>Cobertura verificada (inventario completo → dónde vive)</h2>
+  <table><tr><th>Función del inventario</th><th>En P6 (interactivo)</th></tr>
+  <tr><td>01–05 Portada y Lotes (crear ≤100, renombrar, borrar bloqueado/vacío)</td><td><code>s-portada</code> (→ Capturas rápidas), <code>s-lotes</code> (filtro, densidad C/M, renombrar inline, crear + validación vacío/largo, borrar bloqueado con motivo o habilitado si vacío)</td></tr>
+  <tr><td>06–08 Documento multipágina, subir/bajar, volver a sacar, corregir auto</td><td><code>s-doc</code> + <code>ov-menu-doc</code> (reordenar páginas en vivo, retomar en cámara, autocorrección con confirmación si ya editada, última página protegida)</td></tr>
+  <tr><td>09–14 Editor (recorte manijas, perspectiva, enderezar ±10°, ±90°, filtros, aplanar, restablecer 2 pasos)</td><td><code>s-editor</code> (4 manijas arrastrables con Pointer Events, polígono perspectiva, dial -10° a +10°, Izq./Der., Original/Realzado/B/N, Aplanar, Aplicar y Restablecer en 2 pasos)</td></tr>
+  <tr><td>15–17 OCR por página y por lote (progreso, cancelar, copiar, volver, falta modelo)</td><td><code>ov-ocr</code> + <code>#batchOcrBox</code> en <code>s-lote</code> + bandeja <code>.transport</code></td></tr>
+  <tr><td>18–20 Cámara DOC/FOTO (ráfaga, contador, Listo(n), eliminar última armado 5 s) + Visor</td><td><code>s-camara</code> y <code>s-camara-foto</code> (papelera SVG + confirmación 5 s en ambas) + <code>s-visor</code> (zoom 100/200 % y doble toque, anterior/siguiente)</td></tr>
+  <tr><td>21–26 Entrevista (fórmula+corchetes, mic/BT, externa/nube, REC/pausa/marcas, no consiente, llamada, player + marcar cons. aquí)</td><td><code>s-ent-previa</code>, <code>s-ent-grab</code>, <code>s-ent-pausa</code>, <code>s-ent-det</code></td></tr>
+  <tr><td>27–30 Transcripción (en curso+cancelar, separar/renombrar hablantes, copiar/editar/volver/borrar, vacía, error modelo)</td><td><code>s-ent-tx</code> (3 fases + switch hablantes + renombrar + edición inline + deshacer)</td></tr>
+  <tr><td>31–34 Ficha completa + Participantes + «De la captura · revisar» + Mover + Borrar</td><td><code>s-doc</code> (9 campos + Confirmar GPS), <code>s-ent-det</code> (Participantes), <code>ov-mover</code>, <code>ov-borrar</code></td></tr>
+  <tr><td>35–36 Exportar (resumen, excluidos con motivo, ZIP PC compartir/guardar, paquete + acuse 8-hex + paquetes anteriores)</td><td><code>s-exportar</code> (validación 8-hex real, borrado armado de paquetes anteriores)</td></tr>
+  <tr><td>37–41 Ajustes (9 secciones reales) + Catálogo 9 modelos + Licencias/Privacidad</td><td><code>s-ajustes</code> (fórmula, 5 defectos, GPS, docs/fotos auto separados, Clásica/Inteligente/Avanzada, Prudente/Decidido, OCR auto, ES/EN), <code>s-modelos</code> (9 modelos + desde archivo + espacio vivo), <code>s-lic</code></td></tr>
+  <tr><td>42 Permisos denegados independientes</td><td><code>s-perm-cam</code>, <code>s-perm-mic</code>, <code>s-perm-gps</code> (con Ajustes del sistema y Reintentar)</td></tr></table>
+</aside>
+</div>
+
+<script>
+(function(){
+"use strict";
+var phone=document.getElementById('phone'),vp=document.getElementById('viewport');
+var screens=['s-portada','s-lotes','s-lote','s-doc','s-foto','s-visor','s-editor','s-ent-previa','s-ent-grab','s-ent-pausa','s-ent-det','s-ent-tx','s-exportar','s-ajustes','s-modelos','s-lic','s-perm-cam','s-perm-mic','s-perm-gps'];
+var labels={'s-portada':'Hoy','s-lotes':'Lotes','s-lote':'Lote AGN','s-doc':'Documento','s-foto':'Foto','s-visor':'Visor','s-editor':'Editor','s-ent-previa':'E·previa','s-ent-grab':'E·REC','s-ent-pausa':'E·pausa','s-ent-det':'E·escuchar','s-ent-tx':'E·texto','s-exportar':'Exportar','s-ajustes':'Ajustes','s-modelos':'Modelos','s-lic':'Licencias','s-perm-cam':'Perm·Cám','s-perm-mic':'Perm·Mic','s-perm-gps':'Perm·GPS','s-camara':'Cámara DOC','s-camara-foto':'Cámara FOTO'};
+var cams=['s-camara','s-camara-foto'];
+var navStack=['s-portada'];
+var curScreen='s-portada';
+var undoFn=null;
+
+function buzz(ms){
+  try{
+    if(navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)){
+      navigator.vibrate(ms||18);
+    }
+  }catch(e){}
+}
+
+var toastEl=document.getElementById('toast'),toastTx=document.getElementById('toastTx'),toastBtn=document.getElementById('toastBtn'),toastT=null;
+function toast(msg, onUndo){
+  toastTx.textContent=msg;
+  undoFn=typeof onUndo==='function'?onUndo:null;
+  toastBtn.style.display=undoFn?'':'none';
+  toastEl.classList.add('open');
+  clearTimeout(toastT);
+  toastT=setTimeout(function(){toastEl.classList.remove('open');undoFn=null;},4500);
+}
+toastBtn.addEventListener('click',function(){
+  var fn=undoFn;
+  undoFn=null;
+  toastEl.classList.remove('open');
+  if(fn){fn();}
+  toast('Cambio deshecho.');
+});
+
+function show(id, opts){
+  opts=opts||{};
+  if(!document.getElementById(id)) return;
+  screens.forEach(function(s){var el=document.getElementById(s);if(el)el.classList.remove('active');});
+  cams.forEach(function(c){var el=document.getElementById(c);if(el)el.classList.add('hidden');});
+  document.querySelectorAll('.overlay').forEach(function(o){o.classList.remove('open');});
+  setTray(false);
+  var isCam=cams.indexOf(id)>=0;
+  phone.classList.toggle('in-cam',isCam);
+  if(isCam){
+    document.getElementById(id).classList.remove('hidden');
+    if(!opts.silent) buzz(15);
+  } else {
+    document.getElementById(id).classList.add('active');
+    if(!opts.silent) buzz(8);
+  }
+  if(!opts.fromBack && navStack[navStack.length-1]!==id){
+    navStack.push(id);
+    if(navStack.length>30) navStack.shift();
+  }
+  curScreen=id;
+  document.querySelectorAll('#goRow .pill').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-g')===id?'true':'false');});
+  document.querySelectorAll('.tabs button').forEach(function(t){if(t.getAttribute('data-go')===id)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});
+  var activeScr=document.getElementById(id);
+  if(activeScr) activeScr.scrollTop=0;
+}
+window.show=show;
+
+function goBack(){
+  var openOv=document.querySelector('.overlay.open');
+  if(openOv){openOv.classList.remove('open');buzz(8);return;}
+  if(tray.classList.contains('open')){setTray(false);buzz(8);return;}
+  if(navStack.length>1){
+    navStack.pop();
+    show(navStack[navStack.length-1],{fromBack:true});
+  } else if(curScreen!=='s-portada'){
+    navStack=['s-portada'];
+    show('s-portada',{fromBack:true});
+  } else {
+    toast('Ya estás en el inicio.');
+  }
+}
+window.goBack=goBack;
+
+/* Global delegated navigation & overlay close */
+document.addEventListener('click',function(e){
+  var g=e.target.closest('[data-go]');
+  if(g){show(g.getAttribute('data-go'));return;}
+  var o=e.target.closest('[data-open]');
+  if(o){
+    var ov=document.getElementById(o.getAttribute('data-open'));
+    if(ov){ov.classList.add('open');buzz(12);}
+    return;
+  }
+  if(e.target.closest('[data-close]')||e.target.classList.contains('overlay')){
+    var ov2=e.target.closest('.overlay');
+    if(ov2) ov2.classList.remove('open');
+    return;
+  }
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'){
+    var ov=document.querySelector('.overlay.open');
+    if(ov) ov.classList.remove('open');
+    else if(tray.classList.contains('open')) setTray(false);
+  }
+});
+
+/* Panel go buttons */
+var goRow=document.getElementById('goRow');
+screens.concat(cams).forEach(function(s){
+  var b=document.createElement('button');
+  b.className='pill';
+  b.textContent=labels[s]||s;
+  b.setAttribute('data-g',s);
+  b.addEventListener('click',function(){show(s);});
+  goRow.appendChild(b);
+});
+
+/* Theme / 3-button nav / width / panel back */
+var dark=true;
+document.getElementById('cTheme').addEventListener('click',function(){
+  dark=!dark;
+  phone.setAttribute('data-theme',dark?'dark':'light');
+  this.textContent=dark?'TEMA: OSCURO':'TEMA: CLARO';
+  this.setAttribute('aria-pressed',dark?'true':'false');
+});
+phone.setAttribute('data-theme','dark');
+
+var gest=true,sys=document.getElementById('sysnav');
+function renderSysNav(){
+  sys.className='sysnav '+(gest?'gesture':'buttons');
+  if(gest){
+    sys.innerHTML='<div class="handle"></div>';
+  } else {
+    sys.innerHTML=
+      '<button type="button" id="sysBackBtn" aria-label="Atrás"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-nav-back"/></svg></button>'+
+      '<button type="button" id="sysHomeBtn" aria-label="Inicio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-nav-home"/></svg></button>'+
+      '<button type="button" id="sysRecBtn" aria-label="Recientes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-nav-rec"/></svg></button>';
+    document.getElementById('sysBackBtn').addEventListener('click',function(){goBack();});
+    document.getElementById('sysHomeBtn').addEventListener('click',function(){show('s-portada');});
+    document.getElementById('sysRecBtn').addEventListener('click',function(){setTray(!tray.classList.contains('open'));toast('Trabajos recientes.');});
+  }
+  document.getElementById('navlabel').textContent=gest?'GESTOS':'3 BOTONES';
+}
+document.getElementById('cNav').addEventListener('click',function(){
+  gest=!gest;
+  renderSysNav();
+  this.textContent=gest?'NAV: GESTOS':'NAV: 3 BOTONES';
+  this.setAttribute('aria-pressed',gest?'true':'false');
+});
+document.getElementById('cBack').addEventListener('click',function(){goBack();});
+
+var w360=true;
+document.getElementById('cW').addEventListener('click',function(){
+  w360=!w360;
+  phone.classList.toggle('w412',!w360);
+  this.textContent=w360?'ANCHO: 360':'ANCHO: 412';
+  document.getElementById('wlabel').textContent=w360?'360':'412';
+  this.setAttribute('aria-pressed',w360?'false':'true');
+});
+
+/* Edge swipe back (Pointer Events, phone-relative coordinates, real history) */
+var edgeStart=null;
+phone.addEventListener('pointerdown',function(e){
+  if(e.target.closest('.c-handle') || e.target.closest('input[type=range]')) return;
+  var rect=phone.getBoundingClientRect();
+  var relX=e.clientX-rect.left;
+  if(relX>=0 && relX<=28){
+    edgeStart={x:e.clientX,y:e.clientY};
+  }
+});
+window.addEventListener('pointerup',function(e){
+  if(!edgeStart) return;
+  var dx=e.clientX-edgeStart.x;
+  var dy=Math.abs(e.clientY-edgeStart.y);
+  edgeStart=null;
+  if(dx>60 && dy<110){
+    goBack();
+    toast('Atrás por gesto de borde.');
+  }
+});
+window.addEventListener('pointercancel',function(){edgeStart=null;});
+
+/* Transport tray */
+var tray=document.getElementById('tray'),tbtn=document.getElementById('tbarBtn');
+function setTray(open){
+  tray.classList.toggle('open',open);
+  tbtn.setAttribute('aria-expanded',open?'true':'false');
+  document.getElementById('cTray').textContent=open?'TRAY: CERRAR':'TRAY: ABRIR';
+}
+tbtn.addEventListener('click',function(){setTray(!tray.classList.contains('open'));});
+document.getElementById('cTray').addEventListener('click',function(){setTray(!tray.classList.contains('open'));});
+
+/* Force states from panel */
+document.querySelectorAll('[data-force]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var scr=b.getAttribute('data-force-scr');
+    if(scr) show(scr);
+    var el=document.getElementById(b.getAttribute('data-force'));
+    if(el) el.classList.toggle('hidden');
+  });
+});
+document.querySelectorAll('[data-txfbtn]').forEach(function(b){
+  b.addEventListener('click',function(){txPhase(b.getAttribute('data-txfbtn'));show('s-ent-tx');});
+});
+
+/* Home quick capture -> Capturas rápidas */
+function setCaptureDest(dest){
+  document.getElementById('camDestDoc').textContent=dest;
+  document.getElementById('camDestFoto').textContent=dest;
+  document.getElementById('entPreviaDest').textContent=dest+' · 48 kHz · MONO';
+}
+document.getElementById('homeDoc').addEventListener('click',function(){setCaptureDest('CAPTURAS RÁPIDAS');show('s-camara');});
+document.getElementById('homeFoto').addEventListener('click',function(){setCaptureDest('CAPTURAS RÁPIDAS');show('s-camara-foto');});
+document.getElementById('homeRec').addEventListener('click',function(){setCaptureDest('CAPTURAS RÁPIDAS');show('s-ent-previa');});
+document.getElementById('loteCapDoc').addEventListener('click',function(){setCaptureDest(batches[0]?batches[0].name:'AGN 1912');show('s-camara');});
+document.getElementById('loteCapFoto').addEventListener('click',function(){setCaptureDest(batches[0]?batches[0].name:'AGN 1912');show('s-camara-foto');});
+document.getElementById('loteCapEnt').addEventListener('click',function(){setCaptureDest(batches[0]?batches[0].name:'AGN 1912');show('s-ent-previa');});
+
+/* Density toggle */
+document.querySelectorAll('[data-dens]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var d=b.getAttribute('data-dens');
+    document.querySelectorAll('[data-dens]').forEach(function(x){x.setAttribute('aria-pressed',x.getAttribute('data-dens')===d?'true':'false');});
+    document.getElementById('s-lotes').classList.toggle('dens-m',d==='m');
+    document.getElementById('s-lote').classList.toggle('dens-m',d==='m');
+    toast(d==='c'?'Densidad compacta aplicada.':'Densidad media aplicada.');
+  });
+});
+
+/* LOTES state + render + create + rename + delete (blocked if items > 0) */
+var batches=[
+  {id:'b1',name:'AGN 1912',items:50,mb:188,date:'12 MAY 26',status:'OCR 12/50',cls:'acc',sel:false},
+  {id:'b2',name:'Fondo F. Sud',items:34,mb:96,date:'03 ABR 26',status:'REV',cls:'ok',sel:false},
+  {id:'b3',name:'Berisso 2026',items:18,mb:402,date:'28 FEB 26',status:'SIN TXT',cls:'warn',sel:false}
+];
+var curMenuBatchId='b1';
+function renderBatches(){
+  var tb=document.getElementById('tblLotesBody');
+  var q=(document.getElementById('qLotes').value||'').toLowerCase();
+  tb.innerHTML='';
+  batches.forEach(function(b){
+    if(q && b.name.toLowerCase().indexOf(q)<0 && b.status.toLowerCase().indexOf(q)<0) return;
+    var tr=document.createElement('tr');
+    if(b.sel) tr.setAttribute('aria-selected','true');
+    tr.innerHTML=
+      '<td class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox batchSel" data-bid="'+b.id+'" '+(b.sel?'checked':'')+' aria-label="Seleccionar '+b.name+'"></label></td>'+
+      '<td class="batch-open" data-bid="'+b.id+'" style="cursor:pointer"><b>'+b.name+'</b><br><span class="meta">'+b.items+' ít · '+b.mb+' MB · '+b.date+'</span></td>'+
+      '<td><span class="bdg '+b.cls+'">'+b.status+'</span></td>'+
+      '<td class="c-act"><button class="icon-btn batch-more" data-bid="'+b.id+'" aria-label="Opciones de '+b.name+'"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"/></svg></button></td>';
+    tb.appendChild(tr);
+  });
+  document.getElementById('lotesTitle').textContent='Lotes · '+String(batches.length).padStart(2,'0');
+  document.querySelectorAll('.lote-name-agn').forEach(function(el){if(batches[0]) el.textContent=batches[0].name;});
+  updBatchSel();
+  tb.querySelectorAll('.batchSel').forEach(function(c){
+    c.addEventListener('change',function(){
+      var b=batches.find(function(x){return x.id===c.getAttribute('data-bid');});
+      if(b) b.sel=c.checked;
+      c.closest('tr').setAttribute('aria-selected',c.checked?'true':'false');
+      updBatchSel();
+    });
+  });
+  tb.querySelectorAll('.batch-open').forEach(function(td){
+    td.addEventListener('click',function(){show('s-lote');});
+  });
+  tb.querySelectorAll('.batch-more').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      curMenuBatchId=btn.getAttribute('data-bid');
+      var b=batches.find(function(x){return x.id===curMenuBatchId;});
+      if(!b) return;
+      document.getElementById('menuLoteTitle').textContent=b.name+' · opciones';
+      var delBtn=document.getElementById('btnMenuDelLote');
+      if(b.items>0){
+        delBtn.disabled=true;
+        delBtn.textContent='Borrar bloqueado: tiene '+b.items+' ítems';
+      } else {
+        delBtn.disabled=false;
+        delBtn.textContent='Borrar lote vacío';
+      }
+      document.getElementById('ov-menu-lote').classList.add('open');
+      buzz(10);
+    });
+  });
+}
+function updBatchSel(){
+  var n=batches.filter(function(b){return b.sel;}).length;
+  document.getElementById('btnBatchLotes').textContent='OCR selección ('+n+')';
+}
+document.getElementById('chkAllLotes').addEventListener('change',function(){
+  var ch=this.checked;
+  batches.forEach(function(b){b.sel=ch;});
+  renderBatches();
+});
+document.getElementById('btnClearSel').addEventListener('click',function(){
+  batches.forEach(function(b){b.sel=false;});
+  document.getElementById('chkAllLotes').checked=false;
+  renderBatches();
+});
+document.getElementById('btnBatchLotes').addEventListener('click',function(){
+  setTray(true);
+  toast('OCR encolado en segundo plano.');
+});
+document.getElementById('qLotes').addEventListener('input',renderBatches);
+document.getElementById('btnRetryLotes').addEventListener('click',function(){
+  document.getElementById('loteError').classList.add('hidden');
+  toast('Lotes recargados.');
+});
+document.getElementById('btnCrearLote').addEventListener('click',function(){
+  var inp=document.getElementById('newLote');
+  var v=inp.value.trim();
+  var err=document.getElementById('errLote'),errTx=document.getElementById('errLoteTx');
+  if(!v){
+    errTx.textContent='El nombre no puede estar vacío.';
+    err.classList.remove('hidden');buzz(30);return;
+  }
+  if(v.length>100){
+    errTx.textContent='Máximo 100 caracteres (tiene '+v.length+').';
+    err.classList.remove('hidden');buzz(30);return;
+  }
+  err.classList.add('hidden');
+  var nb={id:'b'+Date.now(),name:v,items:0,mb:0,date:'HOY',status:'VACÍO',cls:'',sel:false};
+  batches.push(nb);
+  inp.value='';
+  renderBatches();
+  toast('Lote «'+v.slice(0,22)+'» creado.');
+});
+/* Rename & Delete batch from menu */
+document.getElementById('btnMenuRename').addEventListener('click',function(){
+  document.getElementById('ov-menu-lote').classList.remove('open');
+  var b=batches.find(function(x){return x.id===curMenuBatchId;});
+  if(!b) return;
+  document.getElementById('renameInput').value=b.name;
+  document.getElementById('errRename').classList.add('hidden');
+  document.getElementById('renameBox').classList.remove('hidden');
+});
+document.getElementById('btnCancelRename').addEventListener('click',function(){
+  document.getElementById('renameBox').classList.add('hidden');
+});
+document.getElementById('btnSaveRename').addEventListener('click',function(){
+  var v=document.getElementById('renameInput').value.trim();
+  var err=document.getElementById('errRename'),tx=document.getElementById('errRenameTx');
+  if(!v){tx.textContent='El nombre no puede estar vacío.';err.classList.remove('hidden');return;}
+  if(v.length>100){tx.textContent='Máximo 100 caracteres.';err.classList.remove('hidden');return;}
+  err.classList.add('hidden');
+  var b=batches.find(function(x){return x.id===curMenuBatchId;});
+  if(b){b.name=v;}
+  document.getElementById('renameBox').classList.add('hidden');
+  renderBatches();
+  toast('Lote renombrado a «'+v.slice(0,22)+'».');
+});
+document.getElementById('btnMenuDelLote').addEventListener('click',function(){
+  var idx=batches.findIndex(function(x){return x.id===curMenuBatchId;});
+  if(idx<0 || batches[idx].items>0) return;
+  var removed=batches.splice(idx,1)[0];
+  document.getElementById('ov-menu-lote').classList.remove('open');
+  renderBatches();
+  toast('Lote «'+removed.name+'» borrado.',function(){batches.splice(idx,0,removed);renderBatches();});
+});
+renderBatches();
+
+/* LOTE ITEMS + Batch OCR */
+function updSel(){
+  var n=document.querySelectorAll('.itemSel:checked').length;
+  document.getElementById('selCount').textContent=n+' SEL';
+}
+document.querySelectorAll('.itemSel').forEach(function(c){c.addEventListener('change',updSel);});
+document.getElementById('chkAllItems').addEventListener('change',function(){
+  var ch=this.checked;
+  document.querySelectorAll('.itemSel').forEach(function(c){c.checked=ch;});
+  updSel();
+});
+document.getElementById('btnSelAll').addEventListener('click',function(){
+  document.querySelectorAll('.itemSel').forEach(function(c){c.checked=true;});
+  document.getElementById('chkAllItems').checked=true;
+  updSel();
+});
+function filterItems(){
+  var q=(document.getElementById('qItems').value||'').toLowerCase();
+  var onlyTxt=document.getElementById('btnFilterTxt').getAttribute('aria-pressed')==='true';
+  document.querySelectorAll('#tblItems tbody tr').forEach(function(r){
+    var mQ=r.textContent.toLowerCase().indexOf(q)>=0;
+    var mT=!onlyTxt || r.getAttribute('data-txt')==='1';
+    r.style.display=(mQ&&mT)?'':'none';
+  });
+}
+document.getElementById('qItems').addEventListener('input',filterItems);
+document.getElementById('btnFilterTxt').addEventListener('click',function(){
+  var on=this.getAttribute('aria-pressed')==='true';
+  this.setAttribute('aria-pressed',on?'false':'true');
+  filterItems();
+});
+
+var batchOcrT=null,batchOcrDone=12;
+function startBatchOcr(){
+  clearInterval(batchOcrT);
+  batchOcrDone=12;
+  var box=document.getElementById('batchOcrBox');
+  var sum=document.getElementById('batchOcrSum');
+  box.classList.remove('hidden');
+  sum.classList.add('hidden');
+  document.getElementById('btnCancelBatchOcr').disabled=false;
+  document.getElementById('btnCancelBatchOcr').textContent='Cancelar';
+  document.getElementById('trayOcrSt').textContent='· 12/50 · en curso';
+  document.getElementById('trayOcrBar').style.width='24%';
+  batchOcrT=setInterval(function(){
+    batchOcrDone=Math.min(50,batchOcrDone+6);
+    var pct=Math.round(batchOcrDone/50*100);
+    document.getElementById('batchOcrLbl').innerHTML='OCR LOTE <span>'+batchOcrDone+'/50 · '+pct+'%</span>';
+    document.getElementById('batchOcrBar').style.width=pct+'%';
+    document.getElementById('trayOcrSt').textContent='· '+batchOcrDone+'/50 · '+pct+'%';
+    document.getElementById('trayOcrBar').style.width=pct+'%';
+    document.getElementById('tbarSummary').innerHTML='OCR <b>'+batchOcrDone+'/50</b> · TRSC <b>'+txPct+'%</b> · EXP <b>LISTO</b>';
+    if(batchOcrDone>=50){
+      clearInterval(batchOcrT);
+      sum.textContent='Reconocidos: 48 · Omitidos: 2 · Fallidos: 0';
+      sum.classList.remove('hidden');
+      document.getElementById('btnCancelBatchOcr').disabled=true;
+      toast('OCR por lote finalizado (48/50).');
+    }
+  },900);
+}
+function stopBatchOcr(){
+  clearInterval(batchOcrT);
+  document.getElementById('batchOcrLbl').innerHTML='OCR LOTE <span>Cancelado en '+batchOcrDone+'/50</span>';
+  var sum=document.getElementById('batchOcrSum');
+  sum.textContent='Reconocidos: '+batchOcrDone+' · Omitidos: 2 · Fallidos: 0';
+  sum.classList.remove('hidden');
+  document.getElementById('trayOcrSt').textContent='· detenido ('+batchOcrDone+'/50)';
+  toast('OCR por lote cancelado.');
+}
+document.getElementById('btnOcrSel').addEventListener('click',function(){startBatchOcr();toast('OCR por lote iniciado.');});
+document.getElementById('btnCancelBatchOcr').addEventListener('click',stopBatchOcr);
+document.getElementById('trayStopOcr').addEventListener('click',stopBatchOcr);
+document.getElementById('btnDelSel').addEventListener('click',function(){document.getElementById('ov-borrar').classList.add('open');});
+document.getElementById('btnDoDel').addEventListener('click',function(){
+  document.getElementById('ov-borrar').classList.remove('open');
+  show('s-lote');
+  toast('Acta 014 borrada.',function(){toast('Acta 014 restaurada.');});
+});
+
+/* DOCUMENTO: dynamic pages (up/down/retake/auto/ocr/delete 2-tap + last protected) */
+var docPages=[
+  {id:'p1',status:'EDIT',ocr:true,text:'En la ciudad de Buenos Aires, a doce de mayo de mil novecientos doce, acta número catorce...'},
+  {id:'p2',status:'ORIG',ocr:false,text:''},
+  {id:'p3',status:'EDIT',ocr:true,text:'Se deja constancia de la remisión de legajos del Ferrocarril Sud...'},
+  {id:'p4',status:'ORIG',ocr:false,text:''}
+];
+var curPageIdx=0,pageDelArmed=false,pageDelT=null;
+function renderDocPages(){
+  var tb=document.getElementById('docPagesBody');
+  tb.innerHTML='';
+  var tot=String(docPages.length).padStart(2,'0');
+  document.getElementById('docHeadTitle').textContent='Acta 014 · DOC '+docPages.length+'P';
+  docPages.forEach(function(p,idx){
+    var num=String(idx+1).padStart(2,'0')+'/'+tot;
+    var stBdg=p.status==='EDIT'?'<span class="bdg ok">EDIT <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg></span>':'<span class="bdg">ORIG</span>';
+    var txBdg=p.ocr?'<span class="bdg ok">T</span>':'<span class="bdg warn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg>T</span>';
+    var tr=document.createElement('tr');
+    tr.innerHTML=
+      '<td class="c-chk"><label class="cbox-hit"><input type="checkbox" class="cbox pageSel" aria-label="Seleccionar página '+(idx+1)+'"></label></td>'+
+      '<td class="mono"><b>'+num+'</b></td>'+
+      '<td><div class="bdg-wrap">'+stBdg+txBdg+'</div></td>'+
+      '<td><button class="btn sm pg-opt-btn" data-idx="'+idx+'" aria-label="Opciones página '+(idx+1)+'">Menú</button></td>';
+    tb.appendChild(tr);
+  });
+  tb.querySelectorAll('.pg-opt-btn').forEach(function(b){
+    b.addEventListener('click',function(){openPageMenu(parseInt(b.getAttribute('data-idx'),10));});
+  });
+  updVisor();
+}
+function openPageMenu(idx){
+  curPageIdx=Math.max(0,Math.min(docPages.length-1,idx));
+  pageDelArmed=false;clearTimeout(pageDelT);
+  document.getElementById('autoCorrConfirm').classList.add('hidden');
+  document.getElementById('menuDocTitle').textContent='Página '+String(curPageIdx+1).padStart(2,'0')+' de '+String(docPages.length).padStart(2,'0');
+  document.getElementById('btnPageUp').disabled=(curPageIdx===0);
+  document.getElementById('btnPageDown').disabled=(curPageIdx===docPages.length-1);
+  var delBtn=document.getElementById('btnPageDel');
+  delBtn.classList.remove('armed');
+  if(docPages.length<=1){
+    delBtn.disabled=true;
+    delBtn.textContent='Última protegida';
+  } else {
+    delBtn.disabled=false;
+    delBtn.textContent='Borrar pág';
+  }
+  document.getElementById('ov-menu-doc').classList.add('open');
+}
+document.getElementById('btnDocMenuTop').addEventListener('click',function(){openPageMenu(curPageIdx);});
+document.getElementById('chkAllPages').addEventListener('change',function(){
+  var ch=this.checked;
+  document.querySelectorAll('.pageSel').forEach(function(c){c.checked=ch;});
+});
+document.getElementById('btnPageUp').addEventListener('click',function(){
+  if(curPageIdx<=0) return;
+  var tmp=docPages[curPageIdx-1];docPages[curPageIdx-1]=docPages[curPageIdx];docPages[curPageIdx]=tmp;
+  curPageIdx--;
+  renderDocPages();
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  toast('Página subida a posición '+(curPageIdx+1)+'.');
+});
+document.getElementById('btnPageDown').addEventListener('click',function(){
+  if(curPageIdx>=docPages.length-1) return;
+  var tmp=docPages[curPageIdx+1];docPages[curPageIdx+1]=docPages[curPageIdx];docPages[curPageIdx]=tmp;
+  curPageIdx++;
+  renderDocPages();
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  toast('Página bajada a posición '+(curPageIdx+1)+'.');
+});
+document.getElementById('btnPageRetake').addEventListener('click',function(){
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  setCaptureDest('RETOMAR PÁG '+String(curPageIdx+1).padStart(2,'0'));
+  show('s-camara');
+});
+document.getElementById('btnPageAuto').addEventListener('click',function(){
+  var p=docPages[curPageIdx];
+  if(p.status==='EDIT'){
+    document.getElementById('autoCorrConfirm').classList.remove('hidden');
+  } else {
+    p.status='EDIT';
+    renderDocPages();
+    document.getElementById('ov-menu-doc').classList.remove('open');
+    toast('Corrección automática aplicada.');
+  }
+});
+document.getElementById('btnAutoCorrYes').addEventListener('click',function(){
+  docPages[curPageIdx].status='EDIT';
+  document.getElementById('autoCorrConfirm').classList.add('hidden');
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  renderDocPages();
+  toast('Edición reemplazada con corrección automática.');
+});
+document.getElementById('btnAutoCorrNo').addEventListener('click',function(){
+  document.getElementById('autoCorrConfirm').classList.add('hidden');
+});
+document.getElementById('btnPageOcr').addEventListener('click',function(){
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  openOcrForPage(curPageIdx);
+});
+document.getElementById('btnPageDel').addEventListener('click',function(){
+  if(docPages.length<=1) return;
+  if(!pageDelArmed){
+    pageDelArmed=true;
+    this.textContent='¿Confirmar?';
+    this.classList.add('armed');
+    var self=this;
+    clearTimeout(pageDelT);
+    pageDelT=setTimeout(function(){pageDelArmed=false;self.textContent='Borrar pág';self.classList.remove('armed');},5000);
+    return;
+  }
+  clearTimeout(pageDelT);pageDelArmed=false;
+  var removed=docPages.splice(curPageIdx,1)[0];
+  var savedIdx=curPageIdx;
+  curPageIdx=Math.max(0,curPageIdx-1);
+  document.getElementById('ov-menu-doc').classList.remove('open');
+  renderDocPages();
+  toast('Página borrada.',function(){docPages.splice(savedIdx,0,removed);renderDocPages();});
+});
+document.getElementById('btnCapPags').addEventListener('click',function(){
+  setCaptureDest('ACTA 014 · PÁGS');
+  show('s-camara');
+});
+/* GPS Confirmar */
+document.getElementById('btnConfGps').addEventListener('click',function(){
+  var b=document.getElementById('gpsRevBanner');
+  b.classList.remove('warn');b.classList.add('okk');
+  document.getElementById('gpsRevTx').textContent='GPS -34.6037, -58.3816 · CONFIRMADO';
+  this.textContent='Confirmado';
+  this.disabled=true;
+  toast('Ubicación de captura confirmada.');
+});
+/* Ficha guardar */
+document.getElementById('btnFicha').addEventListener('click',function(){
+  var now=new Date();
+  var ts=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')+':'+String(now.getSeconds()).padStart(2,'0');
+  document.getElementById('fichaOkTime').textContent=ts;
+  document.getElementById('fichaOk').classList.remove('hidden');
+  toast('Ficha guardada ('+ts+').');buzz(15);
+});
+document.getElementById('fFec').addEventListener('change',function(){toast('Fecha actualizada: '+this.value);});
+
+/* MOVER ITEM */
+document.getElementById('btnDoMove').addEventListener('click',function(){
+  var r=document.querySelector('input[name="mv"]:checked');
+  var dest=r?r.value:'Fondo F. Sud';
+  var prev=document.getElementById('docHeadSub').textContent;
+  document.getElementById('docHeadSub').textContent=dest+' · 4,1 MB';
+  document.getElementById('ov-mover').classList.remove('open');
+  toast('Movido a «'+dest+'».',function(){document.getElementById('docHeadSub').textContent=prev;});
+});
+
+/* OCR PANEL (copy, rerun, missing model check) */
+function isModelInstalled(id){
+  var m=models.find(function(x){return x.id===id;});
+  return m && m.state==='OK';
+}
+function openOcrForPage(idx){
+  curPageIdx=idx;
+  document.getElementById('ocrSheetTitle').textContent='OCR · Pág '+String(idx+1).padStart(2,'0')+' · OCR-ES';
+  var hasM=isModelInstalled('ocr-es');
+  document.getElementById('ocrNoModel').classList.toggle('hidden',hasM);
+  document.getElementById('ocrTx').value=docPages[idx].text||'En la ciudad de Buenos Aires, a doce de mayo de mil novecientos doce, se certifica la presente foja.';
+  document.getElementById('ocrProgLbl').innerHTML='RECONOCIDO <span>· 100%</span>';
+  document.getElementById('ocrProgBar').style.width='100%';
+  document.getElementById('ov-ocr').classList.add('open');
+}
+document.getElementById('btnFotoOcr').addEventListener('click',function(){openOcrForPage(0);});
+document.getElementById('btnFotoAuto').addEventListener('click',function(){
+  document.getElementById('fotoEditBdg').innerHTML='AUTO <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>';
+  toast('Corrección automática aplicada a la foto.');
+});
+document.getElementById('btnOcrCopy').addEventListener('click',function(){
+  var tx=document.getElementById('ocrTx').value;
+  try{if(navigator.clipboard)navigator.clipboard.writeText(tx);}catch(e){}
+  var self=this;self.textContent='Copiado';
+  setTimeout(function(){self.textContent='Copiar';},2000);
+  toast('Texto OCR copiado.');
+});
+document.getElementById('btnOcrRerun').addEventListener('click',function(){
+  if(!isModelInstalled('ocr-es')){
+    document.getElementById('ocrNoModel').classList.remove('hidden');
+    toast('Falta el modelo OCR-ES.');
+    return;
+  }
+  document.getElementById('ocrNoModel').classList.add('hidden');
+  var bar=document.getElementById('ocrProgBar'),lbl=document.getElementById('ocrProgLbl');
+  var pct=20;
+  bar.style.width='20%';lbl.innerHTML='RECONOCIENDO <span>· 20%</span>';
+  var iv=setInterval(function(){
+    pct=Math.min(100,pct+25);
+    bar.style.width=pct+'%';
+    lbl.innerHTML=(pct<100?'RECONOCIENDO':'RECONOCIDO')+' <span>· '+pct+'%</span>';
+    if(pct>=100){
+      clearInterval(iv);
+      docPages[curPageIdx].ocr=true;
+      docPages[curPageIdx].text=document.getElementById('ocrTx').value;
+      renderDocPages();
+      document.getElementById('fotoOcrBdg').className='bdg ok';
+      document.getElementById('fotoOcrBdg').textContent='TEXTO OK';
+      toast('Texto reconocido nuevamente.');
+    }
+  },220);
+});
+
+/* VISOR: prev/next + zoom 100/200% + double tap */
+var visorIdx=0,visorZoom=100,lastTap=0;
+function updVisor(){
+  var tot=Math.max(1,docPages.length);
+  if(visorIdx>=tot) visorIdx=tot-1;
+  var num=String(visorIdx+1).padStart(2,'0'),tStr=String(tot).padStart(2,'0');
+  document.getElementById('visorTitle').textContent='Visor · '+num+'/'+tStr;
+  document.getElementById('visorSub').textContent='ZOOM '+visorZoom+'% · DOBLE TOQUE ALTERNA';
+  document.getElementById('visorRule').textContent=num+' / '+tStr+' · '+visorZoom+'%';
+  var sh=document.getElementById('visorSheet');
+  sh.innerHTML='ACTA 014<br>PÁGINA '+num+' DE '+tStr+'<br>'+visorZoom+'%';
+  sh.style.transform='scale('+(visorZoom===200?1.35:1)+')';
+  document.getElementById('zoomBtn').textContent=visorZoom===100?'100% · tocar: 200%':'200% · tocar: 100%';
+}
+function toggleVisorZoom(){visorZoom=visorZoom===100?200:100;updVisor();buzz(10);}
+document.getElementById('zoomBtn').addEventListener('click',toggleVisorZoom);
+document.getElementById('visorBox').addEventListener('dblclick',toggleVisorZoom);
+document.getElementById('visorBox').addEventListener('click',function(){
+  var now=Date.now();if(now-lastTap<340) toggleVisorZoom();lastTap=now;
+});
+document.getElementById('visorPrevBtn').addEventListener('click',function(){
+  visorIdx=(visorIdx-1+docPages.length)%docPages.length;updVisor();buzz(8);
+});
+document.getElementById('visorNextBtn').addEventListener('click',function(){
+  visorIdx=(visorIdx+1)%docPages.length;updVisor();buzz(8);
+});
+
+/* EDITOR: tools, draggable handles (Pointer Events), perspective, rotate ±90, straighten -10..+10, filters, flatten, apply, 2-step reset */
+var editState={
+  tool:'crop',filter:'Realzado',rot:-1.5,rot90:0,con:12,bri:-8,thr:172,flatten:false,
+  pts:{tl:[18,22],tr:[82,22],br:[82,78],bl:[18,78]}
+};
+var resetArmed=false,resetT=null;
+function updEditPreview(){
+  var sh=document.getElementById('editSheet');
+  var flt='';
+  if(editState.filter==='B/N') flt='grayscale(1) contrast('+(1.2+editState.con/100)+') brightness('+(1+editState.bri/150)+')';
+  else if(editState.filter==='Realzado') flt='contrast('+(1.15+editState.con/100)+') brightness('+(1+editState.bri/150)+')';
+  else flt='contrast('+(1+editState.con/120)+') brightness('+(1+editState.bri/160)+')';
+  var totalRot=editState.rot+editState.rot90;
+  var skew=editState.tool==='persp'?' skewX(-3deg)':'';
+  sh.style.filter=flt;
+  sh.style.transform='rotate('+totalRot+'deg)'+skew;
+  sh.innerHTML='FOJA 01 · ACTA 014<br>'+editState.filter.toUpperCase()+(editState.flatten?' · APLANADA':'');
+  document.getElementById('editSub').textContent=editState.filter.toUpperCase()+' · '+editState.rot90+'° · '+(editState.flatten?'APLANADA':'300 DPI');
+  document.getElementById('editRuleBR').textContent=(editState.rot<0?'-':'+')+Math.abs(editState.rot).toFixed(1).replace('.',',')+'°';
+  var area=Math.round((editState.pts.tr[0]-editState.pts.tl[0])*(editState.pts.br[1]-editState.pts.tl[1])/52);
+  document.getElementById('editRuleTL').textContent=(editState.tool==='persp'?'PERSP ':'RECORTE ')+Math.max(20,Math.min(100,area))+'%';
+  /* Update polygon & handle positions */
+  var p=editState.pts;
+  var polyStr=[p.tl,p.tr,p.br,p.bl].map(function(pt){return (pt[0]*3.2).toFixed(1)+','+(pt[1]*1.64).toFixed(1);}).join(' ');
+  var poly=document.getElementById('cropPoly');
+  poly.setAttribute('points',polyStr);
+  poly.setAttribute('stroke',editState.tool==='persp'?'#6fce93':'#ffb000');
+  var invalid=(p.tl[0]>=p.tr[0]-10 || p.bl[0]>=p.br[0]-10 || p.tl[1]>=p.bl[1]-10 || p.tr[1]>=p.br[1]-10);
+  document.getElementById('editCornerErr').classList.toggle('hidden',!invalid);
+  ['tl','tr','br','bl'].forEach(function(k){
+    var h=document.querySelector('[data-h="'+k+'"]');
+    if(h){h.style.left=p[k][0]+'%';h.style.top=p[k][1]+'%';}
+  });
+}
+document.querySelectorAll('[data-tool]').forEach(function(b){
+  b.addEventListener('click',function(){
+    editState.tool=b.getAttribute('data-tool');
+    document.querySelectorAll('[data-tool]').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
+    if(editState.tool==='persp'){
+      editState.pts={tl:[22,24],tr:[78,20],br:[84,78],bl:[16,76]};
+    } else if(editState.tool==='crop'){
+      editState.pts={tl:[18,22],tr:[82,22],br:[82,78],bl:[18,78]};
+    }
+    updEditPreview();
+    toast('Herramienta: '+b.textContent.trim()+'.');
+  });
+});
+document.querySelectorAll('[data-flt]').forEach(function(b){
+  b.addEventListener('click',function(){
+    editState.filter=b.getAttribute('data-flt');
+    document.querySelectorAll('[data-flt]').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
+    updEditPreview();
+    toast('Filtro: '+editState.filter+'.');
+  });
+});
+/* Draggable crop/perspective handles via Pointer Events */
+var dragH=null;
+document.querySelectorAll('.c-handle').forEach(function(h){
+  h.addEventListener('pointerdown',function(e){
+    e.stopPropagation();
+    dragH=h.getAttribute('data-h');
+    if(h.setPointerCapture) try{h.setPointerCapture(e.pointerId);}catch(err){}
+  });
+});
+window.addEventListener('pointermove',function(e){
+  if(!dragH) return;
+  var box=document.getElementById('editPrev').getBoundingClientRect();
+  var x=Math.max(8,Math.min(92,((e.clientX-box.left)/box.width)*100));
+  var y=Math.max(10,Math.min(90,((e.clientY-box.top)/box.height)*100));
+  editState.pts[dragH]=[Math.round(x),Math.round(y)];
+  updEditPreview();
+});
+window.addEventListener('pointerup',function(){dragH=null;});
+
+function bindDial(id,out,key,fmt){
+  var r=document.getElementById(id),o=document.getElementById(out);
+  r.addEventListener('input',function(){var v=parseFloat(r.value);editState[key]=v;o.textContent=fmt(v);updEditPreview();});
+}
+bindDial('dRot','oRot','rot',function(v){return (v<0?'-':'+')+Math.abs(v).toFixed(1).replace('.',',')+'°';});
+bindDial('dCon','oCon','con',function(v){return (v>=0?'+':'-')+Math.abs(Math.round(v));});
+bindDial('dBri','oBri','bri',function(v){return (v>=0?'+':'-')+Math.abs(Math.round(v));});
+bindDial('dThr','oThr','thr',function(v){return String(Math.round(v));});
+
+document.getElementById('btnRotL').addEventListener('click',function(){
+  editState.rot90=(editState.rot90-90+360)%360;updEditPreview();toast('Girado -90° ('+editState.rot90+'°).');
+});
+document.getElementById('btnRotR').addEventListener('click',function(){
+  editState.rot90=(editState.rot90+90)%360;updEditPreview();toast('Girado +90° ('+editState.rot90+'°).');
+});
+document.getElementById('btnAplanar').addEventListener('click',function(){
+  editState.flatten=!editState.flatten;
+  this.setAttribute('aria-pressed',editState.flatten?'true':'false');
+  this.textContent=editState.flatten?'Aplanado':'Aplanar';
+  updEditPreview();
+  toast(editState.flatten?'Aplanado de curvatura aplicado.':'Aplanado desactivado.');
+});
+function applyEdit(){
+  var now=new Date();
+  var ts=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')+':'+String(now.getSeconds()).padStart(2,'0');
+  document.getElementById('editSavedTx').textContent='GUARDADO '+ts+' · DESHACER 10 S';
+  document.getElementById('editSaved').classList.remove('hidden');
+  if(docPages[curPageIdx]){docPages[curPageIdx].status='EDIT';renderDocPages();}
+  toast('Edición aplicada.',function(){document.getElementById('editSaved').classList.add('hidden');});
+}
+document.getElementById('btnApplyEdit').addEventListener('click',applyEdit);
+document.getElementById('btnApplyEdit2').addEventListener('click',applyEdit);
+document.getElementById('btnResetEdit').addEventListener('click',function(){
+  if(!resetArmed){
+    resetArmed=true;
+    this.textContent='¿Confirmar?';
+    this.classList.add('armed');
+    var self=this;
+    clearTimeout(resetT);
+    resetT=setTimeout(function(){resetArmed=false;self.textContent='Restablecer';self.classList.remove('armed');},5000);
+    return;
+  }
+  clearTimeout(resetT);resetArmed=false;
+  this.textContent='Restablecer';this.classList.remove('armed');
+  editState={tool:'crop',filter:'Original',rot:0,rot90:0,con:0,bri:0,thr:128,flatten:false,pts:{tl:[18,22],tr:[82,22],br:[82,78],bl:[18,78]}};
+  document.getElementById('dRot').value='0';document.getElementById('oRot').textContent='0,0°';
+  document.getElementById('dCon').value='0';document.getElementById('oCon').textContent='0';
+  document.getElementById('dBri').value='0';document.getElementById('oBri').textContent='0';
+  document.getElementById('dThr').value='128';document.getElementById('oThr').textContent='128';
+  document.getElementById('btnAplanar').setAttribute('aria-pressed','false');
+  document.getElementById('btnAplanar').textContent='Aplanar';
+  document.querySelectorAll('[data-flt]').forEach(function(x){x.setAttribute('aria-pressed',x.getAttribute('data-flt')==='Original'?'true':'false');});
+  updEditPreview();
+  toast('Edición restablecida al original.');
+});
+updEditPreview();
+
+/* CAMERAS (DOC + FOTO): both with armed 5s delete + Listo(n) + mode switch */
+var camDocN=0,camFotoN=0,ctDoc=null,ctFoto=null;
+function renderFilm(filmId,count,armed){
+  var el=document.getElementById(filmId);
+  el.innerHTML='';
+  for(var i=1;i<=count;i++){
+    var d=document.createElement('div');
+    d.className='fr'+(armed&&i===count?' armed':'');
+    d.textContent=String(i).padStart(2,'0');
+    el.appendChild(d);
+  }
+}
+function updCamUI(isDoc){
+  if(isDoc){
+    document.getElementById('camCount').textContent=String(camDocN).padStart(2,'0');
+    document.getElementById('camBadge').textContent=camDocN;
+    document.getElementById('camEmpty').classList.toggle('hidden',camDocN>0);
+    document.getElementById('camTrash').classList.toggle('hidden',camDocN===0);
+    var dn=document.getElementById('camDone');
+    dn.disabled=(camDocN===0);
+    dn.setAttribute('aria-label','Listo ('+camDocN+')');
+  } else {
+    document.getElementById('camCountF').textContent=String(camFotoN).padStart(2,'0');
+    document.getElementById('camBadgeF').textContent=camFotoN;
+    document.getElementById('camEmptyF').classList.toggle('hidden',camFotoN>0);
+    document.getElementById('camTrashF').classList.toggle('hidden',camFotoN===0);
+    var dnf=document.getElementById('camDoneF');
+    dnf.disabled=(camFotoN===0);
+    dnf.setAttribute('aria-label','Listo ('+camFotoN+')');
+  }
+}
+document.getElementById('camModeToFoto').addEventListener('click',function(){show('s-camara-foto');});
+document.getElementById('camModeToDoc').addEventListener('click',function(){show('s-camara');});
+document.getElementById('camShoot').addEventListener('click',function(){
+  camDocN++;updCamUI(true);renderFilm('camFilm',camDocN,false);buzz([15,30,15]);
+});
+document.getElementById('camShootF').addEventListener('click',function(){
+  camFotoN++;updCamUI(false);renderFilm('camFilmF',camFotoN,false);buzz([15,30,15]);
+});
+document.getElementById('camTrash').addEventListener('click',function(){
+  if(!camDocN) return;
+  document.getElementById('camDelN').textContent=String(camDocN).padStart(2,'0');
+  document.getElementById('camConfirm').classList.remove('hidden');
+  renderFilm('camFilm',camDocN,true);
+  clearTimeout(ctDoc);
+  ctDoc=setTimeout(function(){document.getElementById('camConfirm').classList.add('hidden');renderFilm('camFilm',camDocN,false);},5000);
+});
+document.getElementById('camYes').addEventListener('click',function(){
+  camDocN=Math.max(0,camDocN-1);
+  document.getElementById('camConfirm').classList.add('hidden');
+  updCamUI(true);renderFilm('camFilm',camDocN,false);clearTimeout(ctDoc);
+  toast('Última página eliminada.',function(){camDocN++;updCamUI(true);renderFilm('camFilm',camDocN,false);});
+});
+document.getElementById('camNo').addEventListener('click',function(){
+  document.getElementById('camConfirm').classList.add('hidden');renderFilm('camFilm',camDocN,false);clearTimeout(ctDoc);
+});
+document.getElementById('camDone').addEventListener('click',function(){
+  if(!camDocN) return;
+  var added=camDocN;
+  for(var i=0;i<added;i++) docPages.push({id:'p'+(Date.now()+i),status:'ORIG',ocr:false,text:''});
+  camDocN=0;updCamUI(true);renderFilm('camFilm',0,false);renderDocPages();
+  show('s-doc');
+  toast(added+' página(s) agregada(s) al documento.');
+});
+/* Photo camera armed 5s delete */
+document.getElementById('camTrashF').addEventListener('click',function(){
+  if(!camFotoN) return;
+  document.getElementById('camDelNF').textContent=String(camFotoN).padStart(2,'0');
+  document.getElementById('camConfirmF').classList.remove('hidden');
+  renderFilm('camFilmF',camFotoN,true);
+  clearTimeout(ctFoto);
+  ctFoto=setTimeout(function(){document.getElementById('camConfirmF').classList.add('hidden');renderFilm('camFilmF',camFotoN,false);},5000);
+});
+document.getElementById('camYesF').addEventListener('click',function(){
+  camFotoN=Math.max(0,camFotoN-1);
+  document.getElementById('camConfirmF').classList.add('hidden');
+  updCamUI(false);renderFilm('camFilmF',camFotoN,false);clearTimeout(ctFoto);
+  toast('Última foto eliminada.',function(){camFotoN++;updCamUI(false);renderFilm('camFilmF',camFotoN,false);});
+});
+document.getElementById('camNoF').addEventListener('click',function(){
+  document.getElementById('camConfirmF').classList.add('hidden');renderFilm('camFilmF',camFotoN,false);clearTimeout(ctFoto);
+});
+document.getElementById('camDoneF').addEventListener('click',function(){
+  if(!camFotoN) return;
+  var added=camFotoN;
+  camFotoN=0;updCamUI(false);renderFilm('camFilmF',0,false);
+  show('s-lote');
+  toast(added+' foto(s) guardada(s).');
+});
+
+/* ENTREVISTA: previa, mic/BT, external/cloud, REC, pause, call interruption, no consent, marks, player, participants */
+function checkBrackets(inputId,warnId){
+  var v=document.getElementById(inputId).value||'';
+  document.getElementById(warnId).classList.toggle('hidden',!/[\[\{]/.test(v));
+}
+document.getElementById('eFormula').addEventListener('input',function(){checkBrackets('eFormula','eBracketWarn');});
+document.getElementById('eMic').addEventListener('change',function(){
+  var v=this.value;
+  var bdg=document.getElementById('grabMicBdg');
+  if(v==='bt') bdg.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bt"/></svg>MIC BLUETOOTH';
+  else if(v==='usb') bdg.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>MIC USB-C';
+  else bdg.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg>MIC INTERNO';
+  toast('Micrófono: '+this.options[this.selectedIndex].text);
+});
+document.getElementById('swExt').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  document.getElementById('eExtSt').textContent=on?'Activada · tarjeta externa':'Desactivada';
+  toast(on?'Copia externa activada.':'Copia externa desactivada.');
+});
+document.getElementById('swNube').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  document.getElementById('eNubeSt').textContent=on?'Activada · al tener Wi-Fi':'Desactivada · solo local';
+  toast(on?'Copia en nube activada.':'Copia en nube desactivada.');
+});
+document.getElementById('btnStartRec').addEventListener('click',function(){
+  recActive=true;
+  document.getElementById('entDeniedBox').classList.add('hidden');
+  show('s-ent-grab');
+  toast('Grabación iniciada.');
+});
+
+var t0=277.42,recActive=true,waveMarksSec=[142,493,1020];
+function drawWave(pathId,marksId,seed){
+  var p=document.getElementById(pathId);if(!p)return;
+  var d='M0 32 ';
+  for(var x=0;x<=320;x+=4){
+    var h=6+Math.abs(Math.sin(x*0.11+seed)*22)+((x*7+seed)%13)/13*8;
+    d+='L'+x+' '+(32-h).toFixed(1)+' L'+x+' '+(32+h).toFixed(1)+' M'+x+' 32 ';
+  }
+  p.setAttribute('d',d);
+  var g=document.getElementById(marksId);
+  if(g){
+    g.innerHTML='';
+    waveMarksSec.forEach(function(t){
+      var xx=Math.min(312,Math.max(8,20+t/2530*280));
+      var l=document.createElementNS('http://www.w3.org/2000/svg','line');
+      l.setAttribute('x1',xx);l.setAttribute('x2',xx);l.setAttribute('y1',4);l.setAttribute('y2',60);
+      l.setAttribute('stroke','#b91c1c');l.setAttribute('stroke-width','2');
+      g.appendChild(l);
+    });
+  }
+}
+drawWave('wavePath','waveMarks',3);
+drawWave('wavePath2','waveMarks2',9);
+
+function fmtMmSs(sec){
+  var m=Math.floor(sec/60),s=Math.floor(sec%60);
+  return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+}
+setInterval(function(){
+  if(!document.getElementById('s-ent-grab').classList.contains('active') || !recActive) return;
+  t0+=0.1;
+  var mm=String(Math.floor(t0/60)).padStart(2,'0'),ss=String(Math.floor(t0%60)).padStart(2,'0'),cs=String(Math.floor((t0%1)*100)).padStart(2,'0');
+  document.getElementById('tcGrab').innerHTML=mm+':'+ss+'<small>.'+cs+'</small>';
+  var lvl=52+Math.random()*40,f=document.getElementById('mFill'),pk=document.getElementById('mPeak');
+  f.style.width=lvl+'%';
+  var cur=parseFloat(pk.style.left||'70');
+  pk.style.left=Math.max(lvl,cur-1.5)+'%';
+  document.getElementById('mDb').textContent='-'+(20-lvl/6).toFixed(1).replace('.',',')+' dB';
+  var ph=document.getElementById('playhead');
+  if(ph){var px=30+(t0%260);ph.setAttribute('x1',px);ph.setAttribute('x2',px);}
+},100);
+
+document.getElementById('btnRegConsent').addEventListener('click',function(){
+  var tc=fmtMmSs(t0);
+  var b=document.getElementById('grabConsentBdg');
+  b.className='bdg ok';
+  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>CONSENTIDO '+tc;
+  document.getElementById('entDeniedBox').classList.add('hidden');
+  toast('Consentimiento registrado en '+tc+'.');buzz(20);
+});
+document.getElementById('btnNoConsent').addEventListener('click',function(){
+  recActive=false;
+  var b=document.getElementById('grabConsentBdg');
+  b.className='bdg err';b.textContent='NO CONSIENTE';
+  document.getElementById('entDeniedBox').classList.remove('hidden');
+  toast('Grabación detenida: sin consentimiento.');buzz(35);
+});
+document.getElementById('btnDelDenied').addEventListener('click',function(){
+  document.getElementById('entDeniedBox').classList.add('hidden');
+  show('s-lote');
+  toast('Grabación sin consentimiento borrada.');
+});
+document.getElementById('btnKeepDenied').addEventListener('click',function(){
+  document.getElementById('entDeniedBox').classList.add('hidden');
+  show('s-ent-det');
+  toast('Audio conservado sin consentimiento.');
+});
+document.getElementById('btnMark').addEventListener('click',function(){
+  var note=(document.getElementById('markNote').value||'').trim()||'momento';
+  var tc=fmtMmSs(t0);
+  var sp=document.createElement('span');
+  sp.className='bdg acc';
+  sp.textContent=tc+' · '+note.slice(0,18);
+  document.getElementById('grabMarks').appendChild(sp);
+  waveMarksSec.push(Math.round(t0));
+  drawWave('wavePath','waveMarks',3);
+  drawWave('wavePath2','waveMarks2',9);
+  var item=document.createElement('div');
+  item.className='trseg';item.setAttribute('data-t',String(Math.round(t0)));
+  item.innerHTML='<div class="t mono">'+tc+' · MARCA · «'+note+'»</div>';
+  item.addEventListener('click',function(){seekPlayer(Math.round(t0));});
+  document.getElementById('detMarksList').appendChild(item);
+  document.getElementById('markNote').value='';
+  buzz(20);toast('Marca guardada en '+tc+'.');
+});
+var wZoom=1;
+document.getElementById('wPlus').addEventListener('click',function(){
+  wZoom=Math.min(8,wZoom*2);
+  document.getElementById('wZoom').textContent='Z '+wZoom+'x · '+fmtMmSs(t0);
+});
+document.getElementById('wMinus').addEventListener('click',function(){
+  wZoom=Math.max(1,wZoom/2);
+  document.getElementById('wZoom').textContent='Z '+wZoom+'x · '+fmtMmSs(t0);
+});
+document.getElementById('btnPauseRec').addEventListener('click',function(){
+  recActive=false;
+  document.getElementById('tcPausa').innerHTML=document.getElementById('tcGrab').innerHTML;
+  show('s-ent-pausa');
+});
+document.getElementById('btnStopRec').addEventListener('click',function(){
+  recActive=false;
+  show('s-ent-det');
+  toast('Grabación detenida y guardada.');
+});
+function resumeFromPause(){
+  recActive=true;
+  document.getElementById('callInt').classList.add('hidden');
+  show('s-ent-grab');
+  toast('Grabación reanudada.');
+}
+document.getElementById('btnResumeRec').addEventListener('click',resumeFromPause);
+document.getElementById('btnContCall').addEventListener('click',resumeFromPause);
+
+/* PLAYER in s-ent-det + Marcar consentimiento aquí + Participantes */
+var pp=false,ppt=492,ppDur=2530;
+function updPlayerUI(){
+  document.getElementById('ppTc').textContent=fmtMmSs(ppt)+' / 42:10';
+  var ph=document.getElementById('playhead2');
+  if(ph){var x=20+(ppt/ppDur)*280;ph.setAttribute('x1',x);ph.setAttribute('x2',x);}
+  document.querySelectorAll('#s-ent-det .trseg, #txLista .trseg').forEach(function(s){
+    var tt=parseInt(s.getAttribute('data-t')||'0',10);
+    if(Math.abs(tt-ppt)<40) s.setAttribute('aria-current','true');
+    else s.removeAttribute('aria-current');
+  });
+}
+function seekPlayer(sec){
+  ppt=Math.max(0,Math.min(ppDur,sec));
+  pp=true;
+  document.getElementById('ppBtn').innerHTML='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pause"/></svg>';
+  updPlayerUI();
+  toast('Reproduciendo desde '+fmtMmSs(ppt)+'.');
+}
+document.getElementById('ppBtn').addEventListener('click',function(){
+  pp=!pp;
+  this.innerHTML='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-'+(pp?'pause':'play')+'"/></svg>';
+  buzz(12);
+});
+document.getElementById('ppRew').addEventListener('click',function(){seekPlayer(ppt-10);});
+document.getElementById('ppFwd').addEventListener('click',function(){seekPlayer(ppt+10);});
+document.getElementById('ppStart').addEventListener('click',function(){seekPlayer(0);});
+document.getElementById('waveSvg2').addEventListener('click',function(e){
+  var r=this.getBoundingClientRect();
+  var frac=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  seekPlayer(Math.round(frac*ppDur));
+});
+document.getElementById('ppMark').addEventListener('click',function(){
+  var tc=fmtMmSs(ppt);
+  var item=document.createElement('div');
+  item.className='trseg';item.setAttribute('data-t',String(ppt));
+  item.innerHTML='<div class="t mono">'+tc+' · MARCA · «agregada en escucha»</div>';
+  item.addEventListener('click',function(){seekPlayer(ppt);});
+  document.getElementById('detMarksList').appendChild(item);
+  toast('Marca agregada en '+tc+'.');
+});
+document.getElementById('btnMarkConsentHere').addEventListener('click',function(){
+  var who=(document.getElementById('consentWho').value||'').trim()||'Operario';
+  var tc=fmtMmSs(ppt);
+  document.getElementById('detConsentSub').textContent='42:10 · CONSENTIDO '+tc+' · 96 MB';
+  var item=document.createElement('div');
+  item.className='trseg';item.setAttribute('data-t',String(ppt));
+  item.innerHTML='<div class="t mono">'+tc+' · CONSENTIMIENTO · por '+who+'</div>';
+  item.addEventListener('click',function(){seekPlayer(ppt);});
+  var list=document.getElementById('detMarksList');
+  list.insertBefore(item,list.firstChild);
+  toast('Consentimiento marcado en '+tc+' ('+who+').');
+});
+setInterval(function(){if(!pp)return;ppt=Math.min(ppDur,ppt+1);updPlayerUI();},1000);
+document.querySelectorAll('.trseg[data-t]').forEach(function(s){
+  s.addEventListener('click',function(){seekPlayer(parseInt(s.getAttribute('data-t'),10));});
+});
+
+/* Participants in Interview Ficha */
+var participants=[
+  {name:'Marta S.',role:'Entrevistado'},
+  {name:'L. Gómez',role:'Entrevistador'}
+];
+function renderParticipants(){
+  var box=document.getElementById('partList');
+  box.innerHTML='';
+  participants.forEach(function(p,idx){
+    var row=document.createElement('div');
+    row.className='rowline';
+    row.innerHTML='<div style="flex:1"><b>'+p.name+'</b> <span class="bdg">'+p.role+'</span></div><button class="btn sm ghost part-rm" data-idx="'+idx+'">Quitar</button>';
+    box.appendChild(row);
+  });
+  box.querySelectorAll('.part-rm').forEach(function(b){
+    b.addEventListener('click',function(){
+      var i=parseInt(b.getAttribute('data-idx'),10);
+      var rm=participants.splice(i,1)[0];
+      renderParticipants();
+      toast('Participante «'+rm.name+'» quitado.',function(){participants.splice(i,0,rm);renderParticipants();});
+    });
+  });
+}
+document.getElementById('btnAddPart').addEventListener('click',function(){
+  var n=(document.getElementById('newPartName').value||'').trim();
+  var r=document.getElementById('newPartRole').value;
+  if(!n){toast('Escribí el nombre del participante.');return;}
+  participants.push({name:n,role:r});
+  document.getElementById('newPartName').value='';
+  renderParticipants();
+  toast('Participante «'+n+'» agregado.');
+});
+document.getElementById('btnSaveEntFicha').addEventListener('click',function(){toast('Ficha de entrevista guardada.');});
+renderParticipants();
+
+/* TRANSCRIPCION: 3 phases, progress+cancel, speakers switch+rename, copy, edit, redo 2-step, delete 2-step+undo */
+var txPct=34,txTimer=null,txRedoArmed=false,txDelArmed=false,txArmT=null;
+function txPhase(p){
+  ['txProg','txLista','txVacia'].forEach(function(id){document.getElementById(id).classList.add('hidden');});
+  document.getElementById(p==='prog'?'txProg':p==='lista'?'txLista':'txVacia').classList.remove('hidden');
+  document.querySelectorAll('[data-txf]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-txf')===p?'true':'false');});
+  if(p==='prog' && !isModelInstalled('voz-es')){
+    document.getElementById('txErrMod').classList.remove('hidden');
+  } else {
+    document.getElementById('txErrMod').classList.add('hidden');
+  }
+}
+document.querySelectorAll('[data-txf]').forEach(function(b){
+  b.addEventListener('click',function(){txPhase(b.getAttribute('data-txf'));});
+});
+function cancelTx(){
+  clearInterval(txTimer);
+  document.getElementById('txProgLbl').innerHTML='TRANSCRIPCIÓN E-03 <span>· CANCELADA en '+txPct+'%</span>';
+  document.getElementById('btnCancelTx').classList.add('hidden');
+  document.getElementById('btnRestartTx').classList.remove('hidden');
+  document.getElementById('txSkel1').classList.add('hidden');
+  document.getElementById('txSkel2').classList.add('hidden');
+  document.getElementById('trayTxSt').textContent='· cancelada';
+  toast('Transcripción cancelada.');
+}
+function startTxProgress(){
+  if(!isModelInstalled('voz-es')){
+    document.getElementById('txErrMod').classList.remove('hidden');
+    toast('Falta el modelo VOZ-ES.');
+    return;
+  }
+  document.getElementById('txErrMod').classList.add('hidden');
+  txPhase('prog');
+  txPct=15;
+  document.getElementById('btnCancelTx').classList.remove('hidden');
+  document.getElementById('btnRestartTx').classList.add('hidden');
+  document.getElementById('txSkel1').classList.remove('hidden');
+  document.getElementById('txSkel2').classList.remove('hidden');
+  document.getElementById('txProgBar').style.width='15%';
+  document.getElementById('txProgLbl').innerHTML='TRANSCRIPCIÓN E-03 <span>· FASE 1/3 · 15%</span>';
+  clearInterval(txTimer);
+  txTimer=setInterval(function(){
+    txPct=Math.min(100,txPct+25);
+    var fase=txPct<45?'1/3':txPct<85?'2/3':'3/3';
+    document.getElementById('txProgBar').style.width=txPct+'%';
+    document.getElementById('txProgLbl').innerHTML='TRANSCRIPCIÓN E-03 <span>· FASE '+fase+' · '+txPct+'%</span>';
+    document.getElementById('trayTxSt').textContent='· FASE '+fase+' · '+txPct+'%';
+    document.getElementById('trayTxBar').style.width=txPct+'%';
+    if(txPct>=100){
+      clearInterval(txTimer);
+      txPhase('lista');
+      toast('Transcripción completada.');
+    }
+  },600);
+}
+document.getElementById('btnCancelTx').addEventListener('click',cancelTx);
+document.getElementById('trayStopTx').addEventListener('click',cancelTx);
+document.getElementById('btnRestartTx').addEventListener('click',startTxProgress);
+document.getElementById('btnTxRetryEmpty').addEventListener('click',startTxProgress);
+document.getElementById('btnRetryTxMod').addEventListener('click',startTxProgress);
+
+document.getElementById('swSpk').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  document.getElementById('swSpkSt').textContent=on?'Activado · 2 hablantes':'Desactivado · texto continuo';
+  document.querySelectorAll('#txSegList .sp').forEach(function(el){el.classList.toggle('hidden',!on);});
+  document.getElementById('spkRenameBox').classList.toggle('hidden',!on);
+  toast(on?'Separación de hablantes activada.':'Hablantes ocultos.');
+});
+document.getElementById('spkSelect').addEventListener('change',function(){
+  var spk=this.value;
+  var first=document.querySelector('#txSegList .trseg[data-spk="'+spk+'"] .sp-name');
+  if(first) document.getElementById('spkNewName').value=first.textContent;
+});
+document.getElementById('btnSpkRename').addEventListener('click',function(){
+  var spk=document.getElementById('spkSelect').value;
+  var nm=(document.getElementById('spkNewName').value||'').trim();
+  if(!nm){toast('Ingresá un nombre.');return;}
+  document.querySelectorAll('#txSegList .trseg[data-spk="'+spk+'"] .sp-name').forEach(function(el){el.textContent=nm;});
+  toast('Hablante '+spk+' renombrado a «'+nm+'».');
+});
+document.getElementById('btnTxCopy').addEventListener('click',function(){
+  var txt=[].slice.call(document.querySelectorAll('#txSegList .seg-txt')).map(function(p){return p.textContent;}).join('\n');
+  try{if(navigator.clipboard)navigator.clipboard.writeText(txt);}catch(e){}
+  toast('Transcripción copiada.');
+});
+document.getElementById('btnTxEdit').addEventListener('click',function(){
+  var lines=[].slice.call(document.querySelectorAll('#txSegList .seg-txt')).map(function(p){return p.textContent;}).join('\n');
+  document.getElementById('txEditArea').value=lines;
+  document.getElementById('txEditBox').classList.remove('hidden');
+});
+document.getElementById('btnTxCancelEdit').addEventListener('click',function(){
+  document.getElementById('txEditBox').classList.add('hidden');
+});
+document.getElementById('btnTxSaveEdit').addEventListener('click',function(){
+  var lines=document.getElementById('txEditArea').value.split('\n');
+  document.querySelectorAll('#txSegList .seg-txt').forEach(function(p,i){if(lines[i]!==undefined)p.textContent=lines[i];});
+  document.getElementById('txEditBox').classList.add('hidden');
+  toast('Transcripción editada y guardada.');
+});
+document.getElementById('btnTxRedo').addEventListener('click',function(){
+  if(!txRedoArmed){
+    txRedoArmed=true;this.textContent='¿Confirmar rehacer?';
+    var self=this;clearTimeout(txArmT);
+    txArmT=setTimeout(function(){txRedoArmed=false;self.textContent='Volver a transcribir';},5000);
+    return;
+  }
+  txRedoArmed=false;this.textContent='Volver a transcribir';
+  startTxProgress();
+});
+document.getElementById('btnTxDel').addEventListener('click',function(){
+  if(!txDelArmed){
+    txDelArmed=true;this.textContent='¿Confirmar borrado?';this.classList.add('armed');
+    var self=this;clearTimeout(txArmT);
+    txArmT=setTimeout(function(){txDelArmed=false;self.textContent='Borrar texto';self.classList.remove('armed');},5000);
+    return;
+  }
+  txDelArmed=false;this.textContent='Borrar texto';this.classList.remove('armed');
+  txPhase('vacia');
+  toast('Transcripción borrada.',function(){txPhase('lista');});
+});
+
+/* EXPORTAR: PC zip (generate, share, save), package + 8-hex validation + previous packages with armed delete */
+var prevPkgs=[
+  {id:'pk1',name:'agn1912-2026-05-01.entropia.zip',mb:164,status:'CONFIRMADO',hash:'9f21c4a0'},
+  {id:'pk2',name:'agn1912-2026-04-18.entropia.zip',mb:142,status:'CONFIRMADO',hash:'3c08be11'}
+];
+function renderPkgs(){
+  var box=document.getElementById('pkgList');
+  box.innerHTML='';
+  document.getElementById('pkgCount').textContent=String(prevPkgs.length);
+  prevPkgs.forEach(function(pk,idx){
+    var d=document.createElement('div');
+    d.className='mrow';
+    d.innerHTML='<div class="mtop"><b class="mono" style="font-size:12px">'+pk.name+'</b><span class="bdg ok">'+pk.status+'</span></div>'+
+      '<div class="mbot"><span class="meta">'+pk.mb+' MB · '+pk.hash+'</span><button class="btn sm danger pkg-del" data-idx="'+idx+'">Borrar paquete</button></div>';
+    box.appendChild(d);
+  });
+  box.querySelectorAll('.pkg-del').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(b.getAttribute('data-armed')!=='1'){
+        b.setAttribute('data-armed','1');
+        b.textContent='¿Confirmar?';
+        b.classList.add('armed');
+        setTimeout(function(){if(b.isConnected){b.setAttribute('data-armed','0');b.textContent='Borrar paquete';b.classList.remove('armed');}},5000);
+        return;
+      }
+      var i=parseInt(b.getAttribute('data-idx'),10);
+      var rm=prevPkgs.splice(i,1)[0];
+      renderPkgs();
+      toast('Paquete borrado.',function(){prevPkgs.splice(i,0,rm);renderPkgs();});
+    });
+  });
+}
+document.getElementById('btnGenPcZip').addEventListener('click',function(){
+  document.getElementById('pcZipStatus').textContent='agn1912-2026-05-12-revB.pc.zip · 188 MB · GENERADO';
+  document.getElementById('pcZipOkTx').textContent='ZIP para PC generado correctamente (188 MB).';
+  document.getElementById('pcZipOk').classList.remove('hidden');
+  toast('ZIP para PC generado.');
+});
+document.getElementById('btnShareZip').addEventListener('click',function(){
+  document.getElementById('pcZipOkTx').textContent='Listo para compartir: agn1912-2026-05-12-revA.pc.zip';
+  document.getElementById('pcZipOk').classList.remove('hidden');
+  toast('Compartiendo agn1912-2026-05-12-revA.pc.zip.');
+});
+document.getElementById('btnSaveZip').addEventListener('click',function(){
+  document.getElementById('pcZipOkTx').textContent='Guardado en Descargas/EntropIA/.';
+  document.getElementById('pcZipOk').classList.remove('hidden');
+  toast('ZIP guardado en Descargas.');
+});
+document.getElementById('btnGenPkg').addEventListener('click',function(){
+  document.getElementById('pkgStatus').textContent='agn1912-revB.entropia.zip · 188 MB · LISTO';
+  document.getElementById('pkgBdg').className='bdg warn';
+  document.getElementById('pkgBdg').textContent='SIN CONFIRMAR';
+  toast('Paquete EntropIA generado.');
+});
+document.getElementById('btnConfAcuse').addEventListener('click',function(){
+  var v=(document.getElementById('acuseIn').value||'').trim();
+  var err=document.getElementById('acuseErr');
+  if(!/^[0-9a-fA-F]{8}$/.test(v)){
+    document.getElementById('acuseErrTx').textContent='Acuse inválido: se requieren 8 caracteres hexadecimales (0-9, a-f).';
+    err.classList.remove('hidden');buzz(30);return;
+  }
+  err.classList.add('hidden');
+  var bdg=document.getElementById('pkgBdg');
+  bdg.className='bdg ok';bdg.textContent='CONFIRMADO';
+  prevPkgs.unshift({id:'pk'+Date.now(),name:'agn1912-2026-05-12.entropia.zip',mb:188,status:'CONFIRMADO',hash:v.toLowerCase()});
+  document.getElementById('acuseIn').value='';
+  renderPkgs();
+  toast('Acuse '+v.toLowerCase()+' confirmado.');
+});
+renderPkgs();
+
+/* AJUSTES: search, help, formula, 5 defaults, GPS, separate doc/photo auto, Clásica/Inteligente/Avanzada, Prudente/Decidido, OCR auto, ES/EN */
+function flashSetSaved(msg){
+  document.getElementById('setSavedTx').textContent=msg||'Ajuste guardado.';
+  document.getElementById('setSaved').classList.remove('hidden');
+  buzz(10);
+}
+document.getElementById('qSet').addEventListener('input',function(){
+  var q=this.value.toLowerCase();
+  document.querySelectorAll('#setList .setrow').forEach(function(r){
+    r.style.display=(r.getAttribute('data-k')||'').indexOf(q)>=0?'':'none';
+  });
+});
+document.querySelectorAll('[data-help]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var row=b.closest('.setrow');
+    if(row) row.classList.toggle('exp');
+  });
+});
+document.getElementById('btnEditFormula').addEventListener('click',function(){
+  document.getElementById('setFormulaBox').classList.toggle('hidden');
+});
+document.getElementById('setFormulaIn').addEventListener('input',function(){checkBrackets('setFormulaIn','setBracketWarn');});
+document.getElementById('btnSaveFormula').addEventListener('click',function(){
+  document.getElementById('eFormula').value=document.getElementById('setFormulaIn').value;
+  checkBrackets('eFormula','eBracketWarn');
+  document.getElementById('setFormulaBox').classList.add('hidden');
+  flashSetSaved('Fórmula de consentimiento guardada.');
+  toast('Fórmula actualizada.');
+});
+document.getElementById('btnEditDef').addEventListener('click',function(){
+  document.getElementById('setDefBox').classList.toggle('hidden');
+});
+document.getElementById('btnSaveDef').addEventListener('click',function(){
+  document.getElementById('setDefBox').classList.add('hidden');
+  flashSetSaved('Valores por defecto de ficha guardados (5 campos).');
+  toast('Defectos de ficha guardados.');
+});
+document.getElementById('swGps').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  document.getElementById('stGps').textContent=on?'ON · +/-8 m':'OFF · manual';
+  flashSetSaved(on?'GPS activado.':'GPS desactivado.');
+});
+function updAutoSummary(){
+  var d=document.getElementById('swAutoDoc').getAttribute('aria-checked')==='true';
+  var f=document.getElementById('swAutoFoto').getAttribute('aria-checked')==='true';
+  document.getElementById('stAuto').textContent='Documentos '+(d?'ON':'OFF')+' · Fotos '+(f?'ON':'OFF');
+}
+document.getElementById('swAutoDoc').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  updAutoSummary();flashSetSaved('Autocorrección de documentos '+(on?'activada.':'desactivada.'));
+});
+document.getElementById('swAutoFoto').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  updAutoSummary();flashSetSaved('Autocorrección de fotos '+(on?'activada.':'desactivada.'));
+});
+var curProc='Inteligente',curCrop='Decidido';
+function updProcSummary(){
+  document.getElementById('stProc').textContent=curProc.toUpperCase()+' · '+curCrop.toUpperCase();
+}
+document.querySelectorAll('#segProc button').forEach(function(b){
+  b.addEventListener('click',function(){
+    curProc=b.getAttribute('data-proc');
+    document.querySelectorAll('#segProc button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
+    updProcSummary();flashSetSaved('Procesamiento: '+curProc+'.');toast('Procesamiento: '+curProc+'.');
+  });
+});
+document.querySelectorAll('#segCrop button').forEach(function(b){
+  b.addEventListener('click',function(){
+    curCrop=b.getAttribute('data-crop');
+    document.querySelectorAll('#segCrop button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
+    updProcSummary();flashSetSaved('Recorte: '+curCrop+'.');toast('Recorte: '+curCrop+'.');
+  });
+});
+document.getElementById('swOcrAuto').addEventListener('click',function(){
+  var on=this.getAttribute('aria-checked')!=='true';
+  this.setAttribute('aria-checked',on?'true':'false');
+  document.getElementById('stOcrAuto').textContent=on?'ON · al capturar':'OFF · manual';
+  flashSetSaved('OCR automático '+(on?'activado.':'desactivado.'));
+});
+document.querySelectorAll('#segLang button').forEach(function(b){
+  b.addEventListener('click',function(){
+    var lg=b.getAttribute('data-lang');
+    document.querySelectorAll('#segLang button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
+    document.getElementById('stLang').textContent=lg==='es'?'Español (ES)':'English (EN)';
+    flashSetSaved(lg==='es'?'Idioma: Español (ES).':'Language: English (EN).');
+    toast(lg==='es'?'Idioma cambiado a Español.':'Language switched to English.');
+  });
+});
+
+/* LICENCIAS & PRIVACIDAD */
+document.querySelectorAll('.copy-hash').forEach(function(b){
+  b.addEventListener('click',function(){
+    var h=b.getAttribute('data-hash');
+    try{if(navigator.clipboard)navigator.clipboard.writeText(h);}catch(e){}
+    toast('Hash '+h+' copiado.');
+  });
+});
+document.getElementById('btnOpenPriv').addEventListener('click',function(){
+  document.getElementById('privDetail').classList.remove('hidden');
+});
+document.getElementById('btnClosePriv').addEventListener('click',function(){
+  document.getElementById('privDetail').classList.add('hidden');
+});
+
+/* PERMISOS (3 pantallas independientes) */
+document.querySelectorAll('.perm-sys').forEach(function(b){
+  b.addEventListener('click',function(){
+    toast('Abriendo permisos de '+b.getAttribute('data-perm')+' en Ajustes de Android.');
+  });
+});
+document.querySelectorAll('.perm-retry').forEach(function(b){
+  b.addEventListener('click',function(){
+    toast('Permiso concedido.');
+    show(b.getAttribute('data-target'));
+  });
+});
+
+/* MODELOS: full 9-model catalog from inventario.md, live space, download/cancel/update/from-file/armed-delete */
+var models=[
+  {id:'orient',name:'Orientación',task:'Rotación auto · Inteligente',mb:12,lic:'Apache-2.0',state:'OK'},
+  {id:'bordes',name:'Bordes',task:'Recorte doc · Inteligente',mb:18,lic:'Apache-2.0',state:'OK'},
+  {id:'dewarp',name:'Aplanado',task:'Curvatura · Avanzada',mb:38,lic:'MIT',state:'NO'},
+  {id:'ocr-es',name:'OCR-ES',task:'Lectura texto · Español',mb:22,lic:'Apache-2.0',state:'OK'},
+  {id:'ocr-fast',name:'OCR-Rápido',task:'Lectura rápida · Español',mb:9,lic:'Apache-2.0',state:'NO'},
+  {id:'voz-es',name:'Voz-ES',task:'Transcripción · Local',mb:180,lic:'MIT',state:'OK'},
+  {id:'vad',name:'VAD',task:'Detección habla · Audio',mb:14,lic:'MIT',state:'OK'},
+  {id:'seg',name:'Segmentación',task:'Turnos de habla · Audio',mb:28,lic:'MIT',state:'PARCIAL'},
+  {id:'huellas',name:'Huellas',task:'Hablantes · Diarización',mb:41,lic:'Apache-2.0',state:'OK'}
+];
+var modDlTimers={};
+function renderModels(){
+  var box=document.getElementById('modList');
+  box.innerHTML='';
+  var inst=0,usedMb=0;
+  models.forEach(function(m){
+    if(m.state==='OK'){inst++;usedMb+=m.mb;}
+    else if(m.state==='PARCIAL'){usedMb+=Math.round(m.mb*0.5);}
+    var bdgCls=m.state==='OK'?'ok':(m.state==='DL'?'acc':'warn');
+    var bdgTxt=m.state==='OK'?'INSTALADO':(m.state==='DL'?'BAJANDO '+(m.pct||0)+'%':m.state);
+    var actHtml='';
+    if(m.state==='OK'){
+      actHtml='<button class="btn sm danger mod-del" data-mid="'+m.id+'">Borrar</button>';
+    } else if(m.state==='DL'){
+      actHtml='<button class="btn sm mod-cancel" data-mid="'+m.id+'">Cancelar</button>';
+    } else if(m.state==='PARCIAL'){
+      actHtml='<button class="btn sm primary mod-dl" data-mid="'+m.id+'">Actualizar</button>';
+    } else {
+      actHtml='<button class="btn sm primary mod-dl" data-mid="'+m.id+'">Descargar</button>';
+    }
+    var div=document.createElement('div');
+    div.className='mrow';
+    div.innerHTML=
+      '<div class="mtop"><b>'+m.name+'</b><span class="bdg '+bdgCls+'">'+bdgTxt+'</span></div>'+
+      '<div class="meta">'+m.task+' · '+m.mb+' MB · '+m.lic+'</div>'+
+      (m.state==='DL'?'<div class="pbar" style="width:100%;margin-top:6px"><i style="width:'+(m.pct||10)+'%"></i></div>':'')+
+      '<div class="mbot"><span class="mono">'+(m.state==='OK'?m.mb+' MB en disco':'Disponible')+'</span>'+actHtml+'</div>';
+    box.appendChild(div);
+  });
+  var freeGb=((2300-usedMb)/1000).toFixed(2).replace('.',',');
+  document.getElementById('modHeadTitle').textContent='Modelos · '+inst+'/9';
+  document.getElementById('modHeadSub').textContent=usedMb+' MB USADOS · '+freeGb+' GB LIBRES';
+  document.getElementById('modSpaceFoot').textContent='ESPACIO: '+usedMb+' MB USADOS / '+freeGb+' GB LIBRES';
+  document.getElementById('setModTitle').textContent='Modelos · '+inst+'/9 · '+usedMb+' MB';
+  document.getElementById('setModSub').textContent=(9-inst===0?'COMPLETOS':'FALTAN '+(9-inst)+' · GESTIONAR');
+
+  box.querySelectorAll('.mod-dl').forEach(function(b){
+    b.addEventListener('click',function(){startModelDl(b.getAttribute('data-mid'));});
+  });
+  box.querySelectorAll('.mod-cancel').forEach(function(b){
+    b.addEventListener('click',function(){
+      var id=b.getAttribute('data-mid');
+      clearInterval(modDlTimers[id]);
+      var m=models.find(function(x){return x.id===id;});
+      if(m){m.state='NO';m.pct=0;}
+      renderModels();toast('Descarga cancelada.');
+    });
+  });
+  box.querySelectorAll('.mod-del').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(b.getAttribute('data-armed')!=='1'){
+        b.setAttribute('data-armed','1');b.textContent='¿Borrar?';b.classList.add('armed');
+        setTimeout(function(){if(b.isConnected){b.setAttribute('data-armed','0');b.textContent='Borrar';b.classList.remove('armed');}},5000);
+        return;
+      }
+      var id=b.getAttribute('data-mid');
+      var m=models.find(function(x){return x.id===id;});
+      if(m){m.state='NO';}
+      renderModels();
+      toast('Modelo «'+m.name+'» borrado.',function(){m.state='OK';renderModels();});
+    });
+  });
+}
+function startModelDl(id){
+  var m=models.find(function(x){return x.id===id;});
+  if(!m) return;
+  m.state='DL';m.pct=20;renderModels();
+  clearInterval(modDlTimers[id]);
+  modDlTimers[id]=setInterval(function(){
+    m.pct=Math.min(100,(m.pct||20)+40);
+    if(m.pct>=100){
+      clearInterval(modDlTimers[id]);
+      m.state='OK';
+      toast('Modelo «'+m.name+'» instalado ('+m.mb+' MB).');
+    }
+    renderModels();
+  },450);
+}
+document.getElementById('btnDlMissing').addEventListener('click',function(){
+  var miss=models.filter(function(m){return m.state!=='OK'&&m.state!=='DL';});
+  if(!miss.length){toast('Todos los modelos ya están instalados.');return;}
+  miss.forEach(function(m){startModelDl(m.id);});
+});
+document.querySelectorAll('.install-file-btn').forEach(function(b){
+  b.addEventListener('click',function(){
+    var id=b.getAttribute('data-mid');
+    var m=models.find(function(x){return x.id===id;});
+    if(m){m.state='OK';}
+    document.getElementById('ov-model-file').classList.remove('open');
+    renderModels();
+    toast('Modelo «'+(m?m.name:id)+'» instalado desde archivo.');
+  });
+});
+
+renderDocPages();
+renderModels();
+show('s-portada',{silent:true});
+})();
+</script>
+</body>
+</html>

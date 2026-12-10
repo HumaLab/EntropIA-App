@@ -1,0 +1,56 @@
+{
+  "title": "EntropIA Android: rediseño UI/UX",
+  "brief": "Auditoría y seis propuestas de rediseño mobile-first para Android, prototipos interactivos a tamaño real (360×780 dp, S22) que cubren todas las funciones actuales",
+  "feature": "odd/tasks/rediseno-ux-movil.md",
+  "artboards": [
+    {
+      "file": "01-libreta-de-campo.html",
+      "title": "01 Libreta de campo",
+      "tradeoff": "Identidad editorial cálida y lectura excelente; menos densidad para lotes grandes",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "02-captura-primero.html",
+      "title": "02 Captura primero",
+      "tradeoff": "Capturar en un toque desde que abre; el archivo y lo pendiente quedan bajo un gesto",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "03-tierra-expresiva.html",
+      "title": "03 Tierra expresiva",
+      "tradeoff": "La más nativa de Android y la más fácil de aprender; la identidad depende de forma y color, no de estructura",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "04-una-mano.html",
+      "title": "04 Una mano",
+      "tradeoff": "Todo al alcance del pulgar y muy gestual; los gestos hay que descubrirlos",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "05-flujo-guiado.html",
+      "title": "05 Flujo guiado",
+      "tradeoff": "Menor carga mental, siempre dice el paso siguiente; más rígida para quien quiere saltar etapas",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "06-instrumento.html",
+      "title": "06 Instrumento",
+      "tradeoff": "Máxima velocidad con cientos de ítems y trabajos siempre visibles; curva de aprendizaje y tono frío",
+      "width": 1280,
+      "height": 900
+    },
+    {
+      "file": "07-archivo-refinado.html",
+      "title": "07 Archivo nocturno refinado",
+      "tradeoff": "La app actual hecha bien: cero reaprendizaje y menor riesgo; menos novedad estructural",
+      "width": 1280,
+      "height": 900
+    }
+  ]
+}
