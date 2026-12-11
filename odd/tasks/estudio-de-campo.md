@@ -23,4 +23,5 @@ Implementación incremental de la Propuesta B refinada («Estudio de Campo») so
 ## Log
 
 - L1 Pedido del usuario (S1–S6): aplicar el diseño refinado «Estudio de Campo» (Propuesta B) manteniendo una única familia sans-serif (sin serif / TNR / Georgia), portada limpia con `HLab · versión` sin badges de AI slop.
-- L2 U1–U4 completados en `feat/estudio-de-campo` (`2c94e6d`, `5ae3889`, `a47b576`, `be132aa`). Pruebas: `vitest` 977/977, `svelte-check` 0 errores, E2E Android **13/13 en verde** (`run-20261211-052113`, `run-20261211-052750`, `run-20261211-053713`). Listo para revisar y decidir merge a `main` / release `0.1.42`.
+- L2 U1–U4 completados en `feat/estudio-de-campo` (`2c94e6d`, `5ae3889`, `a47b576`, `be132aa`). Pruebas: `vitest` 977/977, `svelte-check` 0 errores, E2E Android **13/13 en verde** (`run-20261211-052113`, `run-20261211-052750`, `run-20261211-053713`).
+- L3 Mergeo a `main` (`58b0ffd`), versión **0.1.42 (1042)** publicada en prueba interna de Google Play; APK firmado y universal descargado en `/tmp/entropia-ml/s22-apk/entropia-0.1.42-universal-signed.apk` (firmante verificado `662b1e6a…00da`).
