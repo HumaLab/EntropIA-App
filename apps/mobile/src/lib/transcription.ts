@@ -207,6 +207,27 @@ export async function pollTranscription(
 }
 
 /**
+ * Item ids whose latest native terminal (`done`) snapshot has already
+ * been handed off to SQLite (persisted or deleted). Re-entering the
+ * interview screen while the native controller still holds `STATE_DONE`
+ * must not re-persist or resurrect a deleted transcript; starting a new
+ * job (or seeing `running`) clears the mark.
+ */
+const settledTerminalItems = new Set<string>();
+
+export function markTranscriptTerminalSettled(itemId: string): void {
+  settledTerminalItems.add(itemId);
+}
+
+export function clearTranscriptTerminalSettled(itemId: string): void {
+  settledTerminalItems.delete(itemId);
+}
+
+export function isTranscriptTerminalSettled(itemId: string): boolean {
+  return settledTerminalItems.has(itemId);
+}
+
+/**
  * Persists a finished result with the exact payload shape the store
  * expects (`store_set_transcript`: snake_case args, camelCase segment
  * and model keys, `speaker: null` without diarization). Rejects with

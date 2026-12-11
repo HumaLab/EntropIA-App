@@ -14,7 +14,10 @@
   import { hashFor } from "./router";
   import {
     cancelTranscription,
+    clearTranscriptTerminalSettled,
     getTranscriptionStatus,
+    isTranscriptTerminalSettled,
+    markTranscriptTerminalSettled,
     parseTranscriptionError,
     persistTranscript,
     startTranscription,
@@ -160,6 +163,7 @@
     try {
       saved = await persistFn(itemId, result);
       emptyNotice = false;
+      markTranscriptTerminalSettled(itemId);
     } catch (failure) {
       loadError = friendlyBackendError(failure, getLang());
     } finally {
@@ -184,6 +188,7 @@
     busy = true;
     try {
       const audioPath = await resolvePathFn(itemId, audioRelPath);
+      clearTranscriptTerminalSettled(itemId);
       await startFn(itemId, audioPath, { diarize });
       running = true;
       progress = 0;
@@ -224,6 +229,7 @@
     busy = true;
     try {
       await clearFn(itemId);
+      markTranscriptTerminalSettled(itemId);
       saved = null;
       deleteArmed = false;
       replaceArmed = false;
@@ -279,11 +285,16 @@
         if (id !== itemId) return;
         saved = stored;
         if (status?.state === "running") {
+          clearTranscriptTerminalSettled(id);
           running = true;
           progress = status.progress;
           phase = status.phase ?? null;
           startPoll();
-        } else if (status?.state === "done" && status.result != null) {
+        } else if (
+          status?.state === "done" &&
+          status.result != null &&
+          !isTranscriptTerminalSettled(id)
+        ) {
           await finishWithResult(status.result);
         } else if (status?.state === "error") {
           const parsed = parseTranscriptionError(status.error ?? "internal");

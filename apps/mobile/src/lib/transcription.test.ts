@@ -13,7 +13,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   cancelTranscription,
+  clearTranscriptTerminalSettled,
   getTranscriptionStatus,
+  isTranscriptTerminalSettled,
+  markTranscriptTerminalSettled,
   parseTranscriptionError,
   persistTranscript,
   pollTranscription,
@@ -168,5 +171,22 @@ describe("pollTranscription", () => {
       code: "models_missing",
       missingModelIds: ["vad-silero-v5"],
     });
+  });
+});
+
+describe("terminal snapshot settlement", () => {
+  it("prevents a stale native done snapshot from resurrecting a deleted transcript, and resets on new start", () => {
+    clearTranscriptTerminalSettled("iv-a");
+    clearTranscriptTerminalSettled("iv-b");
+    expect(isTranscriptTerminalSettled("iv-a")).toBe(false);
+
+    // Persisting or deleting marks the item's terminal snapshot settled.
+    markTranscriptTerminalSettled("iv-a");
+    expect(isTranscriptTerminalSettled("iv-a")).toBe(true);
+    expect(isTranscriptTerminalSettled("iv-b")).toBe(false);
+
+    // Starting a new transcription clears the settled mark for that item.
+    clearTranscriptTerminalSettled("iv-a");
+    expect(isTranscriptTerminalSettled("iv-a")).toBe(false);
   });
 });
