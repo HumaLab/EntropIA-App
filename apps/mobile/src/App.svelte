@@ -116,6 +116,12 @@
   // so their back button returns there.
   let settingsReturn = $state<Route>({ screen: "cover" });
   let settingsModelsOpen = $state(false);
+  let batchSearch = $state("");
+  const filteredBatches = $derived.by(() => {
+    const q = batchSearch.trim().toLowerCase();
+    if (!q) return batches;
+    return batches.filter((b) => b.name.toLowerCase().includes(q));
+  });
 
   // Lote screen.
   let batchDetail = $state<BatchSummary | null>(null);
@@ -934,8 +940,19 @@
         {#if batches.length === 0}
           <p class="empty">{s.noBatches}</p>
         {:else}
+          <div class="field">
+            <input
+              type="search"
+              bind:value={batchSearch}
+              placeholder={langCur === "es" ? "Buscar lote…" : "Search batch…"}
+              aria-label={langCur === "es" ? "Buscar lote" : "Search batch"}
+            />
+          </div>
+          {#if filteredBatches.length === 0}
+            <p class="empty">{langCur === "es" ? "Sin lotes que coincidan." : "No matching batches."}</p>
+          {:else}
           <ul class="list">
-            {#each batches as batch, i (batch.id)}
+            {#each filteredBatches as batch, i (batch.id)}
               <li>
                 <div class="batch-row">
                   <a
@@ -1034,6 +1051,7 @@
               </li>
             {/each}
           </ul>
+          {/if}
         {/if}
         <form
           class="field"
@@ -1122,7 +1140,19 @@
           subtitle="{detail.itemCount} {s.itemsCount} · {s.spaceUsed}: {formatSpace(
             detail.spaceBytes,
           )}"
-        />
+        >
+          {#snippet actions()}
+            {#if route.screen === "batch"}
+              <button
+                type="button"
+                class="btn btn-ghost"
+                onclick={() => go({ screen: "export", batchId: detail.id })}
+              >
+                <Icon name="export" size={18} /> {s.exportTitle}
+              </button>
+            {/if}
+          {/snippet}
+        </TopBar>
         {#if bulkNotice && route.screen === "batch"}
           <div class="banner banner-info" role="status">
             <Icon name="info" size={18} />
@@ -1137,35 +1167,6 @@
         {#if route.screen === "export"}
           <ExportScreen batchId={detail.id} />
         {:else}
-          <h2 class="eyebrow">{s.captureSection}</h2>
-          <div class="capture-row">
-            <button
-              type="button"
-              class="cap"
-              onclick={() => void submitNewItem(detail.id, "document")}
-              disabled={itemBusy}
-            >
-              <Icon name="document" size={26} />{s.newDocument}<small>{s.captureDocSub}</small>
-            </button>
-            <button
-              type="button"
-              class="cap"
-              onclick={() => void submitNewItem(detail.id, "photo")}
-              disabled={itemBusy}
-            >
-              <Icon name="photo" size={26} />{s.newPhoto}<small>{s.capturePhotoSub}</small>
-            </button>
-            <button
-              type="button"
-              class="cap"
-              onclick={() => void submitNewItem(detail.id, "interview")}
-              disabled={itemBusy}
-            >
-              <Icon name="interview" size={26} />{s.newInterview}<small>
-                {s.captureInterviewSub}
-              </small>
-            </button>
-          </div>
           {#if batchError}
             <div class="banner banner-danger" role="alert">
               <Icon name="warning" size={18} /><span>{batchError}</span>
@@ -1223,13 +1224,30 @@
               {/each}
             </ul>
           {/if}
-          <div class="thumb-zone">
+          <div class="capture-dock" role="group" aria-label={s.captureSection}>
             <button
               type="button"
-              class="btn btn-ghost"
-              onclick={() => go({ screen: "export", batchId: detail.id })}
+              class="btn btn-primary"
+              onclick={() => void submitNewItem(detail.id, "document")}
+              disabled={itemBusy}
             >
-              <Icon name="export" /> {s.exportTitle}
+              <Icon name="document" size={18} />{s.newDocument}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void submitNewItem(detail.id, "photo")}
+              disabled={itemBusy}
+            >
+              <Icon name="photo" size={18} />{s.newPhoto}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void submitNewItem(detail.id, "interview")}
+              disabled={itemBusy}
+            >
+              <Icon name="interview" size={18} />{s.newInterview}
             </button>
           </div>
         {/if}

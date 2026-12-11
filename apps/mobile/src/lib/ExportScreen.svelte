@@ -933,12 +933,15 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-3);
+    padding-bottom: calc(var(--touch-min) + var(--sp-4));
   }
 
   .summary {
     margin: 0;
-    font-family: var(--serif);
+    font-family: var(--sans);
+    font-weight: 700;
     font-size: var(--fs-md);
+    font-variant-numeric: tabular-nums;
   }
 
   .facts {
