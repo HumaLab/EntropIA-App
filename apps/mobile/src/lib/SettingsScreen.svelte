@@ -122,7 +122,7 @@
   let mlBusy = $state(false);
   let mlError = $state<string | null>(null);
   // Models sub-screen (in-settings view, like the editor sheets).
-  let modelsOpen = $state(false);
+  let { modelsOpen = $bindable(false) }: { modelsOpen?: boolean } = $props();
   // R2-007 the probe derives from one source (`list_models` entries):
   // bridge reachability, the orientation hint gate, and the used space.
   let modelsAvailable = $state(false);
@@ -547,6 +547,22 @@
     </div>
     <button type="button" class="btn btn-ghost" onclick={() => void load()}>{s.retry}</button>
   {:else}
+    {#if modelsAvailable}
+      <section class="card" aria-label={s.modelsTitle}>
+        <h3 class="eyebrow">{s.modelsTitle}</h3>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick={() => (modelsOpen = true)}
+        >
+          {s.modelsManage}
+          {#if modelsUsageBytes !== null}
+            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</span>
+          {/if}
+        </button>
+      </section>
+    {/if}
+
     <section class="card" aria-label={s.consentFormulaLabel}>
       <h3 class="eyebrow">{s.consentFormulaLabel}</h3>
       <p class="hint">{s.consentFormulaHelp}</p>
@@ -840,18 +856,6 @@
           onclick={() => downloadDewarpModel()}
         >
           {s.modelDownload}
-        </button>
-      {/if}
-      {#if modelsAvailable}
-        <button
-          type="button"
-          class="btn btn-ghost"
-          onclick={() => (modelsOpen = true)}
-        >
-          {s.modelsManage}
-          {#if modelsUsageBytes !== null}
-            <span class="meta"> · {s.spaceUsed}: {formatModelBytes(modelsUsageBytes)}</span>
-          {/if}
         </button>
       {/if}
     </section>

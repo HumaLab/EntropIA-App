@@ -89,8 +89,8 @@
   --sp-6: 24px;
   --sp-8: 32px;
 
-  /* ---- type scale (11–30) ---- */
-  --fs-xs: 11px;
+  /* ---- type scale (12–30) ---- */
+  --fs-xs: 12px;
   --fs-sm: 12px;
   --fs-base: 14px;
   --fs-md: 16px;
@@ -104,15 +104,16 @@
   /* ---- motion ---- */
   --dur-fast: 0.12s;
   --dur-med: 0.2s;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
   /* ---- focus + touch ---- */
   --focus-ring: 3px solid var(--accent-hover);
   --touch-min: 48px;
 
-  /* ---- fonts ---- */
-  --serif: ui-serif, Georgia, "Times New Roman", serif;
+  /* ---- fonts: single clean sans-serif family everywhere (no serif / TNR) ---- */
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  --serif: var(--sans);
 
   color-scheme: dark;
 }
@@ -173,6 +174,14 @@ button {
   min-height: var(--touch-min);
   padding: var(--sp-2) var(--sp-4);
   cursor: pointer;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 button:hover:not(:disabled) {
@@ -1141,6 +1150,114 @@ button.cover-shortcut:hover:not(:disabled) {
   .cover .cover-shortcut {
     min-height: 0;
   }
+}
+
+/* ---- Estudio de Campo: portada limpia, pestañas contextuales y barra pulgar ---- */
+.cover-version {
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: calc(var(--sp-2) * -1);
+}
+
+.cover-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--r12);
+  color: var(--text);
+  text-decoration: none;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.cover-resume:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+
+.cover-resume:active {
+  transform: scale(0.98);
+}
+
+.cover-resume-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cover-resume-text small {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.cover-resume-text strong {
+  font-size: var(--fs-base);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cover-shortcut {
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.cover-shortcut:active {
+  transform: scale(0.97);
+}
+
+.seg-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--r10);
+  padding: 3px;
+  gap: 3px;
+}
+
+.seg-tab {
+  min-height: 40px;
+  padding: var(--sp-1) var(--sp-2);
+  border: none;
+  border-radius: var(--r8);
+  background: transparent;
+  color: var(--secondary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.seg-tab.active {
+  background: var(--elevated);
+  color: var(--text);
+}
+
+.capture-dock {
+  position: sticky;
+  bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
+  z-index: 8;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1fr;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  background: linear-gradient(transparent, var(--bg) 24%);
+}
+
+.meta,
+.version {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- motion ---- */

@@ -115,6 +115,7 @@
   // Settings remember where they were opened from (cover or batches)
   // so their back button returns there.
   let settingsReturn = $state<Route>({ screen: "cover" });
+  let settingsModelsOpen = $state(false);
 
   // Lote screen.
   let batchDetail = $state<BatchSummary | null>(null);
@@ -849,6 +850,9 @@
       <div class="cover-logo" aria-hidden="true">
         <Logo size={180} />
       </div>
+      {#if appVersion}
+        <p class="cover-version">HLab · {s.versionLabel} {appVersion}</p>
+      {/if}
       {#if quickError || quickNotice}
         <div class="cover-banners">
           {#if quickError}
@@ -862,6 +866,17 @@
             </div>
           {/if}
         </div>
+      {/if}
+      {#if batches.length > 0}
+        {@const latest = batches[0]}
+        <a class="cover-resume" href={hashFor({ screen: "batch", batchId: latest.id })}>
+          <Icon name="document" size={20} />
+          <span class="cover-resume-text">
+            <small>{s.batches}</small>
+            <strong>{latest.name}</strong>
+          </span>
+          <span class="meta">{latest.itemCount} {s.itemsCount}</span>
+        </a>
       {/if}
       <nav class="cover-row" aria-label={s.coverShortcuts}>
         <button
@@ -1273,13 +1288,21 @@
       {/if}
     </section>
   {:else if route.screen === "settings"}
-    <section class="page" aria-label={s.settings}>
-      <TopBar
-        backHref={hashFor(settingsReturn)}
-        backLabel={settingsReturn.screen === "cover" ? s.backToCover : s.backToBatches}
-        title={s.settings}
-      />
-      <SettingsScreen />
+    <section class="page" aria-label={settingsModelsOpen ? s.modelsTitle : s.settings}>
+      {#if settingsModelsOpen}
+        <TopBar
+          onBack={() => (settingsModelsOpen = false)}
+          backLabel={s.settings}
+          title={s.modelsTitle}
+        />
+      {:else}
+        <TopBar
+          backHref={hashFor(settingsReturn)}
+          backLabel={settingsReturn.screen === "cover" ? s.backToCover : s.backToBatches}
+          title={s.settings}
+        />
+      {/if}
+      <SettingsScreen bind:modelsOpen={settingsModelsOpen} />
     </section>
   {/if}
   {/key}

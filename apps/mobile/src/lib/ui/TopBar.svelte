@@ -10,18 +10,24 @@
     subtitle = "",
     backHref = "",
     backLabel = "Volver",
+    onBack,
     actions,
   }: {
     title: string;
     subtitle?: string;
     backHref?: string;
     backLabel?: string;
+    onBack?: () => void;
     actions?: Snippet;
   } = $props();
 </script>
 
 <header class="topbar">
-  {#if backHref}
+  {#if onBack}
+    <button type="button" class="icon-btn" onclick={onBack} aria-label={backLabel}>
+      <Icon name="back" />
+    </button>
+  {:else if backHref}
     <a class="icon-btn" href={backHref} aria-label={backLabel}>
       <Icon name="back" />
     </a>
