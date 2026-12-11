@@ -1060,14 +1060,44 @@
         <div class="banner banner-danger" role="alert">
           <Icon name="warning" size={18} /><span>{batchError ?? s.loadError}</span>
         </div>
-        <button
-          class="btn btn-ghost"
-          onclick={() => {
-            if (route.screen === "batch" || route.screen === "export") void loadBatch(route.batchId);
-          }}
-        >
-          {s.retry}
-        </button>
+        {#if cameraDenied}
+          <!-- F1 (settings button): a capture failure hides the detail
+            (`batchError || !batchDetail` above), so the row lives here
+            next to Reintentar — not in the detail branch below, which is
+            unreachable while batchError is set. -->
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onclick={() => {
+                if (route.screen === "batch" || route.screen === "export") void loadBatch(route.batchId);
+              }}
+              disabled={itemBusy}
+            >
+              {s.retry}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void openSystemSettings()}
+              disabled={settingsOpening || itemBusy}
+            >
+              {s.openSystemSettings}
+            </button>
+          </div>
+          {#if settingsOpenError}
+            <p class="form-error" role="alert">{settingsOpenError}</p>
+          {/if}
+        {:else}
+          <button
+            class="btn btn-ghost"
+            onclick={() => {
+              if (route.screen === "batch" || route.screen === "export") void loadBatch(route.batchId);
+            }}
+          >
+            {s.retry}
+          </button>
+        {/if}
       {:else if batchDetail}
         {@const detail = batchDetail}
         <TopBar
@@ -1125,29 +1155,6 @@
             <div class="banner banner-danger" role="alert">
               <Icon name="warning" size={18} /><span>{batchError}</span>
             </div>
-            {#if cameraDenied}
-              <div class="row-actions">
-                <button
-                  type="button"
-                  class="btn btn-ghost"
-                  onclick={() => void loadBatch(detail.id)}
-                  disabled={itemBusy}
-                >
-                  {s.retry}
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  onclick={() => void openSystemSettings()}
-                  disabled={settingsOpening || itemBusy}
-                >
-                  {s.openSystemSettings}
-                </button>
-              </div>
-              {#if settingsOpenError}
-                <p class="form-error" role="alert">{settingsOpenError}</p>
-              {/if}
-            {/if}
           {/if}
           {#if captureNotice}
             <div class="banner banner-warning" role="status">
