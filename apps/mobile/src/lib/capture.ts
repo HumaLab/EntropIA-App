@@ -10,6 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { DETAIL_PREVIEW_MAX_DIMENSION } from "./photo-viewer-math";
 import type { Coordinates } from "./gps";
+import { type AppLang, normalizeAppLang } from "./gps";
 import type { MlMode } from "./settings";
 
 export type CaptureLocation = "written" | "approximate" | "none";
@@ -345,10 +346,24 @@ export async function currentLocation(): Promise<Coordinates | null> {
   }
 }
 
-export function requestLocationPermission(enable?: boolean): Promise<LocationPermissionResult> {
-  const payload: { enable?: boolean } = {};
+export function requestLocationPermission(enable?: boolean, lang?: string | null): Promise<LocationPermissionResult> {
+  // F1 (GPS): the app language travels for the native confirm dialog;
+  // absent keeps the legacy wire exactly (device locale natively).
+  const payload: { enable?: boolean; lang?: AppLang } = {};
   if (enable !== undefined) payload.enable = enable;
+  const normalized = normalizeAppLang(lang);
+  if (normalized !== null) payload.lang = normalized;
   return invoke<LocationPermissionResult>("plugin:capture|request_location_permission", payload);
+}
+
+/**
+ * F1 (settings button): opens the app's page in the system settings
+ * (`ACTION_APPLICATION_DETAILS_SETTINGS`) so the user can unblock a
+ * denied permission. The denied banners invoke exactly this command
+ * and keep their manual retry as the fallback when it rejects.
+ */
+export function openAppSettings(): Promise<void> {
+  return invoke<void>("plugin:capture|open_app_settings", {});
 }
 
 /**

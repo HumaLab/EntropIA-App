@@ -116,12 +116,15 @@ pub(crate) async fn capture_photos<R: Runtime>(
 }
 
 /// Precise-location runtime permission for the Settings GPS switch (T4 S2).
+/// F1 (GPS): `lang` (`"es"`/`"en"`) drives the native confirm dialog;
+/// missing follows the device locale.
 #[command]
 pub(crate) async fn request_location_permission<R: Runtime>(
     app: AppHandle<R>,
     enable: Option<bool>,
+    lang: Option<String>,
 ) -> Result<LocationPermission> {
-    app.capture().request_location_permission(enable).await
+    app.capture().request_location_permission(enable, lang).await
 }
 
 /// R6 S6 current GPS fix for interview defaults: the freshest usable
@@ -433,6 +436,17 @@ pub(crate) async fn open_url<R: Runtime>(
     url: String,
 ) -> Result<()> {
     app.capture().open_url(&url).await
+}
+
+/// F1 (settings button): opens the app's page in the system settings
+/// (`ACTION_APPLICATION_DETAILS_SETTINGS`) so the user can unblock a
+/// denied permission. The denied banners invoke it with their manual
+/// retry as the fallback; desktop reports unsupported.
+#[command]
+pub(crate) async fn open_app_settings<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<()> {
+    app.capture().open_app_settings().await
 }
 
 #[command]

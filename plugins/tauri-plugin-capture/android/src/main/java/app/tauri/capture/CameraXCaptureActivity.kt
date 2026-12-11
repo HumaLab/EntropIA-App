@@ -123,17 +123,34 @@ class CameraXCaptureActivity : AppCompatActivity() {
     const val CLOSE_DP = 48
 
     /**
-     * S17 in-camera delete: a small vector-trash badge (S10 set) at the
+     * F1 (camera tweak 5): smaller vector-trash badge (S10 set) at the
      * thumbnail's top-right corner. The drawing is a compact disc
      * ([DELETE_DISC_DP]) with a [DELETE_ICON_DP] icon, fully inside the
      * bottom bar; the hit area stays ≥ 48 dp ([DELETE_TOUCH_DP]) through
      * a [TouchDelegate] that grows left/down, never above the bar. The
-     * first tap morphs the badge into a «¿Eliminar?» pill; the second
+     * first tap morphs the badge into a «¿Eliminar?» pill (25% smaller
+     * than the 0.1.40 one, see [DELETE_PILL_HEIGHT_DP]); the second
      * tap inside this window deletes, anything else reverts to badge.
      */
     const val DELETE_TOUCH_DP = 48
-    const val DELETE_DISC_DP = 26
-    const val DELETE_ICON_DP = 16
+    const val DELETE_DISC_DP = 20
+    const val DELETE_ICON_DP = 12
+    /** F1 (camera tweak 5): armed «¿ELIMINAR?» pill height (~25% smaller). */
+    const val DELETE_PILL_HEIGHT_DP = 36
+    /** F1 (camera tweak 5): armed pill text size (~25% smaller). */
+    const val DELETE_PILL_TEXT_SP = 10.5f
+    /** F1 (camera tweak 5): armed pill horizontal padding (~25% smaller). */
+    const val DELETE_PILL_PAD_DP = 12
+    /**
+     * F1 (camera tweak 4): clearance (dp) between the controls row and
+     * the system navigation inset. The row parks just above the nav bar,
+     * as low as the inset allows, so a black margin opens between the
+     * live preview and the controls. A literal 5%-of-height drop (~117 px
+     * on the S22) does not fit: the 0.1.40 clearance above the inset was
+     * only 64 px, so the full drop would push the row under the nav bar.
+     * The preview keeps its size and position (no capture area lost).
+     */
+    const val CONTROLS_ABOVE_NAV_DP = 8
     const val DELETE_CONFIRM_TIMEOUT_MS = 5000L
 
     /** `onSaveInstanceState` mode flag: true while a session is active. */
@@ -195,8 +212,16 @@ class CameraXCaptureActivity : AppCompatActivity() {
   // this only fires on the unreachable empty-finish path below.
   private var lastCaptureError: String? = null
 
-  /** Base offsets (px) before the system-bar / cutout insets are added. */
-  private var buttonBottomMargin = 64
+  /**
+   * F1 (camera tweak 4): base clearance (px) between the controls row
+   * and the system navigation inset; the insets listener adds
+   * `bars.bottom` on top. Set in [onCreate] to [CONTROLS_ABOVE_NAV_DP]
+   * so the row parks just above the nav bar — as low as the inset
+   * allows, opening a black margin between the live preview and the
+   * controls without touching the preview. Close (X) keeps its own top
+   * base above the status inset.
+   */
+  private var buttonBottomMargin = 0
   private var closeTopMargin = 48
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -204,6 +229,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
     // Draw edge-to-edge (enforced on Android 16): the button bar is
     // lifted above the navigation bar by the insets listener below.
     WindowCompat.setDecorFitsSystemWindows(window, false)
+    // F1 (camera tweak 4): park the controls row just above the nav
+    // inset (the listener adds `bars.bottom` on top); `dp()` needs
+    // resources, so the px base is set here, before the bar is built.
+    buttonBottomMargin = dp(CONTROLS_ABOVE_NAV_DP)
     val session = intent.getBooleanExtra(EXTRA_SESSION, false)
     val outputPath = intent.getStringExtra(EXTRA_OUTPUT_PATH)
     val outputDir = intent.getStringExtra(EXTRA_OUTPUT_DIR)
@@ -312,11 +341,10 @@ class CameraXCaptureActivity : AppCompatActivity() {
       thumbWrap.addView(thumbBadge)
       bar.addView(thumbWrap)
 
-      // S17 in-camera delete: a small vector-trash badge at the thumbnail's
-      // top-right corner (26 dp drawing, 48 dp hit area via TouchDelegate,
+      // F1 (camera tweak 5): smaller vector-trash badge at the thumbnail's
+      // top-right corner (20 dp drawing, 48 dp hit area via TouchDelegate,
       // fully inside the bar). First tap arms it into a «¿Eliminar?» pill,
       // the second tap deletes the last shot; visible only with ≥ 1 shot.
-      // tap deletes the last shot; visible only with ≥ 1 shot.
       deleteButton = makeDeleteButton().apply {
         setOnClickListener { onDeleteTapped() }
       }
@@ -592,8 +620,8 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * S17 in-camera delete badge: a compact [DELETE_DISC_DP] dark disc with
-   * the S10 vector trash ([DELETE_ICON_DP], `ic_cam_trash`) at the
+   * F1 (camera tweak 5) delete badge: a compact [DELETE_DISC_DP] dark disc
+   * with the S10 vector trash ([DELETE_ICON_DP], `ic_cam_trash`) at the
    * thumbnail's top-right corner (slightly inset, like a badge), fully
    * inside the bottom bar. The button answers through its content
    * description («Eliminar última» / «Delete last»); the ≥ 48 dp touch
@@ -630,27 +658,34 @@ class CameraXCaptureActivity : AppCompatActivity() {
     if (deleteArmed) deleteLastShot() else armDelete()
   }
 
-  /** First tap: morph the badge into the «¿Eliminar?» pill + timeout. */
+  /**
+   * First tap: morph the badge into the «¿Eliminar?» pill + timeout.
+   * F1 (camera tweak 5): the pill is ~25% smaller than the 0.1.40 one
+   * (height, text, padding) yet stays inside the bar; the ≥ 48 dp touch
+   * target comes from a TouchDelegate (see [refreshDeleteTouchTarget]),
+   * never from a bigger drawing.
+   */
   private fun armDelete() {
     val button = deleteButton ?: return
     deleteArmed = true
     val confirm = BurstCapture.deleteConfirmDescription(appLang)
     button.text = confirm
     button.contentDescription = confirm
-    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-    button.background = roundedDrawable(Color.parseColor("#B3261E"), 24)
-    button.setPadding(dp(16), 0, dp(16), 0)
-    button.minWidth = dp(DELETE_TOUCH_DP)
+    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, DELETE_PILL_TEXT_SP)
+    button.background = roundedDrawable(Color.parseColor("#B3261E"), 18)
+    button.setPadding(dp(DELETE_PILL_PAD_DP), 0, dp(DELETE_PILL_PAD_DP), 0)
+    button.minWidth = dp(DELETE_PILL_HEIGHT_DP)
     (button.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
       params.width = FrameLayout.LayoutParams.WRAP_CONTENT
-      params.height = dp(DELETE_TOUCH_DP)
+      params.height = dp(DELETE_PILL_HEIGHT_DP)
       params.gravity = Gravity.START or Gravity.CENTER_VERTICAL
       params.marginStart = dp(28)
       params.topMargin = 0
       button.layoutParams = params
     }
-    // The pill is already 48 dp tall: no delegate while armed.
-    (bottomBar as? FrameLayout)?.touchDelegate = null
+    // The 36 dp pill drawing is smaller than the 48 dp touch target:
+    // the delegate grows it back to ≥ 48 dp (never the drawing).
+    refreshDeleteTouchTarget()
     deleteRevert?.let { deleteHandler.removeCallbacks(it) }
     val revert = Runnable { disarmDelete() }
     deleteRevert = revert
@@ -682,7 +717,7 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * S17 trash drawing: dark disc + centered `ic_cam_trash` vector. The
+   * F1 trash drawing: dark disc + centered `ic_cam_trash` vector. The
    * vector scales to its inset bounds, so the icon draws at
    * [DELETE_ICON_DP] inside the [DELETE_DISC_DP] disc.
    */
@@ -697,26 +732,36 @@ class CameraXCaptureActivity : AppCompatActivity() {
   }
 
   /**
-   * S17 ≥ 48 dp hit area without enlarging the drawing and without
-   * overflowing the bar: the delegate grows the badge left/down to
-   * 48 dp, never above the thumbnail top. Cleared while armed (the
-   * pill is already 48 dp tall) or hidden.
+   * F1 ≥ 48 dp hit area without enlarging the drawing and without
+   * overflowing the bar. Unarmed, the delegate grows the badge left/down
+   * to 48 dp, never above the thumbnail top. Armed, the 36 dp pill is
+   * grown back to ≥ 48 dp in both axes (it already spans the width, so
+   * this only adds a few dp top/bottom, staying inside the bar).
+   * Cleared only while hidden.
    */
   private fun refreshDeleteTouchTarget() {
     val bar = bottomBar as? FrameLayout ?: return
     val button = deleteButton ?: return
-    if (deleteArmed || button.visibility != View.VISIBLE) {
+    if (button.visibility != View.VISIBLE) {
       bar.touchDelegate = null
       return
     }
     bar.post {
-      if (deleteArmed) return@post
       if (button.visibility != View.VISIBLE) return@post
       val rect = Rect()
       button.getHitRect(rect)
-      val grow = dp(DELETE_TOUCH_DP - DELETE_DISC_DP)
-      rect.left -= grow
-      rect.bottom += grow
+      if (deleteArmed) {
+        val needW = maxOf(0, dp(DELETE_TOUCH_DP) - rect.width())
+        val needH = maxOf(0, dp(DELETE_TOUCH_DP) - rect.height())
+        rect.left -= needW / 2
+        rect.right += needW - needW / 2
+        rect.top -= needH / 2
+        rect.bottom += needH - needH / 2
+      } else {
+        val grow = dp(DELETE_TOUCH_DP - DELETE_DISC_DP)
+        rect.left -= grow
+        rect.bottom += grow
+      }
       bar.touchDelegate = TouchDelegate(rect, button)
     }
   }

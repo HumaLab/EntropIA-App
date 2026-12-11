@@ -57,4 +57,20 @@ describe("native GPS switch gating (R1-GPS-BACKEND-BYPASS)", () => {
       errorKey: "gpsPermissionDenied",
     });
   });
+
+  it("forwards the app language on the real Ajustes enable path (F1 GPS)", async () => {
+    // F1: SettingsScreen calls `ensurePreciseLocation(getLang())` so the
+    // native rationale renders in the app language, not the device locale.
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
+    await ensurePreciseLocation("es");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|request_location_permission", {
+      lang: "es",
+    });
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
+    await ensurePreciseLocation("en");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|request_location_permission", {
+      lang: "en",
+    });
+  });
 });

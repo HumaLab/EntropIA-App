@@ -426,10 +426,14 @@ export function isTauriBridgePresent(): boolean {
   }
 }
 
-/** T4 S2: enabling shows the native confirm dialog; only "Sí" reports precise. */
-export async function ensurePreciseLocation(): Promise<LocationPermissionResult> {
+/** T4 S2: enabling shows the native confirm dialog; only granting precise reports `precise: true`.
+ * F1 (GPS): the app language travels on the real path so the native
+ * rationale renders in the app language; omitted keeps the legacy wire
+ * (the native side follows the device locale). */
+export async function ensurePreciseLocation(lang?: Lang | null): Promise<LocationPermissionResult> {
+  const normalized = lang === "es" || lang === "en" ? lang : undefined;
   try {
-    return await requestLocationPermission();
+    return await requestLocationPermission(undefined, normalized);
   } catch (error) {
     if (!isTauriBridgePresent()) return { granted: true, precise: true };
     throw error;

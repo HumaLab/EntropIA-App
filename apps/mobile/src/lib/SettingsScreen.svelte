@@ -275,7 +275,9 @@
       }
       // Turning on needs precise location through the plugin permission
       // mechanism; denying precise keeps GPS off with a clear message.
-      const permission = await ensurePreciseLocation();
+      // F1 (GPS): the current app language travels so the native
+      // rationale renders in the app language, not the device locale.
+      const permission = await ensurePreciseLocation(getLang());
       const decision = resolveGpsToggleAfterPermission(true, permission.precise);
       if (!decision.enabled) {
         gpsError = s.gpsPermissionDenied;

@@ -597,6 +597,13 @@ const KNOWN: Record<string, Entry> = {
     es: "No se pudo pedir el permiso de ubicación.",
     en: "Could not request the location permission.",
   },
+  // F1 `open_app_settings` rejection (CapturePlugin.openAppSettings):
+  // the denied banner keeps its retry, so the recovery points back
+  // at the manual path through the system settings.
+  "No se pudieron abrir los ajustes": {
+    es: "No se pudieron abrir los ajustes. Abrilos a mano desde los ajustes del sistema.",
+    en: "Could not open the settings. Open them manually from the system settings.",
+  },
   // T15 P2 photo-burst total failure: thrown from `createPhotoBurstItems`
   // in the app language, mapped here so neither language shows raw `Error:`.
   "No se pudo guardar la ráfaga": {

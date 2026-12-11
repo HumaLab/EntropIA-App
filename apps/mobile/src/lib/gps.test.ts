@@ -4,9 +4,11 @@ import {
   buildCapturePhotoArgs,
   buildDocumentSessionArgs,
   buildEditPhotoArgs,
+  buildLocationPermissionArgs,
   formatApproxNotice,
   formatCoordinates,
   gpsNoticeForShot,
+  normalizeAppLang,
   parseCaptureLocation,
   parseLocationPermission,
   photoAccuracy,
@@ -158,5 +160,26 @@ describe("gps permission flow", () => {
     });
     expect(parseLocationPermission({ granted: true, precise: false }).precise).toBe(false);
     expect(parseLocationPermission(null)).toEqual({ granted: false, precise: false });
+  });
+
+  it("keeps only es/en as the app language for native dialogs", () => {
+    // F1 (GPS): the web layer passes the app language; anything else
+    // reads null so the native side follows the device locale.
+    expect(normalizeAppLang("es")).toBe("es");
+    expect(normalizeAppLang("en")).toBe("en");
+    expect(normalizeAppLang(null)).toBeNull();
+    expect(normalizeAppLang(undefined)).toBeNull();
+    expect(normalizeAppLang("")).toBeNull();
+    expect(normalizeAppLang("pt")).toBeNull();
+  });
+
+  it("builds the location-permission payload with the app language only when known", () => {
+    // F1 (GPS): absent language keeps the legacy wire exactly (`{}`),
+    // so the native side follows the device locale as before.
+    expect(buildLocationPermissionArgs()).toEqual({});
+    expect(buildLocationPermissionArgs(false)).toEqual({ enable: false });
+    expect(buildLocationPermissionArgs(true, "es")).toEqual({ enable: true, lang: "es" });
+    expect(buildLocationPermissionArgs(undefined, "en")).toEqual({ lang: "en" });
+    expect(buildLocationPermissionArgs(true, null)).toEqual({ enable: true });
   });
 });

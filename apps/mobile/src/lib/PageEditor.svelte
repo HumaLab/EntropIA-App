@@ -1229,7 +1229,7 @@
       env(safe-area-inset-left, 0px),
       env(safe-area-inset-right, 0px)
     );
-    padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(var(--sp-3), var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
     overflow-y: auto;
     overscroll-behavior: contain;
   }

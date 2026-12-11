@@ -70,6 +70,23 @@ object BurstCapture {
   fun deleteConfirmDescription(lang: String?): String =
     if (isSpanish(lang)) "¿Eliminar?" else "Delete?"
 
+  /**
+   * F1 (GPS): GPS confirm dialog in the app language (`lang`
+   * `es`/`en`, else the device locale via [isSpanish]). Buttons read
+   * «Ahora no» / «Permitir» (natural Spanish), never «Sí»/«No».
+   */
+  fun gpsConfirmMessage(lang: String?): String =
+    if (isSpanish(lang)) "¿Guardar la ubicación precisa en las fotos y documentos?"
+    else "Save the precise location in photos and documents?"
+
+  /** F1 (GPS): GPS dialog allow action in the app language. */
+  fun gpsConfirmAllow(lang: String?): String =
+    if (isSpanish(lang)) "Permitir" else "Allow"
+
+  /** F1 (GPS): GPS dialog dismiss action in the app language. */
+  fun gpsConfirmLater(lang: String?): String =
+    if (isSpanish(lang)) "Ahora no" else "Not now"
+
   /** «Listo» is enabled only with at least one shot and no capture in flight. */
   fun doneEnabled(count: Int, busy: Boolean): Boolean = !busy && count > 0
 

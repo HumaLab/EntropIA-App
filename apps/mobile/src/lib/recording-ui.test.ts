@@ -16,6 +16,7 @@ import {
   interruptedLabel,
   interruptionBanner,
   interruptionMarkerText,
+  isMicDeniedFailure,
   isResumeBlockedByCall,
   lowSpaceWarningText,
   missingInterruptionMarkers,
@@ -60,6 +61,21 @@ describe("rejected start (D2)", () => {
 
     expect(rejected.starting).toBe(false);
     expect(rejected.message).toContain("No se pudo iniciar");
+  });
+});
+
+describe("mic-denied detection (F1)", () => {
+  it("recognizes the native and friendly mic-denied texts in both languages", () => {
+    expect(isMicDeniedFailure(new Error("Permiso de micrófono denegado"))).toBe(true);
+    expect(isMicDeniedFailure("Permiso de micrófono denegado.")).toBe(true);
+    expect(isMicDeniedFailure("Microphone permission denied.")).toBe(true);
+    expect(isMicDeniedFailure("Microphone permission denied")).toBe(true);
+  });
+
+  it("ignores other start failures", () => {
+    expect(isMicDeniedFailure(new Error("No se pudo iniciar la grabación"))).toBe(false);
+    expect(isMicDeniedFailure("Permiso de cámara denegado.")).toBe(false);
+    expect(isMicDeniedFailure(null)).toBe(false);
   });
 });
 

@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { autoCorrectPhoto, editPhoto } from "./capture";
+import { autoCorrectPhoto, editPhoto, openAppSettings, requestLocationPermission } from "./capture";
 import { withCornerProvenance, withOrientationProvenance } from "./auto-correct";
 import { emptyEditParams, serializeEditParams } from "./edit-params";
 
@@ -178,5 +178,32 @@ describe("T30-B auto-flatten wire contract (JD-A-001/002/003)", () => {
       "plugin:capture|edit_photo",
       expect.objectContaining({ dewarp: true, mlMode: "advanced", dewarpBestEffort: true }),
     );
+  });
+});
+
+describe("F1 native close-out", () => {
+  it("passes the app language through request_location_permission only when known", async () => {
+    // F1 (GPS): the GPS dialog follows the app language; absent keeps
+    // the legacy wire exactly so the native side uses the device locale.
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
+    await requestLocationPermission(true, "es");
+    expect(invokeMock).toHaveBeenCalledWith(
+      "plugin:capture|request_location_permission",
+      { enable: true, lang: "es" },
+    );
+
+    invokeMock.mockResolvedValueOnce({ granted: true, precise: true });
+    await requestLocationPermission();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "plugin:capture|request_location_permission",
+      {},
+    );
+  });
+
+  it("opens the app system settings page through the native command", async () => {
+    // F1 (settings button): the denied banners invoke exactly this command.
+    invokeMock.mockResolvedValueOnce(undefined);
+    await openAppSettings();
+    expect(invokeMock).toHaveBeenCalledWith("plugin:capture|open_app_settings", {});
   });
 });

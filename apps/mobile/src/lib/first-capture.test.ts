@@ -7,6 +7,7 @@ import {
   captureFirstPhoto,
   captureFirstPhotos,
   documentCapturedAt,
+  isCameraDeniedFailure,
   shouldShowGpsNoFixNotice,
 } from "./first-capture";
 import type { CapturePhotoResult, DocumentSession } from "./capture";
@@ -241,5 +242,20 @@ describe("per-shot capture times (takenAt passthrough)", () => {
     expect(
       documentCapturedAt({ paths: ["/a.jpg"], takenAt: [null] }, new Date(9999)),
     ).toBe(new Date(9999).toISOString());
+  });
+});
+
+describe("camera-denied detection (F1)", () => {
+  it("recognizes the native and friendly camera-denied texts in both languages", () => {
+    expect(isCameraDeniedFailure(new Error("Permiso de cámara denegado"))).toBe(true);
+    expect(isCameraDeniedFailure("Permiso de cámara denegado.")).toBe(true);
+    expect(isCameraDeniedFailure("Camera permission denied.")).toBe(true);
+    expect(isCameraDeniedFailure("Camera permission denied")).toBe(true);
+  });
+
+  it("ignores other capture failures", () => {
+    expect(isCameraDeniedFailure(new Error("No se pudo tomar la foto"))).toBe(false);
+    expect(isCameraDeniedFailure("Permiso de micrófono denegado.")).toBe(false);
+    expect(isCameraDeniedFailure(null)).toBe(false);
   });
 });

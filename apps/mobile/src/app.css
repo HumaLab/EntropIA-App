@@ -247,7 +247,11 @@ label {
     env(safe-area-inset-left, 0px),
     env(safe-area-inset-right, 0px)
   );
-  padding-bottom: calc(var(--touch-min) * 2 + var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  /* F1 (effective insets): the scrolled-to-end content (ficha fields,
+     save buttons) clears the gesture handle / 3-button bar; 0 where
+     the WebView does not extend under the nav bar, so S22 is
+     unchanged. */
+  padding-bottom: calc(var(--touch-min) * 2 + var(--sp-2) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
   gap: var(--sp-2);
 }
 
@@ -272,7 +276,7 @@ label {
     env(safe-area-inset-left, 0px),
     env(safe-area-inset-right, 0px)
   );
-  padding-top: max(var(--sp-2), env(safe-area-inset-top, 0px));
+  padding-top: max(var(--sp-2), var(--sys-top, env(safe-area-inset-top, 0px)));
   padding-bottom: var(--sp-2);
   background: var(--surface);
   border-bottom: 1px solid var(--hair);
@@ -313,7 +317,8 @@ label {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) 0;
+  /* F1 (effective insets): same status-bar clearance as .cover-top. */
+  padding: max(var(--sp-2), var(--sys-top, env(safe-area-inset-top, 0px))) 0 var(--sp-2);
 }
 
 .brand {
@@ -512,9 +517,9 @@ label {
   gap: var(--sp-2);
   position: sticky;
   /* Stuck to the viewport bottom: clear the system nav overlay with
-     the same inset the page reserves, so the primary action and its
+     the injected inset (F1), so the primary action and its
      hint never slide under translucent navigation bars. */
-  bottom: env(safe-area-inset-bottom, 0px);
+  bottom: var(--sys-bottom, env(safe-area-inset-bottom, 0px));
   background: linear-gradient(transparent, var(--bg) 30%);
 }
 
@@ -1011,7 +1016,10 @@ button.row:hover:not(:disabled) {
 .cover-top {
   display: flex;
   align-items: center;
-  padding: var(--sp-2) 0;
+  /* F1 (effective insets): clear the status-bar touch region on
+     edge-to-edge (the gear sits top-right); 0 where the WebView
+     already starts below the status bar, so S22 is unchanged. */
+  padding: max(var(--sp-2), var(--sys-top, env(safe-area-inset-top, 0px))) 0 var(--sp-2);
 }
 
 .cover-sp {

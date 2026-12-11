@@ -33,10 +33,13 @@ tags:
 # Ficha: fill the title on this fresh screen, then save.
 # (Focus taps only happen on freshly loaded screens: tapping static text
 # hides the keyboard without side effects; hideKeyboard would send back =
-# navigate away. Each edit below runs on a fresh load for determinism.)
+# navigate away. Each edit below runs on a fresh load for determinism.
+# centerElement: the gesture pill eats taps parked at the bottom edge,
+# so park the field mid-screen (same idiom as the refocus below).
 - scrollUntilVisible:
     element: "Título"
     direction: DOWN
+    centerElement: true
 - tapOn: "Título"
 - extendedWaitUntil:
     visible: "q"

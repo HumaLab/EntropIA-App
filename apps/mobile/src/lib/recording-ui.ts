@@ -544,6 +544,17 @@ export function errorText(error: unknown): string {
   return String(error);
 }
 
+/**
+ * F1 (settings button): true when a recording-start failure is a
+ * mic-denied one — the raw native reject (`Permiso de micrófono
+ * denegado`) or its friendly mapping in either language. The denied
+ * banner (InterviewScreen) shows the system-settings button only
+ * then; every other failure keeps the plain error banner.
+ */
+export function isMicDeniedFailure(failure: unknown): boolean {
+  return /micr[oó]fono.*denegad|Microphone permission denied/i.test(errorText(failure));
+}
+
 /** T7 S5c setting key remembering the last mic choice (device id, "" = built-in). */
 export const INPUT_DEVICE_SETTING_KEY = "interview.micDeviceId";
 

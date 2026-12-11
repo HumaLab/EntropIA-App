@@ -102,6 +102,18 @@ export function shouldShowGpsNoFixNotice(
 }
 
 /**
+ * F1 (settings button): true when a capture failure is a camera-denied
+ * one — the raw native reject (`Permiso de cámara denegado`) or its
+ * friendly mapping in either language. The denied banner (App.svelte
+ * batch view) shows the system-settings button only then; every other
+ * failure keeps the plain error banner.
+ */
+export function isCameraDeniedFailure(failure: unknown): boolean {
+  const text = failure instanceof Error ? failure.message : String(failure ?? "");
+  return /c[aá]mara.*denegad|Camera permission denied/i.test(text);
+}
+
+/**
  * Worst (max) approximate meters across per-shot (location, accuracy)
  * pairs, or null when no shot is approximate with a known accuracy.
  * Null accuracy (older natives) keeps the previous behavior: the shot

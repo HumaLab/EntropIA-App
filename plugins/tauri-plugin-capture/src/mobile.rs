@@ -163,9 +163,12 @@ impl<R: Runtime> Capture<R> {
     }
 
     /// Precise-location runtime permission for the Settings GPS switch.
-    pub async fn request_location_permission(&self, enable: Option<bool>) -> Result<LocationPermission> {
+    /// F1 (GPS): `lang` (`es`/`en`, None = device locale) drives the
+    /// native confirm dialog.
+    pub async fn request_location_permission(&self, enable: Option<bool>, lang: Option<String>) -> Result<LocationPermission> {
         let mut payload = serde_json::json!({});
         if let Some(on) = enable { payload["enable"] = serde_json::json!(on); }
+        if let Some(l) = lang { payload["lang"] = serde_json::json!(l); }
         self.invoke("requestLocationPermission", payload).await
     }
 
@@ -374,6 +377,15 @@ impl<R: Runtime> Capture<R> {
     pub async fn open_url(&self, url: &str) -> Result<()> {
         let _: serde_json::Value = self
             .invoke("openUrl", serde_json::json!({ "url": url }))
+            .await?;
+        Ok(())
+    }
+
+    /// F1 (settings button): opens the app's page in the system settings
+    /// (`ACTION_APPLICATION_DETAILS_SETTINGS`).
+    pub async fn open_app_settings(&self) -> Result<()> {
+        let _: serde_json::Value = self
+            .invoke("openAppSettings", serde_json::json!({}))
             .await?;
         Ok(())
     }

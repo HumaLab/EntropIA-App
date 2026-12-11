@@ -729,13 +729,16 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun showGpsConfirmDialog(invoke: Invoke) {
     try {
+      // F1 (GPS): the web layer passes the app language (`es`/`en`) as
+      // `lang`; absent follows the device locale — the same contract
+      // as the camera labels (see readCameraLang).
+      val lang = readCameraLang(invoke)
       activity.runOnUiThread {
         try {
-          val spanish = java.util.Locale.getDefault().language == "es"
           AlertDialog.Builder(activity)
-            .setMessage(if (spanish) "¿Guardar la ubicación precisa en las fotos y documentos?" else "Save the precise location in photos and documents?")
-            .setPositiveButton(if (spanish) "Sí" else "Yes") { _, _ -> resolveGpsConsent(invoke, true) }
-            .setNegativeButton("No") { _, _ -> resolveGpsConsent(invoke, false) }
+            .setMessage(BurstCapture.gpsConfirmMessage(lang))
+            .setPositiveButton(BurstCapture.gpsConfirmAllow(lang)) { _, _ -> resolveGpsConsent(invoke, true) }
+            .setNegativeButton(BurstCapture.gpsConfirmLater(lang)) { _, _ -> resolveGpsConsent(invoke, false) }
             .setOnCancelListener { resolveGpsConsent(invoke, false) }
             .show()
         } catch (e: Exception) {
@@ -1953,6 +1956,32 @@ class CapturePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: Exception) {
       Logger.error("openUrl failed: ${e.message}")
       invoke.reject(OpenUrl.OPEN_URL_ERR_FAILED)
+    }
+  }
+
+  /**
+   * F1 (settings button): opens the app's page in the system
+   * settings so the user can unblock a denied permission. The package
+   * URI keeps it on our own page, never another app's; the denied
+   * banners keep their manual retry as the fallback when this rejects.
+   */
+  @Command
+  fun openAppSettings(invoke: Invoke) {
+    try {
+      val view = Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package", activity.packageName, null)
+      ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.startActivity(view)
+      invoke.resolve()
+    } catch (e: android.content.ActivityNotFoundException) {
+      Logger.error("openAppSettings: no settings: ${e.message}")
+      invoke.reject("No se pudieron abrir los ajustes")
+    } catch (e: Exception) {
+      Logger.error("openAppSettings failed: ${e.message}")
+      invoke.reject("No se pudieron abrir los ajustes")
     }
   }
 

@@ -332,3 +332,14 @@ describe("recording start while a stop is finalizing", () => {
     );
   });
 });
+
+describe("system settings open failure (F1)", () => {
+  it("maps the open_app_settings rejection in both languages", () => {
+    expect(friendlyBackendError("No se pudieron abrir los ajustes", "es")).toContain(
+      "ajustes del sistema",
+    );
+    expect(friendlyBackendError(new Error("No se pudieron abrir los ajustes"), "en")).toContain(
+      "system settings",
+    );
+  });
+});

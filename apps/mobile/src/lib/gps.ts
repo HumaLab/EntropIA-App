@@ -222,6 +222,32 @@ export function buildDocumentSessionArgs(gpsEnabled: boolean): { gpsEnabled: boo
   return { gpsEnabled };
 }
 
+/**
+ * F1 (GPS) app language for native dialogs (`es`/`en`). Anything else
+ * reads null so the native side follows the device locale.
+ */
+export type AppLang = "es" | "en";
+
+export function normalizeAppLang(lang: unknown): AppLang | null {
+  return lang === "es" || lang === "en" ? lang : null;
+}
+
+/**
+ * F1 (GPS) invoke payload for `request_location_permission`. The app
+ * language travels only when known; an absent `lang` keeps the
+ * legacy wire exactly so the native side uses the device locale.
+ */
+export function buildLocationPermissionArgs(
+  enable?: boolean,
+  lang?: AppLang | null,
+): { enable?: boolean; lang?: AppLang } {
+  const payload: { enable?: boolean; lang?: AppLang } = {};
+  if (enable !== undefined) payload.enable = enable;
+  const normalized = normalizeAppLang(lang);
+  if (normalized !== null) payload.lang = normalized;
+  return payload;
+}
+
 export interface EditPhotoArgs {
   srcPath: string;
   rotationDegrees: number | null;

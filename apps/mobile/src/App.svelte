@@ -28,14 +28,14 @@
     loadLanguage,
   } from "./lib/settings";
   import { buildNewItemDefaults } from "./lib/defaults";
-  import { currentLocation, thumbnailPhoto } from "./lib/capture";
+  import { currentLocation, openAppSettings, thumbnailPhoto } from "./lib/capture";
   import { formatApproxNotice } from "./lib/gps";
   import {
     bulkNoticeKey,
     formatBulkDeletedNotice,
     parseBulkNotice,
   } from "./lib/export";
-  import { captureFirstDocument, captureFirstPhotos, documentCapturedAt } from "./lib/first-capture";
+  import { captureFirstDocument, captureFirstPhotos, documentCapturedAt, isCameraDeniedFailure } from "./lib/first-capture";
   import { burstReturnRoute, createPhotoBurstItems } from "./lib/photo-burst";
   import {
     QUICK_BATCH_SETTING_KEY,
@@ -124,6 +124,13 @@
   let batchError = $state<string | null>(null);
   let itemBusy = $state(false);
   let captureNotice = $state<string | null>(null);
+  // F1 (settings button): opening the system settings page from the
+  // camera-denied banner; a rejection shows a short friendly error
+  // under the buttons instead of failing silently.
+  let settingsOpening = $state(false);
+  let settingsOpenError = $state<string | null>(null);
+  /** True when the batch error is a camera-denied one (either language). */
+  const cameraDenied = $derived(batchError !== null && isCameraDeniedFailure(batchError));
   let bulkNotice = $state<{ count: number; packageCreatedAt: string } | null>(null);
   // Batch rows show the cached 512 px thumbnail (edited when present)
   // inside the same fixed box as the type icon: rows never jump while
@@ -193,6 +200,7 @@
     const token = ++loadToken;
     batchLoading = true;
     batchError = null;
+    settingsOpenError = null;
     batchDetail = null;
     items = [];
     pageCounts = {};
@@ -675,6 +683,7 @@
     itemBusy = true;
     batchError = null;
     captureNotice = null;
+    settingsOpenError = null;
     try {
       const created = await createCaptureItem(batchId, itemType);
       if (created.noFix) captureNotice = s.gpsNoFixNotice;
@@ -687,6 +696,25 @@
       batchError = message(error);
     } finally {
       itemBusy = false;
+    }
+  }
+
+  /**
+   * F1 (settings button): opens the app's page in the system
+   * settings from the camera-denied banner. A rejection (older
+   * native, no handler) shows a short friendly error under the
+   * buttons; the retry stays available.
+   */
+  async function openSystemSettings(): Promise<void> {
+    if (settingsOpening) return;
+    settingsOpening = true;
+    settingsOpenError = null;
+    try {
+      await openAppSettings();
+    } catch (failure) {
+      settingsOpenError = message(failure);
+    } finally {
+      settingsOpening = false;
     }
   }
 
@@ -1097,6 +1125,29 @@
             <div class="banner banner-danger" role="alert">
               <Icon name="warning" size={18} /><span>{batchError}</span>
             </div>
+            {#if cameraDenied}
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  onclick={() => void loadBatch(detail.id)}
+                  disabled={itemBusy}
+                >
+                  {s.retry}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  onclick={() => void openSystemSettings()}
+                  disabled={settingsOpening || itemBusy}
+                >
+                  {s.openSystemSettings}
+                </button>
+              </div>
+              {#if settingsOpenError}
+                <p class="form-error" role="alert">{settingsOpenError}</p>
+              {/if}
+            {/if}
           {/if}
           {#if captureNotice}
             <div class="banner banner-warning" role="status">

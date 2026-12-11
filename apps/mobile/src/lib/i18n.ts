@@ -440,6 +440,7 @@ export const es = {
   loading: "Cargando…",
   loadError: "No se pudo cargar. Reintentá.",
   retry: "Reintentar",
+  openSystemSettings: "Abrir ajustes del sistema",
   cancel: "Cancelar",
   save: "Guardar",
 };
@@ -880,6 +881,7 @@ export const en: Strings = {
   loading: "Loading…",
   loadError: "Could not load. Try again.",
   retry: "Retry",
+  openSystemSettings: "Open system settings",
   cancel: "Cancel",
   save: "Save",
 };

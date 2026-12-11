@@ -4,6 +4,7 @@
   import {
     listInputDevices,
     listRecordings,
+    openAppSettings,
     pauseRecording,
     recordingLevel,
     recordingStatus,
@@ -50,6 +51,7 @@
     interruptedLabel,
     interruptionBanner,
     interruptionMarkerText,
+    isMicDeniedFailure,
     isResumeBlockedByCall,
     lowSpaceWarningText,
     waveformBars,
@@ -94,6 +96,13 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
   let starting = $state(false);
+  // F1 (settings button): opening the system settings page from the
+  // mic-denied banner; a rejection shows a short friendly error under
+  // the buttons instead of failing silently.
+  let settingsOpening = $state(false);
+  let settingsOpenError = $state<string | null>(null);
+  /** True when the start error is a mic-denied one (either language). */
+  const micDenied = $derived(error !== null && isMicDeniedFailure(error));
 
   // Ajustes + batch context for the formula and defaults.
   let formulaTemplate = $state("");
@@ -536,6 +545,7 @@
     if (busy || starting) return;
     busy = true;
     error = null;
+    settingsOpenError = null;
     try {
       const startedAt = new Date();
       const started = await startRecording(getLang(), selectedMicId);
@@ -556,6 +566,25 @@
       if (!isCancelled(failure)) error = failureMessage(failure) || s.recordingStartError;
     } finally {
       busy = false;
+    }
+  }
+
+  /**
+   * F1 (settings button): opens the app's page in the system
+   * settings from the mic-denied banner. A rejection (older native,
+   * no handler) shows a short friendly error under the buttons; the
+   * retry stays available.
+   */
+  async function openSystemSettings(): Promise<void> {
+    if (settingsOpening) return;
+    settingsOpening = true;
+    settingsOpenError = null;
+    try {
+      await openAppSettings();
+    } catch (failure) {
+      settingsOpenError = failureMessage(failure);
+    } finally {
+      settingsOpening = false;
     }
   }
 
@@ -1014,6 +1043,29 @@
       <div class="banner banner-danger" role="alert">
         <Icon name="warning" size={18} /><span>{error}</span>
       </div>
+      {#if micDenied}
+        <div class="row-actions">
+          <button
+            type="button"
+            class="btn btn-ghost"
+            onclick={() => void beginRecording()}
+            disabled={busy || starting}
+          >
+            {s.retry}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={() => void openSystemSettings()}
+            disabled={settingsOpening || busy || starting}
+          >
+            {s.openSystemSettings}
+          </button>
+        </div>
+        {#if settingsOpenError}
+          <p class="form-error" role="alert">{settingsOpenError}</p>
+        {/if}
+      {/if}
     {/if}
     {#if downgraded}
       <div class="banner banner-info" role="status">

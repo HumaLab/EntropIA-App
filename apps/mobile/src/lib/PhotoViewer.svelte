@@ -372,7 +372,7 @@
     right: 0;
     bottom: 0;
     display: flex;
-    padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom, 0px));
+    padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + var(--sys-bottom, env(safe-area-inset-bottom, 0px)));
     background: linear-gradient(transparent, rgba(4, 5, 8, 0.9));
   }
 
