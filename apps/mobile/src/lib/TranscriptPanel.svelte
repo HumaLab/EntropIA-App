@@ -93,6 +93,13 @@
   let copied = $state(false);
   let replaceArmed = $state(false);
   let deleteArmed = $state(false);
+  let searchQuery = $state("");
+  const SPEAKER_COLORS = ["var(--accent-hover)", "var(--success)", "var(--warning)", "var(--info)"];
+  function speakerColor(label: string): string {
+    let hash = 0;
+    for (let i = 0; i < label.length; i += 1) hash = (hash * 31 + label.charCodeAt(i)) | 0;
+    return SPEAKER_COLORS[Math.abs(hash) % SPEAKER_COLORS.length];
+  }
   let copyEl: HTMLTextAreaElement | null = $state(null);
   let pollTimer = $state<number | null>(null);
   /** Latest interview the load ran for (plain: never retriggers the effect). */
@@ -341,23 +348,38 @@
       {#if saved.segments.length === 0}
         <p class="meta" role="status">{s.transcriptEmpty}</p>
       {:else}
+        {#if saved.segments.length > 1}
+          <div class="field">
+            <input
+              type="search"
+              bind:value={searchQuery}
+              placeholder={getLang() === "es" ? "Buscar en la transcripción…" : "Search transcript…"}
+              aria-label={getLang() === "es" ? "Buscar en la transcripción" : "Search transcript"}
+            />
+          </div>
+        {/if}
+        {@const q = searchQuery.trim().toLowerCase()}
         <ol class="tx-list" data-testid="transcript-list">
           {#each saved.segments as segment, index (index)}
             {@const row = rows[index]}
-            <li>
-              <button
-                type="button"
-                class="tx-seg"
-                class:active={index === activeIndex}
-                data-testid="transcript-segment"
-                onclick={() => onSeek(segment.startMs)}
-                aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}`}
-              >
-                <b>[{row?.time ?? ""}]</b>
-                {#if row?.speaker}<span class="tx-speaker">{row.speaker}:</span>{/if}
-                <span>{segment.text}</span>
-              </button>
-            </li>
+            {#if !q || segment.text.toLowerCase().includes(q) || (row?.speaker ?? "").toLowerCase().includes(q)}
+              <li>
+                <button
+                  type="button"
+                  class="tx-seg"
+                  class:active={index === activeIndex}
+                  data-testid="transcript-segment"
+                  onclick={() => onSeek(segment.startMs)}
+                  aria-label={`[${row?.time ?? ""}] ${row?.speaker ? row.speaker + ": " : ""}${segment.text}`}
+                >
+                  <b>[{row?.time ?? ""}]</b>
+                  {#if row?.speaker}
+                    <span class="tx-speaker" style:color={speakerColor(row.speaker)}>{row.speaker}:</span>
+                  {/if}
+                  <span>{segment.text}</span>
+                </button>
+              </li>
+            {/if}
           {/each}
         </ol>
       {/if}

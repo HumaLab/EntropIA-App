@@ -112,6 +112,7 @@
   let thumbsLoading = $state(false);
   let thumbsToken = 0;
   let busy = $state(false);
+  let pageView = $state<"list" | "grid">("list");
   let error = $state<string | null>(null);
   let moveOpen = $state(false);
   let gpsNotice = $state<string | null>(null);
@@ -590,7 +591,27 @@
   {#if thumbsLoading}
     <p class="loading" role="status">{s.thumbnailLoading}</p>
   {/if}
-  <ol class="list">
+  {#if item.pages.length > 1}
+    <div class="seg-tabs" role="group" aria-label={lang === "es" ? "Vista de páginas" : "Page view"}>
+      <button
+        type="button"
+        class="seg-tab"
+        class:active={pageView === "list"}
+        onclick={() => (pageView = "list")}
+      >
+        {lang === "es" ? "Lista" : "List"}
+      </button>
+      <button
+        type="button"
+        class="seg-tab"
+        class:active={pageView === "grid"}
+        onclick={() => (pageView = "grid")}
+      >
+        {lang === "es" ? "Cuadrícula" : "Grid"}
+      </button>
+    </div>
+  {/if}
+  <ol class="list" class:pages-grid={pageView === "grid"}>
     {#each item.pages as page, index (page.pageId)}
       {@const edited = page.files.find((file) => file.role === "edited")}
       {@const heroUrl = resolveHeroPreviewUrl(page.files, thumbs, null, previewFailed)}
@@ -965,5 +986,19 @@
 
   .move-down > :global(svg) {
     transform: rotate(-90deg);
+  }
+
+  .pages-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2);
+  }
+
+  .pages-grid > li {
+    min-width: 0;
+  }
+
+  .pages-grid :global(.page-hero-frame) {
+    max-height: 180px;
   }
 </style>
