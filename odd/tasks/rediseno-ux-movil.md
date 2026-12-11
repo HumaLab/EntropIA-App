@@ -41,7 +41,7 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 | I6 | Exportar, Ajustes (índice), Modelos (lista compacta), Licencias | S12 | hecha (d847b8c) |
 | I7 | Cámara nativa (modo, destino, contador, tira, cesto vectorial, aviso de 5 s) y pantallas de permiso denegado | S12, S10 | hecha (con I8); antes parcial (10bcd78): falta el nombre del lote destino y los permisos (web) |
 | I8 | Cierre: (a) aviso de GPS en el idioma de la app (`CapturePlugin.kt:734` usa el idioma del sistema); (b) comando nativo para abrir los ajustes de la app (ACTION_APPLICATION_DETAILS_SETTINGS, junto a openUrl ~`CapturePlugin.kt:1957`) y conectarlo en PermissionScreen; (c) pasar el nombre del lote a la cámara (EXTRA_BATCH_NAME); (d) pulido de la cámara («LISTO (0)», X pegada al modo); (e) margen inferior del sistema en la WebView (la manija tapa botones fijos); (f) hojas inferiores invisibles para accesibilidad en pantallas de ítem; (g) 05b con el aviso nuevo; (h) unificar i18n-interview.ts en i18n.ts; suite E2E completa | S12 | hecha (2ad14d4) |
-| F1 | Reaplicar los tres arreglos invisibles sobre 0.1.38 (S18), 0.1.41 | S18 | en curso |
+| F1 | Reaplicar los tres arreglos invisibles sobre 0.1.38 (S18), 0.1.41 | S18 | hecha (763f24d) |
 | E1 | Evaluación comparativa y recomendación → `design/rediseno-ux-movil/evaluacion.md` | S8 | pendiente |
 
 ## Log
@@ -69,3 +69,4 @@ Etapa de investigación, auditoría, diagnóstico y prototipado. **No se toca c�
 - L21 S17: rama `revert-to-0138`, commit 1d1de25 devuelve apps/, plugins/, e2e/ y scripts/ al estado de 75f81a1 (0.1.38) salvo `ic_cam_trash.xml`; versión 0.1.40. Se pierden también las correcciones invisibles hechas en el rediseño (idioma del aviso de GPS, abrir ajustes de la app, márgenes del sistema); se pueden volver a aplicar aparte si el usuario quiere.
 - L22 S17 hecho (8edbdb4): cesto vectorial de 26 dp con ícono de 16 dp en la esquina superior derecha de la miniatura, dentro de la barra inferior; zona táctil de 48 dp sin agrandar el dibujo; resto igual a 0.1.38 (pastilla «¿ELIMINAR?», 5 s, dos toques). Kotlin 832, E2E 04/05/05b pasan.
 - L23 0.1.40 (1040) publicada en la prueba interna e instalada en el S22 con permiso del usuario.
+- L24 F1 (763f24d): reaplicados sobre el diseño de 0.1.38 el aviso de GPS en el idioma de la app, «Abrir ajustes del sistema» en cámara y micrófono denegados, márgenes efectivos de barras del sistema (`--sys-top`/`--sys-bottom` solo cuando la WebView queda bajo las barras del sistema), botones de cámara más abajo y cesto de eliminar 25 % más chico. vitest 976, svelte-check 0, cargo 71, Kotlin ok, E2E 13/13 en verde (`run-20261210-224926`, `225237`, `225952`, `230717`, `231137`). Capturas aprobadas por el usuario antes de publicar 0.1.41.
