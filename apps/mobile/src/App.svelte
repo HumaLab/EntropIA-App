@@ -878,7 +878,7 @@
         <a class="cover-resume" href={hashFor({ screen: "batch", batchId: latest.id })}>
           <Icon name="document" size={20} />
           <span class="cover-resume-text">
-            <small>{s.batches}</small>
+            <small>{langCur === "es" ? "Continuar último" : "Continue latest"}</small>
             <strong>{latest.name}</strong>
           </span>
           <span class="meta">{latest.itemCount} {s.itemsCount}</span>
@@ -1224,31 +1224,34 @@
               {/each}
             </ul>
           {/if}
-          <div class="capture-dock" role="group" aria-label={s.captureSection}>
-            <button
-              type="button"
-              class="btn btn-primary"
-              onclick={() => void submitNewItem(detail.id, "document")}
-              disabled={itemBusy}
-            >
-              <Icon name="document" size={18} />{s.newDocument}
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void submitNewItem(detail.id, "photo")}
-              disabled={itemBusy}
-            >
-              <Icon name="photo" size={18} />{s.newPhoto}
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              onclick={() => void submitNewItem(detail.id, "interview")}
-              disabled={itemBusy}
-            >
-              <Icon name="interview" size={18} />{s.newInterview}
-            </button>
+          <div class="capture-dock-wrap">
+            <h2 class="eyebrow">{s.captureSection}</h2>
+            <div class="capture-dock" role="group" aria-label={s.captureSection}>
+              <button
+                type="button"
+                class="cap cap-dock-primary"
+                onclick={() => void submitNewItem(detail.id, "document")}
+                disabled={itemBusy}
+              >
+                <Icon name="document" size={20} />{s.newDocument}<small>{s.captureDocSub}</small>
+              </button>
+              <button
+                type="button"
+                class="cap"
+                onclick={() => void submitNewItem(detail.id, "photo")}
+                disabled={itemBusy}
+              >
+                <Icon name="photo" size={20} />{s.newPhoto}<small>{s.capturePhotoSub}</small>
+              </button>
+              <button
+                type="button"
+                class="cap"
+                onclick={() => void submitNewItem(detail.id, "interview")}
+                disabled={itemBusy}
+              >
+                <Icon name="interview" size={20} />{s.newInterview}<small>{s.captureInterviewSub}</small>
+              </button>
+            </div>
           </div>
         {/if}
       {/if}
