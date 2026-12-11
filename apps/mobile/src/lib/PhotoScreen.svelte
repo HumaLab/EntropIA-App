@@ -566,21 +566,23 @@
           <span class="photo-hero-meta">
             <span class="row-text">
               <strong>{title}</strong>
-              <span class="chip">
-                {#if edited()}<Icon name="check" size={12} />{/if}{badge}
+              <span class="chip-group">
+                <span class="chip">
+                  {#if edited()}<Icon name="check" size={12} />{/if}{badge}
+                </span>
+                {#if ocrLookup.hasText(item.id)}
+                  <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                    {s.ocrTextBadge}
+                  </span>
+                {/if}
+                {#if autoCorrectStatuses.get(item.id) === "working"}
+                  <span class="chip" role="status">{s.autoCorrecting}</span>
+                {:else if autoCorrectStatuses.get(item.id) === "done"}
+                  <span class="chip ok" role="status">
+                    <Icon name="check" size={12} />{s.autoCorrected}
+                  </span>
+                {/if}
               </span>
-              {#if ocrLookup.hasText(item.id)}
-                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
-                  {s.ocrTextBadge}
-                </span>
-              {/if}
-              {#if autoCorrectStatuses.get(item.id) === "working"}
-                <span class="chip" role="status">{s.autoCorrecting}</span>
-              {:else if autoCorrectStatuses.get(item.id) === "done"}
-                <span class="chip ok" role="status">
-                  <Icon name="check" size={12} />{s.autoCorrected}
-                </span>
-              {/if}
             </span>
             <span class="chev" aria-hidden="true"><Icon name="back" /></span>
           </span>
@@ -640,7 +642,7 @@
     </button>
     {#if photoMenuOpen}
       <div class="photo-menu">
-        <div class="row-actions">
+        <div class="row-actions photo-menu-pair">
           <button
             type="button"
             class="btn btn-ghost"
@@ -838,5 +840,19 @@
 
   .photo-menu .row-actions {
     padding-bottom: 0;
+  }
+
+  .photo-menu .photo-menu-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2);
+  }
+
+  .photo-menu .photo-menu-pair .btn {
+    width: 100%;
+    padding: var(--sp-2);
+    gap: 6px;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-tight);
   }
 </style>

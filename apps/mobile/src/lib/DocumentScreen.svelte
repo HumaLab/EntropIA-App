@@ -645,21 +645,23 @@
           <span class="page-hero-meta">
             <span class="row-text">
               <strong>{label}</strong>
-              <span class="chip">
-                {#if edited}<Icon name="check" size={12} />{/if}{badge}
+              <span class="chip-group">
+                <span class="chip">
+                  {#if edited}<Icon name="check" size={12} />{/if}{badge}
+                </span>
+                {#if ocrLookup.hasText(page.pageId)}
+                  <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
+                    {s.ocrTextBadge}
+                  </span>
+                {/if}
+                {#if autoCorrectStatuses.get(page.pageId) === "working"}
+                  <span class="chip" role="status">{s.autoCorrecting}</span>
+                {:else if autoCorrectStatuses.get(page.pageId) === "done"}
+                  <span class="chip ok" role="status">
+                    <Icon name="check" size={12} />{s.autoCorrected}
+                  </span>
+                {/if}
               </span>
-              {#if ocrLookup.hasText(page.pageId)}
-                <span class="chip" role="status" aria-label={s.ocrTextBadgeLabel}>
-                  {s.ocrTextBadge}
-                </span>
-              {/if}
-              {#if autoCorrectStatuses.get(page.pageId) === "working"}
-                <span class="chip" role="status">{s.autoCorrecting}</span>
-              {:else if autoCorrectStatuses.get(page.pageId) === "done"}
-                <span class="chip ok" role="status">
-                  <Icon name="check" size={12} />{s.autoCorrected}
-                </span>
-              {/if}
             </span>
             <span class="chev" aria-hidden="true"><Icon name="back" /></span>
           </span>

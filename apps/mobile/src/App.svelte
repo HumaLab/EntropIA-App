@@ -852,7 +852,9 @@
           <Icon name="settings" />
         </a>
       </header>
-      <h1 class="cover-title">{s.appTitle}</h1>
+      <h1 class="cover-title" aria-label={s.appTitle}>
+        <span class="brand-accent">E</span>ntrop<span class="brand-accent">IA</span>
+      </h1>
       <div class="cover-logo" aria-hidden="true">
         <Logo size={180} />
       </div>
@@ -915,7 +917,7 @@
         <span class="brand">
           <span class="brand-mark" aria-hidden="true"><Logo size={22} /></span>
           <span class="brand-text">
-            <strong>{s.appTitle}</strong>
+            <strong aria-label={s.appTitle}><span class="brand-accent">E</span>ntrop<span class="brand-accent">IA</span></strong>
           </span>
         </span>
         <a
@@ -1054,29 +1056,29 @@
           {/if}
         {/if}
         <form
-          class="field"
+          class="field new-batch-form"
           onsubmit={(event) => {
             event.preventDefault();
             void submitCreate();
           }}
         >
-          <label class="field-label" for="new-batch-name">{s.batchNamePrompt}</label>
-          <input
-            id="new-batch-name"
-            type="text"
-            bind:value={newName}
-            placeholder={s.batchNamePlaceholder}
-            maxlength={100}
-            disabled={creating}
-          />
+          <div class="new-batch-bar">
+            <input
+              id="new-batch-name"
+              type="text"
+              bind:value={newName}
+              placeholder={s.batchNamePrompt}
+              aria-label={s.batchNamePrompt}
+              maxlength={100}
+              disabled={creating}
+            />
+            <button type="submit" class="btn btn-primary new-batch-btn" disabled={creating}>
+              <Icon name="plus" size={16} />{s.newBatch}
+            </button>
+          </div>
           {#if createError}
             <p class="form-error" role="alert">{createError}</p>
           {/if}
-          <div class="thumb-zone">
-            <button type="submit" class="btn btn-primary" disabled={creating}>
-              <Icon name="plus" /> {s.newBatch}
-            </button>
-          </div>
         </form>
       {/if}
     </section>
@@ -1233,7 +1235,7 @@
                 onclick={() => void submitNewItem(detail.id, "document")}
                 disabled={itemBusy}
               >
-                <Icon name="document" size={20} />{s.newDocument}<small>{s.captureDocSub}</small>
+                <Icon name="document" size={20} /><span class="cap-title">{s.newDocument}</span><small>{s.captureDocSub}</small>
               </button>
               <button
                 type="button"
@@ -1241,7 +1243,7 @@
                 onclick={() => void submitNewItem(detail.id, "photo")}
                 disabled={itemBusy}
               >
-                <Icon name="photo" size={20} />{s.newPhoto}<small>{s.capturePhotoSub}</small>
+                <Icon name="photo" size={20} /><span class="cap-title">{s.newPhoto}</span><small>{s.capturePhotoSub}</small>
               </button>
               <button
                 type="button"
@@ -1249,7 +1251,7 @@
                 onclick={() => void submitNewItem(detail.id, "interview")}
                 disabled={itemBusy}
               >
-                <Icon name="interview" size={20} />{s.newInterview}<small>{s.captureInterviewSub}</small>
+                <Icon name="interview" size={20} /><span class="cap-title">{s.newInterview}</span><small>{s.captureInterviewSub}</small>
               </button>
             </div>
           </div>

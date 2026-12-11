@@ -277,11 +277,11 @@
           <span class="chip chip-warn"><Icon name="info" size={12} />{s.provisionalChip}</span>
           <button
             type="button"
-            class="btn btn-ghost confirm-btn"
+            class="btn confirm-btn"
             onclick={() => void confirmField(field)}
             disabled={saving}
           >
-            <Icon name="check" size={16} />{s.confirmField}
+            <Icon name="check" size={13} />{s.confirmField}
           </button>
         </span>
       {/if}
@@ -346,7 +346,8 @@
     font-weight: 600;
   }
 
-  /* R6 S6c provisional mark: chip + ≥48px confirm button. */
+  /* Provisional mark: compact pill chip + proportional confirm pill with
+     expanded touch area (keeps ~48px vertical hit target). */
   .mark-row {
     display: flex;
     align-items: center;
@@ -361,9 +362,28 @@
   }
 
   .confirm-btn {
-    min-height: 48px;
-    padding: var(--sp-2) var(--sp-3);
-    font-size: var(--fs-base);
+    position: relative;
+    min-height: 28px;
+    padding: 4px 12px;
+    gap: 5px;
+    border-radius: var(--rfull);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--success);
+    background: rgba(121, 195, 159, 0.16);
+    border: 1px solid rgba(121, 195, 159, 0.55);
+  }
+
+  .confirm-btn::after {
+    content: "";
+    position: absolute;
+    inset: -10px -4px;
+  }
+
+  .confirm-btn:hover:not(:disabled) {
+    background: rgba(121, 195, 159, 0.26);
+    border-color: var(--success);
   }
 
   .participant {

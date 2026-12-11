@@ -1127,8 +1127,8 @@
     </button>
   </div>
 
-  {#if showDewarpRow}
-    <div class="dewarp-row">
+  <div class="assist-row" class:single={!showDewarpRow}>
+    {#if showDewarpRow}
       <button
         type="button"
         class="rot-btn"
@@ -1140,26 +1140,47 @@
       >
         <span>{s.flattenPage}</span>
       </button>
-      {#if strandedDewarp}
+    {/if}
+    <button
+      type="button"
+      class="rot-btn correct-btn"
+      disabled={resetting || correcting || closing}
+      onclick={() => void runCorrection()}
+    >
+      <span>{correcting ? s.autoCorrecting : s.recorrect}</span>
+    </button>
+  </div>
+
+  {#if showDewarpRow && dewarpError}
+    <div class="banner banner-danger" role="alert">
+      <Icon name="warning" size={18} /><span>{dewarpError}</span>
+    </div>
+  {/if}
+
+  {#if (showDewarpRow && (strandedDewarp || curvedHint === true)) || saveStatus === "saving" || (saveStatus === "saved" && editedNow)}
+    <div class="editor-notices">
+      {#if showDewarpRow && strandedDewarp}
         <p class="curved-chip" role="status">
-          <Icon name="info" size={16} /><span
+          <Icon name="info" size={14} /><span
             >{formatDewarpUnavailable(
               s.flattenUnavailable,
               dewarpReason === "mode" ? s.flattenNeedAdvanced : s.flattenModelMissing,
             )}</span
           >
         </p>
-      {:else if curvedHint === true}
+      {:else if showDewarpRow && curvedHint === true}
         <p class="curved-chip" role="status">
-          <Icon name="info" size={16} /><span>{s.curvedPageDetected}</span>
+          <Icon name="info" size={14} /><span>{s.curvedPageDetected}</span>
+        </p>
+      {/if}
+      {#if saveStatus === "saving"}
+        <p class="save-state" role="status">{s.savingEdit}</p>
+      {:else if saveStatus === "saved" && editedNow}
+        <p class="save-state saved" role="status">
+          <Icon name="check" size={12} /><span>{s.savedEdit}</span>
         </p>
       {/if}
     </div>
-    {#if dewarpError}
-      <div class="banner banner-danger" role="alert">
-        <Icon name="warning" size={18} /><span>{dewarpError}</span>
-      </div>
-    {/if}
   {/if}
 
   {#if showFilter}
@@ -1185,11 +1206,7 @@
     </div>
   {/if}
 
-  {#if saveStatus === "saving"}
-    <p class="save-state" role="status">{s.savingEdit}</p>
-  {:else if saveStatus === "saved" && editedNow}
-    <p class="save-state saved" role="status">{s.savedEdit}</p>
-  {:else if saveStatus === "error"}
+  {#if saveStatus === "error"}
     <div class="banner banner-danger save-error" role="alert">
       <Icon name="warning" size={18} /><span>{s.saveEditError}</span>
       <button type="button" class="retry-btn" onclick={retrySave}>{s.retry}</button>
@@ -1197,14 +1214,6 @@
   {/if}
 
   <div class="edit-foot">
-    <button
-      type="button"
-      class="btn btn-secondary correct-btn"
-      disabled={resetting || correcting || closing}
-      onclick={() => void runCorrection()}
-    >
-      {correcting ? s.autoCorrecting : s.recorrect}
-    </button>
     <button type="button" class="btn btn-ghost reset-btn" disabled={resetting || correcting} onclick={() => void resetAll()}>
       {s.resetEdit}
     </button>
@@ -1711,16 +1720,33 @@
   }
 
   /* ---- small unobtrusive save state ---- */
+  .editor-notices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
   .save-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
     margin: 0;
-    text-align: center;
+    padding: 4px 10px;
+    border-radius: var(--rfull);
+    border: 1px solid var(--hair);
     font-size: var(--fs-xs);
-    color: var(--muted);
-    min-height: 20px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--secondary);
   }
 
   .save-state.saved {
     color: var(--success);
+    border-color: rgba(121, 195, 159, 0.4);
+    background: rgba(121, 195, 159, 0.1);
   }
 
   .save-error {
@@ -1753,30 +1779,24 @@
     min-height: 52px;
   }
 
-  /* ---- T12 A manual correction + B dewarp: the correct button
-     fills the empty space above «Restablecer»; the dewarp row shows
-     the toggle with the advisory curved-page chip. ---- */
-  .edit-foot {
-    flex-direction: column;
-  }
-
-  .correct-btn {
-    flex: none;
-    width: 100%;
-    min-height: var(--touch-min);
-  }
-
-  .dewarp-row {
-    display: flex;
-    align-items: center;
+  /* ---- T12 A manual correction + B dewarp: 50/50 row matching .rot-row ---- */
+  .assist-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
-  .dewarp-row .rot-btn {
-    flex: 1 1 auto;
+  .assist-row.single {
+    grid-template-columns: 1fr;
   }
 
-  .dewarp-row .rot-btn[aria-pressed="true"] {
+  .assist-row .rot-btn {
+    white-space: normal;
+    line-height: var(--lh-tight);
+    text-align: center;
+  }
+
+  .assist-row .rot-btn[aria-pressed="true"] {
     background: var(--accent-soft);
     border-color: var(--accent);
   }
@@ -1784,14 +1804,16 @@
   .curved-chip {
     display: inline-flex;
     align-items: center;
-    gap: var(--sp-1);
+    gap: 5px;
+    min-height: 24px;
     margin: 0;
-    flex: none;
     font-size: var(--fs-xs);
-    color: #f0e7d2;
-    background: rgba(7, 8, 12, 0.72);
-    padding: 6px 10px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--warning);
+    background: rgba(216, 173, 106, 0.08);
+    padding: 4px 10px;
     border-radius: var(--rfull);
-    border: 1px solid rgba(216, 173, 106, 0.5);
+    border: 1px solid rgba(216, 173, 106, 0.45);
   }
 </style>
