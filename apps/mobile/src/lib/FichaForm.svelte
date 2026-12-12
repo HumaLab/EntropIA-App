@@ -428,13 +428,21 @@
     width: 100%;
   }
 
+  /* Framed like the other buttons (hairline box, same radius and touch
+     size), danger-tinted so the X still reads as «remove». */
   .remove-btn {
     flex: none;
+    width: var(--touch-min);
+    height: var(--touch-min);
     color: var(--danger);
+    background: var(--raised);
+    border: 1px solid rgba(226, 111, 127, 0.45);
+    border-radius: var(--r10);
   }
 
   .remove-btn:hover:not(:disabled) {
     background: rgba(226, 111, 127, 0.12);
+    border-color: var(--danger);
     color: var(--danger);
   }
 

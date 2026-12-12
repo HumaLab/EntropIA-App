@@ -21,7 +21,7 @@
  *            .loading      status paragraph (role="status" in markup)
  *            .skeleton     shimmer block for loading placeholders
  *   Actions  .btn                 base (min-height 48px, radius 10)
- *            .btn-primary  accent filled, main thumb action (min-h 56 in
+ *            .btn-primary  accent outline + soft tint, main action (min-h 56 in
  *                          .thumb-zone via .thumb-zone .btn-primary)
  *            .btn-secondary raised filled, default <button> look
  *            .btn-ghost    transparent with hairline border
@@ -462,15 +462,17 @@ label {
   transform: scale(0.97);
 }
 
+/* Primary: logo-color outline on a soft accent tint (same look as the
+   batch «Exportar» action), not a solid fill. */
 .btn-primary {
-  background: var(--accent);
-  border: 1px solid transparent;
-  color: #07080c;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: transparent;
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .btn-secondary {
@@ -1373,6 +1375,7 @@ button.cover-shortcut:hover:not(:disabled) {
 /* Search field: filled rounded bar, muted magnifier on the left, no border. */
 .search-field {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--touch-min);

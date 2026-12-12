@@ -37,7 +37,7 @@ tags:
     element: "Transcripción"
     direction: DOWN
 - assertVisible: "Transcribir"
-- assertVisible: "Separar hablantes"
+- assertVisible: "SEPARAR HABLANTES"
 - takeScreenshot: 11_panel.png
 - tapOn: "Transcribir"
 - extendedWaitUntil:

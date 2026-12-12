@@ -86,6 +86,7 @@
   let phase = $state<TranscriptionStatus["phase"]>(null);
   let busy = $state(false);
   let diarize = $state(false);
+  const diarizeId = $derived(`tx-diarize-${itemId}`);
   let errorCode = $state<TranscriptionErrorCode | null>(null);
   let missingIds = $state<string[]>([]);
   let loadError = $state<string | null>(null);
@@ -324,26 +325,41 @@
 </script>
 
 <section class="tx" aria-label={s.transcriptSection}>
-  <h3 class="eyebrow">{s.transcriptSection}</h3>
+  {#if !loading && running}
+    <!-- Running: title + status on the left, Cancelar on the right, the
+      progress bar under both (one compact block instead of three rows). -->
+    <div class="tx-head">
+      <div class="tx-head-text">
+        <h3 class="eyebrow">{s.transcriptSection}</h3>
+        <p class="meta" data-testid="transcription-progress">
+          {#if phaseLabel}{phaseLabel} · {/if}{progress} %
+        </p>
+      </div>
+      <button
+        type="button"
+        class="btn btn-ghost tx-cancel"
+        data-testid="cancel-transcription"
+        onclick={() => void cancel()}
+        disabled={busy}
+      >
+        {s.cancel}
+      </button>
+    </div>
+  {:else if !loading && !saved}
+    <!-- Idle: «Separar hablantes» captions its toggle box like the
+      section title, both eyebrows on one line over the 50/50 row. -->
+    <div class="tx-cap-row">
+      <h3 class="eyebrow">{s.transcriptSection}</h3>
+      <label class="eyebrow tx-cap" for={diarizeId}>{s.separateSpeakers}</label>
+    </div>
+  {:else}
+    <h3 class="eyebrow">{s.transcriptSection}</h3>
+  {/if}
   {#if loading}
     <p class="loading" role="status">{s.loading}</p>
   {:else}
     {#if running}
-      <p class="meta" data-testid="transcription-progress">
-        {#if phaseLabel}{phaseLabel} · {/if}{progress} %
-      </p>
       <progress max={100} value={progress} aria-label={s.transcriptSection}></progress>
-      <div class="row-actions">
-        <button
-          type="button"
-          class="btn btn-ghost"
-          data-testid="cancel-transcription"
-          onclick={() => void cancel()}
-          disabled={busy}
-        >
-          {s.cancel}
-        </button>
-      </div>
     {:else if saved}
       {#if saved.segments.length === 0}
         <p class="meta" role="status">{s.transcriptEmpty}</p>
@@ -404,6 +420,10 @@
           {deleteArmed ? s.transcriptDeleteArmed : s.transcriptDelete}
         </button>
       </div>
+      <div class="tx-cap-row">
+        <span aria-hidden="true"></span>
+        <label class="eyebrow tx-cap" for={diarizeId}>{s.separateSpeakers}</label>
+      </div>
       <div class="tx-start-row">
         <button
           type="button"
@@ -414,9 +434,9 @@
         >
           {replaceArmed ? s.transcriptReplaceArmed : s.transcribeAgain}
         </button>
-        <label class="tx-speakers" class:on={diarize}>
-          <span>{s.separateSpeakers}</span>
+        <label class="tx-speakers" class:on={diarize} for={diarizeId}>
           <input
+            id={diarizeId}
             type="checkbox"
             class="switch"
             data-testid="separate-speakers"
@@ -445,9 +465,9 @@
         >
           {s.transcribe}
         </button>
-        <label class="tx-speakers" class:on={diarize}>
-          <span>{s.separateSpeakers}</span>
+        <label class="tx-speakers" class:on={diarize} for={diarizeId}>
           <input
+            id={diarizeId}
             type="checkbox"
             class="switch"
             data-testid="separate-speakers"
@@ -570,18 +590,15 @@
 
   .tx-speakers {
     display: flex;
+    flex-direction: row;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-2);
+    justify-content: center;
     min-width: 0;
     min-height: var(--touch-min);
-    padding: 0 var(--sp-2) 0 var(--sp-3);
+    padding: var(--sp-2);
     border: 1px solid var(--hair);
     border-radius: var(--r10);
     background: var(--raised);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    line-height: var(--lh-tight);
     cursor: pointer;
   }
 
@@ -590,11 +607,50 @@
     background: var(--accent-soft);
   }
 
-  .tx-speakers span {
-    min-width: 0;
-  }
 
   .tx-speakers .switch {
     flex: none;
+  }
+
+  .tx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+  }
+
+  .tx-head-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .tx-head-text .eyebrow,
+  .tx-head-text .meta {
+    margin: 0;
+  }
+
+  .tx-cancel {
+    flex: none;
+    min-height: var(--touch-min);
+    padding: 0 var(--sp-4);
+  }
+
+  /* Two eyebrow captions over the 50/50 row: left column free (or the
+     section title), right column names the toggle below it. */
+  .tx-cap-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: end;
+  }
+
+  .tx-cap-row .eyebrow {
+    margin: 0;
+  }
+
+  .tx-cap {
+    cursor: pointer;
   }
 </style>
