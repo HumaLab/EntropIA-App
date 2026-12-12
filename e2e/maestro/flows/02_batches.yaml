@@ -20,7 +20,7 @@ tags:
 - hideKeyboard
 - tapOn: "Nuevo lote"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000
 - extendedWaitUntil:
     visible: "Todavía no hay capturas en este lote."

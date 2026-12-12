@@ -942,14 +942,15 @@
         {#if batches.length === 0}
           <p class="empty">{s.noBatches}</p>
         {:else}
-          <div class="field">
+          <label class="search-field">
+            <Icon name="search" size={20} />
             <input
               type="search"
               bind:value={batchSearch}
-              placeholder={langCur === "es" ? "Buscar lote…" : "Search batch…"}
+              placeholder={langCur === "es" ? "Buscar" : "Search"}
               aria-label={langCur === "es" ? "Buscar lote" : "Search batch"}
             />
-          </div>
+          </label>
           {#if filteredBatches.length === 0}
             <p class="empty">{langCur === "es" ? "Sin lotes que coincidan." : "No matching batches."}</p>
           {:else}
@@ -1147,7 +1148,7 @@
             {#if route.screen === "batch"}
               <button
                 type="button"
-                class="btn btn-ghost"
+                class="btn btn-ghost btn-brand"
                 onclick={() => go({ screen: "export", batchId: detail.id })}
               >
                 <Icon name="export" size={18} /> {s.exportTitle}
@@ -1227,11 +1228,10 @@
             </ul>
           {/if}
           <div class="capture-dock-wrap">
-            <h2 class="eyebrow">{s.captureSection}</h2>
             <div class="capture-dock" role="group" aria-label={s.captureSection}>
               <button
                 type="button"
-                class="cap cap-dock-primary"
+                class="cap"
                 onclick={() => void submitNewItem(detail.id, "document")}
                 disabled={itemBusy}
               >

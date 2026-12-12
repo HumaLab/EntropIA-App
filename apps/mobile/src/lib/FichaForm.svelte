@@ -281,7 +281,7 @@
             onclick={() => void confirmField(field)}
             disabled={saving}
           >
-            <Icon name="check" size={13} />{s.confirmField}
+            <Icon name="check" size={12} />{s.confirmField}
           </button>
         </span>
       {/if}
@@ -361,15 +361,23 @@
     border-color: rgba(216, 173, 106, 0.45);
   }
 
+  /* Chip and confirm share one exact box: same height, padding, type. */
+  .mark-row .chip,
+  .confirm-btn {
+    box-sizing: border-box;
+    height: 26px;
+    min-height: 26px;
+    margin: 0;
+  }
+
   .confirm-btn {
     position: relative;
-    min-height: 28px;
-    padding: 4px 12px;
+    padding: 0 10px;
     gap: 5px;
     border-radius: var(--rfull);
     font-size: var(--fs-xs);
-    font-weight: 600;
-    line-height: 1.2;
+    font-weight: 500;
+    line-height: 1;
     color: var(--success);
     background: rgba(121, 195, 159, 0.16);
     border: 1px solid rgba(121, 195, 159, 0.55);

@@ -1533,19 +1533,29 @@
     text-shadow: 0 1px 3px #000;
   }
 
+  /* Centered, compact and pinned to the bottom edge of the stage so it
+     sits in the empty band under the photo; when it does overlap, the
+     50% background keeps the photo visible through it. */
   .ed-hint {
     position: absolute;
-    left: 10px;
-    bottom: 8px;
+    left: 50%;
+    bottom: 6px;
+    transform: translateX(-50%);
     margin: 0;
     font-size: var(--fs-xs);
+    line-height: 1.2;
     color: #f0e7d2;
-    background: rgba(7, 8, 12, 0.72);
-    padding: 6px 10px;
+    background: rgba(7, 8, 12, 0.5);
+    padding: 4px 10px;
     border-radius: var(--rfull);
     border: 1px solid rgba(216, 173, 106, 0.5);
     pointer-events: none;
     max-width: calc(100% - 20px);
+    width: max-content;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* ---- straighten ruler: the scale slides under a fixed needle ---- */

@@ -1354,10 +1354,6 @@ button.cover-shortcut:hover:not(:disabled) {
   gap: 4px;
 }
 
-.capture-dock .cap-dock-primary {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
 
 .meta,
 .version {
@@ -1372,4 +1368,66 @@ button.cover-shortcut:hover:not(:disabled) {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Search field: filled rounded bar, muted magnifier on the left, no border. */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--touch-min);
+  padding: 0 var(--sp-4);
+  margin: var(--sp-2) 0;
+  background: var(--elevated);
+  border: 1px solid transparent;
+  border-radius: var(--r12);
+  color: var(--muted);
+  cursor: text;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.search-field:focus-within {
+  border-color: var(--accent);
+}
+
+.search-field svg {
+  flex: none;
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-field input::placeholder {
+  color: var(--muted);
+}
+
+.search-field input:focus-visible {
+  outline: none;
+}
+
+.search-field input::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+
+/* Brand action: logo color (same accent as the E and IA of the title). */
+.btn-brand {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.btn-brand:hover:not(:disabled) {
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
 }

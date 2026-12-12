@@ -31,7 +31,8 @@
     | "location"
     | "bluetooth"
     | "warning"
-    | "info";
+    | "info"
+    | "search";
 
   const paths: Record<IconName, string> = {
     back: '<path d="M15 5l-7 7 7 7"/>',
@@ -66,6 +67,7 @@
     warning:
       '<path d="M12 3l10 18H2z"/><path d="M12 10v5"/><circle cx="12" cy="17.5" r="1" fill="currentColor" stroke="none"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="1" fill="currentColor" stroke="none"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   };
 
   let {

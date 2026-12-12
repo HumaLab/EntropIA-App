@@ -14,7 +14,7 @@ tags:
 # Lotes -> batch -> Android system back returns to the list (WebView history).
 - tapOn: "Lote E2E"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000
 - back
 - assertVisible: "Nombre del lote"

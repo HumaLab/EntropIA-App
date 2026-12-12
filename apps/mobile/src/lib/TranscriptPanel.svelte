@@ -349,14 +349,15 @@
         <p class="meta" role="status">{s.transcriptEmpty}</p>
       {:else}
         {#if saved.segments.length > 1}
-          <div class="field">
+          <label class="search-field">
+            <Icon name="search" size={20} />
             <input
               type="search"
               bind:value={searchQuery}
-              placeholder={getLang() === "es" ? "Buscar en la transcripción…" : "Search transcript…"}
+              placeholder={getLang() === "es" ? "Buscar" : "Search"}
               aria-label={getLang() === "es" ? "Buscar en la transcripción" : "Search transcript"}
             />
-          </div>
+          </label>
         {/if}
         {@const q = searchQuery.trim().toLowerCase()}
         <ol class="tx-list" data-testid="transcript-list">
@@ -383,7 +384,7 @@
           {/each}
         </ol>
       {/if}
-      <div class="row-actions">
+      <div class="tx-start-row">
         <button
           type="button"
           class="btn btn-secondary"
@@ -395,15 +396,6 @@
         </button>
         <button
           type="button"
-          class="btn btn-ghost"
-          data-testid="retranscribe"
-          onclick={() => void start()}
-          disabled={busy}
-        >
-          {replaceArmed ? s.transcriptReplaceArmed : s.transcribeAgain}
-        </button>
-        <button
-          type="button"
           class="btn btn-ghost danger-ghost"
           data-testid="delete-transcript"
           onclick={() => void removeTranscript()}
@@ -411,6 +403,27 @@
         >
           {deleteArmed ? s.transcriptDeleteArmed : s.transcriptDelete}
         </button>
+      </div>
+      <div class="tx-start-row">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          data-testid="retranscribe"
+          onclick={() => void start()}
+          disabled={busy}
+        >
+          {replaceArmed ? s.transcriptReplaceArmed : s.transcribeAgain}
+        </button>
+        <label class="tx-speakers" class:on={diarize}>
+          <span>{s.separateSpeakers}</span>
+          <input
+            type="checkbox"
+            class="switch"
+            data-testid="separate-speakers"
+            bind:checked={diarize}
+            disabled={busy}
+          />
+        </label>
       </div>
       <!-- Clipboard fallback target (selected by hand when writeText fails). -->
       <textarea
@@ -422,7 +435,7 @@
         bind:this={copyEl}
       ></textarea>
     {:else}
-      <div class="row-actions">
+      <div class="tx-start-row">
         <button
           type="button"
           class="btn btn-primary"
@@ -432,17 +445,17 @@
         >
           {s.transcribe}
         </button>
+        <label class="tx-speakers" class:on={diarize}>
+          <span>{s.separateSpeakers}</span>
+          <input
+            type="checkbox"
+            class="switch"
+            data-testid="separate-speakers"
+            bind:checked={diarize}
+            disabled={busy}
+          />
+        </label>
       </div>
-      <label class="switch-row">
-        <span>{s.separateSpeakers}</span>
-        <input
-          type="checkbox"
-          class="switch"
-          data-testid="separate-speakers"
-          bind:checked={diarize}
-          disabled={busy}
-        />
-      </label>
       <p class="hint">{hint}</p>
     {/if}
     {#if emptyNotice}
@@ -539,5 +552,49 @@
     height: 1px;
     opacity: 0;
     pointer-events: none;
+  }
+
+  /* Transcribir + Separar hablantes on one 50/50 row (like the editor's
+     Aplanar / Corregir pair): same height, the toggle boxed as a button. */
+  .tx-start-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .tx-start-row .btn {
+    width: 100%;
+    min-height: var(--touch-min);
+  }
+
+  .tx-speakers {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    min-width: 0;
+    min-height: var(--touch-min);
+    padding: 0 var(--sp-2) 0 var(--sp-3);
+    border: 1px solid var(--hair);
+    border-radius: var(--r10);
+    background: var(--raised);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    line-height: var(--lh-tight);
+    cursor: pointer;
+  }
+
+  .tx-speakers.on {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .tx-speakers span {
+    min-width: 0;
+  }
+
+  .tx-speakers .switch {
+    flex: none;
   }
 </style>

@@ -23,7 +23,7 @@ tags:
 # Capture errors take over the batch view; Reintentar reloads it (usable).
 - tapOn: "Reintentar"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000
 # Mic denied: the interview is created but cannot record. Deny twice so the
 # denial becomes permanent: the asserted attempt then fails synchronously
@@ -51,5 +51,4 @@ tags:
 - takeScreenshot: 08_mic_denied.png
 # App stays usable: back to the batch, capture buttons still there.
 - tapOn: "Volver a Lotes"
-- assertVisible: "CAPTURAR"
 - assertVisible: "Documento Varias páginas"

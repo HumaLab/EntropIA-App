@@ -9,5 +9,5 @@ appId: com.entropia.app
 - hideKeyboard
 - tapOn: "Nuevo lote"
 - extendedWaitUntil:
-    visible: "CAPTURAR"
+    visible: "Documento Varias páginas"
     timeout: 15000
